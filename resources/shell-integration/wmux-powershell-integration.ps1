@@ -742,6 +742,23 @@ if (-not $global:_wmux_prompt_hooked) {
     }
 }
 
+function Test-WmuxPrPollingEnabled {
+    <#
+    Read the persisted preference on each tick so already-open panes follow
+    sidebar changes. A failed read skips this tick rather than running gh
+    against a preference we could not verify.
+    #>
+    param([string]$SettingsPath)
+    if (-not $SettingsPath) { return $false }
+    try {
+        if (-not (Test-Path -LiteralPath $SettingsPath)) { return $true }
+        $settings = Get-Content -LiteralPath $SettingsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        return $settings.'wmux-sidebar-prefs'.showPR -ne $false
+    } catch {
+        return $false
+    }
+}
+
 # PR polling background job (every 45 seconds).
 # DEFERRED: Start-Job spins up a whole child PowerShell runspace and costs
 # several hundred ms — running it during init delayed the FIRST prompt. We
@@ -760,9 +777,9 @@ $null = Register-EngineEvent -SourceIdentifier ([System.Management.Automation.PS
     }
     # A job runs in its own runspace and sees none of this session's functions,
     # so the tick's decision functions are carried across as its initialization.
-    $_wmux_pr_init = [scriptblock]::Create("function Get-WmuxPrMessage {`n$(${function:Get-WmuxPrMessage})`n}`nfunction Resolve-WmuxPaneCwd {`n$(${function:Resolve-WmuxPaneCwd})`n}`nfunction Invoke-WmuxPrTick {`n$(${function:Invoke-WmuxPrTick})`n}")
+    $_wmux_pr_init = [scriptblock]::Create("function Get-WmuxPrMessage {`n$(${function:Get-WmuxPrMessage})`n}`nfunction Resolve-WmuxPaneCwd {`n$(${function:Resolve-WmuxPaneCwd})`n}`nfunction Invoke-WmuxPrTick {`n$(${function:Invoke-WmuxPrTick})`n}`nfunction Test-WmuxPrPollingEnabled {`n$(${function:Test-WmuxPrPollingEnabled})`n}")
     $global:_wmux_pr_job = Start-Job -InitializationScript $_wmux_pr_init -ScriptBlock {
-        param($surfaceId, $pipeName, $pipeToken, $cwdFile)
+        param($surfaceId, $pipeName, $pipeToken, $cwdFile, $settingsPath)
         # Whether the PR currently on the row is this pane's own claim.
         $reported = $false
         while ($true) {
@@ -784,6 +801,7 @@ $null = Register-EngineEvent -SourceIdentifier ([System.Management.Automation.PS
                     # here" — so a tick that just used the file says so, and a
                     # live pane can never be swept out from under itself.
                     try { (Get-Item -LiteralPath $cwdFile).LastWriteTime = Get-Date } catch {}
+                    if (-not (Test-WmuxPrPollingEnabled -SettingsPath $settingsPath)) { continue }
                     Set-Location -LiteralPath $resolvedCwd
                     $null = git rev-parse --git-dir 2>$null
                     $inRepo = $LASTEXITCODE -eq 0
@@ -819,7 +837,7 @@ $null = Register-EngineEvent -SourceIdentifier ([System.Management.Automation.PS
                 }
             }
         }
-    } -ArgumentList $env:WMUX_SURFACE_ID, $global:_wmux_pipe_name, $env:WMUX_PIPE_TOKEN, $global:_wmux_cwd_file
+    } -ArgumentList $env:WMUX_SURFACE_ID, $global:_wmux_pipe_name, $env:WMUX_PIPE_TOKEN, $global:_wmux_cwd_file, $env:WMUX_SETTINGS_PATH
 }
 
 # Quick-launch profile startup commands (issue #32).

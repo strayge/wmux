@@ -557,7 +557,75 @@ describe.skipIf(!host)('the poller job', () => {
   });
 });
 
+describe.skipIf(!host)('PR polling preference', () => {
+  it('uses the saved default and skips disabled or unreadable preferences', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pr-pref-'));
+    const settings = path.join(dir, 'settings.json');
+    const file = path.join(dir, 'probe.ps1');
+    fs.writeFileSync(file, [
+      extractFunction('Test-WmuxPrPollingEnabled'),
+      '$p = $args[0]',
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'{}' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'{"wmux-sidebar-prefs":{"showPR":false}}' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'{"wmux-sidebar-prefs":{"showPR":true}}' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'invalid json' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `Test-WmuxPrPollingEnabled -SettingsPath ''`,
+    ].join('\n'));
+    try {
+      const output = execFileSync(host!, ['-NoProfile', '-NonInteractive', '-File', file, settings], { encoding: 'utf8' });
+      expect(output.trim().split(/\r?\n/)).toEqual(['True', 'True', 'False', 'True', 'False', 'False']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stops and resumes git/gh queries in the same worker as the preference changes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pr-toggle-'));
+    const file = path.join(dir, 'probe.ps1');
+    const job = pollerJobBlock();
+    const body = job.slice(job.indexOf('param($surfaceId'), job.indexOf('} -ArgumentList'));
+    fs.writeFileSync(file, [
+      extractFunction('Test-WmuxPrPollingEnabled'),
+      '$settingsPath = Join-Path $PSScriptRoot "settings.json"',
+      '$cwdFile = Join-Path $PSScriptRoot "cwd.txt"',
+      'Set-Content -LiteralPath $cwdFile -Value $PSScriptRoot',
+      '$global:ticks = 0; $global:gitCalls = 0; $global:ghCalls = 0',
+      'function Start-Sleep {',
+      '  param($Seconds)',
+      '  $global:ticks++',
+      '  if ($global:ticks -gt 3) { throw "finished" }',
+      `  $enabled = if ($global:ticks -eq 2) { 'true' } else { 'false' }`,
+      `  Set-Content -LiteralPath $settingsPath -Value ('{"wmux-sidebar-prefs":{"showPR":' + $enabled + '}}')`,
+      '}',
+      'function Resolve-WmuxPaneCwd { return $PSScriptRoot }',
+      'function git { $global:gitCalls++; $global:LASTEXITCODE = 0 }',
+      'function gh { $global:ghCalls++; $global:LASTEXITCODE = 0 }',
+      `function Get-WmuxPrMessage { return '' }`,
+      'function Invoke-WmuxPrTick { return $false }',
+      `try { & { ${body}\n} 'surf-test' 'unused' '' $cwdFile $settingsPath }`,
+      `catch { if ($_.Exception.Message -ne 'finished') { throw } }`,
+      `Write-Output "$global:gitCalls,$global:ghCalls,$global:ticks"`,
+    ].join('\n'));
+    try {
+      const output = execFileSync(host!, ['-NoProfile', '-NonInteractive', '-File', file], { encoding: 'utf8' });
+      expect(output.trim()).toBe('1,1,4');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('PR poller wiring', () => {
+  it('passes the canonical settings path into the worker', () => {
+    expect(pollerJobBlock()).toContain('$env:WMUX_SETTINGS_PATH');
+    const manager = fs.readFileSync(path.join(__dirname, '../../src/main/pty-manager.ts'), 'utf8');
+    expect(manager).toContain('WMUX_SETTINGS_PATH: getSettingsPath()');
+  });
   it('sends whatever the tick decided, not only the success case', () => {
     const job = pollerJobBlock();
     expect(job).toContain('Get-WmuxPrMessage');
