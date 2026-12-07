@@ -111,6 +111,48 @@ describe('local preview grants', () => {
 });
 
 describe('preview lifetime', () => {
+  it('does not allocate scopes for current/retire and excludes workspace tombstones from routing', async () => {
+    expect(previews.current(10, 'never-previewed')).toBeUndefined();
+    previews.retire(10, 'never-previewed');
+    expect((previews as any).scopes.size).toBe(0);
+    const checkpoint = previews.checkpoint();
+    previews.removeWorkspace(10, 'never-previewed');
+    expect(previews.hasAny()).toBe(false);
+    expect(previews.hasOwner(10)).toBe(false);
+    await expect(previews.change(10, 'never-previewed', async () => {}, checkpoint)).rejects.toThrow(/closed/);
+    expect(previews.hasAny()).toBe(false);
+    previews.invalidateOwner(10);
+    expect((previews as any).scopes.size).toBe(0);
+  });
+
+  it('counts eligible pending work but not cancelled epochs or completed empty scopes', async () => {
+    let release!: () => void;
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => { started = resolve; });
+    const old = previews.change(10, 'ws-a', async (check) => {
+      started();
+      await new Promise<void>((resolve) => { release = resolve; });
+      check();
+    });
+    await running;
+    expect(previews.hasOwner(10)).toBe(true);
+    previews.removeWorkspace(10, 'ws-a');
+    expect(previews.hasAny()).toBe(false);
+    let finish!: () => void;
+    const fresh = previews.change(10, 'ws-a', () => new Promise<void>((resolve) => { finish = resolve; }));
+    await Promise.resolve();
+    expect(previews.hasAny()).toBe(true);
+    release();
+    await expect(old).rejects.toThrow(/closed/);
+    expect(previews.hasAny()).toBe(true);
+    finish();
+    await fresh;
+    expect(previews.hasAny()).toBe(false);
+    expect(previews.hasOwner(10)).toBe(false);
+    previews.invalidateOwner(10);
+    expect((previews as any).scopes.size).toBe(0);
+  });
+
   it('preserves the previous grant and reload generation when publication fails', async () => {
     await open();
     const previous = bind();

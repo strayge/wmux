@@ -17,7 +17,7 @@ type Preview = {
   owner: number; workspace: string; source: Source; origin: string;
   identity: BrowserPreviewIdentity; guest?: number;
 };
-type Scope = { epoch: number; tail: Promise<void>; current?: Preview; candidate?: Preview };
+type Scope = { epoch: number; tail: Promise<void>; pending: number; current?: Preview; candidate?: Preview };
 
 /** Only host-readable Windows paths may cross the pipe; no cwd guessing in main. */
 export function isPreviewAbsolutePath(value: unknown): value is string {
@@ -107,22 +107,34 @@ export class BrowserPanelPreviews {
     let ownerScopes = this.scopes.get(owner);
     if (!ownerScopes) this.scopes.set(owner, ownerScopes = new Map());
     let scope = ownerScopes.get(workspace);
-    if (!scope) ownerScopes.set(workspace, scope = { epoch: 0, tail: Promise.resolve() });
+    if (!scope) ownerScopes.set(workspace, scope = { epoch: 0, tail: Promise.resolve(), pending: 0 });
     return scope;
   }
 
   checkpoint(): number { return this.lifecycleEpoch; }
 
-  hasAny(): boolean { return this.scopes.size > 0; }
+  private peek(owner: number, workspace: string): Scope | undefined {
+    return this.scopes.get(owner)?.get(workspace);
+  }
 
-  hasOwner(owner: number): boolean { return !!this.scopes.get(owner)?.size; }
+  hasAny(): boolean { return [...this.scopes.keys()].some((owner) => this.hasOwner(owner)); }
+
+  hasOwner(owner: number): boolean {
+    return [...this.scopes.get(owner)?.values() ?? []].some((scope) => !!scope.current || !!scope.candidate || scope.pending > 0);
+  }
 
   /** Captures lifecycle before asynchronous caller lookup as well as queueing. */
   change<T>(owner: number, workspace: string, task: (assertCurrent: () => void) => Promise<T>,
     checkpoint = this.lifecycleEpoch): Promise<T> {
     const scope = this.scope(owner, workspace);
     const assertCurrent = () => { if (scope.epoch > checkpoint) throw new Error('Preview owner document or workspace was closed'); };
-    const result = scope.tail.then(() => { assertCurrent(); return task(assertCurrent); });
+    const epoch = scope.epoch;
+    const eligible = epoch <= checkpoint;
+    if (eligible) scope.pending++;
+    const result = scope.tail.then(() => { assertCurrent(); return task(assertCurrent); }).finally(() => {
+      // Reset work belongs to a new epoch; old completions cannot drain its count.
+      if (eligible && scope.epoch === epoch) scope.pending--;
+    });
     scope.tail = result.then(() => {}, () => {});
     return result;
   }
@@ -132,7 +144,7 @@ export class BrowserPanelPreviews {
   }
 
   current(owner: number, workspace: string): BrowserPreviewDescriptor | undefined {
-    const preview = this.scope(owner, workspace).current;
+    const preview = this.peek(owner, workspace)?.current;
     return preview && this.descriptor(preview);
   }
 
@@ -169,9 +181,9 @@ export class BrowserPanelPreviews {
 
   /** Revocation removes access immediately, including for attached guests. */
   retire(owner: number, workspace: string): void {
-    const scope = this.scope(owner, workspace);
-    const preview = scope.current;
-    if (!preview) return;
+    const scope = this.peek(owner, workspace);
+    const preview = scope?.current;
+    if (!scope || !preview) return;
     scope.current = undefined;
     this.revoke(preview);
   }
@@ -185,6 +197,7 @@ export class BrowserPanelPreviews {
   removeWorkspace(owner: number, workspace: string): void {
     const scope = this.scope(owner, workspace);
     scope.epoch = ++this.lifecycleEpoch;
+    scope.pending = 0;
     this.retire(owner, workspace);
     if (scope.candidate) this.revoke(scope.candidate);
     scope.candidate = undefined;
@@ -194,6 +207,7 @@ export class BrowserPanelPreviews {
 
   invalidateOwner(owner: number): void {
     for (const workspace of this.scopes.get(owner)?.keys() ?? []) this.removeWorkspace(owner, workspace);
+    this.scopes.delete(owner);
   }
 
   /** Every host attach overwrites the park, including ordinary guests and denied pairs. */

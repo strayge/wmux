@@ -666,7 +666,7 @@ export function handleBrowserV2(
     let location: PreviewLocation | undefined;
     if (params?.panel === true) {
       const local = await withDeadline<LocalPreviewResult | { error: unknown }>(
-        handleLocalPreview(method, params).catch((error: unknown) => ({ error })), 
+        handleLocalPreview(method, params).catch((error: unknown) => ({ error })),
         5000,
         { error: new Error('Browser panel readiness timed out after 5s') },
       );

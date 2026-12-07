@@ -68,7 +68,7 @@ function windowWithPanel(id: number, workspace = `ws-${id}`, caller = `caller-${
   const win = {
     id,
     isDestroyed: () => destroyed,
-    webContents: { executeJavaScript: vi.fn(async (js: string) => Function('window', `return ${js}`)(globals)) },
+    webContents: { id, executeJavaScript: vi.fn(async (js: string) => Function('window', `return ${js}`)(globals)) },
   };
   env.windows.push(win);
   env.ids.set(surfaceId, id);
@@ -142,6 +142,17 @@ describe('explicit panel page commands', () => {
     expect(owner.globals.__wmux_splitPane).not.toHaveBeenCalled();
   });
 
+  it('does not send a never-previewed workspace through preview routing after closure', async () => {
+    const panel = windowWithPanel(1);
+    env.focused = panel.win;
+    previews.removeWorkspace(1, 'closed-workspace');
+    try {
+      expect((await request('browser.navigate', { panel: true, url: 'https://example.com' })).error).toBeUndefined();
+      expect(panel.panelTarget).toHaveBeenCalledTimes(1);
+      expect(panel.panelTarget).toHaveBeenCalledWith(undefined, true, undefined);
+    } finally { previews.invalidateOwner(1); }
+  });
+
   it('pins the inspected workspace even when focus changes before ordinary URL routing', async () => {
     const first = windowWithPanel(1);
     const second = windowWithPanel(2);
@@ -161,7 +172,7 @@ describe('explicit panel page commands', () => {
       expect(env.bridge.navigate).toHaveBeenCalledWith('https://example.com', undefined, 1);
     } finally {
       any.mockRestore(); owner.mockRestore();
-      (previews as any).scopes.clear();
+      previews.invalidateOwner(1);
     }
   });
 
