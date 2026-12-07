@@ -116,6 +116,49 @@ describe('automatic update preference', () => {
     expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(3);
   });
 
+  it('rechecks once after a stale pending NSIS check settles following re-enable', async () => {
+    let finish!: () => void;
+    mocks.updater.checkForUpdates.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const updater = await import('../../src/main/updater');
+    updater.initAutoUpdater();
+    updater.setAutoUpdaterEnabled(false);
+    updater.setAutoUpdaterEnabled(true);
+    updater.setAutoUpdaterEnabled(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('does not immediately retry a same-generation NSIS check failure', async () => {
+    mocks.updater.checkForUpdates.mockRejectedValueOnce(new Error('offline'));
+    const updater = await import('../../src/main/updater');
+    updater.initAutoUpdater();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it.each(['off', 'manual'])('does not restart a stale NSIS check when %s owns the outcome', async (owner) => {
+    let finish!: () => void;
+    mocks.updater.checkForUpdates.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const updater = await import('../../src/main/updater');
+    updater.initAutoUpdater();
+    updater.setAutoUpdaterEnabled(false);
+    if (owner === 'manual') {
+      updater.setAutoUpdaterEnabled(true);
+      mocks.updater.checkForUpdates.mockResolvedValueOnce({ updateInfo: { version: '9.0.0' } });
+      await expect(updater.requestUpdateNow()).resolves.toEqual({ handled: true });
+      expect(updater.getUpdateState().phase).toBe('downloading');
+    }
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.updater.checkForUpdates).toHaveBeenCalledTimes(owner === 'manual' ? 2 : 1);
+    expect(mocks.updater.downloadUpdate).toHaveBeenCalledTimes(owner === 'manual' ? 1 : 0);
+  });
+
   it('does not download after an opt-out during release-age lookup, even after re-enable', async () => {
     const finish = pendingRelease();
     const updater = await import('../../src/main/updater');

@@ -482,8 +482,12 @@ let recheckTimer: ReturnType<typeof setInterval> | undefined;
 function automaticCheck(): void {
   if (checking || userDriven || !automaticEnabled) return;
   checking = true;
-  checkGeneration = generation;
-  autoUpdater.checkForUpdates().catch(() => {}).finally(() => { checking = false; });
+  const started = generation;
+  checkGeneration = started;
+  autoUpdater.checkForUpdates().catch(() => {}).finally(() => {
+    checking = false;
+    if (automaticEnabled && !userDriven && started !== generation) automaticCheck();
+  });
 }
 
 export function setAutoUpdaterEnabled(enabled: boolean): void {

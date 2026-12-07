@@ -26,6 +26,8 @@ vi.mock('electron', () => ({
   net: { request: vi.fn() },
 }));
 
+vi.mock('../../src/main/settings-store', () => ({ loadSettings: () => ({}) }));
+
 vi.mock('electron-updater', () => ({
   autoUpdater: {
     autoDownload: true,
