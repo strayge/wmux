@@ -214,8 +214,8 @@ export function validateLayoutAgentsParams(params: unknown): string | null {
 // this is a hint that reorders the probe, not a binding.
 const callerWindows = new Map<string, number>();
 
-export function targetForCaller(caller: unknown): Promise<CallerTarget<BrowserWindow> | null> {
-  return resolveCallerTarget(caller, {
+export async function targetForCaller(caller: unknown, requireExisting = false): Promise<CallerTarget<BrowserWindow> | null> {
+  const target = await resolveCallerTarget(caller, {
     live: BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()),
     focused: () => BrowserWindow.getFocusedWindow(),
     keyOf: (w) => w.id,
@@ -229,6 +229,8 @@ export function targetForCaller(caller: unknown): Promise<CallerTarget<BrowserWi
     },
     cache: callerWindows,
   });
+  // Browser page commands must distinguish stale callers from active-workspace fallback.
+  return requireExisting && !target?.workspaceId ? null : target;
 }
 
 const SPECS: Record<string, BridgeSpec> = {

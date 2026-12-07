@@ -240,10 +240,10 @@ describe('explicit panel page commands', () => {
     expect(panel.isClosed()).toBe(true);
   });
 
-  it('leaves unflagged legacy shared routing unchanged', async () => {
+  it('does not use a panel attachment for unflagged ordinary routing', async () => {
     const panel = windowWithPanel(1);
-    expect(await request('browser.snapshot', {})).toEqual({ result: { tree: 'panel', refCount: 0 } });
-    expect(env.bridge.snapshot).toHaveBeenCalledWith(999);
+    expect((await request('browser.snapshot', {})).error.code).toBe(-32000);
+    expect(env.bridge.snapshot).not.toHaveBeenCalled();
     expect(panel.panelTarget).not.toHaveBeenCalled();
   });
 });

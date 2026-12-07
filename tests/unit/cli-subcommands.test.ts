@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { subcommandError, browserRequest } from '../../src/cli/wmux';
+import { subcommandError, browserRequest, COMMAND_SPECS } from '../../src/cli/wmux';
 
 /**
  * `wmux browser`, `wmux agent` and `wmux pane` with no subcommand printed the
@@ -96,6 +96,35 @@ describe('subcommand dispatch reads args[1], not args[0]', () => {
  * value was given, and it validates that value client-side rather than
  * leaving a typo to round-trip to the server and back.
  */
+describe('browser explicit targeting and discovery', () => {
+  it('distinguishes an explicit page target from ambient context', () => {
+    expect(browserRequest(['browser', 'snapshot'], 'surf-ambient')?.params).toEqual({ caller: 'surf-ambient' });
+    expect(browserRequest(['browser', 'snapshot', '--surface', 'surf-explicit'], 'surf-ambient')?.params)
+      .toEqual({ caller: 'surf-explicit', surfaceId: 'surf-explicit' });
+    expect(browserRequest(['browser', 'snapshot'])?.params).toEqual({});
+  });
+
+  it.each([undefined, '', ' ', '--full'])('refuses an invalid surface value %s', (value) => {
+    const args = ['browser', 'snapshot', '--surface', ...(value === undefined ? [] : [value])];
+    expect(() => browserRequest(args, 'surf-ambient')).toThrow('--surface requires a surface ID');
+  });
+
+  it('preserves free-form content while stripping only the target flag', () => {
+    expect(browserRequest(['browser', 'type', 'e1', '--surface', 'surf-target', 'hello', '--panel', 'world'])?.params)
+      .toEqual({ ref: 'e1', text: 'hello --panel world', caller: 'surf-target', surfaceId: 'surf-target' });
+    expect(browserRequest(['browser', 'eval', 'document.title', '--panel'])?.params.js).toBe('document.title --panel');
+  });
+
+  it('explains inventory, deliberate creation, ambiguity and engine defaults', () => {
+    const help = COMMAND_SPECS.browser.usage;
+    expect(help).toContain('Page commands never create panes');
+    expect(help).toContain('wmux list-surfaces');
+    expect(help).toContain('Multiple browsers, or multiple windows with none focused, require --surface');
+    expect(help).toContain('default web does not prove a surface exists');
+    expect(help).toContain('Side panels do not count as regular browser surfaces');
+  });
+});
+
 describe('browser engine', () => {
   it('a bare "engine" asks the server what engine this surface is on', () => {
     const req = browserRequest(['browser', 'engine']);
@@ -120,6 +149,7 @@ describe('browser engine', () => {
     expect(req?.method).toBe('browser.set_engine');
     expect(req?.params.engine).toBe('web');
     expect(req?.params.caller).toBe('surf-1');
+    expect(req?.params).not.toHaveProperty('surfaceId');
   });
 
   it('rejects anything other than exactly "web" or "agent", naming both', () => {

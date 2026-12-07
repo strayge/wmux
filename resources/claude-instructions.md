@@ -57,7 +57,22 @@ wmux browser reload              # reload page
 wmux browser <verb> --surface <id>   # drive a specific pane's browser
 ```
 
-Workflow: `browser open <url>` → `browser snapshot` → read tree → `browser click/type eN` → `browser snapshot` again.
+Page commands require an existing regular browser surface and never create a
+pane. Start with `wmux browser open <url>`, which may create one, then use
+`browser snapshot` → read tree → `browser click/type eN` → `browser snapshot` again.
+Use `wmux list-surfaces` and look for `type: browser` to check inventory. An
+explicit `--surface <id>` targets that live browser, or a live terminal's
+workspace-scoped browser; an unknown or closed ID errors.
+
+Without a valid caller or `--surface`, page commands and `browser open` use the
+active workspace of the focused live wmux window, or the sole live window if
+none is focused. They reuse its sole regular browser (Web or Agent); with zero,
+only `browser open <url>` can create one. Multiple regular browsers, or multiple
+windows with none focused, require `--surface <id>`. Side panels do not count.
+
+`wmux browser engine` is a read-only getter: its default `web` is not proof that
+a browser surface exists. `wmux browser engine web|agent` may create a regular
+browser before navigation.
 
 To use the workspace side panel instead of a pane, put `--panel` before the verb on **each** command: `wmux browser --panel open <https-url>`, `wmux browser --panel snapshot`, then `wmux browser --panel click e1`. Only `open` reveals a closed panel. The side panel uses the Web engine; for a docked browser use `--surface` instead.
 

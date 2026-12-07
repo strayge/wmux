@@ -566,8 +566,9 @@ function assertPanelOpenUrl(params, url) {
  * verb. Pure, so the deadlines and the caller wiring are testable without a
  * running app.
  *
- * `caller` normally comes from $WMUX_SURFACE_ID; --surface overrides it. Panel
- * requests keep the ambient caller so main can locate its workspace.
+ * `caller` is ambient context; an explicit --surface is authoritative, so main
+ * must reject a closed target instead of falling back. Panel requests keep the
+ * ambient caller so main can locate its workspace.
  */
 function browserRequest(args, caller) {
     const surface = browserSurfaceFlag(args);
@@ -595,7 +596,8 @@ function browserRequest(args, caller) {
     if (panel && verb === 'open')
         assertPanelOpenUrl(params, req.params.url);
     const target = surface || caller;
-    return { ...req, params: { ...req.params, ...(target ? { caller: target } : {}), ...(panel ? { panel: true } : {}) } };
+    return { ...req, params: { ...req.params, ...(target ? { caller: target } : {}),
+            ...(surface && verb !== 'engine' ? { surfaceId: surface } : {}), ...(panel ? { panel: true } : {}) } };
 }
 /** How long `wmux open` waits for the renderer to accept the URL. */
 exports.OPEN_URL_TIMEOUT_MS = 10_000;
@@ -2619,13 +2621,21 @@ exports.COMMAND_SPECS = {
             'wmux browser back | forward | reload',
             'wmux browser engine [web|agent]   # print, or switch, this surface\'s engine',
             `  [--surface <id>]   ${SURFACE_NOTE}`,
+            '',
+            'Page commands never create panes; they require a regular browser surface.',
+            'open <url> and the engine web|agent setter may create a regular browser.',
+            'Without a valid caller or --surface, use the focused live window (or sole live window)',
+            'and its active workspace: reuse its sole regular browser, Web or Agent.',
+            'Multiple browsers, or multiple windows with none focused, require --surface <id>.',
+            'Inventory: wmux list-surfaces (type: browser). A closed explicit --surface errors.',
+            'engine with no value is read-only; its default web does not prove a surface exists.',
+            'Side panels do not count as regular browser surfaces.',
             'wmux browser --panel <verb> …   # target the workspace side panel instead (Web engine only)',
             '  Repeat --panel on each command. Outside a wmux pane, it targets the focused window\'s active workspace.',
             '  open <file.html> --panel [--js] | open --dir <folder> [--entry index.html] --panel [--js]',
             '  Local previews are display-only, isolated and temporary. reload --panel rereads disk; no automatic reload.',
             '  Directory previews can load local assets; single-file previews cannot. Scripts require --js. No remote local previews.',
             '  Only open reveals a closed panel. A docked panel stays docked.',
-            '  With no caller or selector, existing shared routing may use the last attached browser, including a panel.',
             '  For type, fill and eval put --panel before the verb to keep --panel and --surface literal in the payload.',
         ].join('\n'),
         passthrough: true,
