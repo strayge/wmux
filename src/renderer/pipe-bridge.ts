@@ -224,6 +224,11 @@ export function initPipeBridge(): void {
   w.__wmux_browserPanelPreview = (workspaceId: string, descriptor?: BrowserPreviewDescriptor, caller?: string) => {
     const result = w.__wmux_browserPanelTarget(workspaceId, false, caller);
     if (result.error) return result;
+    if (!descriptor) {
+      // The ordinary guest remounts when the preview disappears. Seed it blank
+      // before notifying preview subscribers, without discarding saved history.
+      useStore.getState().updateWorkspaceMetadata(workspaceId as WorkspaceId, { browserPanelStartBlank: true });
+    }
     setBrowserPreview(workspaceId, descriptor);
     return { ok: true };
   };

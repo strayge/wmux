@@ -5,6 +5,7 @@ vi.mock('../../src/renderer/hooks/useTerminal', () => ({ surfaceTerminalRegistry
 import { useStore } from '../../src/renderer/store';
 import { createLeaf } from '../../src/renderer/store/split-utils';
 import { initPipeBridge } from '../../src/renderer/pipe-bridge';
+import { useBrowserPreviews } from '../../src/renderer/components/Browser/browser-preview-state';
 
 let active: WorkspaceId, other: WorkspaceId;
 const panel = (id?: string, reveal = false, caller?: string) => (window as any).__wmux_browserPanelTarget(id, reveal, caller);
@@ -31,6 +32,21 @@ it('targets the active panel without a caller; only reveal opens a closed backgr
   expect(read(other)).toMatchObject({ browserOpen: true, browserPanelStartBlank: true });
   // A query against an already-open panel must not reset its browsing context.
   expect(read(active).browserPanelStartBlank).toBeUndefined();
+});
+
+it('seeds the replacement guest blank before preview subscribers run, preserving the saved URL', () => {
+  useStore.getState().updateWorkspaceMetadata(active, { browserUrl: 'https://old.example/' });
+  const publish = (window as any).__wmux_browserPanelPreview;
+  publish(active, { id: 'preview-test', revision: 1, url: 'wmux-preview://test/index.html' });
+  let blankAtRemoval: boolean | undefined;
+  const unsubscribe = useBrowserPreviews.subscribe(({ previews }) => {
+    if (!previews[active]) blankAtRemoval = read(active).browserPanelStartBlank;
+  });
+  try {
+    expect(publish(active)).toEqual({ ok: true });
+    expect(blankAtRemoval).toBe(true);
+    expect(read(active).browserUrl).toBe('https://old.example/');
+  } finally { unsubscribe(); }
 });
 
 it('refuses moved or closed callers; never undocks or falls back to a different workspace', () => {
