@@ -3,6 +3,9 @@
  * so the main process can call them via executeJavaScript from V2 pipe handlers.
  */
 import { useStore } from './store';
+import { setBrowserPreview } from './components/Browser/browser-preview-state';
+import type { BrowserPreviewDescriptor } from '../shared/browser-preview';
+
 import { splitNode, getAllPaneIds, findLeaf, buildGridLayout, buildAgentLayout, leafFraction, buildWorkspaceTree } from './store/split-utils';
 import { resolveAnchorPane, resolveLayoutSize } from './store/agent-layout-target';
 import { isPaneLocked, isPaneSizeLocked, resizablePaneIds, sizeLockedError, sizeLockedPaneIds, unlockedPaneIds } from './store/pane-lock';
@@ -109,6 +112,11 @@ async function createWorktreeFor(
 
 export function initPipeBridge(): void {
   const w = window as any;
+  useStore.subscribe((state, previous) => {
+    const removed = previous.workspaces.filter((ws) => !state.workspaces.some((live) => live.id === ws.id)).map((ws) => ws.id);
+    for (const id of removed) setBrowserPreview(id);
+    if (removed.length) window.wmux?.browser?.removedPreviewWorkspaces?.(removed);
+  });
 
   // Main answers the read-only list calls and the caller lookup from a copy of
   // this window's layout, so they do not queue behind this thread (#484).
@@ -211,6 +219,13 @@ export function initPipeBridge(): void {
       store.updateWorkspaceMetadata(ws.id, { browserOpen: true, browserPanelStartBlank: true });
     }
     return { surfaceId: `browser-${ws.id}` };
+  };
+
+  w.__wmux_browserPanelPreview = (workspaceId: string, descriptor?: BrowserPreviewDescriptor, caller?: string) => {
+    const result = w.__wmux_browserPanelTarget(workspaceId, false, caller);
+    if (result.error) return result;
+    setBrowserPreview(workspaceId, descriptor);
+    return { ok: true };
   };
 
   // All browser surface ids in a workspace. Main adopts an unbound one for a

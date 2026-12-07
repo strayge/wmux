@@ -178,6 +178,9 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   },
   browser: {
+    removedPreviewWorkspaces: (ids: string[]) => ipcRenderer.send(IPC_CHANNELS.BROWSER_PREVIEW_REMOVED_WORKSPACES, ids),
+    reloadPreview: (workspaceId: string, id: string, revision: number): Promise<unknown> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_PREVIEW_RELOAD, workspaceId, id, revision),
     navigate: (surfaceId: string, url: string) => {
       // Dispatch a custom event that BrowserPane listens for
       window.dispatchEvent(new CustomEvent('wmux:browser-navigate', { detail: { url, surfaceId: surfaceId || undefined } }));

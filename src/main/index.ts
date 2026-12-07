@@ -1,3 +1,4 @@
+import { registerPreviewScheme, installPreviewSession, watchPreviewOwner, isPreviewGuest, parkPreviewAttachment, claimPreviewGuest, verifyPreviewHost } from './browser-panel-preview-runtime';
 import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
 import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
 import { prepareAgentSpawn } from './agent-spawn-window';
@@ -112,6 +113,8 @@ import type { V1Command } from './pipe-server';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+
+registerPreviewScheme();
 
 // ─── browser.get_engine / browser.set_engine ────────────────────────────────
 //
@@ -1100,6 +1103,7 @@ function hardenWebContents(): void {
   app.on('web-contents-created', (_event, contents) => {
     const type = contents.getType();
     const dictation = isChatGPTDictationContents(contents);
+    if (type === 'window' && !contents.opener && !dictation) watchPreviewOwner(contents);
 
     // Guest pages zoom through Electron's zoom-changed. The desktop already
     // handles its captured DOM gesture through WINDOW_ZOOM: Electron emits
@@ -1114,6 +1118,7 @@ function hardenWebContents(): void {
       // ...and the desktop's tab-level shortcuts get them instead (Ctrl+W closes
       // the browser tab). See webview-guest-keys.ts.
       forwardGuestKeys(contents);
+      if (isPreviewGuest(contents)) { claimPreviewGuest(contents); return; }
       // Where the right-click menu was opened, for its Copy image. See
       // browser-tools.ts.
       trackGuestContextMenu(contents);
@@ -1123,15 +1128,22 @@ function hardenWebContents(): void {
     // plus Chrome's autoplay rule (#287). The event fires on the HOST — the
     // wmux window — so it must be registered there; see webview-prefs.ts.
     if (type === 'window' || type === 'webview') {
-      contents.on('will-attach-webview', (_e, webPreferences, params) => {
+      contents.on('will-attach-webview', (event, webPreferences, params) => {
         hardenWebviewPreferences(webPreferences as Record<string, unknown>, params as Record<string, unknown>);
+        if (parkPreviewAttachment(contents, event, webPreferences, params)) {
+          if (type === 'window') parkHistoryRestore({ src: '' });
+          return;
+        }
         // A browser pane mounting on its saved back/forward stack (#315).
         // Order matters: see browser-history-restore.ts.
         if (type === 'window') parkHistoryRestore(params as Record<string, unknown>);
       });
     }
     if (type === 'window') {
-      contents.on('did-attach-webview', (_e, guest) => { applyHistoryRestore(guest); });
+      contents.on('did-attach-webview', (_e, guest) => {
+        if (isPreviewGuest(guest)) verifyPreviewHost(guest, contents);
+        else applyHistoryRestore(guest);
+      });
     }
     if (type === 'webview') {
       claimHistoryRestore(contents.id);
@@ -1640,6 +1652,7 @@ app.whenReady().then(async () => {
     guard: isPtyCrashGuardInstalled(),
   });
 
+  installPreviewSession();
   hardenWebContents();
   // Electron's default menu without its zoom items (#493); see app-menu.ts.
   installAppMenu();

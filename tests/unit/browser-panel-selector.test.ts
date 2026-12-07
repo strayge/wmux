@@ -35,12 +35,13 @@ describe('browser panel selector', () => {
     expect(() => browserRequest(['browser', 'snapshot', '--surface', ...tail], 'terminal')).toThrow(/requires a surface ID/);
   });
 
-  it('rejects conflicting selectors and non-web panel opens', () => {
+  it('rejects conflicting selectors and invalid panel sources', () => {
     expect(() => browserRequest(['browser', 'snapshot', '--surface', 's', '--panel'])).toThrow(/cannot be combined/);
     expect(() => browserRequest(['browser', '--panel', 'snapshot', '--panel'])).toThrow(/only once/);
     expect(() => browserRequest(['browser', 'open', 'https://example.org', 'extra', '--panel'])).toThrow(/http\(s\)/);
-    for (const url of ['', 'report.html', 'file:///C:/work/report.html']) {
-      expect(() => browserRequest(['browser', 'open', url, '--panel'])).toThrow(/http\(s\)/);
+    for (const source of ['', 'report.txt', 'file:///C:/work/report.html']) {
+      expect(() => browserRequest(['browser', 'open', source, '--panel'])).toThrow(/HTML|path/);
     }
+    expect(browserRequest(['browser', 'open', 'report.html', '--panel'])).toMatchObject({ params: { file: expect.any(String), panel: true } });
   });
 });

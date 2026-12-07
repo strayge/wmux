@@ -1,0 +1,103 @@
+import { BrowserWindow, type WebContents } from 'electron';
+import { targetForCaller } from './v2-bridge';
+import { browserPanelPreviews, previewDocumentCheckpoint } from './browser-panel-preview-runtime';
+import { validatePreviewSource } from './browser-panel-preview';
+import type { BrowserPreviewIdentity, BrowserPreviewSource } from '../shared/browser-preview';
+
+/** A stalled renderer must not apply a queued panel mutation after its RPC expired. */
+function callRenderer(host: WebContents, expression: string, deadline: number): Promise<any> {
+  return host.executeJavaScript(`Date.now() < ${deadline} ? ${expression} : { error: 'Browser panel readiness timed out after 5s' }`);
+}
+
+/** Renderer inspection preserves upstream caller, closed-panel and docked-panel rules. */
+async function inspect(host: WebContents, workspaceId: string | undefined, reveal: boolean, deadline: number, caller?: string): Promise<string> {
+  const result = await callRenderer(host,
+    `window.__wmux_browserPanelTarget?.(${JSON.stringify(workspaceId)}, ${reveal}, ${JSON.stringify(caller)})`, deadline,
+  );
+  if (typeof result?.surfaceId !== 'string' || !result.surfaceId.startsWith('browser-') || result.error) {
+    throw new Error(result?.error ?? 'Browser panel target unavailable');
+  }
+  return result.surfaceId.slice('browser-'.length);
+}
+
+async function changePreview(host: WebContents, workspaceId: string, source: BrowserPreviewSource | undefined,
+  checkDocument: (host: WebContents) => void, checkpoint: number, deadline: number, caller?: string, expected?: BrowserPreviewIdentity): Promise<BrowserPreviewIdentity> {
+  return browserPanelPreviews.change(host.id, workspaceId, async (assertCurrent) => {
+    const check = () => { assertCurrent(); checkDocument(host); };
+    check();
+    await inspect(host, workspaceId, false, deadline, caller);
+    check();
+    if (expected) {
+      const current = browserPanelPreviews.current(host.id, workspaceId);
+      if (current?.id !== expected.id || current.revision !== expected.revision) throw new Error('Preview revision is no longer current');
+    }
+    return browserPanelPreviews.open(host.id, workspaceId, source, check, async (descriptor) => {
+      check();
+      const applied = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, ${JSON.stringify(descriptor)}, ${JSON.stringify(caller)})`, deadline);
+      check();
+      if (!applied?.ok) throw new Error(applied?.error ?? 'Could not display preview');
+    });
+  }, checkpoint);
+}
+
+export async function reloadLocalPreview(host: WebContents, workspaceId: string, expected: BrowserPreviewIdentity): Promise<BrowserPreviewIdentity> {
+  return changePreview(host, workspaceId, undefined, previewDocumentCheckpoint(), browserPanelPreviews.checkpoint(), Infinity, undefined, expected);
+}
+
+/** Local display commands stop here, before any generic CDP/engine resolution. */
+export async function handleLocalPreview(method: string, params: any, respond: (value: unknown) => void): Promise<boolean> {
+  if (params?.panel !== true) return false;
+  const local = method === 'browser.navigate' && (params.file !== undefined || params.dir !== undefined);
+  if (local) {
+    const invalid = validatePreviewSource(params);
+    if (invalid || params.url !== undefined) throw Object.assign(new Error(invalid ?? 'A local preview cannot include a URL'), { rpcCode: -32602 });
+  } else if (params.file !== undefined || params.dir !== undefined || params.entry !== undefined || (params.js !== undefined && method !== 'browser.eval')) {
+    throw Object.assign(new Error('Local source flags require a local panel open'), { rpcCode: -32602 });
+  }
+  if (!local && !browserPanelPreviews.hasAny()) return false;
+  const documentCheck = previewDocumentCheckpoint();
+  const deadline = Date.now() + 5000;
+  const checkDocument = (host: WebContents) => {
+    documentCheck(host);
+    if (Date.now() >= deadline) throw new Error('Browser panel readiness timed out after 5s');
+  };
+  const checkpoint = browserPanelPreviews.checkpoint();
+  const focused = BrowserWindow.getFocusedWindow();
+  const target = params.caller === undefined ? (focused ? { win: focused, workspaceId: undefined } : null) : await targetForCaller(params.caller);
+  if (!target || (params.caller !== undefined && !target.workspaceId)) throw new Error('No owning workspace for browser panel caller');
+  const host = target.win.webContents;
+  checkDocument(host);
+  if (!local && !browserPanelPreviews.hasOwner(host.id)) return false;
+  const workspaceId = await inspect(host, target.workspaceId, method === 'browser.navigate', deadline, params.caller);
+  checkDocument(host);
+  if (local) {
+    respond(await changePreview(host, workspaceId, params, checkDocument, checkpoint, deadline, params.caller));
+    return true;
+  }
+  // Read current only after earlier source I/O and publication have settled.
+  // A URL open or reload must not overtake an in-flight first local open.
+  return browserPanelPreviews.change(host.id, workspaceId, async (assertCurrent) => {
+    const check = () => { assertCurrent(); checkDocument(host); };
+    check();
+    await inspect(host, workspaceId, false, deadline, params.caller);
+    check();
+    const current = browserPanelPreviews.current(host.id, workspaceId);
+    if (!current) return false;
+    if (method === 'browser.reload') {
+      respond(await browserPanelPreviews.open(host.id, workspaceId, undefined, check, async (descriptor) => {
+        const applied = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, ${JSON.stringify(descriptor)}, ${JSON.stringify(params.caller)})`, deadline);
+        check();
+        if (!applied?.ok) throw new Error(applied?.error ?? 'Could not display preview');
+      }));
+      return true;
+    }
+    if (method !== 'browser.navigate') {
+      throw new Error('Local previews are display-only; open an http(s) URL for browser automation');
+    }
+    const result = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, undefined, ${JSON.stringify(params.caller)})`, deadline);
+    check();
+    if (!result?.ok) throw new Error(result?.error ?? 'Could not replace preview');
+    browserPanelPreviews.retire(host.id, workspaceId);
+    return false;
+  }, checkpoint);
+}

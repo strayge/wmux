@@ -1037,6 +1037,8 @@ export const IPC_CHANNELS = {
    * guest hosted by the window that asks.
    */
   BROWSER_GET_HISTORY: 'browser:get-history',
+  BROWSER_PREVIEW_REMOVED_WORKSPACES: 'browser-preview:removed-workspaces',
+  BROWSER_PREVIEW_RELOAD: 'browser-preview:reload',
   /**
    * A shortcut-shaped key pressed inside a browser pane's page (main → the
    * window hosting that guest). The page keeps the key; the desktop decides

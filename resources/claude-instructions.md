@@ -63,6 +63,8 @@ To use the workspace side panel instead of a pane, put `--panel` before the verb
 
 To open a page as a new browser tab in your own pane, without switching away from your terminal: `wmux new-surface --type browser --pane here --url <http(s)-url> --background`. It prints the new `surfaceId` for `--surface`.
 
+For a **display-only local HTML preview**, use `wmux browser open ./preview.html --panel` or `wmux browser open --dir ./site --entry index.html --panel`. Directory previews allow relative assets; single-file previews serve only the HTML. Add `--js` only when authored scripts are needed. Network access is blocked. Use the toolbar or `wmux browser reload --panel` to reread disk explicitly. Previews are temporary, local-only and outside browser automation; there is no selection/result API. Open an HTTP(S) URL to restore the ordinary automated panel.
+
 Refs (`e1`, `e2`...) expire after page changes — always re-snapshot.
 
 ## Markdown

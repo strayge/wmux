@@ -521,6 +521,38 @@ function browserSurfaceFlag(args: string[]): string | undefined {
   return surface;
 }
 
+/** Local paths are resolved on the calling machine, never guessed by main. */
+function localPanelOpenRequest(args: string[], caller?: string): BrowserRequest {
+  const valueFlags = ['--dir', '--entry'];
+  const flags: string[] = [];
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i];
+    if (valueFlags.includes(token)) { flags.push(token); if (args[i + 1] !== undefined) flags.push(args[++i]); }
+    else if (token.startsWith('--')) flags.push(token);
+    else positional.push(token);
+  }
+  const { values, bools } = parseFlagArgs(flags, {
+    value: valueFlags, bool: ['--js'],
+  });
+  const params: Record<string, any> = caller ? { caller } : {};
+  const dir = values['--dir'];
+  const target = positional[0];
+  if (dir !== undefined ? positional.length !== 0 : positional.length !== 1) throw new Error('Expected one file, http(s) URL, or --dir');
+  if (remoteTarget || process.env.WMUX_REMOTE) throw new Error('Local previews are not available with a remote target');
+  if (target && /^[a-z][a-z0-9+.-]*:/i.test(target) && !/^[a-z]:[\\/]/i.test(target)) throw new Error('Expected an HTML path or http(s) URL');
+  if (values['--entry'] !== undefined && dir === undefined) throw new Error('--entry requires --dir');
+  const entry = values['--entry'];
+  if (entry !== undefined && (!entry || /^[\\/]|^[a-z]:/i.test(entry) || entry.split(/[\\/]/).includes('..'))) throw new Error('--entry must be relative to --dir');
+  if (!/\.html?$/i.test(target ?? entry ?? 'index.html')) throw new Error('Preview entry must be HTML');
+  const resolve = (input: string) => resolveMarkdownFilePath(input, { remote: false });
+  if (dir !== undefined) params.dir = resolve(dir);
+  else params.file = resolve(target);
+  if (entry !== undefined) params.entry = entry;
+  if (bools.has('--js')) params.js = true;
+  return { method: 'browser.navigate', params, timeoutMs: OPEN_URL_TIMEOUT_MS };
+}
+
 /** `browser open --panel` takes exactly one http(s) URL. */
 function assertPanelOpenUrl(params: string[], url: string): void {
   const ok = params.length === 1 && URL.canParse(url) && ['http:', 'https:'].includes(new URL(url).protocol);
@@ -550,6 +582,10 @@ export function browserRequest(args: string[], caller?: string): BrowserRequest 
   if (panel && surface) throw new Error('--panel cannot be combined with --surface');
   const params = suffix ? payload.filter((arg) => arg !== '--panel') : payload;
   if (suffix && (prefix || params.length !== payload.length - 1)) throw new Error('Specify --panel only once');
+  if (panel && verb === 'open' && (params.includes('--dir') || !/^https?:\/\//i.test(params[0] ?? ''))) {
+    const request = localPanelOpenRequest(params, caller);
+    return { ...request, params: { ...request.params, panel: true } };
+  }
   const req = build([rest[0], verb, ...params]);
   if (panel && verb === 'open') assertPanelOpenUrl(params, req.params.url);
   const target = surface || caller;
@@ -2643,7 +2679,10 @@ export const COMMAND_SPECS = {
       `  [--surface <id>]   ${SURFACE_NOTE}`,
       'wmux browser --panel <verb> …   # target the workspace side panel instead (Web engine only)',
       '  Repeat --panel on each command. Outside a wmux pane, it targets the focused window\'s active workspace.',
-      '  Only open <http(s)-url> reveals a closed panel. A docked panel stays docked.',
+      '  open <file.html> --panel [--js] | open --dir <folder> [--entry index.html] --panel [--js]',
+      '  Local previews are display-only, isolated and temporary. reload --panel rereads disk; no automatic reload.',
+      '  Directory previews can load local assets; single-file previews cannot. Scripts require --js. No remote local previews.',
+      '  Only open reveals a closed panel. A docked panel stays docked.',
       '  With no caller or selector, existing shared routing may use the last attached browser, including a panel.',
       '  For type, fill and eval put --panel before the verb to keep --panel and --surface literal in the payload.',
     ].join('\n'),

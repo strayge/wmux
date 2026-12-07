@@ -20,6 +20,7 @@
  * result shapes, and the error for a verb neither supports.
  */
 import * as fs from 'fs';
+import { handleLocalPreview } from './browser-panel-preview-route';
 import { BrowserWindow, webContents } from 'electron';
 import { cdpBridge } from './ipc-handlers';
 import { unwrapAgentData, type RunResult } from './agent-browser-cli';
@@ -634,7 +635,17 @@ export function handleBrowserV2(
       await handleBrowserBatch(params, respond, respondError);
       return;
     }
-    if (params?.panel === true) validatePanelCommand(method, params);
+    const localOpen = params?.panel === true && method === 'browser.navigate' && (params.file !== undefined || params.dir !== undefined);
+    if (params?.panel === true && !localOpen) validatePanelCommand(method, params);
+    if (params?.panel === true) {
+      const local = await withDeadline<{ handled: boolean } | { error: unknown }>(
+        handleLocalPreview(method, params, respond).then((handled) => ({ handled }), (error: unknown) => ({ error })),
+        5000,
+        { error: new Error('Browser panel readiness timed out after 5s') },
+      );
+      if ('error' in local) throw local.error;
+      if (local.handled) return;
+    }
     const target = params?.panel === true
       ? await resolvePanelTarget(params?.caller, method === 'browser.navigate')
       : await resolveBrowserTarget(params?.caller);

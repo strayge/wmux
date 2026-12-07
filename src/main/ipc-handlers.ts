@@ -1,3 +1,5 @@
+import { browserPanelPreviews, isPreviewGuest } from './browser-panel-preview-runtime';
+import { reloadLocalPreview } from './browser-panel-preview-route';
 import { ipcMain, BrowserWindow, clipboard, shell, dialog, app, nativeTheme, webContents } from 'electron';
 import { nextZoomFactor } from './zoom-factor';
 import { syncTitleBarOverlay } from './titlebar-overlay';
@@ -597,6 +599,15 @@ export async function authorizeAgentBrowserSurface(
 }
 
 export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstance?: CDPProxy): void {
+  ipcMain.on(IPC_CHANNELS.BROWSER_PREVIEW_REMOVED_WORKSPACES, (event, ids: unknown) => {
+    if (!isAgentDesktopSender(event, windowManager) || !Array.isArray(ids)) return;
+    for (const id of ids) if (typeof id === 'string') browserPanelPreviews.removeWorkspace(event.sender.id, id);
+  });
+  ipcMain.handle(IPC_CHANNELS.BROWSER_PREVIEW_RELOAD, async (event, workspaceId: string, id: string, revision: number) => {
+    if (!isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized preview owner');
+    return reloadLocalPreview(event.sender, workspaceId, { id, revision });
+  });
+
   registerDictationIpc({
     desktop: (wc) => {
       const id=windowManager.idForWebContents(wc);
@@ -1050,7 +1061,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       // right pane so concurrent agents don't collide (issue #62).
       if (!Number.isInteger(webContentsId) || webContentsId <= 0) return;
       const guest = webContents.fromId(webContentsId);
-      if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return;
+      if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender || isPreviewGuest(guest)) return;
       cdpBridge.attach(webContentsId, surfaceId, workspaceId);
       cdpProxyInstance?.setWebContentsId(webContentsId);
     },
@@ -1170,7 +1181,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
    */
   ipcMain.handle(IPC_CHANNELS.BROWSER_GET_HISTORY, (event, webContentsId: unknown) => {
     const guest = hostedGuest(event.sender, webContentsId);
-    return guest ? readGuestHistory(guest) : null;
+    return guest && !isPreviewGuest(guest) ? readGuestHistory(guest) : null;
   });
 
   // The browser panel's right-click menu (#439): main only pops it and
@@ -1186,7 +1197,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   // clicking it again used to leave DevTools behind wmux (#413).
   ipcMain.handle(IPC_CHANNELS.BROWSER_FOCUS_DEVTOOLS, (event, webContentsId: unknown) => {
     const guest = hostedGuest(event.sender, webContentsId);
-    if (!guest) return false;
+    if (!guest || isPreviewGuest(guest)) return false;
     try {
       focusBrowserDevTools(guest);
       return true;
