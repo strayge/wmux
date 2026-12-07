@@ -751,9 +751,10 @@ function Test-WmuxPrPollingEnabled {
     param([string]$SettingsPath)
     if (-not $SettingsPath) { return $false }
     try {
-        if (-not (Test-Path -LiteralPath $SettingsPath)) { return $true }
-        $settings = Get-Content -LiteralPath $SettingsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        $settings = [System.IO.File]::ReadAllText($SettingsPath) | ConvertFrom-Json -ErrorAction Stop
         return $settings.'wmux-sidebar-prefs'.showPR -ne $false
+    } catch [System.IO.FileNotFoundException], [System.IO.DirectoryNotFoundException] {
+        return $true
     } catch {
         return $false
     }

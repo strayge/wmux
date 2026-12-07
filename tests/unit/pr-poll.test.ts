@@ -56,10 +56,10 @@ function pollerJobBlock(): string {
   return source.slice(start);
 }
 
-function findPowerShell(): string | null {
-  for (const exe of ['pwsh.exe', 'powershell.exe', 'pwsh']) {
+function findPowerShell(candidates = ['pwsh.exe', 'powershell.exe', 'pwsh']): string | null {
+  for (const exe of candidates) {
     try {
-      execFileSync(exe, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { stdio: 'ignore' });
+      execFileSync(exe, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
       return exe;
     } catch {
       // Not installed, or refused to run — try the next host.
@@ -69,6 +69,8 @@ function findPowerShell(): string | null {
 }
 
 const host = findPowerShell();
+const preferenceHosts = [findPowerShell(['powershell.exe']), findPowerShell(['pwsh.exe', 'pwsh'])]
+  .filter((exe): exe is string => exe !== null);
 
 /**
  * Run `Get-WmuxPrMessage` in a real host. Written to a temp .ps1 and invoked
@@ -555,6 +557,30 @@ describe.skipIf(!host)('the poller job', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+describe('PR preference read failures', () => {
+  it.each(preferenceHosts)('distinguishes missing paths from denied reads in %s', (exe) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pr-read-'));
+    const file = path.join(dir, 'probe.ps1');
+    fs.writeFileSync(file, [
+      extractFunction('Test-WmuxPrPollingEnabled'),
+      'function Test-Path { return $false }',
+      'Test-WmuxPrPollingEnabled -SettingsPath (Join-Path $PSScriptRoot "missing.json")',
+      'Test-WmuxPrPollingEnabled -SettingsPath (Join-Path $PSScriptRoot "missing/settings.json")',
+      'Test-WmuxPrPollingEnabled -SettingsPath $PSScriptRoot',
+      '$p = Join-Path $PSScriptRoot "settings.json"',
+      '[System.IO.File]::WriteAllText($p, "{}")',
+      '$lock = [System.IO.File]::Open($p, "Open", "ReadWrite", "None")',
+      'try { Test-WmuxPrPollingEnabled -SettingsPath $p } finally { $lock.Dispose() }',
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+    ].join('\n'));
+    try {
+      const output = execFileSync(exe, ['-NoProfile', '-NonInteractive', '-File', file],
+        { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+      expect(output.trim().split(/\r?\n/)).toEqual(['True', 'True', 'False', 'False', 'True']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 15000);
 });
 
 describe.skipIf(!host)('PR polling preference', () => {
