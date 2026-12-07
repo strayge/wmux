@@ -89,13 +89,6 @@ describe('subcommand dispatch reads args[1], not args[0]', () => {
   });
 });
 
-/**
- * `wmux browser engine [web|agent] [--surface <id>]` — get or flip which
- * engine a browser surface runs on (Task 12). Unlike every other `browser`
- * subcommand, this one is two distinct V2 methods depending on whether a
- * value was given, and it validates that value client-side rather than
- * leaving a typo to round-trip to the server and back.
- */
 describe('browser explicit targeting and discovery', () => {
   it('distinguishes an explicit page target from ambient context', () => {
     expect(browserRequest(['browser', 'snapshot'], 'surf-ambient')?.params).toEqual({ caller: 'surf-ambient' });
@@ -127,6 +120,13 @@ describe('browser explicit targeting and discovery', () => {
   });
 });
 
+/**
+ * `wmux browser engine [web|agent] [--surface <id>]` — get or flip which
+ * engine a browser surface runs on (Task 12). Unlike every other `browser`
+ * subcommand, this one is two distinct V2 methods depending on whether a
+ * value was given, and it validates that value client-side rather than
+ * leaving a typo to round-trip to the server and back.
+ */
 describe('browser engine', () => {
   it('a bare "engine" asks the server what engine this surface is on', () => {
     const req = browserRequest(['browser', 'engine']);
