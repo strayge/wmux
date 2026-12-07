@@ -4,7 +4,7 @@ import { WorkspaceInfo, SplitNode, PaneId } from '../../../shared/types';
 import { useStore } from '../../store';
 import { useT } from '../../i18n';
 import { aggregateProgress } from '../../store/progress-slice';
-import { agentsForWorkspace, resolveAgentLinger, WorkspaceAgentsView } from '../../store/agent-view';
+import { agentsForWorkspace } from '../../store/agent-view';
 import { claudeSessionsForWorkspace, HookActivityEntry, type ClaudeSessionView } from '../../store/claude-session-view';
 import { rollupAgents } from '../../store/agent-rollup';
 import UnreadBadge from './UnreadBadge';
@@ -15,7 +15,6 @@ import { buildContextLine, sidebarDetails } from './context-line';
 import { useWorkspaceLabel } from '../SplitPane/use-osc-title';
 
 /** Stable empty view — avoids allocating a fresh object every collapsed tick. */
-const EMPTY_AGENTS_VIEW: WorkspaceAgentsView = { lines: [], total: 0, running: 0, shells: 0 };
 
 function getAllSurfaceIds(tree: SplitNode): string[] {
   if (tree.type === 'leaf') return tree.surfaces.map(s => s.id);
@@ -216,20 +215,10 @@ export default function WorkspaceRow({
 
   // ── Unified agent list (observer subagents + wmux-spawned agents) ──
   const agentMeta = useStore((state) => state.agentMeta);
-  const doneAtRef = useRef<number | null>(null);
-  const wsAgents = useMemo<WorkspaceAgentsView>(() => {
-    const now = Date.now();
-    const view = agentsForWorkspace(workspace.splitTree, claudeActivity ?? {}, agentMeta, now, t);
-    if (view.lines.length === 0) { doneAtRef.current = null; return EMPTY_AGENTS_VIEW; }
-    // A running background shell keeps the lines up as much as an agent does (#276).
-    const linger = resolveAgentLinger(view.running + view.shells === 0, doneAtRef.current, now);
-    // The ref write lives in the memo, not an effect: the linger decision must
-    // resolve synchronously with the list it gates (an effect would apply the
-    // doneAt stamp one render late). Idempotent, so a StrictMode double render
-    // lands on the same state.
-    doneAtRef.current = linger.doneAt;
-    return linger.visible ? view : EMPTY_AGENTS_VIEW;
-  }, [workspace.splitTree, claudeActivity, agentMeta, tick, t]);
+  const wsAgents = useMemo(
+    () => agentsForWorkspace(workspace.splitTree, claudeActivity ?? {}, agentMeta, Date.now(), t),
+    [workspace.splitTree, claudeActivity, agentMeta, tick, t],
+  );
   const runningAgentCount = wsAgents.running;
 
   // Use the same sources and precedence as the window-wide roster (#235).
@@ -592,7 +581,7 @@ export default function WorkspaceRow({
         </div>
       )}
 
-      {/* Agent sub-lines — only while agents run (+10s linger with ✓) */}
+      {/* Agent sub-lines disappear as soon as the agent completes. */}
       {wsAgents.lines.length > 0 && (
         <div className="workspace-row__agents">
           {wsAgents.lines.map((agent, i) => (

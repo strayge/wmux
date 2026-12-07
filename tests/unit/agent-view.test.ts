@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { agentsForWorkspace, resolveAgentLinger, MORE_KEY } from '../../src/renderer/store/agent-view';
+import { agentsForWorkspace, MORE_KEY } from '../../src/renderer/store/agent-view';
 import { SplitNode, SurfaceId, PaneId } from '../../src/shared/types';
 
 const leaf = (paneId: string, surfaceIds: string[]): SplitNode => ({
@@ -20,13 +20,14 @@ describe('agentsForWorkspace', () => {
     expect(out).toMatchObject({ total: 1, running: 1 });
   });
 
-  it('merges wmux-spawned agents with their paneId and ✓ when exited', () => {
+  it('hides exited wmux-spawned agents without discarding their count', () => {
     const tree = leaf('pane-1', ['surf-a', 'surf-b']);
     const meta = new Map([
       ['surf-b' as SurfaceId, { agentId: 'ag-1', label: 'worker-1', status: 'exited' as const }],
     ]);
     const out = agentsForWorkspace(tree, {}, meta, NOW);
-    expect(out.lines).toEqual([{ key: 'wmux:surf-b', name: 'worker-1', detail: '✓', done: true, paneId: 'pane-1' }]);
+    expect(out.lines).toEqual([]);
+    expect(meta.size).toBe(1);
     expect(out).toMatchObject({ total: 1, running: 0 });
   });
 
@@ -42,13 +43,13 @@ describe('agentsForWorkspace', () => {
     expect(out).toEqual({ lines: [], total: 0, running: 0, shells: 0 });
   });
 
-  it('sorts running agents before done ones', () => {
+  it('hides completed agents while other agents still run', () => {
     const tree = leaf('pane-1', ['surf-a']);
     const out = agentsForWorkspace(tree, { 'surf-a': obs([
       { name: 'a', toolUses: 1, tokens: '1k', done: true },
       { name: 'b', toolUses: 2, tokens: '2k', done: false },
     ]) }, new Map(), NOW);
-    expect(out.lines.map(x => x.name)).toEqual(['b', 'a']);
+    expect(out.lines.map(x => x.name)).toEqual(['b']);
     expect(out).toMatchObject({ total: 2, running: 1 });
   });
 
@@ -77,7 +78,7 @@ describe('agentsForWorkspace', () => {
     expect(five).toMatchObject({ total: 5, running: 5 });
   });
 
-  it('marks the summary done only when every hidden agent is done', () => {
+  it('excludes completed history from overflow rows and tool counts', () => {
     const tree = leaf('pane-1', ['surf-a']);
     const agents = [
       { name: 'r1', toolUses: 1, tokens: '1k', done: false },
@@ -87,9 +88,11 @@ describe('agentsForWorkspace', () => {
       { name: 'd2', toolUses: 4, tokens: '1k', done: true },
     ];
     const out = agentsForWorkspace(tree, { 'surf-a': obs(agents) }, new Map(), NOW);
-    // Running-first ordering pushes the two done agents into the hidden tail.
-    expect(out.lines[3]).toMatchObject({ key: MORE_KEY, name: '+2 more', done: true, detail: '⚒7' });
+    expect(out.lines.map(a => a.name)).toEqual(['r1', 'r2', 'r3']);
     expect(out).toMatchObject({ total: 5, running: 3 });
+    const active = Array.from({ length: 5 }, (_, i) => ({ name: `active-${i}`, toolUses: 2, tokens: '1k', done: false }));
+    const overflow = agentsForWorkspace(tree, { 'surf-a': obs([...active, ...agents.slice(3)]) }, new Map(), NOW);
+    expect(overflow.lines[3]).toMatchObject({ key: MORE_KEY, name: '+2 more', done: false, detail: '⚒4' });
   });
 
   it('merges one observer agent and one wmux agent in the same call', () => {
@@ -105,15 +108,12 @@ describe('agentsForWorkspace', () => {
   });
 });
 
-describe('resolveAgentLinger', () => {
-  it('visible while any agent runs, resets doneAt', () => {
-    expect(resolveAgentLinger(false, 123, NOW)).toEqual({ visible: true, doneAt: null });
-  });
-  it('stamps doneAt on first all-done observation and stays visible', () => {
-    expect(resolveAgentLinger(true, null, NOW)).toEqual({ visible: true, doneAt: NOW });
-  });
-  it('collapses 10s after all agents finished', () => {
-    expect(resolveAgentLinger(true, NOW - 9_000, NOW).visible).toBe(true);
-    expect(resolveAgentLinger(true, NOW - 10_001, NOW).visible).toBe(false);
-  });
+it('removes a declared subagent immediately on completion and keeps its history', () => {
+  const tree = leaf('pane-1', ['surf-a']);
+  const agent = { id: 'child-1', name: 'review', toolUses: 2, tokens: '1k', done: false, touchedAt: NOW };
+  const activity = { 'surf-a': obs([agent]) };
+  expect(agentsForWorkspace(tree, activity, new Map(), NOW).lines).toHaveLength(1);
+  agent.done = true;
+  expect(agentsForWorkspace(tree, activity, new Map(), NOW)).toEqual({ lines: [], total: 1, running: 0, shells: 0 });
+  expect(activity['surf-a'].agents).toEqual([agent]);
 });
