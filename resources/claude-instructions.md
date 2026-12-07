@@ -62,7 +62,7 @@ pane. Start with `wmux browser open <url>`, which may create one, then use
 `browser snapshot` → read tree → `browser click/type eN` → `browser snapshot` again.
 Use `wmux list-surfaces` and look for `type: browser` to check inventory. An
 explicit `--surface <id>` targets that live browser, or a live terminal's
-workspace-scoped browser; an unknown or closed ID errors.
+workspace-scoped browser; page operations reject an unknown or closed ID.
 
 Without a valid caller or `--surface`, page commands and `browser open` use the
 active workspace of the focused live wmux window, or the sole live window if
@@ -72,7 +72,8 @@ windows with none focused, require `--surface <id>`. Side panels do not count.
 
 `wmux browser engine` is a read-only getter: its default `web` is not proof that
 a browser surface exists. `wmux browser engine web|agent` may create a regular
-browser before navigation.
+browser before navigation. Both engine forms keep their existing targeting behavior;
+the page-operation guarantee for explicit `--surface` does not apply to them.
 
 To use the workspace side panel instead of a pane, put `--panel` before the verb on **each** command: `wmux browser --panel open <https-url>`, `wmux browser --panel snapshot`, then `wmux browser --panel click e1`. Only `open` reveals a closed panel. The side panel uses the Web engine; for a docked browser use `--surface` instead.
 

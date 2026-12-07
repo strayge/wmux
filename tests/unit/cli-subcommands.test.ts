@@ -119,6 +119,8 @@ describe('browser explicit targeting and discovery', () => {
     const help = COMMAND_SPECS.browser.usage;
     expect(help).toContain('Page commands never create panes');
     expect(help).toContain('wmux list-surfaces');
+    expect(help).toContain('Page operations reject a closed explicit --surface');
+    expect(help).toContain('browser engine keeps its existing targeting behavior');
     expect(help).toContain('Multiple browsers, or multiple windows with none focused, require --surface');
     expect(help).toContain('default web does not prove a surface exists');
     expect(help).toContain('Side panels do not count as regular browser surfaces');

@@ -566,8 +566,9 @@ function assertPanelOpenUrl(params, url) {
  * verb. Pure, so the deadlines and the caller wiring are testable without a
  * running app.
  *
- * `caller` is ambient context; an explicit --surface is authoritative, so main
- * must reject a closed target instead of falling back. Panel requests keep the
+ * `caller` is ambient context; for page operations, an explicit --surface is
+ * authoritative and main rejects a closed target instead of falling back.
+ * `engine` keeps its existing targeting behavior. Panel requests keep the
  * ambient caller so main can locate its workspace.
  */
 function browserRequest(args, caller) {
@@ -2627,7 +2628,8 @@ exports.COMMAND_SPECS = {
             'Without a valid caller or --surface, use the focused live window (or sole live window)',
             'and its active workspace: reuse its sole regular browser, Web or Agent.',
             'Multiple browsers, or multiple windows with none focused, require --surface <id>.',
-            'Inventory: wmux list-surfaces (type: browser). A closed explicit --surface errors.',
+            'Inventory: wmux list-surfaces (type: browser). Page operations reject a closed explicit --surface.',
+            'browser engine keeps its existing targeting behavior.',
             'engine with no value is read-only; its default web does not prove a surface exists.',
             'Side panels do not count as regular browser surfaces.',
             'wmux browser --panel <verb> …   # target the workspace side panel instead (Web engine only)',
