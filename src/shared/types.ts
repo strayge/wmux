@@ -925,6 +925,7 @@ export const IPC_CHANNELS = {
   AGENT_DETECTION_MANIFESTS: 'agent:detection-manifests',
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
+  UPDATE_PREFS_CHANGED: 'settings:update-prefs-changed',
   SETTINGS_CHANGED: 'settings:changed',
   // Keep Awake
   AWAKE_GET_STATE: 'awake:getState',

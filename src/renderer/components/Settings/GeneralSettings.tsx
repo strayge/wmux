@@ -46,6 +46,8 @@ const BG_PRESETS: Array<{ nameKey: TranslationKey; fallback: string; css: string
 // (issue #89). The app previously had no way to change language, or to run
 // in anything but dark mode, from the gear page.
 export default function GeneralSettings() {
+  const autoCheck = useStore((s) => s.updatePrefs.autoCheck);
+  const setUpdatePrefs = useStore((s) => s.setUpdatePrefs);
   const language = useStore((s) => s.language);
   const setLanguage = useStore((s) => s.setLanguage);
   const uiTheme = useStore((s) => s.appearancePrefs.uiTheme);
@@ -137,6 +139,17 @@ export default function GeneralSettings() {
 
   return (
     <div className="settings-section">
+      <h3 className="settings-section-title">{t('settings.general.updatesSection')}</h3>
+      <div className="settings-row">
+        <label className="settings-label">{t('settings.general.autoCheckUpdates')}</label>
+        <input
+          type="checkbox"
+          className="settings-toggle"
+          checked={autoCheck}
+          onChange={(e) => setUpdatePrefs({ autoCheck: e.target.checked })}
+        />
+      </div>
+      <p className="settings-hint">{t('settings.general.autoCheckUpdatesDesc')}</p>
       <h3 className="settings-section-title">{t('settings.general.languageSection')}</h3>
 
       <div className="settings-row">

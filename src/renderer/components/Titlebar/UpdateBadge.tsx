@@ -1,4 +1,5 @@
 import React from 'react';
+import { useStore } from '../../store';
 import { useT } from '../../i18n';
 import { useUpdate } from '../../hooks/useUpdate';
 
@@ -17,6 +18,8 @@ import { useUpdate } from '../../hooks/useUpdate';
 export default function UpdateBadge() {
   const { update, state, trigger } = useUpdate();
   const t = useT();
+  const autoCheck = useStore((s) => s.updatePrefs.autoCheck);
+  if (!autoCheck) return null;
 
   // A download in flight is worth showing even before the poller has named a
   // version; otherwise the badge only exists once there's something to install.

@@ -1,4 +1,6 @@
 import { autoUpdater } from 'electron-updater';
+import { UPDATE_PREFS_KEY, normalizeUpdatePrefs } from '../shared/update-prefs';
+import { loadSettings } from './settings-store';
 import { app, BrowserWindow, dialog } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -467,7 +469,41 @@ export function isUpdaterDisabled(env: NodeJS.ProcessEnv = process.env): boolean
   return env.WMUX_DISABLE_UPDATER === '1';
 }
 
+let initialized = false;
+let automaticEnabled = false;
+// An opt-out invalidates work already awaiting GitHub, even if re-enabled
+// before that reply arrives. Explicit user-driven downloads are independent.
+let generation = 0;
+let checkGeneration = -1;
+let checking = false;
+let automaticDownloadAllowed = true;
+let recheckTimer: ReturnType<typeof setInterval> | undefined;
+
+function automaticCheck(): void {
+  if (checking || userDriven || !automaticEnabled) return;
+  checking = true;
+  checkGeneration = generation;
+  autoUpdater.checkForUpdates().catch(() => {}).finally(() => { checking = false; });
+}
+
+export function setAutoUpdaterEnabled(enabled: boolean): void {
+  if (!initialized) return;
+  enabled = enabled && !isUpdaterDisabled();
+  if (!enabled) automaticDownloadAllowed = false;
+  if (enabled === automaticEnabled) return;
+  automaticEnabled = enabled;
+  generation++;
+  if (!enabled) {
+    clearInterval(recheckTimer);
+    recheckTimer = undefined;
+  } else {
+    automaticCheck();
+    recheckTimer = setInterval(automaticCheck, RECHECK_INTERVAL_MS);
+  }
+}
+
 export function initAutoUpdater(): void {
+  if (initialized) return;
   // Kill switch for air-gapped / corporate / sandboxed environments that
   // cannot (or should not) reach GitHub (issue #68).
   if (isUpdaterDisabled()) {
@@ -488,17 +524,20 @@ export function initAutoUpdater(): void {
   autoUpdater.autoInstallOnAppQuit = false;
 
   autoUpdater.on('download-progress', (progress) => {
+    if (!userDriven && !automaticDownloadAllowed) return;
     setState({ phase: 'downloading', percent: Math.round(progress?.percent ?? 0) });
   });
 
   autoUpdater.on('update-available', async (info) => {
     // A user-initiated flow already owns this update; don't race it.
-    if (userDriven) return;
+    if (userDriven || !automaticEnabled || checkGeneration !== generation) return;
+    const started = generation;
     // Already downloaded and waiting on the user (#275): nothing to fetch, and
     // re-downloading is what re-fired the install dialog.
     if (state.phase === 'ready' && state.version === info.version) return;
     try {
       const ageMs = await releaseAgeMs(info.version);
+      if (userDriven || !automaticEnabled || started !== generation) return;
       const minMs = minReleaseAgeMs();
       if (ageMs === null) {
         console.log(`[updater] Cannot confirm age of ${info.version}; holding until next check.`);
@@ -510,6 +549,7 @@ export function initAutoUpdater(): void {
         return;
       }
       console.log(`[updater] ${info.version} cleared quarantine; downloading.`);
+      automaticDownloadAllowed = true;
       await autoUpdater.downloadUpdate();
     } catch (err) {
       console.error('[updater] update-available handling failed:', err);
@@ -517,6 +557,8 @@ export function initAutoUpdater(): void {
   });
 
   autoUpdater.on('update-downloaded', async (info) => {
+    const mayPrompt = userDriven || automaticDownloadAllowed;
+    // A completed payload remains available to Help even after an opt-out.
     // Surface to the renderer (badge), then require an explicit user click to
     // install — never restart-and-replace silently.
     userDriven = false;
@@ -527,7 +569,7 @@ export function initAutoUpdater(): void {
       needsElevation: updateNeedsElevation(),
     });
     // Asked once per version (#275); the badge is the way back to the install.
-    if (declinedVersion === info.version) return;
+    if (!mayPrompt || declinedVersion === info.version) return;
     await promptToInstall(info.version);
   });
 
@@ -550,6 +592,6 @@ export function initAutoUpdater(): void {
 
   // Initial check + periodic re-check so a quarantined release installs once it
   // ages past the window, without needing an app restart.
-  autoUpdater.checkForUpdates().catch(() => {});
-  setInterval(() => { autoUpdater.checkForUpdates().catch(() => {}); }, RECHECK_INTERVAL_MS);
+  initialized = true;
+  setAutoUpdaterEnabled(normalizeUpdatePrefs(loadSettings()[UPDATE_PREFS_KEY]).autoCheck);
 }

@@ -2,6 +2,9 @@ import { browserPanelPreviews, isPreviewGuest } from './browser-panel-preview-ru
 import { reloadLocalPreview } from './browser-panel-preview-route';
 import { ipcMain, BrowserWindow, clipboard, shell, dialog, app, nativeTheme, webContents } from 'electron';
 import { nextZoomFactor } from './zoom-factor';
+import { UPDATE_PREFS_KEY, normalizeUpdatePrefs } from '../shared/update-prefs';
+import { setAutoUpdaterEnabled } from './updater';
+import { setUpdateCheckerEnabled } from './update-checker';
 import { syncTitleBarOverlay } from './titlebar-overlay';
 import { registerDictationIpc } from './chatgpt-dictation-ipc';
 import { copyGuestImage, focusBrowserDevTools, hostedGuest } from './browser-tools';
@@ -1376,7 +1379,15 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   });
   ipcMain.on(IPC_CHANNELS.SETTINGS_SET, (_event, key: string, value: unknown) => {
     if (key === TERMINAL_HISTORY_SETTINGS_KEY) return;
-    saveSetting(key, value);
+    if (!saveSetting(key, value)) return;
+    if (key === UPDATE_PREFS_KEY) {
+      const prefs = normalizeUpdatePrefs(value);
+      setAutoUpdaterEnabled(prefs.autoCheck);
+      setUpdateCheckerEnabled(prefs.autoCheck);
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.UPDATE_PREFS_CHANGED, prefs);
+      }
+    }
   });
 
   // Community translations (~/.wmux/locales/*.json, issue #147). Synchronous

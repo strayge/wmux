@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { UpdatePrefs } from '../../shared/update-prefs';
 import { WorkspaceSlice, createWorkspaceSlice } from './workspace-slice';
 import { SettingsSlice, createSettingsSlice } from './settings-slice';
 import { NotificationSlice, createNotificationSlice } from './notification-slice';
@@ -26,3 +27,10 @@ export const useStore = create<WmuxStore>()((...args) => ({
   ...createOscTitleSlice(...args),
   ...createBrowserTitleSlice(...args),
 }));
+
+// Main broadcasts only successfully persisted changes, without writing them back.
+if (typeof window !== 'undefined') {
+  window.wmux?.settings?.onUpdatePrefsChanged?.((updatePrefs: UpdatePrefs) => {
+    useStore.setState({ updatePrefs });
+  });
+}

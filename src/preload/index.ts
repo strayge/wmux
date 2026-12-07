@@ -284,6 +284,11 @@ contextBridge.exposeInMainWorld('wmux', {
     set: (partial: unknown): Promise<unknown> => ipcRenderer.invoke('integration:set', partial),
   },
   settings: {
+    onUpdatePrefsChanged: (callback: (prefs: { autoCheck: boolean }) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, prefs: { autoCheck: boolean }) => callback(prefs);
+      ipcRenderer.on(IPC_CHANNELS.UPDATE_PREFS_CHANGED, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.UPDATE_PREFS_CHANGED, handler); };
+    },
     // Synchronous read so the renderer store can hydrate at module-load time.
     getAllSync: (): Record<string, unknown> => {
       try {
