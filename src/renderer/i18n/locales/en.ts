@@ -976,6 +976,8 @@ export const en = {
   // own GitHub repo, which it then remembered as if the user had chosen it.
   'browser.blank.title': 'No page open',
   'browser.blank.hint': 'Type a URL above, or set a start page in Settings → Browser.',
+  'browser.preview.label': 'Local preview',
+  'browser.preview.loadFailed': 'Preview could not be loaded. Use Reload to retry.',
   // The browser panel's right-click menu (#439). Chrome's wording, so the
   // entries read the way every browser already taught people.
   'browser.menu.openLinkInNewTab': "Open link in new tab",
