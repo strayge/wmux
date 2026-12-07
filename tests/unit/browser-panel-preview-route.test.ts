@@ -40,11 +40,10 @@ beforeEach(async () => {
   env.target.mockResolvedValue({ win: env.focused, workspaceId: 'ws-a' });
 });
 afterEach(async () => { previews.invalidateOwner(8); await fs.rm(root, { recursive: true, force: true }); });
-const request = (method: string, extra = {}) => handleLocalPreview(method, { panel: true, caller: 'terminal', ...extra }, vi.fn());
+const request = (method: string, extra = {}) => handleLocalPreview(method, { panel: true, caller: 'terminal', ...extra });
 
 it('publishes an opaque descriptor and reloads only the current revision', async () => {
-  const answer = vi.fn();
-  expect(await handleLocalPreview('browser.navigate', { panel: true, file: path.join(root, 'index.html') }, answer)).toBe(true);
+  expect(await handleLocalPreview('browser.navigate', { panel: true, file: path.join(root, 'index.html') })).toMatchObject({ handled: true });
   expect(published.url).toMatch(/^wmux-preview:/);
   expect(JSON.stringify(published)).not.toContain(root);
   expect(published).not.toHaveProperty('status');
@@ -57,7 +56,7 @@ it('rejects automation, replaces a preview on URL open and revokes its grant', a
   await request('browser.navigate', { dir: root, js: true });
   const url = published.url;
   await expect(request('browser.snapshot')).rejects.toThrow(/display-only/);
-  expect(await request('browser.navigate', { url: 'https://example.org' })).toBe(false);
+  expect(await request('browser.navigate', { url: 'https://example.org' })).toMatchObject({ handled: false, location: { workspaceId: 'ws-a' } });
   expect(published).toBeUndefined();
   expect((await previews.resource(url, 'GET')).status).toBe(404);
 });
@@ -76,8 +75,8 @@ it.each(['browser.navigate', 'browser.reload'])('serializes %s behind the first 
     // Let caller resolution and renderer inspection complete while disk I/O is held.
     for (let i = 0; i < 10; i++) await Promise.resolve();
     release();
-    expect(await first).toBe(true);
-    expect(await second).toBe(method === 'browser.reload');
+    expect(await first).toMatchObject({ handled: true });
+    expect(await second).toMatchObject({ handled: method === 'browser.reload' });
     if (method === 'browser.navigate') {
       expect(previews.current(8, 'ws-a')).toBeUndefined();
       expect(published).toBeUndefined();

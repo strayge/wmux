@@ -30,6 +30,10 @@ vi.mock('electron', () => ({
   webContents: { fromId: (id: number) => env.guests.get(id) },
 }));
 vi.mock('../../src/main/ipc-handlers', () => ({ cdpBridge: env.bridge }));
+vi.mock('../../src/main/browser-panel-preview-runtime', async () => {
+  const { BrowserPanelPreviews } = await import('../../src/main/browser-panel-preview');
+  return { browserPanelPreviews: new BrowserPanelPreviews(), previewDocumentCheckpoint: () => () => {} };
+});
 vi.mock('../../src/main/browser-keep-rendering', () => ({ keepRenderingLeases: { touch: vi.fn(async () => {}) } }));
 vi.mock('../../src/main/agent-browser-runtime', async (original) => ({
   withDeadline: (await original<typeof import('../../src/main/agent-browser-runtime')>()).withDeadline,
@@ -39,6 +43,7 @@ vi.mock('../../src/main/agent-browser-runtime', async (original) => ({
 }));
 
 import { handleBrowserV2 } from '../../src/main/v2-browser';
+import { browserPanelPreviews as previews } from '../../src/main/browser-panel-preview-runtime';
 
 function windowWithPanel(id: number, workspace = `ws-${id}`, caller = `caller-${id}`) {
   let closed = false;
@@ -115,6 +120,29 @@ describe('explicit panel page commands', () => {
     expect(owner.panelTarget).toHaveBeenCalledWith('ws-2', verb === 'navigate', 'caller-2');
     expect(other.panelTarget).not.toHaveBeenCalled();
     expect(owner.globals.__wmux_splitPane).not.toHaveBeenCalled();
+  });
+
+  it('pins the inspected workspace even when focus changes before ordinary URL routing', async () => {
+    const first = windowWithPanel(1);
+    const second = windowWithPanel(2);
+    env.focused = first.win;
+    const any = vi.spyOn(previews, 'hasAny').mockReturnValue(true);
+    const owner = vi.spyOn(previews, 'hasOwner').mockReturnValue(true);
+    first.panelTarget.mockImplementation((workspace) => {
+      env.focused = second.win;
+      expect(workspace === undefined || workspace === 'ws-1').toBe(true);
+      return { surfaceId: 'browser-ws-1' };
+    });
+    env.ids.set('browser-ws-1', 1);
+    try {
+      expect((await request('browser.navigate', { panel: true, url: 'https://example.com' })).error).toBeUndefined();
+      expect(first.panelTarget).toHaveBeenLastCalledWith('ws-1', true, undefined);
+      expect(second.panelTarget).not.toHaveBeenCalled();
+      expect(env.bridge.navigate).toHaveBeenCalledWith('https://example.com', undefined, 1);
+    } finally {
+      any.mockRestore(); owner.mockRestore();
+      (previews as any).scopes.clear();
+    }
   });
 
   it('uses only a focused live window when no caller was supplied', async () => {

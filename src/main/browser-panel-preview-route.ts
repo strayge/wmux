@@ -44,9 +44,12 @@ export async function reloadLocalPreview(host: WebContents, workspaceId: string,
   return changePreview(host, workspaceId, undefined, previewDocumentCheckpoint(), browserPanelPreviews.checkpoint(), Infinity, undefined, expected);
 }
 
+export type PreviewLocation = { win: BrowserWindow; workspaceId: string };
+export type LocalPreviewResult = { handled: true; result: unknown } | { handled: false; location?: PreviewLocation };
+
 /** Local display commands stop here, before any generic CDP/engine resolution. */
-export async function handleLocalPreview(method: string, params: any, respond: (value: unknown) => void): Promise<boolean> {
-  if (params?.panel !== true) return false;
+export async function handleLocalPreview(method: string, params: any): Promise<LocalPreviewResult> {
+  if (params?.panel !== true) return { handled: false };
   const local = method === 'browser.navigate' && (params.file !== undefined || params.dir !== undefined);
   if (local) {
     const invalid = validatePreviewSource(params);
@@ -54,7 +57,7 @@ export async function handleLocalPreview(method: string, params: any, respond: (
   } else if (params.file !== undefined || params.dir !== undefined || params.entry !== undefined || (params.js !== undefined && method !== 'browser.eval')) {
     throw Object.assign(new Error('Local source flags require a local panel open'), { rpcCode: -32602 });
   }
-  if (!local && !browserPanelPreviews.hasAny()) return false;
+  if (!local && !browserPanelPreviews.hasAny()) return { handled: false };
   const documentCheck = previewDocumentCheckpoint();
   const deadline = Date.now() + 5000;
   const checkDocument = (host: WebContents) => {
@@ -67,29 +70,29 @@ export async function handleLocalPreview(method: string, params: any, respond: (
   if (!target || (params.caller !== undefined && !target.workspaceId)) throw new Error('No owning workspace for browser panel caller');
   const host = target.win.webContents;
   checkDocument(host);
-  if (!local && !browserPanelPreviews.hasOwner(host.id)) return false;
+  if (!local && !browserPanelPreviews.hasOwner(host.id)) return { handled: false };
   const workspaceId = await inspect(host, target.workspaceId, method === 'browser.navigate', deadline, params.caller);
   checkDocument(host);
+  const location = { win: target.win, workspaceId };
   if (local) {
-    respond(await changePreview(host, workspaceId, params, checkDocument, checkpoint, deadline, params.caller));
-    return true;
+    return { handled: true, result: await changePreview(host, workspaceId, params, checkDocument, checkpoint, deadline, params.caller) };
   }
   // Read current only after earlier source I/O and publication have settled.
   // A URL open or reload must not overtake an in-flight first local open.
-  return browserPanelPreviews.change(host.id, workspaceId, async (assertCurrent) => {
+  return browserPanelPreviews.change<LocalPreviewResult>(host.id, workspaceId, async (assertCurrent) => {
     const check = () => { assertCurrent(); checkDocument(host); };
     check();
     await inspect(host, workspaceId, false, deadline, params.caller);
     check();
     const current = browserPanelPreviews.current(host.id, workspaceId);
-    if (!current) return false;
+    if (!current) return { handled: false, location };
     if (method === 'browser.reload') {
-      respond(await browserPanelPreviews.open(host.id, workspaceId, undefined, check, async (descriptor) => {
+      const result = await browserPanelPreviews.open(host.id, workspaceId, undefined, check, async (descriptor) => {
         const applied = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, ${JSON.stringify(descriptor)}, ${JSON.stringify(params.caller)})`, deadline);
         check();
         if (!applied?.ok) throw new Error(applied?.error ?? 'Could not display preview');
-      }));
-      return true;
+      });
+      return { handled: true, result };
     }
     if (method !== 'browser.navigate') {
       throw new Error('Local previews are display-only; open an http(s) URL for browser automation');
@@ -98,6 +101,6 @@ export async function handleLocalPreview(method: string, params: any, respond: (
     check();
     if (!result?.ok) throw new Error(result?.error ?? 'Could not replace preview');
     browserPanelPreviews.retire(host.id, workspaceId);
-    return false;
+    return { handled: false, location };
   }, checkpoint);
 }

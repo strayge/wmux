@@ -20,7 +20,7 @@
  * result shapes, and the error for a verb neither supports.
  */
 import * as fs from 'fs';
-import { handleLocalPreview } from './browser-panel-preview-route';
+import { handleLocalPreview, type LocalPreviewResult, type PreviewLocation } from './browser-panel-preview-route';
 import { BrowserWindow, webContents } from 'electron';
 import { cdpBridge } from './ipc-handlers';
 import { unwrapAgentData, type RunResult } from './agent-browser-cli';
@@ -546,10 +546,11 @@ async function resolvePanelSurface(
   caller: string | undefined,
   reveal: boolean,
   deadline = Date.now() + 5000,
+  location?: PreviewLocation,
 ): Promise<{ surfaceId: string; win: BrowserWindow }> {
-  const focused = caller === undefined ? BrowserWindow.getFocusedWindow() : null;
-  const target = caller === undefined ? (focused ? { win: focused, workspaceId: undefined } : null)
-    : await targetForCaller(caller);
+  const focused = !location && caller === undefined ? BrowserWindow.getFocusedWindow() : null;
+  const target = location ?? (caller === undefined ? (focused ? { win: focused, workspaceId: undefined } : null)
+    : await targetForCaller(caller));
   if (!target || target.win.isDestroyed()) throw new Error('No live window for browser panel');
   // The ordinary bridge resolver intentionally falls back for stale callers;
   // panel commands must not turn that fallback into somebody else's panel.
@@ -577,11 +578,11 @@ async function handlePanelEngine(method: string, params: any): Promise<{ engine:
   return { engine: 'web' };
 }
 
-async function resolvePanelTarget(caller: string | undefined, reveal: boolean): Promise<BrowserTarget> {
+async function resolvePanelTarget(caller: string | undefined, reveal: boolean, location?: PreviewLocation): Promise<BrowserTarget> {
   const deadline = Date.now() + 5000;
   const outcome = await withDeadline<{ target: BrowserTarget } | { error: unknown }>(
     (async (): Promise<BrowserTarget> => {
-      const { surfaceId, win } = await resolvePanelSurface(caller, reveal, deadline);
+      const { surfaceId, win } = await resolvePanelSurface(caller, reveal, deadline, location);
       const wcId = await pollSurfaceWcId(surfaceId, Math.max(0, deadline - Date.now()));
       if (wcId === null) throw new Error('Browser panel is not attached');
       const guest = webContents.fromId(wcId);
@@ -662,17 +663,19 @@ export function handleBrowserV2(
     const localOpen = params?.panel === true && method === 'browser.navigate' && (params.file !== undefined || params.dir !== undefined);
     if (!localOpen) validateBrowserCommand(method, params);
     if (params?.panel === true && !localOpen) validatePanelCommand(method, params);
+    let location: PreviewLocation | undefined;
     if (params?.panel === true) {
-      const local = await withDeadline<{ handled: boolean } | { error: unknown }>(
-        handleLocalPreview(method, params, respond).then((handled) => ({ handled }), (error: unknown) => ({ error })),
+      const local = await withDeadline<LocalPreviewResult | { error: unknown }>(
+        handleLocalPreview(method, params).catch((error: unknown) => ({ error })), 
         5000,
         { error: new Error('Browser panel readiness timed out after 5s') },
       );
       if ('error' in local) throw local.error;
-      if (local.handled) return;
+      if (local.handled) { respond(local.result); return; }
+      location = local.location;
     }
     const target = params?.panel === true
-      ? await resolvePanelTarget(params?.caller, method === 'browser.navigate')
+      ? await resolvePanelTarget(params?.caller, method === 'browser.navigate', location)
       : await resolveBrowserTarget(params?.caller, method === 'browser.navigate', params?.surfaceId);
     if (target === null) { respondError(-32000, NO_BROWSER); return; }
     respond(await runBrowserCommandForTarget(method, params, target, defaultDeps));
