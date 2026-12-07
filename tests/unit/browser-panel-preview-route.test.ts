@@ -86,6 +86,32 @@ it.each(['browser.navigate', 'browser.reload'])('serializes %s behind the first 
     }
   } finally { access.mockRestore(); }
 });
+it('keeps a preview applied at 4999 valid when its acknowledgement arrives at 5001', async () => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+  const evaluate = host.executeJavaScript.getMockImplementation();
+  let release!: () => void;
+  let reached!: () => void;
+  const applied = new Promise<void>((resolve) => { reached = resolve; });
+  host.executeJavaScript.mockImplementation(async (script: string) => {
+    if (!script.includes('__wmux_browserPanelPreview')) return evaluate(script);
+    clock.mockReturnValue(4999);
+    const result = await evaluate(script);
+    reached();
+    await new Promise<void>((resolve) => { release = resolve; });
+    return result;
+  });
+  try {
+    const pending = request('browser.navigate', { dir: root });
+    await applied;
+    clock.mockReturnValue(5001);
+    release();
+    expect(await pending).toMatchObject({ handled: true });
+    expect(previews.current(8, 'ws-a')).toEqual(published);
+    expect(previews.park(8, 'wmux-local-preview', published.url)).not.toBe('ordinary');
+    expect((await previews.resource(published.url, 'GET')).status).toBe(200);
+  } finally { clock.mockRestore(); }
+});
+
 it.each(['reveal', 'publish'])('does not apply a queued %s after the request deadline', async (stage) => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
   const evaluate = host.executeJavaScript.getMockImplementation();

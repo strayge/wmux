@@ -17,7 +17,7 @@ type Preview = {
   owner: number; workspace: string; source: Source; origin: string;
   identity: BrowserPreviewIdentity; guest?: number;
 };
-type Scope = { epoch: number; tail: Promise<void>; current?: Preview };
+type Scope = { epoch: number; tail: Promise<void>; current?: Preview; candidate?: Preview };
 
 /** Only host-readable Windows paths may cross the pipe; no cwd guessing in main. */
 export function isPreviewAbsolutePath(value: unknown): value is string {
@@ -151,15 +151,18 @@ export class BrowserPanelPreviews {
     const revision = input ? 1 : previous!.identity.revision + 1;
     const preview: Preview = { owner, workspace, source, origin: `${BROWSER_PREVIEW_SCHEME}://${randomUUID()}`,
       identity: { id, revision } };
-    this.retire(owner, workspace);
-    scope.current = preview;
+    scope.candidate = preview;
     this.grants.set(preview.origin, preview);
     try {
       await publish(this.descriptor(preview));
       assertCurrent();
+      if (previous) this.revoke(previous);
+      scope.current = preview;
+      if (scope.candidate === preview) scope.candidate = undefined;
       return { ...preview.identity };
     } catch (error) {
-      if (scope.current === preview) this.retire(owner, workspace);
+      this.revoke(preview);
+      if (scope.candidate === preview) scope.candidate = undefined;
       throw error;
     }
   }
@@ -170,6 +173,10 @@ export class BrowserPanelPreviews {
     const preview = scope.current;
     if (!preview) return;
     scope.current = undefined;
+    this.revoke(preview);
+  }
+
+  private revoke(preview: Preview): void {
     this.grants.delete(preview.origin);
     if (this.parked === preview) this.parked = null;
     if (preview.guest !== undefined) this.release(preview.guest);
@@ -179,6 +186,8 @@ export class BrowserPanelPreviews {
     const scope = this.scope(owner, workspace);
     scope.epoch = ++this.lifecycleEpoch;
     this.retire(owner, workspace);
+    if (scope.candidate) this.revoke(scope.candidate);
+    scope.candidate = undefined;
     // Old I/O may finish late; a new desktop document must not wait for it.
     scope.tail = Promise.resolve();
   }

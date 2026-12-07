@@ -3,11 +3,11 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import os from 'os';
 import { BrowserPanelPreviews, previewResourcePath, validatePreviewSource } from '../../src/main/browser-panel-preview';
-import { BROWSER_PREVIEW_PARTITION as PARTITION, type BrowserPreviewSource } from '../../src/shared/browser-preview';
+import { BROWSER_PREVIEW_PARTITION as PARTITION, type BrowserPreviewSource, type BrowserPreviewDescriptor } from '../../src/shared/browser-preview';
 
 let root: string;
 let previews: BrowserPanelPreviews;
-const publish = vi.fn(async () => {});
+const publish = vi.fn(async (_descriptor: BrowserPreviewDescriptor) => {});
 const open = (source: BrowserPreviewSource | undefined = { dir: root }, owner = 10, workspace = 'ws-a') =>
   previews.change(owner, workspace, (check) => previews.open(owner, workspace, source, check, publish));
 const reload = () => previews.change(10, 'ws-a', (check) => previews.open(10, 'ws-a', undefined, check, publish));
@@ -111,6 +111,65 @@ describe('local preview grants', () => {
 });
 
 describe('preview lifetime', () => {
+  it('preserves the previous grant and reload generation when publication fails', async () => {
+    await open();
+    const previous = bind();
+    publish.mockRejectedValueOnce(new Error('not applied'));
+    await expect(reload()).rejects.toThrow('not applied');
+    expect(previews.current(10, 'ws-a')).toEqual(previous);
+    expect(previews.allows(100, previous.url)).toBe(true);
+    expect(await reload()).toMatchObject({ id: previous.id, revision: 2 });
+  });
+
+  it.each(['workspace', 'owner'])('revokes previous and candidate immediately on %s loss with an ACK pending', async (kind) => {
+    await open();
+    const previous = bind();
+    let release!: () => void;
+    let started!: () => void;
+    const publishing = new Promise<void>((resolve) => { started = resolve; });
+    let candidate!: BrowserPreviewDescriptor;
+    publish.mockImplementationOnce(async (descriptor) => {
+      candidate = descriptor;
+      expect(previews.park(10, PARTITION, descriptor.url)).toBe('preview');
+      expect(previews.claim(101)).toBe(true);
+      started();
+      await new Promise<void>((resolve) => { release = resolve; });
+    });
+    const pending = open();
+    await publishing;
+    expect(previews.allows(100, previous.url)).toBe(true);
+    expect(previews.allows(101, candidate.url)).toBe(true);
+    if (kind === 'workspace') previews.removeWorkspace(10, 'ws-a');
+    else previews.invalidateOwner(10);
+    expect(previews.allows(100, previous.url)).toBe(false);
+    expect(previews.allows(101, candidate.url)).toBe(false);
+    expect((await previews.resource(candidate.url, 'GET')).status).toBe(404);
+    release();
+    await expect(pending).rejects.toThrow(/closed/);
+  });
+
+  it('late candidate cleanup cannot hide a newer pending grant from workspace removal', async () => {
+    const candidates: BrowserPreviewDescriptor[] = [];
+    const acknowledgements: (() => void)[] = [];
+    const hold = (descriptor: BrowserPreviewDescriptor) => {
+      candidates.push(descriptor);
+      return new Promise<void>((resolve) => { acknowledgements.push(resolve); });
+    };
+    publish.mockImplementationOnce(hold).mockImplementationOnce(hold);
+    const old = open();
+    await vi.waitFor(() => expect(candidates).toHaveLength(1));
+    previews.removeWorkspace(10, 'ws-a');
+    const fresh = open();
+    await vi.waitFor(() => expect(candidates).toHaveLength(2));
+    acknowledgements[0]();
+    await expect(old).rejects.toThrow(/closed/);
+    expect((await previews.resource(candidates[1].url, 'GET')).status).toBe(200);
+    previews.removeWorkspace(10, 'ws-a');
+    expect((await previews.resource(candidates[1].url, 'GET')).status).toBe(404);
+    acknowledgements[1]();
+    await expect(fresh).rejects.toThrow(/closed/);
+  });
+
   it('failed reload preflight preserves the current grant', async () => {
     const opened = await open();
     const first = bind();
@@ -148,7 +207,7 @@ describe('preview lifetime', () => {
     publish.mockImplementationOnce(async () => { publishing(); await new Promise<void>((resolve) => { release = resolve; }); });
     const first = open();
     await started;
-    const firstDescriptor = previews.current(10, 'ws-a')!;
+    const firstDescriptor = publish.mock.calls[0][0];
     const queued = reload();
     previews.invalidateOwner(10);
     const fresh = await open();

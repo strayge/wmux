@@ -43,6 +43,7 @@ vi.mock('../../src/main/agent-browser-runtime', async (original) => ({
 }));
 
 import { handleBrowserV2 } from '../../src/main/v2-browser';
+import * as previewRoute from '../../src/main/browser-panel-preview-route';
 import { browserPanelPreviews as previews } from '../../src/main/browser-panel-preview-runtime';
 
 function windowWithPanel(id: number, workspace = `ws-${id}`, caller = `caller-${id}`) {
@@ -96,6 +97,25 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe('explicit panel page commands', () => {
+  it('sends only the timeout reply when a successful publication acknowledges late', async () => {
+    vi.useFakeTimers();
+    let acknowledge!: (value: previewRoute.LocalPreviewResult) => void;
+    const operation = new Promise<previewRoute.LocalPreviewResult>((resolve) => { acknowledge = resolve; });
+    const handler = vi.spyOn(previewRoute, 'handleLocalPreview').mockReturnValueOnce(operation);
+    const respond = vi.fn();
+    const error = vi.fn();
+    try {
+      handleBrowserV2('browser.navigate', { panel: true, file: 'C:\\preview.html' }, respond, error);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith(-32000, expect.stringMatching(/timed out/));
+      acknowledge({ handled: true, result: { id: 'preview-late', revision: 1 } });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(respond).not.toHaveBeenCalled();
+    } finally { handler.mockRestore(); }
+  });
+
   const verbs: Array<[string, any, keyof typeof env.bridge, any[]]> = [
     ['navigate', { url: 'https://localhost:5173' }, 'navigate', ['https://localhost:5173', undefined, 2]],
     ['snapshot', {}, 'snapshot', [2]],

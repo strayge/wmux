@@ -2,7 +2,7 @@ import { BrowserWindow, type WebContents } from 'electron';
 import { targetForCaller } from './v2-bridge';
 import { browserPanelPreviews, previewDocumentCheckpoint } from './browser-panel-preview-runtime';
 import { validatePreviewSource } from './browser-panel-preview';
-import type { BrowserPreviewIdentity, BrowserPreviewSource } from '../shared/browser-preview';
+import type { BrowserPreviewDescriptor, BrowserPreviewIdentity, BrowserPreviewSource } from '../shared/browser-preview';
 
 /** A stalled renderer must not apply a queued panel mutation after its RPC expired. */
 function callRenderer(host: WebContents, expression: string, deadline: number): Promise<any> {
@@ -20,6 +20,16 @@ async function inspect(host: WebContents, workspaceId: string | undefined, revea
   return result.surfaceId.slice('browser-'.length);
 }
 
+/** Once applied in time, an acknowledgement is governed only by owner lifecycle. */
+async function publishPreview(host: WebContents, workspaceId: string, descriptor: BrowserPreviewDescriptor | undefined,
+  check: () => void, deadline: number, caller?: string): Promise<void> {
+  check();
+  if (Date.now() >= deadline) throw new Error('Browser panel readiness timed out after 5s');
+  const applied = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, ${JSON.stringify(descriptor)}, ${JSON.stringify(caller)})`, deadline);
+  check();
+  if (!applied?.ok) throw new Error(applied?.error ?? 'Could not display preview');
+}
+
 async function changePreview(host: WebContents, workspaceId: string, source: BrowserPreviewSource | undefined,
   checkDocument: (host: WebContents) => void, checkpoint: number, deadline: number, caller?: string, expected?: BrowserPreviewIdentity): Promise<BrowserPreviewIdentity> {
   return browserPanelPreviews.change(host.id, workspaceId, async (assertCurrent) => {
@@ -31,12 +41,8 @@ async function changePreview(host: WebContents, workspaceId: string, source: Bro
       const current = browserPanelPreviews.current(host.id, workspaceId);
       if (current?.id !== expected.id || current.revision !== expected.revision) throw new Error('Preview revision is no longer current');
     }
-    return browserPanelPreviews.open(host.id, workspaceId, source, check, async (descriptor) => {
-      check();
-      const applied = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, ${JSON.stringify(descriptor)}, ${JSON.stringify(caller)})`, deadline);
-      check();
-      if (!applied?.ok) throw new Error(applied?.error ?? 'Could not display preview');
-    });
+    return browserPanelPreviews.open(host.id, workspaceId, source, check,
+      (descriptor) => publishPreview(host, workspaceId, descriptor, check, deadline, caller));
   }, checkpoint);
 }
 
@@ -75,31 +81,26 @@ export async function handleLocalPreview(method: string, params: any): Promise<L
   checkDocument(host);
   const location = { win: target.win, workspaceId };
   if (local) {
-    return { handled: true, result: await changePreview(host, workspaceId, params, checkDocument, checkpoint, deadline, params.caller) };
+    return { handled: true, result: await changePreview(host, workspaceId, params, documentCheck, checkpoint, deadline, params.caller) };
   }
   // Read current only after earlier source I/O and publication have settled.
   // A URL open or reload must not overtake an in-flight first local open.
   return browserPanelPreviews.change<LocalPreviewResult>(host.id, workspaceId, async (assertCurrent) => {
-    const check = () => { assertCurrent(); checkDocument(host); };
+    const check = () => { assertCurrent(); documentCheck(host); };
     check();
     await inspect(host, workspaceId, false, deadline, params.caller);
     check();
     const current = browserPanelPreviews.current(host.id, workspaceId);
     if (!current) return { handled: false, location };
     if (method === 'browser.reload') {
-      const result = await browserPanelPreviews.open(host.id, workspaceId, undefined, check, async (descriptor) => {
-        const applied = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, ${JSON.stringify(descriptor)}, ${JSON.stringify(params.caller)})`, deadline);
-        check();
-        if (!applied?.ok) throw new Error(applied?.error ?? 'Could not display preview');
-      });
+      const result = await browserPanelPreviews.open(host.id, workspaceId, undefined, check,
+        (descriptor) => publishPreview(host, workspaceId, descriptor, check, deadline, params.caller));
       return { handled: true, result };
     }
     if (method !== 'browser.navigate') {
       throw new Error('Local previews are display-only; open an http(s) URL for browser automation');
     }
-    const result = await callRenderer(host, `window.__wmux_browserPanelPreview?.(${JSON.stringify(workspaceId)}, undefined, ${JSON.stringify(params.caller)})`, deadline);
-    check();
-    if (!result?.ok) throw new Error(result?.error ?? 'Could not replace preview');
+    await publishPreview(host, workspaceId, undefined, check, deadline, params.caller);
     browserPanelPreviews.retire(host.id, workspaceId);
     return { handled: false, location };
   }, checkpoint);
