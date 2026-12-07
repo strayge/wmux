@@ -728,7 +728,6 @@
   white-space: nowrap;
 }
 .workspace-row__agent--clickable { cursor: pointer; }
-.workspace-row__agent--clickable:hover .workspace-row__agent-name { text-decoration: underline; }
 .workspace-row__agent-dot {
   width: 5px;
   height: 5px;
