@@ -33,6 +33,7 @@ import { WidthChangeRebuild } from '../utils/renderer-rebuild';
 import { terminalNeedsTransparency } from '../utils/terminal-theme';
 import { resetTerminalModes } from '../utils/terminal-reset';
 import { clearTerminalBuffer } from '../utils/terminal-clear';
+import { preserveRedrawScroll } from '../utils/terminal-redraw-scroll';
 import { trackScreenEvents } from '../utils/screen-report';
 import {
   applyManualReset,
@@ -1730,6 +1731,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     // Prompt boundaries from a plain shell, and the scroll listener that lets
     // an anchored viewport go (issue #207). See registerPromptMarks.
     const promptMarkDisposable = registerPromptMarks(terminal, surfaceId);
+    const redrawScrollDisposable = preserveRedrawScroll(terminal);
 
     // Who is on the alternate screen, for Reset terminal state (#357). Prompt
     // starts reach it through the OSC 133 handler just registered.
@@ -2092,6 +2094,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       titleDisposable?.dispose();
       screenEventsDisposable?.dispose();
       promptMarkDisposable?.dispose();
+      redrawScrollDisposable.dispose();
       altScreenDisposable?.dispose();
 
       // Release every marker this terminal owned (issue #207).
