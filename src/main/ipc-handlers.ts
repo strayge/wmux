@@ -17,7 +17,7 @@ import { IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type Insertion
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
 import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
-import { clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
+import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps, type PiNativeOwner } from './pi-native-host';
@@ -609,6 +609,7 @@ let nativeLedger: PtyLedger | undefined;
 export const piNativeHost = new PiNativeHost({
   ...piNativeProcessDeps,
   resolveTarget: resolvePiNativeTarget,
+  report: (id, params) => { if (params) reportAgent(id as SurfaceId, params); else clearAgentState(id as SurfaceId); },
   ledger: {
     add: (pid, image) => { if (!nativeLedger) throw new Error('Native ledger not initialized'); nativeLedger.add(pid, image); },
     remove: pid => nativeLedger?.remove(pid),

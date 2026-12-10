@@ -1,6 +1,8 @@
 /** Transient document state survives reparenting, never session serialization. */
 export interface PiPresentation {
   draft: string;
+  dialogs: Map<string, { value: string; pending?: boolean }>;
+  dialogNotice?: string;
   promptPending?: boolean;
   promptNotice?: string;
   onPromptSettled?: () => void;
@@ -13,7 +15,7 @@ const states = new Map<string, PiPresentation>();
 export function piPresentation(id: string): PiPresentation {
   let state = states.get(id);
   if (!state) {
-    state = { draft: '', follow: true, top: 0, expanded: new Set() };
+    state = { draft: '', dialogs: new Map(), follow: true, top: 0, expanded: new Set() };
     states.set(id, state);
   }
   return state;

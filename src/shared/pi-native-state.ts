@@ -7,7 +7,7 @@ export type PiRecord = { [key: string]: unknown; type: string };
 export interface PiMessage { role: string; content: string | PiRecord[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
 export interface PiEntry { id: string; message: PiMessage; complete: boolean }
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
-export interface PiProjection { entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; model?: PiModel }
+export interface PiProjection { entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot {
   surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
   phase: 'starting' | 'live' | 'stopping' | 'failed' | 'stopped'; projection: PiProjection; error?: string;
@@ -50,8 +50,17 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(String(event.method))) {
     return { ...state, dialogs: [...state.dialogs.filter(d => d.id !== event.id), event] };
   }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && typeof event.message === 'string') {
+    return { ...state, notifications: [...(state.notifications ?? []), { id: entryId, message: event.message.slice(0, 4000), kind: ['warning', 'error'].includes(String(event.notifyType)) ? String(event.notifyType) : 'info' }].slice(-20) };
+  }
+  if (event.type === 'extension_ui_request' && event.method === 'setStatus' && typeof event.statusKey === 'string') {
+    const key = event.statusKey.slice(0, 200);
+    const statuses = (state.statuses ?? []).filter(s => s.key !== key);
+    if (typeof event.statusText === 'string') statuses.push({ key, text: event.statusText.slice(0, 1000) });
+    return { ...state, statuses: statuses.slice(-20) };
+  }
   if (event.type === 'dialog_closed') return { ...state, dialogs: state.dialogs.filter(d => d.id !== event.id) };
-  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], active: undefined };
+  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], statuses: [], active: undefined };
   if (['tool_execution_start', 'tool_execution_update', 'tool_execution_end'].includes(event.type) && typeof event.toolCallId === 'string') {
     const id = 'tool:' + event.toolCallId;
     const old = state.entries.find(e => e.id === id);

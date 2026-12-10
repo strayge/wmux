@@ -57,6 +57,43 @@ async function draft(value: string) {
 }
 
 describe('native Pi surface', () => {
+  it.each(['select', 'confirm', 'input', 'editor'])('routes inline %s answers to the owning pane without focus theft', async method => {
+    vi.mocked(rpc.bridge.attach).mockImplementation(async id => ({ ...snapshot(id), projection: { ...snapshot(id).projection, busy: false, dialogs: [{ type: 'extension_ui_request', id: 'question', method, title: '<script>Question</script>', message: 'Confirm?', options: ['First', 'Second'], prefill: 'line one\nline two' }] } }));
+    const focus = document.createElement('input'); document.body.append(focus); focus.focus();
+    await act(async () => root.render(React.createElement(React.Fragment, null, React.createElement(PiNativePane, { surface: surface(), bridge: rpc.bridge }), React.createElement(PiNativePane, { surface: surface('surf-other'), bridge: rpc.bridge }))));
+    expect(document.activeElement).toBe(focus); expect(container.querySelector('dialog')).toBeNull(); expect(container.querySelector('script')).toBeNull();
+    expect(button('Stop').disabled).toBe(false);
+    if (method === 'editor') {
+      const editor = container.querySelector<HTMLTextAreaElement>('[aria-label="Edit answer"]')!;
+      expect(editor.value).toBe('line one\nline two');
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); editor.dispatchEvent(event); expect(event.defaultPrevented).toBe(false);
+    }
+    await click(method === 'confirm' ? 'Yes' : 'Submit');
+    expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'question', method === 'confirm' ? { confirmed: true } : { value: method === 'select' ? 'First' : method === 'editor' ? 'line one\nline two' : '' });
+    expect(container.textContent).toContain('consumption is not acknowledged');
+    focus.remove(); killSurfacePty(surface('surf-other'));
+  });
+  it('Stop aborts a question outside a run; local notices neither answer nor overwrite the composer', async () => {
+    const initial = snapshot(); initial.projection.busy = false; initial.projection.dialogs = [{ type: 'extension_ui_request', id: 'q', method: 'input' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); await draft('human draft');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'extension_ui_request', method: 'notify', message: '<script>private notification</script>' } },
+      { seq: 2, event: { type: 'extension_ui_request', method: 'setStatus', statusKey: 'key', statusText: '<b>plain status</b>' } },
+      { seq: 3, event: { type: 'extension_ui_request', method: 'set_editor_text', text: 'overwrite' } },
+    ] }));
+    expect(container.textContent).toContain('<script>private notification</script>'); expect(container.querySelector('script')).toBeNull();
+    expect(container.textContent).toContain('<b>plain status</b>'); expect(piPresentation('surf-pi').draft).toBe('human draft');
+    expect(rpc.bridge.dialog).not.toHaveBeenCalled(); await click('Stop');
+    expect(rpc.bridge.abort).toHaveBeenCalledWith('surf-pi'); expect(rpc.bridge.stop).not.toHaveBeenCalled();
+  });
+  it('keeps partial dialog edits on remount and cancels explicitly without approval', async () => {
+    const initial = snapshot(); initial.projection.dialogs = [{ type: 'extension_ui_request', id: 'q', method: 'editor', prefill: 'initial' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    piPresentation('surf-pi').dialogs.get('g:q')!.value = 'partial\nedit';
+    await act(async () => root.render(null)); await mount();
+    expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Edit answer"]')!.value).toBe('partial\nedit');
+    await click('Cancel'); expect(rpc.bridge.dialog).toHaveBeenCalledWith('surf-pi', 'g', 'q', { cancelled: true });
+  });
   it('only explicit open launches; generic duplicate/reopen preserves target but no process/handle', async () => {
     const id = openNativePi(ws, pane)!;
     expect(rpc.bridge.start).toHaveBeenCalledWith(id, { host: 'context', shell: 'wsl.exe -d Ubuntu', cwd: '/work', originSurfaceId: 'surf-terminal' });

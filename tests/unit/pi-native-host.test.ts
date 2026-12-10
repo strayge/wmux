@@ -14,11 +14,16 @@ function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativ
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
   let auto = true;
+  let heldType: string | undefined;
+  let releaseWrite!: (error?: Error) => void;
+  const held = deferred();
   const record = (value: object) => child.stdout.write(JSON.stringify(value) + '\n');
   child.stdin = new Writable({ write(bytes, _encoding, done) {
     const request = JSON.parse(bytes.toString()); sent.push(request);
     if (auto && request.type !== 'extension_ui_response') record({ type: 'response', command: request.type, id: request.id, success: true, data: request.type === 'prompt' ? { disposition: 'handled' } : { messages: [] } });
-    done();
+    if (request.type === heldType) {
+      heldType = undefined; releaseWrite = error => done(error); held.resolve();
+    } else done();
   } });
   const close = () => { child.stdout.end(); child.stderr.end(); Object.assign(child, { exitCode: 0 }); child.emit('close', 0); };
   child.stdin.on('finish', close);
@@ -27,8 +32,9 @@ function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativ
   const invocation = vi.fn(async () => ({ file: 'C:\\node.exe', args: [], cwd: target.cwd, env: {} }));
   const force = vi.fn<(_child: ChildProcessWithoutNullStreams, _target: unknown, root?: { pid: number; startTime: string }) => Promise<void>>(async () => { if (child.exitCode === null) close(); });
   const ledger = { add: vi.fn(), remove: vi.fn() };
-  const host = new PiNativeHost({ resolveTarget, invocation, spawn, force, ledger, publish, requestMs: 200 });
-  return { host, child, sent, record, close, publish, spawn, invocation, force, ledger, manual: () => { auto = false; } };
+  const report = vi.fn();
+  const host = new PiNativeHost({ resolveTarget, invocation, spawn, force, ledger, publish, report, requestMs: 200 });
+  return { host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, manual: () => { auto = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -63,6 +69,192 @@ describe('native Pi JSONL and projection', () => {
 });
 
 describe('native Pi host lifetime', () => {
+  it.each(['select', 'confirm', 'input', 'editor'])('writes the exact %s response once and rejects stale generation/request', async method => {
+    const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', id: 'q', method, options: ['selected'] });
+    const answer = method === 'confirm' ? { confirmed: false } : { value: 'selected' };
+    await expect(f.host.dialog('surf-1', owner, 'old', 'q', answer)).rejects.toThrow('Stale');
+    await f.host.dialog('surf-1', owner, initial.generation, 'q', answer);
+    await expect(f.host.dialog('surf-1', owner, initial.generation, 'q', answer)).rejects.toThrow('Stale');
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toEqual([{ type: 'extension_ui_response', id: 'q', ...answer }]);
+    f.record({ type: 'extension_ui_request', id: 'cancel', method });
+    await f.host.dialog('surf-1', owner, initial.generation, 'cancel', { cancelled: true });
+    expect(f.sent.at(-1)).toEqual({ type: 'extension_ui_response', id: 'cancel', cancelled: true });
+    f.record({ type: 'extension_ui_request', id: 'exit', method }); f.close();
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toEqual([]);
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toHaveLength(2); await f.host.stopAll();
+  });
+  it('declares attention without text or keys; transmission is not completion and lifecycle supersedes stale forms', async () => {
+    const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    expect(f.report).toHaveBeenLastCalledWith('surf-1', { awaitingHuman: false, runDepth: 0, reason: undefined, choices: [] });
+    f.record({ type: 'agent_start' });
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'q', title: 'secret' });
+    expect(f.report).toHaveBeenLastCalledWith('surf-1', { awaitingHuman: true, runDepth: 1, reason: 'Answer in the native Pi pane', choices: [] });
+    await f.host.dialog('surf-1', owner, initial.generation, 'q', { value: 'answer' });
+    const count = f.report.mock.calls.length;
+    f.record({ type: 'agent_end' }); expect(f.report).toHaveBeenCalledTimes(count);
+    f.record({ type: 'auto_retry_start' });
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false, runDepth: 1 });
+    expect(f.host.attach('surf-1', owner).projection.busy).toBe(true);
+    f.record({ type: 'extension_ui_request', method: 'confirm', id: 'stale' });
+    f.record({ type: 'agent_settled' });
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toHaveLength(1);
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false, runDepth: 0 });
+    f.close(); expect(f.report).toHaveBeenLastCalledWith('surf-1'); await f.host.stopAll();
+  });
+  it('abort cancels live extension-command questions before abort without stopping the process', async () => {
+    const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', method: 'editor', id: 'outside' });
+    expect(f.host.attach('surf-1', owner).projection.busy).toBe(false);
+    await f.host.abort('surf-1', owner);
+    expect(f.sent.slice(-2).map(r => r.type)).toEqual(['extension_ui_response', 'abort']);
+    expect(f.sent.at(-2)).toEqual({ type: 'extension_ui_response', id: 'outside', cancelled: true });
+    expect(f.host.attach('surf-1', owner).phase).toBe('live'); await f.host.stopAll();
+  });
+  it('zero timeout has no expiry; positive expiry is main-owned across attach', async () => {
+    vi.useFakeTimers(); const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'zero', timeout: 0 });
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'expires', timeout: 100 });
+    await vi.advanceTimersByTimeAsync(60); f.host.attach('surf-1', owner);
+    await vi.advanceTimersByTimeAsync(41);
+    expect(f.host.attach('surf-1', owner).projection.dialogs.map(d => d.id)).toEqual(['zero']);
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true, runDepth: 0 });
+    await expect(f.host.dialog('surf-1', owner, initial.generation, 'expires', { value: 'late' })).rejects.toThrow('Stale');
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toEqual([]);
+    await f.host.abort('surf-1', owner); await f.host.stopAll();
+  });
+  it('answers a later question without terminal replies after a client deadline, expiry and async gap', async () => {
+    vi.useFakeTimers(); const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.manual(); const prompt = expect(f.host.prompt('surf-1', owner, '/ask')).rejects.toThrow('prompt deadline');
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'first', timeout: 300 });
+    await vi.advanceTimersByTimeAsync(201); await prompt;
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false });
+    await vi.advanceTimersByTimeAsync(100);
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'second' });
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true });
+    await f.host.dialog('surf-1', owner, initial.generation, 'second', { value: 'answer' });
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false, runDepth: 0 });
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toEqual([]);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('keeps queued and writing answers blocked through unrelated terminal replies, output and settlement', async () => {
+    vi.useFakeTimers(); const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.manual(); f.holdNextWrite('prompt');
+    const prompt = f.host.prompt('surf-1', owner, '/unrelated'); await f.held;
+    f.record({ type: 'agent_start' });
+    f.record({ type: 'extension_ui_request', method: 'confirm', id: 'q', timeout: 100 });
+    const answer = f.host.dialog('surf-1', owner, initial.generation, 'q', { confirmed: true });
+    await expect(f.host.dialog('surf-1', owner, initial.generation, 'q', { confirmed: false })).rejects.toThrow('Stale');
+    const request = f.sent.find(r => r.type === 'prompt')!;
+    f.record({ type: 'response', command: 'prompt', id: request.id, success: true, data: { disposition: 'handled' } });
+    expect(await prompt).toBe('handled');
+    for (const event of [
+      { type: 'message_update' }, { type: 'tool_execution_update' }, { type: 'agent_settled' },
+      { type: 'compaction_end', reason: 'manual' },
+    ]) { f.record(event); expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true }); }
+    expect(f.sent.some(r => r.type === 'extension_ui_response')).toBe(false);
+    const entered = deferred(); let finish!: () => void;
+    const write = vi.spyOn(f.child.stdin, 'write').mockImplementation((_bytes, callback) => {
+      finish = () => (callback as () => void)(); entered.resolve(); return true;
+    });
+    f.releaseWrite(); await entered.promise;
+    await vi.advanceTimersByTimeAsync(101);
+    for (const disposition of ['started', 'queued', 'handled']) {
+      f.record({ type: 'response', command: 'prompt', id: request.id, success: true, data: { disposition } });
+    }
+    f.record({ type: 'response', command: 'prompt', id: request.id, success: false, error: 'unrelated rejection' });
+    f.record({ type: 'agent_settled' }); f.record({ type: 'compaction_end', reason: 'manual' });
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toEqual([]);
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true, runDepth: 0 });
+    const seq = f.host.attach('surf-1', owner).seq;
+    finish(); await answer; write.mockRestore();
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false, runDepth: 0 });
+    expect(f.host.attach('surf-1', owner).seq).toBe(seq);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('preserves a different question emitted before an answer callback', async () => {
+    const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'first' });
+    f.holdNextResponse(); const answer = f.host.dialog('surf-1', owner, initial.generation, 'first', { value: 'answer' });
+    await f.held;
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'second' });
+    f.releaseWrite(); await answer;
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true });
+    expect(f.host.attach('surf-1', owner).projection.dialogs.map(d => d.id)).toEqual(['second']);
+    await f.host.dialog('surf-1', owner, initial.generation, 'second', { cancelled: true });
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false });
+    await f.host.stopAll();
+  });
+  it.each(['error', 'close', 'deadline'] as const)('does not acknowledge or revive attention after write %s', async failure => {
+    vi.useFakeTimers(); const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'q' });
+    f.holdNextResponse(); const answer = f.host.dialog('surf-1', owner, initial.generation, 'q', { value: 'answer' });
+    const result = failure === 'close' ? answer : expect(answer).rejects.toThrow(failure === 'error' ? 'write failed' : 'stdin deadline');
+    await f.held;
+    if (failure === 'error') f.releaseWrite(new Error('write failed'));
+    else {
+      if (failure === 'close') f.close(); else await vi.advanceTimersByTimeAsync(5001);
+      expect(f.report).toHaveBeenLastCalledWith('surf-1');
+      const count = f.report.mock.calls.length;
+      f.releaseWrite(); await result;
+      expect(f.report).toHaveBeenCalledTimes(count);
+    }
+    await result;
+    expect(f.report.mock.calls.some(([, params], index) => index > 1 && params?.awaitingHuman === false)).toBe(false);
+    await vi.advanceTimersByTimeAsync(2200); await f.host.stopAll();
+  });
+  it('settles unanswered run attention, but a subsequent claim blocks until its own write succeeds', async () => {
+    const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'agent_start' }); f.record({ type: 'extension_ui_request', method: 'input', id: 'q' });
+    for (const type of ['message_start', 'message_update', 'message_end', 'tool_execution_update', 'auto_retry_start']) {
+      f.record({ type }); expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true });
+    }
+    f.record({ type: 'agent_settled' });
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false, runDepth: 0 });
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toHaveLength(1);
+    f.holdNextResponse(); const answer = f.host.dialog('surf-1', owner, initial.generation, 'q', { value: 'late answer' });
+    await f.held;
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true, runDepth: 0 });
+    f.record({ type: 'agent_settled' });
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true });
+    f.releaseWrite(); await answer;
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: false, runDepth: 0 });
+    await f.host.stopAll();
+  });
+  it.each([false, true])('claims all cancellation targets before yielding to a concurrent answer (exit=%s)', async exit => {
+    const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
+    for (const id of ['a', 'b']) f.record({ type: 'extension_ui_request', method: 'input', id });
+    f.holdNextResponse(); const abort = f.host.abort('surf-1', owner);
+    const result = exit ? expect(abort).rejects.toThrow('not connected') : abort;
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toEqual([]);
+    await f.held;
+    await expect(f.host.dialog('surf-1', owner, initial.generation, 'b', { value: 'race' })).rejects.toThrow('Stale');
+    if (exit) f.close();
+    f.releaseWrite(); await result;
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toEqual(exit
+      ? [{ type: 'extension_ui_response', id: 'a', cancelled: true }]
+      : ['a', 'b'].map(id => ({ type: 'extension_ui_response', id, cancelled: true })));
+    if (!exit) {
+      expect(f.sent.at(-1)?.type).toBe('abort'); expect(f.host.attach('surf-1', owner).phase).toBe('live');
+    }
+    await f.host.stopAll();
+  });
+  it('bounds local notifications and keyed status without responses or declared activity', async () => {
+    const f = fixture(); await f.host.start('surf-1', owner, target, async () => {}); const count = f.report.mock.calls.length;
+    for (let i = 0; i < 30; i++) {
+      f.record({ type: 'extension_ui_request', method: 'notify', message: '<script>private</script>', id: String(i) });
+      f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: String(i), statusText: 'private' });
+    }
+    f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: '29', statusText: 'updated' });
+    f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: '28' });
+    const p = f.host.attach('surf-1', owner).projection;
+    expect(p.notifications).toHaveLength(20); expect(p.statuses).toHaveLength(19);
+    expect(p.statuses?.find(s => s.key === '29')?.text).toBe('updated');
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toEqual([]); expect(f.report).toHaveBeenCalledTimes(count);
+    await f.host.stopAll();
+  });
   it('resolves context only after authorization, publishes the canonical target and starts once', async () => {
     const gate = deferred(); const resolver = vi.fn(async () => target); const f = fixture(resolver);
     const starting = f.host.start('surf-1', owner, { host: 'context', shell: 'pwsh' }, () => gate.promise);

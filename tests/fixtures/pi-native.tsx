@@ -29,7 +29,11 @@ const bridge: PiNativeBridge = {
   abort: async id => { calls.push(['abort', id]); emit(id, { type: 'agent_settled' }); },
   models: async () => [{ provider: 'fixture', id: 'fake', name: 'Fake model' }],
   setModel: async (id, provider, modelId) => { const model = { provider, id: modelId }; emit(id, { type: 'model_changed', model }); return model; },
-  stop: async id => { calls.push(['stop', id]); }, dialog: async () => {},
+  stop: async id => { calls.push(['stop', id]); }, dialog: async (id, generation, requestId, answer) => {
+    const snapshot = snapshots.get(id)!;
+    if (snapshot.generation !== generation || !snapshot.projection.dialogs.some(d => d.id === requestId)) throw new Error('Stale Pi dialog');
+    calls.push(['dialog', id, generation, requestId, answer]); emit(id, { type: 'dialog_closed', id: requestId });
+  },
   onEvents: cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
 };
 const style = document.createElement('style');

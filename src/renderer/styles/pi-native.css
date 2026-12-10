@@ -27,3 +27,9 @@
 .pi-native__image-scroll { overflow: auto; height: calc(100% - 32px); margin-top: 6px; }
 .pi-native__image-scroll img { max-width: none; max-height: none; }
 .pi-native__failure { color: var(--ui-text-primary); }
+.pi-native__auxiliary { max-height: 35%; overflow: auto; flex-shrink: 0; }
+.pi-native__dialog { padding: 6px 8px; border-top: 1px solid var(--ui-accent); overflow-wrap: anywhere; }
+.pi-native__dialog p { margin: 4px 0; white-space: pre-wrap; }
+.pi-native__dialog fieldset { border: 0; padding: 0; margin: 4px 0 0; min-width: 0; }
+.pi-native__dialog input, .pi-native__dialog select, .pi-native__dialog textarea { display: block; box-sizing: border-box; width: 100%; margin: 4px 0; font: inherit; color: inherit; background: var(--ui-bg-2); border: 1px solid rgba(var(--ui-overlay-rgb), .15); }
+.pi-native__dialog-actions { display: flex; gap: 5px; }

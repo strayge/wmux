@@ -29,6 +29,16 @@ const declared = (over: Partial<DeclaredAgentSnapshot> = {}): DeclaredAgentSnaps
 });
 
 describe('rollupAgents', () => {
+  it('identifies only declared live native Pi and never offers terminal choices', () => {
+    const tree = leaf('pane-1', [{ id: 'surf-native', customTitle: 'Human title' }]);
+    if (tree.type !== 'leaf') throw new Error('leaf');
+    tree.surfaces[0].type = 'pi';
+    const workspaces = [ws('ws-1', 'alpha', tree)];
+    expect(rollupAgents(workspaces, {}, NOW).roster).toEqual([]);
+    expect(rollupAgents(workspaces, { 'surf-native': declared({ state: 'unknown' }) }, NOW).roster).toEqual([]);
+    const result = rollupAgents(workspaces, { 'surf-native': declared({ state: 'blocked', choices: [{ id: 'yes', label: 'Yes' }] }) }, NOW);
+    expect(result.roster[0]).toMatchObject({ kind: 'pi', label: 'Human title', choices: [], identitySource: null, state: 'blocked' });
+  });
   it('reports nothing when no surface has declared a state', () => {
     const out = rollupAgents([ws('ws-1', 'alpha', leaf('pane-1', [{ id: 'surf-a' }]))], {}, NOW);
     expect(out.totals).toEqual({ blocked: 0, question: 0, working: 0, idle: 0, unknown: 0, total: 0 });

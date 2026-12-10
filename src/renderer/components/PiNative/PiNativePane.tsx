@@ -6,6 +6,7 @@ import { renderMarkdown } from '../Markdown/markdown-utils';
 import { isHttpUrl, openLinkFromBridge } from '../../utils/open-link';
 import { isCurrentPiPresentation, piPresentation } from '../../utils/pi-native-presentation';
 import PiImage from './PiImage';
+import PiDialogs from './PiDialogs';
 import { attachPi } from './attach-pi';
 import { piBridge, pinPiTarget } from './open-pi';
 import '../../styles/pi-native.css';
@@ -152,7 +153,7 @@ export default function PiNativePane({ surface, visible = true, bridge = piBridg
         const model = models.find(m => `${m.provider}/${m.id}` === e.target.value);
         if (model) void action(async () => { await bridge.setModel(id, model.provider, model.id); setNotice('Model selected'); });
       }}><option value="" disabled>Select model</option>{models.map(m => <option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>{m.provider} · {m.name ?? m.id}</option>)}</select>}
-      <button disabled={!snapshot?.projection.busy} onClick={() => void action(() => bridge.abort(id))}>Stop</button>
+      <button disabled={snapshot?.phase !== 'live' || !snapshot.projection.busy && !snapshot.projection.dialogs.length} onClick={() => void action(() => bridge.abort(id))}>Stop</button>
     </header>
     <div className="pi-native__target">{target ? `${target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : 'Windows'} · ${target.cwd}` : 'Target resolving / not started'}</div>
     <div className="pi-native__notice">Experimental RPC UI · Custom TUI widgets (including pi-ask) unavailable. No session restore or extension parity.</div>
@@ -171,6 +172,11 @@ export default function PiNativePane({ surface, visible = true, bridge = piBridg
       presentation.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       setFollowing(presentation.follow);
     }}><div ref={content}>{snapshot?.projection.entries.map(entry => <Entry key={entry.id} entry={entry} surfaceId={id} visible={visible} />)}</div></div>
+    <div className="pi-native__auxiliary">
+      {snapshot && <PiDialogs snapshot={snapshot} bridge={bridge} />}
+      {!!snapshot?.projection.notifications?.length && <details className="pi-native__notice"><summary>Notifications · {snapshot.projection.notifications.length}</summary>{snapshot.projection.notifications.map(n => <div key={n.id}>{n.kind}: {n.message}</div>)}</details>}
+      {!!snapshot?.projection.statuses?.length && <div className="pi-native__notice pi-native__statuses">{snapshot.projection.statuses.map(s => <div key={s.key}>{s.text}</div>)}</div>}
+    </div>
     {!following && <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>Jump to latest</button>}
     <textarea aria-label="Message Pi" placeholder="Message Pi · Enter sends · Shift+Enter newline" value={draft} onChange={e => { presentation.draft = e.target.value; refreshPresentation(n => n + 1); }} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onKeyDown={e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !composing.current && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void send(); }

@@ -140,6 +140,18 @@ describe('session: hello gate (#254 rule 1)', () => {
 });
 
 describe('session: scope', () => {
+  it('a native surface without a live PTY cannot receive remote send or keys', async () => {
+    const h = await greeted(); h.state.live = false;
+    await h.frame({ t: 'attach', s: S });
+    expect(h.sent).toContainEqual({ t: 'term.error', s: S, code: 'no-terminal', message: 'No such terminal.' });
+    expect(h.deps.onAttach).not.toHaveBeenCalled();
+    await h.frame({ t: 'send', s: S, nonce: nonce(), text: 'answer', submit: true });
+    await h.frame({ t: 'key', s: S, nonce: nonce(), key: 'enter' });
+    expect(h.calls).toEqual([]);
+    expect(h.acks()).toHaveLength(2);
+    expect(h.acks().every(a => !a.ok && a.code === 'gone')).toBe(true);
+    expect(h.ops.deliverAnswer).not.toHaveBeenCalled();
+  });
   it('a viewer can never cause a write, a noteHumanInput or an answer', async () => {
     const h = await greeted({ scope: 'viewer' });
     await h.frame({ t: 'send', s: S, nonce: nonce(), text: 'rm -rf /', submit: true, force: ['blocked', 'multiline'] });

@@ -2,6 +2,7 @@
  * Main-owned Pi RPC (Windows 1.6.0 / Linux 1.6.1). Attach is read-only;
  * destructive store/window transitions own lifetime. No SDK or user-config writes.
  */
+import type { ReportAgentParams } from './agent-state';
 import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
 import { win32 } from 'path';
@@ -13,6 +14,8 @@ export interface PiNativeOwner { windowId: string; webContentsId: number }
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 interface Runtime {
   controller: AbortController; target?: PiNativeTarget;
+  attention: Map<string, { answered: boolean; duringRun: boolean }>;
+  declared?: string; reportedAt?: number;
   owner: PiNativeOwner; snapshot: PiNativeSnapshot; child?: ChildProcessWithoutNullStreams;
   root?: PiNativeLinuxRoot; pending: Map<string, Pending>; writes: Promise<void>;
   launch?: Promise<PiNativeSnapshot>; stop?: Promise<void>; closed: boolean; stopping?: boolean;
@@ -28,6 +31,7 @@ export interface PiNativeHostDeps {
   force(child: ChildProcessWithoutNullStreams, target: PiNativeTarget, root?: PiNativeLinuxRoot): Promise<void>;
   ledger: { add(pid: number, image: string): void; remove(pid: number): void };
   publish(owner: PiNativeOwner, batch: PiNativeBatch): void;
+  report?(surfaceId: string, params?: ReportAgentParams): void;
   requestMs?: number;
 }
 export const piNativeProcessDeps = {
@@ -98,7 +102,7 @@ export class PiNativeHost {
     const existing = this.records.get(id);
     if (existing) { const r = this.owned(id, owner); return r.launch ?? Promise.resolve(this.attach(id, owner)); }
     // Reserve BEFORE any await: close/quit can cancel authorization and discovery.
-    const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+    const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     this.records.set(id, r);
     r.launch = (async () => {
       try {
@@ -180,9 +184,45 @@ export class PiNativeHost {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
     const seq = ++r.snapshot.seq;
     r.snapshot.projection = reducePiEvent(r.snapshot.projection, event, `${r.snapshot.generation}:${seq}`);
+    this.declare(r, event);
     r.batch.push({ seq, event });
     if (!r.timer) r.timer = setTimeout(() => this.flush(r), 16);
     if (r.batch.length >= 128) this.flush(r);
+  }
+  private declare(r: Runtime, event: PiRecord): void {
+    const closed = event.type === 'runtime_closed' || event.type === 'runtime_phase' && ['failed', 'stopped', 'stopping'].includes(String(event.phase));
+    const progress = /^(agent_start|auto_retry_start|compaction_start|message_(start|update|end)|tool_execution_(start|update|end)|summarization_retry_attempt_start)$/.test(event.type);
+    const settled = event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual';
+    if (closed) {
+      r.attention.clear();
+      if (r.declared !== 'closed') this.deps.report?.(r.snapshot.surfaceId);
+      r.declared = 'closed';
+      return;
+    }
+    if (r.snapshot.phase === 'failed' || r.closed || r.stopping) return;
+    if (event.type === 'extension_ui_request' && r.snapshot.projection.dialogs.some(d => d.id === event.id)) {
+      r.attention.set(String(event.id), { answered: false, duringRun: r.snapshot.projection.busy });
+    } else if (event.type === 'dialog_closed') {
+      if (event.expired === true) r.attention.delete(String(event.id));
+      else {
+        // A settled run may have retired this still-visible unanswered form.
+        // Claiming it must block again until its own write succeeds.
+        r.attention.set(String(event.id), { answered: true, duringRun: r.snapshot.projection.busy });
+      }
+    } else if (settled) {
+      for (const [id, attention] of r.attention) {
+        if (!attention.answered && event.type === 'agent_settled' && attention.duringRun) r.attention.delete(id);
+      }
+    } else if (!progress && event.type !== 'initial_state') return;
+    this.reportStatus(r);
+  }
+  private reportStatus(r: Runtime): void {
+    if (r.snapshot.phase === 'failed' || r.snapshot.phase === 'stopped' || r.closed || r.stopping) return;
+    const signature = `${r.attention.size ? 'blocked' : 'unblocked'}:${r.snapshot.projection.busy ? 'working' : 'idle'}`;
+    // Streaming is evidence of freshness, not a reason to broadcast each token.
+    if (signature === r.declared && Date.now() - (r.reportedAt ?? 0) < 60000) return;
+    r.declared = signature; r.reportedAt = Date.now();
+    this.deps.report?.(r.snapshot.surfaceId, { awaitingHuman: r.attention.size > 0, runDepth: r.snapshot.projection.busy ? 1 : 0, reason: r.attention.size ? 'Answer in the native Pi pane' : undefined, choices: [] });
   }
   private flush(r: Runtime): void {
     clearTimeout(r.timer); r.timer = undefined;
@@ -214,10 +254,10 @@ export class PiNativeHost {
       // Unknown additive records never become a second transcript or IPC flood.
       if (!/^(agent_(start|end|settled)|message_(start|update|end)|tool_execution_(start|update|end)|auto_retry_(start|end)|compaction_(start|end)|summarization_retry_(scheduled|attempt_start|finished)|queue_update|extension_ui_request|extension_error)$/.test(event.type)) return;
       this.emit(r, event);
-      if (event.type === 'extension_ui_request' && r.snapshot.projection.dialogs.some(d => d.id === event.id) && typeof event.timeout === 'number' && event.timeout >= 0) {
+      if (event.type === 'extension_ui_request' && r.snapshot.projection.dialogs.some(d => d.id === event.id) && typeof event.timeout === 'number' && event.timeout > 0) {
         const id = String(event.id);
         clearTimeout(r.dialogs.get(id));
-        r.dialogs.set(id, setTimeout(() => { r.dialogs.delete(id); this.emit(r, { type: 'dialog_closed', id }); }, Math.min(event.timeout, 2147483647)));
+        r.dialogs.set(id, setTimeout(() => { r.dialogs.delete(id); this.emit(r, { type: 'dialog_closed', id, expired: true }); }, Math.min(event.timeout, 2147483647)));
       }
     }
   }
@@ -241,7 +281,16 @@ export class PiNativeHost {
         void this.stop(r.snapshot.surfaceId, r.owner, false).catch(() => {});
       }, 5000);
       r.writeTimers.add(timer);
-      r.child.stdin.write(JSON.stringify(record) + '\n', error => { clearTimeout(timer); r.writeTimers.delete(timer); if (error) reject(error); else resolve(); });
+      r.child.stdin.write(JSON.stringify(record) + '\n', error => {
+        clearTimeout(timer); r.writeTimers.delete(timer);
+        if (error) { reject(error); return; }
+        // This is handoff to stdin, not acknowledgment that Pi consumed the answer.
+        if (record.type === 'extension_ui_response' && !r.closed && !r.stopping && r.snapshot.phase === 'live') {
+          r.attention.delete(String(record.id));
+          this.reportStatus(r);
+        }
+        resolve();
+      });
     }));
     r.writes = write.catch(() => {});
     return write;
@@ -287,11 +336,13 @@ export class PiNativeHost {
     await this.write(r, { type: 'extension_ui_response', id: requestId, ...fields });
   }
   private async cancelDialogs(r: Runtime): Promise<void> {
-    for (const d of [...r.snapshot.projection.dialogs]) {
+    const dialogs = [...r.snapshot.projection.dialogs];
+    // Claim every target before the first write can yield to another answer.
+    for (const d of dialogs) {
       clearTimeout(r.dialogs.get(String(d.id))); r.dialogs.delete(String(d.id));
       this.emit(r, { type: 'dialog_closed', id: d.id });
-      await this.write(r, { type: 'extension_ui_response', id: d.id, cancelled: true });
     }
+    for (const d of dialogs) await this.write(r, { type: 'extension_ui_response', id: d.id, cancelled: true });
   }
   private forceRuntime(r: Runtime): Promise<void> {
     if (r.cleanup) return r.cleanup;
