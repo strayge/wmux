@@ -103,9 +103,10 @@ export class PiNativeHost {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
     if (this.quitting) return Promise.reject(new Error('Native Pi is shutting down'));
-    if (this.tombstones.has(id)) {
-      this.attach(id, owner);
-      if (!options.restart) return Promise.resolve(this.attach(id, owner));
+    const tombstone = this.tombstones.get(id);
+    const displaced = tombstone && (tombstone.owner.windowId !== owner.windowId || tombstone.owner.webContentsId !== owner.webContentsId) ? tombstone : undefined;
+    if (tombstone) {
+      if (!displaced && !options.restart) return Promise.resolve(this.attach(id, owner));
       this.tombstones.delete(id);
     }
     const existing = this.records.get(id);
@@ -118,6 +119,7 @@ export class PiNativeHost {
     // Reserve BEFORE any await: close/quit can cancel authorization and discovery.
     const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     this.records.set(id, r);
+    let authorized = false;
     r.launch = (async () => {
       try {
         if (options.sessionFile !== undefined) {
@@ -128,6 +130,7 @@ export class PiNativeHost {
         }
         await launchDeadline(authorize(), this.deps.requestMs ?? 30000);
         this.checkStarting(r);
+        authorized = true;
         const target = input?.host === 'context'
           ? await launchDeadline(this.deps.resolveTarget ? this.deps.resolveTarget(input, r.controller.signal) : Promise.reject(new Error('Native Pi target resolver unavailable')), this.deps.requestMs ?? 30000)
           : input;
@@ -198,7 +201,15 @@ export class PiNativeHost {
         if (r.child && !r.stop) void this.stop(id, owner, false).catch(() => {});
         throw error;
       }
-    })().finally(() => { r.launch = undefined; this.release(r); });
+    })().finally(() => {
+      r.launch = undefined;
+      // A rejected or cancelled claim must not replace the previous owner's closed lifetime.
+      if (displaced && !authorized && this.records.get(id) === r) {
+        clearTimeout(r.timer); r.batch = [];
+        this.records.delete(id);
+        this.tombstones.set(id, displaced);
+      } else this.release(r);
+    });
     return r.launch;
   }
   private reserveSession(r: Runtime, target: PiNativeTarget, file: string): void {

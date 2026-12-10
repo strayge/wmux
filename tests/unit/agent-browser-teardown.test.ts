@@ -645,8 +645,10 @@ describe('app quit wiring', () => {
     expect(body.indexOf('ptyManager.killAll()')).toBeLessThan(body.indexOf('event.preventDefault()'));
   });
 
-  it('quits on both outcomes of the teardown, not only on success', () => {
-    expect(willQuit()).toMatch(/teardownAgentBrowser\(agentBrowserTeardownDeps\)\.then\(finish, finish\)/);
+  it('finishes combined native and conditional browser teardown on either outcome', () => {
+    const body = willQuit();
+    expect(body).toContain('const nativeShutdown = piNativeHost.stopAll().then(() => piNativeHost.forceAll())');
+    expect(body).toMatch(/Promise\.allSettled\(\[\s*nativeShutdown,\s*\.\.\.\(agentBrowserPending \? \[teardownAgentBrowser\(agentBrowserTeardownDeps\)\] : \[\]\),?\s*\]\)\.then\(finish, finish\)/);
   });
 
   /**
@@ -665,7 +667,8 @@ describe('app quit wiring', () => {
   // quit-sequence.test.ts pins the decision itself.
   it('does not defer at all when there is nothing to tear down', () => {
     const body = willQuit();
-    expect(body).toContain('agentBrowserPending, alreadyDeferred: quitDeferred');
+    expect(body).toContain('const nativePending = piNativeHost.pendingCount > 0');
+    expect(body).toContain('planQuit({ ptysAtQuit, agentBrowserPending, nativePending, alreadyDeferred: quitDeferred })');
     expect(body).toContain('if (!plan.defer) return;');
   });
 
