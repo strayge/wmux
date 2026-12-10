@@ -5,15 +5,16 @@
 import type { ReportAgentParams } from './agent-state';
 import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
-import { win32 } from 'path';
+import { win32, posix } from 'path';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStart, type PiNativeLaunchContext, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel } from '../shared/pi-native-state';
-import { windowsPiInvocation, wslPiInvocation, spawnPiNative, stopPiNative, forceWindowsPi, forceWslPi, parsePiNativeLinuxRoot, type PiNativeInvocation, type PiNativeLinuxRoot } from './pi-native-launch';
+import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeLaunchContext, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel } from '../shared/pi-native-state';
+import { validatePiNativeSession, piNativeSessionExists, windowsPiInvocation, wslPiInvocation, spawnPiNative, stopPiNative, forceWindowsPi, forceWslPi, parsePiNativeLinuxRoot, type PiNativeInvocation, type PiNativeLinuxRoot } from './pi-native-launch';
 
 export interface PiNativeOwner { windowId: string; webContentsId: number }
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 interface Runtime {
   controller: AbortController; target?: PiNativeTarget;
+  sessionKey?: string; initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
   declared?: string; reportedAt?: number;
   owner: PiNativeOwner; snapshot: PiNativeSnapshot; child?: ChildProcessWithoutNullStreams;
@@ -26,7 +27,8 @@ interface Runtime {
 }
 export interface PiNativeHostDeps {
   resolveTarget?(context: PiNativeLaunchContext, signal: AbortSignal): Promise<PiNativeTarget>;
-  invocation(target: PiNativeTarget): Promise<PiNativeInvocation>;
+  invocation(target: PiNativeTarget, sessionFile?: string): Promise<PiNativeInvocation>;
+  sessionExists?(target: PiNativeTarget, file: string): Promise<boolean>;
   spawn(invocation: PiNativeInvocation): ChildProcessWithoutNullStreams;
   force(child: ChildProcessWithoutNullStreams, target: PiNativeTarget, root?: PiNativeLinuxRoot): Promise<void>;
   ledger: { add(pid: number, image: string): void; remove(pid: number): void };
@@ -35,7 +37,8 @@ export interface PiNativeHostDeps {
   requestMs?: number;
 }
 export const piNativeProcessDeps = {
-  invocation: async (target: PiNativeTarget) => target.host === 'windows' ? windowsPiInvocation(target.cwd) : wslPiInvocation(target),
+  invocation: async (target: PiNativeTarget, sessionFile?: string) => target.host === 'windows' ? windowsPiInvocation(target.cwd, sessionFile) : wslPiInvocation(target, sessionFile),
+  sessionExists: piNativeSessionExists,
   spawn: spawnPiNative,
   force: async (child: ChildProcessWithoutNullStreams, target: PiNativeTarget, root?: PiNativeLinuxRoot) => {
     if (target.host === 'windows') await forceWindowsPi(child, 1500);
@@ -96,16 +99,33 @@ export class PiNativeHost {
     }
     return structuredClone(this.owned(id, owner).snapshot);
   }
-  start(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>): Promise<PiNativeSnapshot> {
+  start(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>, options: PiNativeStartOptions = {}): Promise<PiNativeSnapshot> {
+    if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
+      || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
     if (this.quitting) return Promise.reject(new Error('Native Pi is shutting down'));
-    if (this.tombstones.has(id)) return Promise.resolve(this.attach(id, owner));
+    if (this.tombstones.has(id)) {
+      this.attach(id, owner);
+      if (!options.restart) return Promise.resolve(this.attach(id, owner));
+      this.tombstones.delete(id);
+    }
     const existing = this.records.get(id);
-    if (existing) { const r = this.owned(id, owner); return r.launch ?? Promise.resolve(this.attach(id, owner)); }
+    if (existing) {
+      const old = this.owned(id, owner);
+      if (!options.restart || old.launch) return old.launch ?? Promise.resolve(this.attach(id, owner));
+      if (old.stopping || !['failed', 'stopped'].includes(old.snapshot.phase) || old.child && (!old.closed || !old.cleanupDone)) return Promise.reject(new Error('Native Pi runtime is not safely closed'));
+      old.destructive = true; this.release(old); this.tombstones.delete(id);
+    }
     // Reserve BEFORE any await: close/quit can cancel authorization and discovery.
     const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     this.records.set(id, r);
     r.launch = (async () => {
       try {
+        if (options.sessionFile !== undefined) {
+          if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
+          this.validateTarget(input);
+          validatePiNativeSession(input, options.sessionFile);
+          this.reserveSession(r, input, options.sessionFile);
+        }
         await launchDeadline(authorize(), this.deps.requestMs ?? 30000);
         this.checkStarting(r);
         const target = input?.host === 'context'
@@ -115,13 +135,16 @@ export class PiNativeHost {
         this.validateTarget(target);
         r.target = target; r.snapshot.target = target;
         this.emit(r, { type: 'runtime_target', target });
-        const invocation = await launchDeadline(this.deps.invocation(target), this.deps.requestMs ?? 30000);
+        if (options.sessionFile !== undefined && target.host === 'windows' && !await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(target, options.sessionFile), this.deps.requestMs ?? 30000)) throw new Error('Native Pi session missing, empty or not a regular file');
+        this.checkStarting(r);
+        const invocation = await launchDeadline(this.deps.invocation(target, options.sessionFile), this.deps.requestMs ?? 30000);
         this.checkStarting(r);
         const child = r.child = this.deps.spawn(invocation);
         const parser = new PiJsonl(event => this.receive(r, event));
-        child.stdout.on('data', (data: Buffer) => { try { parser.push(data); } catch (e) { this.fail(r, e); void this.stop(id, owner, false).catch(() => {}); } });
+        child.stdout.on('data', (data: Buffer) => { if (this.records.get(id) !== r) return; try { parser.push(data); } catch (e) { this.fail(r, e); void this.stop(id, owner, false).catch(() => {}); } });
         let stderr = '';
         child.stderr.on('data', (data: Buffer) => {
+          if (this.records.get(id) !== r) return;
           const text = data.toString('utf8');
           r.diagnostics = (r.diagnostics + text).slice(-8192);
           stderr += text;
@@ -144,6 +167,7 @@ export class PiNativeHost {
         child.stdin.on('error', e => this.fail(r, e));
         child.on('error', e => this.fail(r, e));
         child.once('close', () => {
+          if (this.records.get(id) !== r) return;
           r.closed = true;
           try { parser.push(new Uint8Array(), true); } catch (e) { this.fail(r, e); }
           this.rejectPending(r, new Error('Native Pi exited: ' + r.diagnostics));
@@ -157,12 +181,16 @@ export class PiNativeHost {
           this.release(r);
         });
         if (child.pid) this.deps.ledger.add(child.pid, invocation.file.replaceAll('\\', '/').split('/').pop()!);
-        await this.request(r, 'get_state');
-        // Fresh launch only; no prompt may be sent until initialization completes.
+        const state = await this.request(r, 'get_state') as { isStreaming?: boolean; isCompacting?: boolean; model?: unknown; sessionFile?: unknown };
+        // One history load per generation; subsequent attachments use the snapshot.
         await this.request(r, 'get_messages');
         this.checkStarting(r);
         r.snapshot.phase = 'live';
         this.emit(r, { type: 'runtime_phase', phase: 'live' });
+        if (options.sessionFile === undefined) this.emit(r, { type: 'session_metadata', sessionFile: null });
+        await this.updateMetadata(r, state && Object.hasOwn(state, 'sessionFile') ? state.sessionFile : options.sessionFile).catch(() => { /* An unavailable metadata probe is not a failed launch. */ });
+        r.initialized = true;
+        if (r.metadataDirty) this.refreshMetadata(r);
         return this.attach(id, owner);
       } catch (error) {
         r.controller.abort();
@@ -172,6 +200,43 @@ export class PiNativeHost {
       }
     })().finally(() => { r.launch = undefined; this.release(r); });
     return r.launch;
+  }
+  private reserveSession(r: Runtime, target: PiNativeTarget, file: string): void {
+    const key = target.host === 'windows' ? 'windows:' + win32.normalize(file).toLowerCase() : 'wsl:' + target.distro.toLowerCase() + ':' + posix.normalize(file);
+    for (const other of this.records.values()) {
+      if (other !== r && other.sessionKey === key && (other.snapshot.phase === 'starting' || other.stopping || other.child && (!other.closed || !other.cleanupDone))) throw new Error('Native Pi session already has a writer');
+    }
+    r.sessionKey = key;
+  }
+  private currentLive(r: Runtime): boolean { return this.records.get(r.snapshot.surfaceId) === r && r.snapshot.phase === 'live' && !r.closed && !r.stopping; }
+  private async updateMetadata(r: Runtime, file: unknown): Promise<void> {
+    if (!this.currentLive(r)) return;
+    if (file === undefined || file === null) {
+      r.sessionKey = undefined;
+      if (r.snapshot.sessionFile !== null) this.emit(r, { type: 'session_metadata', sessionFile: null });
+      return;
+    }
+    validatePiNativeSession(r.target!, file);
+    // Reserve synchronously before the filesystem probe can yield to another start.
+    this.reserveSession(r, r.target!, file);
+    // Persistence proof survives transient filesystem/WSL unavailability.
+    if (file === r.snapshot.sessionFile) return;
+    const exists = await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(r.target!, file), this.deps.requestMs ?? 30000);
+    if (!this.currentLive(r)) return;
+    const value = exists ? file : null;
+    if (r.snapshot.sessionFile !== value) this.emit(r, { type: 'session_metadata', sessionFile: value });
+  }
+  private refreshMetadata(r: Runtime): void {
+    r.metadataDirty = true;
+    if (!r.initialized || r.refreshing || !this.currentLive(r)) return;
+    r.refreshing = true;
+    void (async () => {
+      do {
+        r.metadataDirty = false;
+        const state = await this.request(r, 'get_state') as { sessionFile?: unknown };
+        await this.updateMetadata(r, state?.sessionFile);
+      } while (r.metadataDirty && this.currentLive(r));
+    })().catch(() => { /* Metadata failure must not change run state or invent a saved handle. */ }).finally(() => { r.refreshing = false; });
   }
   private checkStarting(r: Runtime): void { if (r.snapshot.phase !== 'starting' || this.quitting) throw new Error('Native Pi launch cancelled'); }
   private validateTarget(t: PiNativeTarget): void {
@@ -183,6 +248,7 @@ export class PiNativeHost {
   private emit(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
     const seq = ++r.snapshot.seq;
+    if (event.type === 'session_metadata') r.snapshot.sessionFile = event.sessionFile as string | null;
     r.snapshot.projection = reducePiEvent(r.snapshot.projection, event, `${r.snapshot.generation}:${seq}`);
     this.declare(r, event);
     r.batch.push({ seq, event });
@@ -226,34 +292,31 @@ export class PiNativeHost {
   }
   private flush(r: Runtime): void {
     clearTimeout(r.timer); r.timer = undefined;
-    if (!r.batch.length) return;
+    if (this.records.get(r.snapshot.surfaceId) !== r || !r.batch.length) return;
     const events = r.batch; r.batch = [];
     this.deps.publish(r.owner, { surfaceId: r.snapshot.surfaceId, generation: r.snapshot.generation, events });
   }
   private receive(r: Runtime, event: PiRecord): void {
+    if (this.records.get(r.snapshot.surfaceId) !== r) return;
     if (event.type === 'response') {
+      // An extension command can finish after its caller's deadline, without a run.
+      if (event.command === 'prompt' && event.success === true) this.refreshMetadata(r);
       const p = r.pending.get(String(event.id));
       if (!p) return;
       r.pending.delete(String(event.id)); clearTimeout(p.timer);
       if (event.success === true) {
-        if (event.command === 'get_state') {
+        if (event.command === 'get_state' && !r.initialized) {
           const state = event.data as { isStreaming?: boolean; isCompacting?: boolean; model?: unknown };
           this.emit(r, { type: 'initial_state', busy: !!state?.isStreaming || !!state?.isCompacting, model: state?.model });
         }
-        if (event.command === 'get_messages') {
-          const messages = (event.data as { messages?: unknown[] })?.messages ?? [];
-          for (const message of messages) {
-            const m = message as { role?: string; timestamp?: number; toolCallId?: string };
-            const exists = r.snapshot.projection.entries.some(e => m.toolCallId ? e.message.toolCallId === m.toolCallId : m.timestamp !== undefined && e.message.timestamp === m.timestamp && e.message.role === m.role);
-            if (!exists) this.emit(r, { type: 'message_end', message });
-          }
-        }
+        if (event.command === 'get_messages') this.emit(r, { type: 'initial_history', messages: (event.data as { messages?: unknown[] })?.messages ?? [] });
         p.resolve(event.data);
       } else p.reject(new Error(String(event.error ?? 'Pi RPC failed')));
     } else {
       // Unknown additive records never become a second transcript or IPC flood.
       if (!/^(agent_(start|end|settled)|message_(start|update|end)|tool_execution_(start|update|end)|auto_retry_(start|end)|compaction_(start|end)|summarization_retry_(scheduled|attempt_start|finished)|queue_update|extension_ui_request|extension_error)$/.test(event.type)) return;
       this.emit(r, event);
+      if (event.type === 'agent_settled' || event.type === 'compaction_end' || event.type === 'message_end' && (event.message as { role?: string })?.role === 'assistant') this.refreshMetadata(r);
       if (event.type === 'extension_ui_request' && r.snapshot.projection.dialogs.some(d => d.id === event.id) && typeof event.timeout === 'number' && event.timeout > 0) {
         const id = String(event.id);
         clearTimeout(r.dialogs.get(id));
@@ -266,6 +329,7 @@ export class PiNativeHost {
     r.pending.clear();
   }
   private fail(r: Runtime, error: unknown): void {
+    if (this.records.get(r.snapshot.surfaceId) !== r) return;
     r.snapshot.error = String(error); r.snapshot.phase = 'failed';
     this.rejectPending(r, new Error(String(error)));
     this.emit(r, { type: 'runtime_phase', phase: 'failed', error: r.snapshot.error });
@@ -273,10 +337,11 @@ export class PiNativeHost {
   private write(r: Runtime, record: PiRecord): Promise<void> {
     const write = r.writes.then(() => new Promise<void>((resolve, reject) => {
       if (record.type !== 'extension_ui_response' && !r.pending.has(String(record.id))) { resolve(); return; }
-      if (!r.child || r.closed || r.child.stdin.destroyed) { reject(new Error('Native Pi is not connected')); return; }
+      if (this.records.get(r.snapshot.surfaceId) !== r || !r.child || r.closed || r.child.stdin.destroyed) { reject(new Error('Native Pi is not connected')); return; }
       // Serialize through completion callbacks rather than growing stdin's buffer.
       const timer = setTimeout(() => {
         r.writeTimers.delete(timer);
+        if (this.records.get(r.snapshot.surfaceId) !== r) { reject(new Error('Native Pi closed')); return; }
         const error = new Error('Native Pi stdin deadline'); reject(error); this.fail(r, error);
         void this.stop(r.snapshot.surfaceId, r.owner, false).catch(() => {});
       }, 5000);
@@ -306,7 +371,8 @@ export class PiNativeHost {
   private live(id: string, owner: PiNativeOwner): Runtime { const r = this.owned(id, owner); if (r.snapshot.phase !== 'live') throw new Error('Native Pi is not live'); return r; }
   async prompt(id: string, owner: PiNativeOwner, message: string): Promise<PiPromptDisposition> {
     if (typeof message !== 'string' || !message.trim() || message.length > 1000000) throw new Error('Invalid Pi prompt');
-    const data = await this.request(this.live(id, owner), 'prompt', { message, streamingBehavior: 'steer' }) as { disposition?: PiPromptDisposition };
+    const r = this.live(id, owner);
+    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer' }) as { disposition?: PiPromptDisposition };
     if (!['started', 'queued', 'handled'].includes(String(data?.disposition))) throw new Error('Invalid Pi prompt disposition');
     return data.disposition!;
   }
@@ -366,12 +432,13 @@ export class PiNativeHost {
     return r.cleanup;
   }
   private finishStop(r: Runtime): void {
+    if (this.records.get(r.snapshot.surfaceId) !== r) return;
     if (r.destructive || r.snapshot.phase !== 'failed') r.snapshot.phase = 'stopped';
     this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error });
     this.release(r);
   }
   private release(r: Runtime): void {
-    if (!r.destructive || r.launch || r.stopping || r.child && (!r.closed || !r.cleanupDone)) return;
+    if (this.records.get(r.snapshot.surfaceId) !== r || !r.destructive || r.launch || r.stopping || r.child && (!r.closed || !r.cleanupDone)) return;
     this.rejectPending(r, new Error('Native Pi closed'));
     for (const timer of r.dialogs.values()) clearTimeout(timer);
     r.dialogs.clear();

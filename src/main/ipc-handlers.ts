@@ -21,7 +21,7 @@ import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from '.
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps, type PiNativeOwner } from './pi-native-host';
-import type { PiNativeStart } from '../shared/pi-native-state';
+import type { PiNativeStart, PiNativeStartOptions } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
 import { SshDetector } from './ssh-detect';
 import { agentIdentity } from './agent-identity';
@@ -630,7 +630,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) throw new Error('Unauthorized native Pi owner');
     return { windowId: windowManager.idForWebContents(event.sender)!, webContentsId: event.sender.id };
   };
-  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (event, id: string, target: PiNativeStart) => {
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (event, id: string, target: PiNativeStart, options?: PiNativeStartOptions) => {
     const owner = nativeOwner(event, id);
     return piNativeHost.start(id, owner, target, async () => {
       const found = await event.sender.executeJavaScript(`(() => { const id = ${JSON.stringify(id)}; const location = window.__wmux_locateSurface?.(id); if (!location) return false; const panes = window.__wmux_listPanes?.(location.workspaceId); return !!panes?.some(p => p.surfaces?.some(s => s.id === id && s.type === 'pi')); })()`);
@@ -640,7 +640,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
         if (typeof origin !== 'string' || !SURFACE_ID_RE.test(origin) || !ownsLiveSurface(origin, event.sender)) throw new Error('Unauthorized native Pi origin');
         if (sshDetector.remoteHint(origin) || sshDetector.detect(origin)) throw new Error('Native Pi does not support SSH origins');
       }
-    });
+    }, options);
   });
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ATTACH, (e, id: string) => piNativeHost.attach(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string) => piNativeHost.prompt(id, nativeOwner(e, id), text));

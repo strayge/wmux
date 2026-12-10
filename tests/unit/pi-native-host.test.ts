@@ -3,6 +3,7 @@ import { PassThrough, Writable } from 'stream';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PiJsonl, PiNativeHost } from '../../src/main/pi-native-host';
+import { piSessionsDir } from '../../src/main/pi-resume';
 import { planQuit } from '../../src/main/quit-sequence';
 import { applyPiNativeBatch, emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeBatch } from '../../src/shared/pi-native-state';
 
@@ -33,8 +34,9 @@ function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativ
   const force = vi.fn<(_child: ChildProcessWithoutNullStreams, _target: unknown, root?: { pid: number; startTime: string }) => Promise<void>>(async () => { if (child.exitCode === null) close(); });
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const report = vi.fn();
-  const host = new PiNativeHost({ resolveTarget, invocation, spawn, force, ledger, publish, report, requestMs: 200 });
-  return { host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, manual: () => { auto = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
+  const sessionExists = vi.fn(async (_target: unknown, _file: string) => true);
+  const host = new PiNativeHost({ resolveTarget, invocation, sessionExists, spawn, force, ledger, publish, report, requestMs: 200 });
+  return { sessionExists, host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, manual: () => { auto = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -47,6 +49,38 @@ describe('native Pi JSONL and projection', () => {
     parser.push(Buffer.alloc(0), true);
     expect(records).toEqual([{ type: 'x', text: 'é\u2028\u2029' }]);
     expect(() => new PiJsonl(() => {}).push(Buffer.from([255]))).toThrow();
+  });
+  it('keeps distinct completed live message lifecycles even when timestamps collide', () => {
+    let state = emptyPiProjection();
+    for (const [index, content] of ['first', 'second'].entries()) {
+      const message = { role: 'custom', timestamp: 1, content };
+      state = reducePiEvent(state, { type: 'message_start', message }, `start:${index}`);
+      state = reducePiEvent(state, { type: 'message_end', message }, `end:${index}`);
+    }
+    expect(state.entries.map(e => [e.id, e.message.content, e.complete])).toEqual([
+      ['start:0', 'first', true], ['start:1', 'second', true],
+    ]);
+  });
+  it('matches initial history one-to-one without treating colliding completed messages as identical', () => {
+    let state = emptyPiProjection();
+    const first = { role: 'assistant', timestamp: 1, content: 'first' };
+    const second = { role: 'assistant', timestamp: 1, content: 'second' };
+    for (const [index, message] of [first, second].entries()) {
+      state = reducePiEvent(state, { type: 'message_start', message }, `start:${index}`);
+      state = reducePiEvent(state, { type: 'message_end', message }, `end:${index}`);
+    }
+    const partial = { role: 'assistant', timestamp: 1, content: [] };
+    state = reducePiEvent(state, { type: 'message_start', message: partial }, 'active');
+    state = reducePiEvent(state, { type: 'initial_history', messages: [
+      { ...first, content: 'older' }, first, second, second, partial,
+    ] }, 'history');
+    expect(state.entries.map(e => e.id)).toEqual(['history:history:0', 'start:0', 'start:1', 'history:history:3', 'active']);
+    state = reducePiEvent(state, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'continued' } }, 'delta');
+    expect(state.active).toBe('active');
+    expect(state.entries.at(-1)?.message.content).toEqual([{ type: 'text', text: 'continued' }]);
+    state = reducePiEvent(state, { type: 'message_end', message: { ...partial, content: 'authoritative' } }, 'end');
+    expect(state.entries.at(-1)).toMatchObject({ id: 'active', complete: true, message: { content: 'authoritative' } });
+    expect(state.entries).toHaveLength(5);
   });
   it('reconstructs indexed text/thinking/tool calls and replaces with authoritative content', () => {
     let state = emptyPiProjection();
@@ -65,6 +99,201 @@ describe('native Pi JSONL and projection', () => {
     expect(state.busy).toBe(true);
     feed({ type: 'agent_settled' }); expect(state.busy).toBe(false);
     expect(reducePiEvent(state, { type: 'future_event' }, 'new')).toBe(state);
+  });
+});
+
+describe('native Pi restore backend', () => {
+  const file = piSessionsDir() + '\\project\\saved.jsonl';
+  it.each([null, '', 3, undefined])('rejects explicitly malformed session handles (%s)', async sessionFile => {
+    const f = fixture();
+    await expect(f.host.start('s', owner, target, async () => {}, { sessionFile } as any)).rejects.toThrow('options');
+    expect(f.spawn).not.toHaveBeenCalled();
+  });
+  it('reserves normalized paths before validation across owners and releases failed no-child attempts', async () => {
+    const f = fixture(); const gate = deferred();
+    f.sessionExists.mockImplementation(async () => { await gate.promise; return false; });
+    const a = f.host.start('a', owner, target, async () => {}, { sessionFile: file });
+    const rejected = expect(a).rejects.toThrow('missing');
+    await expect(f.host.start('b', { windowId: 'other', webContentsId: 2 }, target, async () => {}, { sessionFile: file.toUpperCase().replaceAll('\\', '/') })).rejects.toThrow('writer');
+    gate.resolve(); await rejected; expect(f.spawn).not.toHaveBeenCalled();
+    f.sessionExists.mockResolvedValue(true);
+    const retry = await f.host.start('a', owner, target, async () => {}, { sessionFile: file, restart: true });
+    expect(retry.sessionFile).toBe(file); expect(f.invocation).toHaveBeenLastCalledWith(target, file);
+    await f.host.stopAll();
+  });
+  it('keeps a Windows reservation until confirmed cleanup, then allows a different window', async () => {
+    const f = fixture(); await f.host.start('s', owner, target, async () => {}, { sessionFile: file });
+    const gate = deferred(); f.force.mockImplementation(async () => { await gate.promise; });
+    const stopping = f.host.stop('s', owner);
+    await new Promise(resolve => setImmediate(resolve));
+    await expect(f.host.start('other', { windowId: 'w2', webContentsId: 2 }, target, async () => {}, { sessionFile: file })).rejects.toThrow('writer');
+    gate.resolve(); await stopping;
+    const next = fixture(); f.spawn.mockReturnValue(next.child);
+    expect((await f.host.start('other', { windowId: 'w2', webContentsId: 2 }, target, async () => {}, { sessionFile: file, restart: true })).sessionFile).toBe(file);
+    await f.host.stopAll();
+  });
+  it('holds a WSL writer across stopping and uncertain wrapper cleanup, ignoring cwd and user', async () => {
+    const f = fixture(); const linux = { host: 'wsl' as const, distro: 'Ubuntu', cwd: '/work', user: 'one' };
+    await f.host.start('s', owner, linux, async () => {}, { sessionFile: '/tmp/s.jsonl' });
+    f.force.mockRejectedValue(new Error('identity unavailable'));
+    await expect(f.host.stop('s', owner)).rejects.toThrow('identity unavailable');
+    await expect(f.host.start('other', { windowId: 'w2', webContentsId: 2 }, { ...linux, distro: 'UBUNTU', cwd: '/', user: 'two' }, async () => {}, { sessionFile: '/tmp/./s.jsonl' })).rejects.toThrow('writer');
+    await expect(f.host.start('s', owner, linux, async () => {}, { sessionFile: '/tmp/s.jsonl', restart: true })).rejects.toThrow('safely');
+    f.force.mockResolvedValue();
+    f.child.stderr.emit('data', Buffer.from('wmux-pi-native-root:{"pid":432,"startTime":"789"}\n'));
+    await f.host.forceAll(); expect(f.host.pendingCount).toBe(0);
+  });
+  it('makes a tagged invalid WSL file failure retryable only after verified cleanup', async () => {
+    const f = fixture(); f.manual(); const linux = { host: 'wsl' as const, distro: 'Ubuntu', cwd: '/work' };
+    const launch = f.host.start('s', owner, linux, async () => {}, { sessionFile: '/tmp/s.jsonl' });
+    const rejected = expect(launch).rejects.toThrow('exited');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(f.invocation).toHaveBeenLastCalledWith(linux, '/tmp/s.jsonl');
+    f.child.stderr.write('wmux-pi-native-root:{"pid":432,"startTime":"789"}\nNative Pi session missing, empty or not a regular file\n');
+    f.close(); await rejected;
+    await f.host.stop('s', owner, false);
+    expect(f.force.mock.calls[0][2]).toEqual({ pid: 432, startTime: '789' });
+    const next = fixture(); f.spawn.mockReturnValue(next.child);
+    expect((await f.host.start('s', owner, linux, async () => {}, { sessionFile: '/tmp/s.jsonl', restart: true })).sessionFile).toBe('/tmp/s.jsonl');
+    await f.host.stopAll();
+  });
+  it('requires captured resume targets, keeps failures idempotent and reauthorizes explicit retries', async () => {
+    const f = fixture(); const auth = vi.fn(async () => {});
+    await expect(f.host.start('s', owner, { host: 'context' }, auth, { sessionFile: file })).rejects.toThrow('captured');
+    const failed = f.host.attach('s', owner);
+    expect(failed.sessionFile).toBeUndefined();
+    expect((await f.host.start('s', owner, target, auth)).generation).toBe(failed.generation);
+    await expect(f.host.start('s', owner, target, async () => { throw Error('revoked'); }, { restart: true })).rejects.toThrow('revoked');
+    expect(f.spawn).not.toHaveBeenCalled();
+    const live = await f.host.start('s', owner, target, auth, { restart: true });
+    expect(live.generation).not.toBe(failed.generation); expect(live.sessionFile).toBeNull();
+    await expect(f.host.start('s', owner, target, auth, { restart: true })).rejects.toThrow('safely');
+    await f.host.stopAll();
+  });
+  it('restarts owned tombstones once with fresh authorization and ignores late old close callbacks', async () => {
+    const f = fixture(); const first = await f.host.start('s', owner, target, async () => {});
+    const oldClose = f.child.listeners('close')[0] as () => void;
+    const oldData = f.child.stdout.listeners('data')[0] as (bytes: Buffer) => void;
+    await f.host.stop('s', owner);
+    const second = fixture(); f.spawn.mockReturnValue(second.child);
+    const auth = vi.fn(async () => {});
+    const a = f.host.start('s', owner, target, auth, { restart: true });
+    const b = f.host.start('s', owner, target, auth, { restart: true });
+    expect(a).toBe(b); const live = await a;
+    expect(live.generation).not.toBe(first.generation); expect(auth).toHaveBeenCalledOnce();
+    oldClose(); oldData(Buffer.from('invalid late JSON\n'));
+    expect(f.host.attach('s', owner).phase).toBe('live');
+    await f.host.stopAll();
+  });
+  it('publishes only persisted handles and metadata refresh never overrides retry busy state', async () => {
+    const f = fixture(); f.manual();
+    const launch = f.host.start('s', owner, target, async () => {});
+    await new Promise(resolve => setImmediate(resolve));
+    f.record({ type: 'response', command: 'get_state', id: f.sent[0].id, success: true, data: { sessionFile: file } });
+    await new Promise(resolve => setImmediate(resolve));
+    f.sessionExists.mockResolvedValue(false);
+    f.record({ type: 'response', command: 'get_messages', id: f.sent[1].id, success: true, data: { messages: [] } });
+    expect((await launch).sessionFile).toBeNull();
+    f.sessionExists.mockResolvedValue(true);
+    f.record({ type: 'auto_retry_start' });
+    f.record({ type: 'message_end', message: { role: 'assistant', timestamp: 2, content: 'done' } });
+    await new Promise(resolve => setImmediate(resolve));
+    const refresh = f.sent.at(-1)!;
+    f.record({ type: 'response', command: 'get_state', id: refresh.id, success: true, data: { sessionFile: file, isStreaming: false } });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(f.host.attach('s', owner).sessionFile).toBe(file);
+    expect(f.host.attach('s', owner).projection.busy).toBe(true);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('keeps an unchanged proven handle through unavailable probes, but checks new session files', async () => {
+    const f = fixture(); const linux = { host: 'wsl' as const, distro: 'Ubuntu', cwd: '/work' };
+    const saved = '/tmp/saved.jsonl';
+    await f.host.start('s', owner, linux, async () => {}, { sessionFile: saved });
+    expect(f.sessionExists).toHaveBeenCalledTimes(1);
+    f.sessionExists.mockResolvedValue(false); f.manual();
+    const refresh = async (sessionFile: string) => {
+      f.record({ type: 'agent_settled' });
+      await new Promise(resolve => setImmediate(resolve));
+      f.record({ type: 'response', command: 'get_state', id: f.sent.at(-1)!.id, success: true, data: { sessionFile } });
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    await refresh(saved);
+    expect(f.host.attach('s', owner).sessionFile).toBe(saved);
+    expect(f.sessionExists).toHaveBeenCalledTimes(1);
+    await refresh('/tmp/new-unpersisted.jsonl');
+    expect(f.host.attach('s', owner).sessionFile).toBeNull();
+    expect(f.sessionExists).toHaveBeenCalledTimes(2);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('refreshes session metadata after a late handled prompt response without a run or attention acknowledgment', async () => {
+    vi.useFakeTimers(); const f = fixture();
+    await f.host.start('s', owner, target, async () => {}, { sessionFile: file });
+    f.manual(); const prompt = expect(f.host.prompt('s', owner, '/switch-after-dialog')).rejects.toThrow('prompt deadline');
+    await vi.advanceTimersByTimeAsync(0);
+    const request = f.sent.find(r => r.type === 'prompt')!;
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'question' });
+    await vi.advanceTimersByTimeAsync(201); await prompt;
+    expect(f.sent.filter(r => r.type === 'get_state')).toHaveLength(1);
+    const count = f.report.mock.calls.length;
+    f.record({ type: 'response', command: 'prompt', id: request.id, success: true, data: { disposition: 'handled' } });
+    await vi.advanceTimersByTimeAsync(0);
+    const refresh = f.sent.at(-1)!; expect(refresh.type).toBe('get_state');
+    const changed = file.replace('saved', 'changed');
+    f.record({ type: 'response', command: 'get_state', id: refresh.id, success: true, data: { sessionFile: changed } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.host.attach('s', owner).sessionFile).toBe(changed);
+    expect(f.host.attach('s', owner).projection.dialogs.map(d => d.id)).toEqual(['question']);
+    expect(f.report).toHaveBeenCalledTimes(count);
+    expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true });
+    expect(f.sent.filter(r => r.type === 'get_state')).toHaveLength(2);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('does not let a delayed metadata probe publish over a restarted generation', async () => {
+    const f = fixture(); await f.host.start('s', owner, target, async () => {});
+    const gate = deferred(); f.sessionExists.mockImplementation(async () => { await gate.promise; return true; });
+    f.manual(); f.record({ type: 'agent_settled' });
+    await new Promise(resolve => setImmediate(resolve));
+    f.record({ type: 'response', command: 'get_state', id: f.sent.at(-1)!.id, success: true, data: { sessionFile: file } });
+    await new Promise(resolve => setImmediate(resolve));
+    f.automatic(); await f.host.stop('s', owner);
+    const next = fixture(); f.spawn.mockReturnValue(next.child);
+    const restarted = await f.host.start('s', owner, target, async () => {}, { restart: true });
+    gate.resolve(); await new Promise(resolve => setImmediate(resolve));
+    expect(f.host.attach('s', owner)).toEqual(restarted); expect(restarted.sessionFile).toBeNull();
+    await f.host.stopAll();
+  });
+  it('refreshes changed session metadata in order and replays it identically to attachment', async () => {
+    vi.useFakeTimers(); const f = fixture(); const initial = await f.host.start('s', owner, target, async () => {});
+    f.manual(); f.record({ type: 'agent_settled' });
+    await vi.advanceTimersByTimeAsync(0);
+    const first = f.sent.at(-1)!;
+    f.record({ type: 'agent_settled' }); f.record({ type: 'agent_settled' });
+    expect(f.sent.filter(r => r.type === 'get_state')).toHaveLength(2);
+    f.record({ type: 'response', command: 'get_state', id: first.id, success: true, data: { sessionFile: file } });
+    await vi.advanceTimersByTimeAsync(0);
+    const second = f.sent.at(-1)!; expect(second.id).not.toBe(first.id);
+    f.record({ type: 'response', command: 'get_state', id: second.id, success: true, data: { sessionFile: file.replace('saved', 'changed') } });
+    await vi.advanceTimersByTimeAsync(20);
+    expect(f.host.attach('s', owner).sessionFile).toBe(file.replace('saved', 'changed'));
+    expect(f.publish.mock.calls.reduce((s, call) => applyPiNativeBatch(s, call[1]), initial)).toEqual(f.host.attach('s', owner));
+    f.automatic(); await f.host.stopAll();
+  });
+  it('prepends resumed history without losing a newer active message or reloading on attach', async () => {
+    const f = fixture(); f.manual();
+    const launch = f.host.start('s', owner, target, async () => {});
+    await new Promise(resolve => setImmediate(resolve));
+    f.record({ type: 'response', command: 'get_state', id: f.sent[0].id, success: true, data: {} });
+    await new Promise(resolve => setImmediate(resolve));
+    f.record({ type: 'message_start', message: { role: 'assistant', timestamp: 3, content: [] } });
+    const active = f.host.attach('s', owner).projection.active;
+    f.record({ type: 'response', command: 'get_messages', id: f.sent[1].id, success: true, data: { messages: [{ role: 'user', timestamp: 1, content: 'old' }, { role: 'assistant', timestamp: 2, content: 'answer' }] } });
+    await launch;
+    f.record({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'new' } });
+    const s = f.host.attach('s', owner);
+    expect(s.projection.entries.map(e => e.message.timestamp)).toEqual([1, 2, 3]);
+    expect(s.projection.active).toBe(active); expect(s.projection.entries[2].message.content).toEqual([{ type: 'text', text: 'new' }]);
+    f.host.attach('s', owner); expect(f.sent.filter(r => r.type === 'get_messages')).toHaveLength(1);
+    f.automatic(); await f.host.stopAll();
   });
 });
 
@@ -156,7 +385,9 @@ describe('native Pi host lifetime', () => {
     ]) { f.record(event); expect(f.report.mock.lastCall?.[1]).toMatchObject({ awaitingHuman: true }); }
     expect(f.sent.some(r => r.type === 'extension_ui_response')).toBe(false);
     const entered = deferred(); let finish!: () => void;
-    const write = vi.spyOn(f.child.stdin, 'write').mockImplementation((_bytes, callback) => {
+    const originalWrite = f.child.stdin.write.bind(f.child.stdin);
+    const write = vi.spyOn(f.child.stdin, 'write').mockImplementation((bytes, callback) => {
+      if (JSON.parse(bytes.toString()).type !== 'extension_ui_response') return originalWrite(bytes, callback as () => void);
       finish = () => (callback as () => void)(); entered.resolve(); return true;
     });
     f.releaseWrite(); await entered.promise;

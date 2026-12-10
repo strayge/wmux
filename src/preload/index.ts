@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld('wmux', {
   } satisfies DictationBridge,
   terminalHistory,
   piNative: {
-    start: (id, target) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target),
+    start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),
     prompt: (id, text) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),

@@ -3,6 +3,7 @@ export type PiNativeTarget = { host: 'windows'; cwd: string } | { host: 'wsl'; d
 /** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
 export interface PiNativeLaunchContext { host: 'context'; shell?: string; cwd?: string; originSurfaceId?: string }
 export type PiNativeStart = PiNativeTarget | PiNativeLaunchContext;
+export interface PiNativeStartOptions { sessionFile?: string; restart?: boolean }
 export type PiRecord = { [key: string]: unknown; type: string };
 export interface PiMessage { role: string; content: string | PiRecord[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
 export interface PiEntry { id: string; message: PiMessage; complete: boolean }
@@ -10,12 +11,14 @@ export interface PiModel { id: string; provider: string; name?: string; [key: st
 export interface PiProjection { entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot {
   surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
+  /** Undefined preserves saved metadata; null explicitly clears it. */
+  sessionFile?: string | null;
   phase: 'starting' | 'live' | 'stopping' | 'failed' | 'stopped'; projection: PiProjection; error?: string;
 }
 export interface PiNativeBatch { surfaceId: string; generation: string; events: { seq: number; event: PiRecord }[] }
 export type PiPromptDisposition = 'started' | 'queued' | 'handled';
 export interface PiNativeBridge {
-  start(id: string, target: PiNativeStart): Promise<PiNativeSnapshot>;
+  start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
   attach(id: string): Promise<PiNativeSnapshot>;
   prompt(id: string, message: string): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
@@ -36,6 +39,7 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
     if (seq <= next.seq) continue;
     if (seq !== next.seq + 1) throw new Error('Native Pi sequence gap; reattach');
     next = { ...next, seq, projection: reducePiEvent(next.projection, event, `${next.generation}:${seq}`) };
+    if (event.type === 'session_metadata') next = { ...next, sessionFile: event.sessionFile as string | null };
     if (event.type === 'runtime_target') next = { ...next, target: event.target as PiNativeTarget };
     if (event.type === 'runtime_phase') next = { ...next, phase: event.phase as PiNativeSnapshot['phase'], error: event.error as string | undefined };
   }
@@ -43,6 +47,22 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 }
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
+  if (event.type === 'initial_history') {
+    const messages = event.messages as PiMessage[];
+    const consumed = new Set<string>();
+    const history = messages.map((message, index) => {
+      const sameBoundary = (candidate: PiMessage) => message.timestamp !== undefined && candidate.timestamp === message.timestamp && candidate.role === message.role;
+      const existing = state.entries.find(e => !consumed.has(e.id) && (message.toolCallId
+        ? e.message.toolCallId === message.toolCallId
+        : sameBoundary(e.message) && (e.complete
+          ? JSON.stringify(e.message) === JSON.stringify(message)
+          // A partial active message belongs to the newest matching history boundary.
+          : e.id === state.active && !messages.slice(index + 1).some(sameBoundary))));
+      if (existing) consumed.add(existing.id);
+      return existing ?? { id: message.toolCallId ? 'tool:' + message.toolCallId : `${entryId}:history:${index}`, message, complete: true };
+    });
+    return { ...state, entries: [...history, ...state.entries.filter(e => !consumed.has(e.id))] };
+  }
   if (event.type === 'initial_state') return { ...state, busy: event.busy === true, model: event.model as PiModel | undefined };
   if (event.type === 'model_changed') return { ...state, model: event.model as PiModel };
   if (event.type === 'agent_start' || event.type === 'auto_retry_start' || event.type === 'compaction_start') return { ...state, busy: true };

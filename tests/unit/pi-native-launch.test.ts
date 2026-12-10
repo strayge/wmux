@@ -5,21 +5,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const files = vi.hoisted(() => new Map<string, string>());
 const spawn = vi.hoisted(() => vi.fn());
+const execFile = vi.hoisted(() => vi.fn());
 vi.mock('fs/promises', () => ({
-  stat: vi.fn(async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { isFile: () => true }; }),
+  stat: vi.fn(async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return { isFile: () => files.get(p) !== '<directory>', size: files.get(p)!.length }; }),
   readFile: vi.fn(async (p: string) => { if (!files.has(p)) throw new Error('ENOENT'); return files.get(p); }),
 }));
-vi.mock('child_process', () => ({ spawn }));
+vi.mock('child_process', () => ({ spawn, execFile }));
+import { piSessionsDir } from '../../src/main/pi-resume';
 import {
   piNativeEnv, windowsPiInvocation, wslPiInvocation, parsePiNativeLinuxRoot,
-  spawnPiNative, stopPiNative, forceWindowsPi, forceWslPi,
+  spawnPiNative, stopPiNative, forceWindowsPi, forceWslPi, piNativeSessionExists, validatePiNativeSession,
 } from '../../src/main/pi-native-launch';
 
 function child(): ChildProcessWithoutNullStreams {
   return Object.assign(new EventEmitter(), { pid: 123, exitCode: null, signalCode: null, stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn() }) as unknown as ChildProcessWithoutNullStreams;
 }
 
-beforeEach(() => { files.clear(); spawn.mockReset(); });
+beforeEach(() => { files.clear(); spawn.mockReset(); execFile.mockReset(); });
 afterEach(() => { vi.useRealTimers(); });
 
 function npmInstall(bin = 'dist/bundle/cli.js'): void {
@@ -31,6 +33,38 @@ function npmInstall(bin = 'dist/bundle/cli.js'): void {
 }
 
 describe('native Pi installation and argv', () => {
+  it('requires actual nonempty Windows regular files and rejects cross-host path shapes', async () => {
+    const target = { host: 'windows' as const, cwd: 'C:\\work' };
+    const file = piSessionsDir() + '\\project\\saved.jsonl';
+    expect(await piNativeSessionExists(target, file)).toBe(false);
+    files.set(file, ''); expect(await piNativeSessionExists(target, file)).toBe(false);
+    files.set(file, '<directory>'); expect(await piNativeSessionExists(target, file)).toBe(false);
+    files.set(file, 'persisted'); expect(await piNativeSessionExists(target, file)).toBe(true);
+    expect(() => validatePiNativeSession(target, '/tmp/s.jsonl')).toThrow();
+    expect(() => validatePiNativeSession({ host: 'wsl', distro: 'Ubuntu', cwd: '/' }, file)).toThrow();
+    expect(() => validatePiNativeSession({ host: 'wsl', distro: 'Ubuntu', cwd: '/' }, '/tmp/../s.jsonl')).toThrow();
+  });
+
+  it('probes persisted WSL files only in the captured distro/user with bounded read-only argv', async () => {
+    execFile.mockImplementation((_file, _args, _options, callback) => callback(null, '', ''));
+    expect(await piNativeSessionExists({ host: 'wsl', distro: 'Ubuntu', cwd: '/', user: 'chosen' }, '/home/chosen/s.jsonl')).toBe(true);
+    expect(execFile.mock.calls[0][1].slice(0, 7)).toEqual(['-d', 'Ubuntu', '-u', 'chosen', '--exec', 'sh', '-c']);
+    expect(execFile.mock.calls[0][2]).toMatchObject({ timeout: 5000, maxBuffer: 8192, windowsHide: true });
+    execFile.mockImplementation((_file, _args, _options, callback) => callback(new Error('unavailable')));
+    expect(await piNativeSessionExists({ host: 'wsl', distro: 'Ubuntu', cwd: '/' }, '/tmp/s.jsonl')).toBe(false);
+  });
+
+  it('places the WSL regular/nonempty guard after owned root identity and before Pi exec', () => {
+    let command = wslPiInvocation({ distro: 'Ubuntu', cwd: '/tmp' }, '/tmp/saved.jsonl').args.at(-1)!;
+    for (let i = 0; i < 8; i++) command = command.replace(/[A-Za-z0-9+/=]{80,}/g, value => {
+      const decoded = Buffer.from(value, 'base64').toString('utf8');
+      return decoded.includes('�') ? value : decoded;
+    });
+    expect(command).toContain('[ -f "$2" ] && [ -s "$2" ]');
+    expect(command).toContain('exit 75');
+    expect(command.indexOf('wmux-pi-native-root:')).toBeLessThan(command.indexOf('[ -f "$2" ]'));
+    expect(command.indexOf('[ -f "$2" ]')).toBeLessThan(command.indexOf('exec "$node" "$entry" --mode rpc'));
+  });
   it('strips all reserved keys and WSLENV entries without changing other extension environment', () => {
     const source = { WMUX: '1', wmux_secret: 'x', WMUXISH: 'keep', Path: 'path', WSLENV: 'LANG/u:WMUX_SURFACE_ID/u:wmux/x:OTHER/p', ELECTRON_RUN_AS_NODE: '1', EXTENSION: 'unchanged' };
     expect(piNativeEnv(source)).toEqual({ WMUXISH: 'keep', Path: 'path', WSLENV: 'LANG/u:OTHER/p', EXTENSION: 'unchanged' });

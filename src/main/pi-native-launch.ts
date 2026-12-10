@@ -9,8 +9,11 @@
  * Forced root/tree/group cleanup is bounded best effort, not containment of
  * deliberately backgrounded daemons or arbitrary extension-created processes.
  */
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import * as fs from 'fs/promises';
+import { promisify } from 'util';
+import { isValidPiSessionFile } from './pi-resume';
+import type { PiNativeTarget } from '../shared/pi-native-state';
 import * as path from 'path';
 import { isReservedEnvKey } from './surface-env';
 import { posixRemoteCommand, loginShellNeutralCommand } from './ssh-command';
@@ -110,6 +113,9 @@ if(!found||/[\\r\\n]/.test(bin))throw Error('Unsupported Pi launcher');process.s
 const LINUX_IDENTITY = `const fs=require('fs'),pid=process.ppid,s=fs.readFileSync('/proc/'+pid+'/stat','utf8'),f=s.slice(s.lastIndexOf(')')+2).trim().split(/\\s+/);process.stderr.write('wmux-pi-native-root:'+JSON.stringify({pid,startTime:f[19]})+'\\n');`;
 const LINUX_EXEC = `node=$1; entry=$2; shift 2
 "$node" -e ${posixShellQuote(LINUX_IDENTITY)} || exit 74
+if [ "$#" -gt 0 ]; then
+  [ "$1" = --session ] && [ "$#" -eq 2 ] && [ -f "$2" ] && [ -s "$2" ] || { echo 'Native Pi session missing, empty or not a regular file' >&2; exit 75; }
+fi
 exec "$node" "$entry" --mode rpc "$@"`;
 const LINUX_LAUNCH = `set -eu
 cd -- "$1"
@@ -149,6 +155,24 @@ export function wslPiInvocation(
     args: ['-d', target.distro, ...(target.user === undefined ? [] : ['-u', target.user]), '--exec', 'sh', '-c', wslRemoteCommand(posixRemoteCommand(bootstrap, [command]))],
     cwd: wslSystemRoot(source), env: piNativeEnv(source),
   };
+}
+
+/** Shape checks are shared with terminal restore, but files are checked on their own host. */
+export function validatePiNativeSession(target: PiNativeTarget, file: unknown): asserts file is string {
+  if (!isValidPiSessionFile(file) || (target.host === 'wsl') !== file.startsWith('/')) throw new Error('Invalid native Pi session file');
+}
+
+/** Read-only bounded persistence proof, using the captured distro and user. */
+export async function piNativeSessionExists(target: PiNativeTarget, file: string): Promise<boolean> {
+  validatePiNativeSession(target, file);
+  if (target.host === 'windows') {
+    try { const stat = await fs.stat(file); return stat.isFile() && stat.size > 0; } catch { return false; }
+  }
+  const command = wslRemoteCommand(posixRemoteCommand('test -f "$1" && test -s "$1"', [file]));
+  try {
+    await promisify(execFile)(wslExecutable(), ['-d', target.distro, ...(target.user === undefined ? [] : ['-u', target.user]), '--exec', 'sh', '-c', command], { timeout: 5000, maxBuffer: 8192, windowsHide: true, cwd: wslSystemRoot() });
+    return true;
+  } catch { return false; }
 }
 
 /** All protocol pipes remain owned by the caller until close, not just exit. */
