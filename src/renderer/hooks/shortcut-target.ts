@@ -57,6 +57,7 @@ export interface EditableTargetLike {
 export function isEditableTarget(target: EditableTargetLike | null | undefined): boolean {
   if (!target) return false;
   if (target.closest?.('.xterm')) return false;
+  if (target.closest?.('[data-native-pi]')) return true;
   const tag = target.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target.isContentEditable;
 }

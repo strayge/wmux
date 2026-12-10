@@ -2222,6 +2222,7 @@ export default function App() {
 
       {commandPaletteOpen && (
         <CommandPalette
+          focusedPaneId={focusedPaneId}
           onClose={handlePaletteClose}
           onAction={handlePaletteAction}
         />

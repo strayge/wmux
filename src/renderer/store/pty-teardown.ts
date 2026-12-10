@@ -18,6 +18,7 @@
  * stays testable in Node.
  */
 import { SplitNode, SurfaceRef } from '../../shared/types';
+import { disposePiPresentation } from '../utils/pi-native-presentation';
 import { beginAgentBrowserHandoff, clearAgentBrowserHandoff, closeAgentBrowserHandoff, invalidateAgentBrowserReadback } from './agent-browser-handoff';
 
 /**
@@ -39,6 +40,7 @@ export const SURFACE_CLOSED_EVENT = 'wmux:surface-closed';
  *  `PtyManager.kill` no-ops on an unknown/already-dead id, so double-calls (e.g.
  *  a legacy UI kill + the store kill) are harmless. */
 export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type' | 'browserEngine'>): void {
+  disposePiPresentation(surface.id);
   announceSurfaceClosed(surface.id);
   if (surface.type === 'browser') {
     if (surface.browserEngine === 'agent') beginAgentBrowserHandoff(surface.id);

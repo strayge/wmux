@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useStore } from '../../store';
-import { SurfaceId } from '../../../shared/types';
+import { PaneId, SurfaceId } from '../../../shared/types';
 import { ShortcutAction, ShortcutBinding } from '../../store/settings-slice';
 import { actionLabel } from '../Settings/KeyboardSettings';
 import { useT } from '../../i18n';
@@ -9,8 +9,10 @@ import { RESET_TERMINAL_LEAVE_ALT_ACTION } from '../../utils/alt-screen-owner';
 import { useWorkspaceLabels } from '../SplitPane/use-osc-title';
 import { unlockedPaneIds } from '../../store/pane-lock';
 import '../../styles/command-palette.css';
+import { openNativePi } from '../PiNative/open-pi';
 
 interface CommandPaletteProps {
+  focusedPaneId?: PaneId | null;
   onClose: () => void;
   onAction: (action: string) => void;
 }
@@ -82,7 +84,7 @@ export async function openMarkdownFromPalette(t: Translator): Promise<string | n
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
-export default function CommandPalette({ onClose, onAction }: CommandPaletteProps) {
+export default function CommandPalette({ onClose, onAction, focusedPaneId }: CommandPaletteProps) {
   const {
     shortcuts, workspaces, activeWorkspaceId, selectWorkspace,
     savedLayouts, createWorkspaceFromLayout, requestLayoutSave,
@@ -111,6 +113,17 @@ export default function CommandPalette({ onClose, onAction }: CommandPaletteProp
   // Build palette items from all categories
   const allItems = useMemo((): PaletteItem[] => {
     const items: PaletteItem[] = [];
+    items.push({
+      id: 'command:new-native-pi', label: 'New Native Pi', category: t('palette.category.commands'),
+      action: () => {
+        const state = useStore.getState();
+        const ws = state.workspaces.find(w => w.id === state.activeWorkspaceId);
+        const panes = ws ? unlockedPaneIds(ws.splitTree) : [];
+        const pane = panes.find(id => id === focusedPaneId) ?? panes[0];
+        if (ws && pane && openNativePi(ws.id, pane)) onClose();
+        else setNotice('No unlocked pane available.');
+      },
+    });
 
     // Category: Actions — all shortcut actions
     const actionEntries = Object.entries(shortcuts) as [ShortcutAction, ShortcutBinding][];
@@ -255,7 +268,7 @@ export default function CommandPalette({ onClose, onAction }: CommandPaletteProp
 
     return items;
   }, [
-    shortcuts, workspaces, workspaceLabels, activeWorkspaceId, selectWorkspace, onAction, onClose, t,
+    shortcuts, workspaces, workspaceLabels, activeWorkspaceId, selectWorkspace, onAction, onClose, focusedPaneId, t,
     savedLayouts, createWorkspaceFromLayout, requestLayoutSave,
   ]);
 

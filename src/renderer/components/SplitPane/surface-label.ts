@@ -120,6 +120,8 @@ export function getSurfaceLabel(
       return getShellLabel(surface.resolvedShell || surface.shell || workspaceShell)
         || t('surfaceLabel.terminal', 'Terminal');
     }
+    case 'pi':
+      return 'Native Pi';
     case 'browser':
       return pageTitle || browserUrlLabel(surface.url) || t('surfaceLabel.browser', 'Browser');
     case 'explorer':

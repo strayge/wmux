@@ -66,6 +66,7 @@ export interface SurfaceSlice {
     paneId: PaneId,
     type: SurfaceType,
     options?: {
+      piTarget?: SurfaceRef['piTarget'];
       colorScheme?: string;
       customTitle?: string;
       /** A template's name for the tab (#291) — yields to a program's OSC title. */
@@ -270,6 +271,7 @@ type SliceState = SurfaceSlice & WorkspaceSlice;
 // recent last. Module-level (not store state) — it's a transient undo buffer
 // nothing renders. Bounded so a long session can't grow it unboundedly.
 interface ClosedSurface {
+  piTarget?: SurfaceRef['piTarget'];
   explorerRootSurfaceId?: SurfaceId;
   type: SurfaceType;
   colorScheme?: string;
@@ -385,6 +387,7 @@ function pushClosedSurface(workspaceId: WorkspaceId, surface: SurfaceRef, get: (
     colorScheme: surface.colorScheme,
     customTitle: surface.customTitle,
     defaultTitle: surface.defaultTitle,
+    piTarget: surface.piTarget,
     shell: surface.shell,
     cwd: surface.cwd,
     startupCommands: surface.startupCommands,
@@ -439,6 +442,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
       ...(options?.colorScheme ? { colorScheme: options.colorScheme } : {}),
       ...(options?.customTitle ? { customTitle: options.customTitle } : {}),
       ...(options?.defaultTitle ? { defaultTitle: options.defaultTitle } : {}),
+      ...(options?.piTarget ? { piTarget: options.piTarget } : {}),
       ...(options?.shell ? { shell: options.shell } : {}),
       ...(options?.cwd ? { cwd: options.cwd } : {}),
       ...(options?.startupCommands?.length ? { startupCommands: options.startupCommands } : {}),
@@ -473,6 +477,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
     // opens where the source currently is. Startup commands are intentionally
     // NOT replayed — duplicating an agent tab shouldn't relaunch the agent.
     const id = get().addSurface(workspaceId, paneId, src.type, {
+      piTarget: src.piTarget,
       shell: src.shell,
       cwd: src.currentCwd || src.cwd,
       colorScheme: src.colorScheme,
@@ -756,6 +761,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
       ...(restored.colorScheme ? { colorScheme: restored.colorScheme } : {}),
       ...(restored.customTitle ? { customTitle: restored.customTitle } : {}),
       ...(restored.defaultTitle ? { defaultTitle: restored.defaultTitle } : {}),
+      ...(restored.piTarget ? { piTarget: restored.piTarget } : {}),
       ...(restored.shell ? { shell: restored.shell } : {}),
       ...(restored.cwd ? { cwd: restored.cwd } : {}),
       ...(restored.startupCommands ? { startupCommands: restored.startupCommands } : {}),

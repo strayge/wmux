@@ -26,7 +26,7 @@ interface SurfaceTabBarProps {
   onNew: () => void;
   /** Open a copy of the active tab in this pane (`+` dropdown). */
   onDuplicate?: () => void;
-  onNewTyped?: (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git') => void;
+  onNewTyped?: (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi') => void;
   /** Detected shells surfaced in the `+` caret dropdown (PR #43). */
   shells?: ShellInfo[];
   onNewShell?: (shell: ShellInfo) => void;
@@ -287,7 +287,7 @@ export default function SurfaceTabBar({
     };
   }, [openMenu]);
 
-  const pickNew = useCallback((type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git') => {
+  const pickNew = useCallback((type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi') => {
     setOpenMenu(null);
     if (onNewTyped) onNewTyped(type);
     else onNew();
@@ -634,6 +634,9 @@ export default function SurfaceTabBar({
                   <span className="surface-tab-menu__icon">{surfaceIcon('terminal', false)}</span> {t('surfaceLabel.terminal', 'Terminal')}
                 </button>
               )}
+              <button role="menuitem" onClick={() => pickNew('pi')}>
+                <span className="surface-tab-menu__icon">{surfaceIcon('pi', false)}</span> Native Pi
+              </button>
               <button role="menuitem" onClick={() => pickNew('browser')}>
                 <span className="surface-tab-menu__icon">{surfaceIcon('browser', false)}</span> {t('surfaceLabel.browser', 'Browser')}
               </button>

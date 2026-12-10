@@ -1,0 +1,29 @@
+.pi-native { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; color: var(--ui-text-primary); background: var(--ui-bg-1); font: 12px var(--ui-font); }
+.pi-native button, .pi-native select, .pi-native textarea { font: inherit; color: inherit; background: var(--ui-bg-2); border: 1px solid rgba(var(--ui-overlay-rgb), .15); border-radius: 3px; }
+.pi-native button { padding: 3px 7px; cursor: pointer; }
+.pi-native button:disabled { opacity: .45; cursor: default; }
+.pi-native__toolbar, .pi-native footer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 5px 8px; }
+.pi-native__toolbar select { min-width: 0; max-width: 100%; }
+.pi-native__target { padding: 0 8px 4px; overflow-wrap: anywhere; }
+.pi-native__notice { padding: 4px 8px; color: var(--ui-text-muted); font-size: 11px; }
+.pi-native__log { user-select: text; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; padding: 0 8px; }
+.pi-native__entry { padding: 7px 0; border-top: 1px solid rgba(var(--ui-overlay-rgb), .1); overflow-wrap: anywhere; }
+.pi-native__entry header { display: flex; align-items: center; gap: 6px; color: var(--ui-text-muted); }
+.pi-native__entry header button { margin-left: auto; font-size: 10px; }
+.pi-native pre { white-space: pre-wrap; overflow-wrap: anywhere; font-family: 'Cascadia Code', Consolas, monospace; margin: 5px 0; }
+.pi-native__args { max-height: 60px; overflow: auto; color: var(--ui-text-muted); }
+.pi-native__markdown p { margin: 5px 0; }
+.pi-native__markdown pre { overflow: auto; }
+.pi-native__markdown table { border-collapse: collapse; }
+.pi-native__markdown td, .pi-native__markdown th { padding: 3px; border: 1px solid rgba(var(--ui-overlay-rgb), .15); }
+.pi-native a { color: var(--ui-accent); }
+.pi-native summary { cursor: pointer; padding: 4px 0; color: var(--ui-text-muted); }
+.pi-native img { max-width: 100%; height: auto; }
+.pi-native textarea { resize: vertical; min-height: 60px; max-height: 200px; margin: 5px 8px 0; padding: 6px; }
+.pi-native footer { justify-content: space-between; color: var(--ui-text-muted); }
+.pi-native__latest { align-self: center; }
+.pi-native__image-dialog { margin: auto; width: 90vw; height: 90vh; max-width: 90vw; max-height: 90vh; padding: 8px; color: var(--ui-text-primary); background: var(--ui-bg-1); border: 1px solid rgba(var(--ui-overlay-rgb), .3); }
+.pi-native__image-dialog::backdrop { background: rgb(0 0 0 / .65); }
+.pi-native__image-scroll { overflow: auto; height: calc(100% - 32px); margin-top: 6px; }
+.pi-native__image-scroll img { max-width: none; max-height: none; }
+.pi-native__failure { color: var(--ui-text-primary); }
