@@ -6,12 +6,13 @@ import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
 import { win32 } from 'path';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel } from '../shared/pi-native-state';
+import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStart, type PiNativeLaunchContext, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel } from '../shared/pi-native-state';
 import { windowsPiInvocation, wslPiInvocation, spawnPiNative, stopPiNative, forceWindowsPi, forceWslPi, parsePiNativeLinuxRoot, type PiNativeInvocation, type PiNativeLinuxRoot } from './pi-native-launch';
 
 export interface PiNativeOwner { windowId: string; webContentsId: number }
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 interface Runtime {
+  controller: AbortController; target?: PiNativeTarget;
   owner: PiNativeOwner; snapshot: PiNativeSnapshot; child?: ChildProcessWithoutNullStreams;
   root?: PiNativeLinuxRoot; pending: Map<string, Pending>; writes: Promise<void>;
   launch?: Promise<PiNativeSnapshot>; stop?: Promise<void>; closed: boolean; stopping?: boolean;
@@ -21,6 +22,7 @@ interface Runtime {
   diagnostics: string; batch: PiNativeBatch['events']; timer?: ReturnType<typeof setTimeout>;
 }
 export interface PiNativeHostDeps {
+  resolveTarget?(context: PiNativeLaunchContext, signal: AbortSignal): Promise<PiNativeTarget>;
   invocation(target: PiNativeTarget): Promise<PiNativeInvocation>;
   spawn(invocation: PiNativeInvocation): ChildProcessWithoutNullStreams;
   force(child: ChildProcessWithoutNullStreams, target: PiNativeTarget, root?: PiNativeLinuxRoot): Promise<void>;
@@ -90,19 +92,25 @@ export class PiNativeHost {
     }
     return structuredClone(this.owned(id, owner).snapshot);
   }
-  start(id: string, owner: PiNativeOwner, target: PiNativeTarget, authorize: () => Promise<void>): Promise<PiNativeSnapshot> {
+  start(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>): Promise<PiNativeSnapshot> {
     if (this.quitting) return Promise.reject(new Error('Native Pi is shutting down'));
     if (this.tombstones.has(id)) return Promise.resolve(this.attach(id, owner));
     const existing = this.records.get(id);
     if (existing) { const r = this.owned(id, owner); return r.launch ?? Promise.resolve(this.attach(id, owner)); }
     // Reserve BEFORE any await: close/quit can cancel authorization and discovery.
-    const r: Runtime = { owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+    const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     this.records.set(id, r);
     r.launch = (async () => {
       try {
         await launchDeadline(authorize(), this.deps.requestMs ?? 30000);
         this.checkStarting(r);
+        const target = input?.host === 'context'
+          ? await launchDeadline(this.deps.resolveTarget ? this.deps.resolveTarget(input, r.controller.signal) : Promise.reject(new Error('Native Pi target resolver unavailable')), this.deps.requestMs ?? 30000)
+          : input;
+        this.checkStarting(r);
         this.validateTarget(target);
+        r.target = target; r.snapshot.target = target;
+        this.emit(r, { type: 'runtime_target', target });
         const invocation = await launchDeadline(this.deps.invocation(target), this.deps.requestMs ?? 30000);
         this.checkStarting(r);
         const child = r.child = this.deps.spawn(invocation);
@@ -153,6 +161,7 @@ export class PiNativeHost {
         this.emit(r, { type: 'runtime_phase', phase: 'live' });
         return this.attach(id, owner);
       } catch (error) {
+        r.controller.abort();
         if (r.snapshot.phase === 'starting') this.fail(r, error);
         if (r.child && !r.stop) void this.stop(id, owner, false).catch(() => {});
         throw error;
@@ -287,16 +296,17 @@ export class PiNativeHost {
   private forceRuntime(r: Runtime): Promise<void> {
     if (r.cleanup) return r.cleanup;
     if (r.cleanupDone || !r.child) return Promise.resolve();
+    const target = r.target!;
     const root = r.root;
     r.cleanup = (async () => {
-      try { await this.deps.force(r.child!, r.snapshot.target, root); }
+      try { await this.deps.force(r.child!, target, root); }
       catch (error) {
         // taskkill can drain the tagged identity while its bounded wait is in flight.
-        if (r.snapshot.target.host !== 'wsl' || root || !r.root) throw error;
+        if (target.host !== 'wsl' || root || !r.root) throw error;
       }
-      if (r.snapshot.target.host === 'wsl' && !root) {
+      if (target.host === 'wsl' && !root) {
         if (!r.root) throw new Error('Linux Pi identity unavailable; wrapper exit does not prove cleanup');
-        await this.deps.force(r.child!, r.snapshot.target, r.root);
+        await this.deps.force(r.child!, target, r.root);
       }
       r.cleanupDone = true;
       // The stop waiter can time out before the bounded cleanup attempts finish.
@@ -329,6 +339,7 @@ export class PiNativeHost {
     if (this.tombstones.has(id)) { this.attach(id, owner); return Promise.resolve(); }
     const r = this.owned(id, owner);
     r.destructive ||= destructive;
+    r.controller.abort();
     if (r.stop) { if (!r.stopping && r.cleanupDone) this.finishStop(r); return r.stop; }
     r.stopping = true;
     if (destructive || r.snapshot.phase !== 'failed') r.snapshot.phase = 'stopping';

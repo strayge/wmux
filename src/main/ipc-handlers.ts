@@ -21,7 +21,8 @@ import { clearAgentState, noteHumanInput, listAgentStates } from './agent-state'
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps, type PiNativeOwner } from './pi-native-host';
-import type { PiNativeTarget } from '../shared/pi-native-state';
+import type { PiNativeStart } from '../shared/pi-native-state';
+import { resolvePiNativeTarget } from './pi-native-target';
 import { SshDetector } from './ssh-detect';
 import { agentIdentity } from './agent-identity';
 import { setDetection, forgetDetection, activeManifests } from './detection-store';
@@ -607,6 +608,7 @@ export async function authorizeAgentBrowserSurface(
 let nativeLedger: PtyLedger | undefined;
 export const piNativeHost = new PiNativeHost({
   ...piNativeProcessDeps,
+  resolveTarget: resolvePiNativeTarget,
   ledger: {
     add: (pid, image) => { if (!nativeLedger) throw new Error('Native ledger not initialized'); nativeLedger.add(pid, image); },
     remove: pid => nativeLedger?.remove(pid),
@@ -627,11 +629,16 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) throw new Error('Unauthorized native Pi owner');
     return { windowId: windowManager.idForWebContents(event.sender)!, webContentsId: event.sender.id };
   };
-  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (event, id: string, target: PiNativeTarget) => {
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (event, id: string, target: PiNativeStart) => {
     const owner = nativeOwner(event, id);
     return piNativeHost.start(id, owner, target, async () => {
       const found = await event.sender.executeJavaScript(`(() => { const id = ${JSON.stringify(id)}; const location = window.__wmux_locateSurface?.(id); if (!location) return false; const panes = window.__wmux_listPanes?.(location.workspaceId); return !!panes?.some(p => p.surfaces?.some(s => s.id === id && s.type === 'pi')); })()`);
       if (found !== true || !isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized native Pi surface');
+      if (target?.host === 'context' && target.originSurfaceId !== undefined) {
+        const origin = target.originSurfaceId;
+        if (typeof origin !== 'string' || !SURFACE_ID_RE.test(origin) || !ownsLiveSurface(origin, event.sender)) throw new Error('Unauthorized native Pi origin');
+        if (sshDetector.remoteHint(origin) || sshDetector.detect(origin)) throw new Error('Native Pi does not support SSH origins');
+      }
     });
   });
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ATTACH, (e, id: string) => piNativeHost.attach(id, nativeOwner(e, id)));

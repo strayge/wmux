@@ -61,6 +61,15 @@ describe('expandPathVars', () => {
     expect(expandPathVars('   ', env)).toBe('');
   });
 
+  it('preserves machine-path whitespace only when trimming is explicitly disabled', () => {
+    const path = '\\\\wsl.localhost\\Ubuntu\\tmp\\%NAME% ';
+    const variables = { NAME: 'project' };
+    expect(expandPathVars(path, variables, { trim: false })).toBe('\\\\wsl.localhost\\Ubuntu\\tmp\\project ');
+    expect(expandPathVars(path, variables)).toBe('\\\\wsl.localhost\\Ubuntu\\tmp\\project');
+    expect(expandPathVars(' /tmp/project ', {}, { trim: false })).toBe(' /tmp/project ');
+    expect(expandPathVars('%EMPTY%', env, { trim: false })).toBe('');
+  });
+
   it('never expands a POSIX path into something else', () => {
     expect(expandPathVars('/home/tester/proj', env)).toBe('/home/tester/proj');
   });

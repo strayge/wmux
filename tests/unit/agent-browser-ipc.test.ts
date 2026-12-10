@@ -375,6 +375,17 @@ describe('browser sender ownership', () => {
     } finally { start.mockRestore(); delete (globalThis as any).window; }
   });
 
+  it('rejects a foreign captured origin without consulting it for saved targets', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    h.sender.executeJavaScript.mockResolvedValue(true as any);
+    const start = vi.spyOn(piNativeHost, 'start').mockImplementation(async (_id, _owner, _target, authorize) => { await authorize(); return {} as any; });
+    try {
+      const handle = registeredIpc.handles.get(IPC_CHANNELS.PI_NATIVE_START)!;
+      await expect(handle(h.event, SURF, { host: 'context', shell: 'pwsh', originSurfaceId: 'surf-99999999-2222-3333-4444-555555555555' })).rejects.toThrow('Unauthorized native Pi origin');
+      await expect(handle(h.event, SURF, { host: 'windows', cwd: 'C:\\work' })).resolves.toEqual({});
+    } finally { start.mockRestore(); }
+  });
+
   it('accepts only a live Agent surface in the sending desktop window', async () => {
     const h = owner();
     await expect(authorizeAgentBrowserSurface(h.event as any, h.manager as any, SURF)).resolves.toBeUndefined();

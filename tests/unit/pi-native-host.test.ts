@@ -9,7 +9,7 @@ import { applyPiNativeBatch, emptyPiProjection, reducePiEvent, type PiRecord, ty
 const owner = { windowId: 'win-1', webContentsId: 1 };
 const target = { host: 'windows' as const, cwd: 'C:\\work' };
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
-function fixture() {
+function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativeHostDeps['resolveTarget']) {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams;
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
@@ -27,7 +27,7 @@ function fixture() {
   const invocation = vi.fn(async () => ({ file: 'C:\\node.exe', args: [], cwd: target.cwd, env: {} }));
   const force = vi.fn<(_child: ChildProcessWithoutNullStreams, _target: unknown, root?: { pid: number; startTime: string }) => Promise<void>>(async () => { if (child.exitCode === null) close(); });
   const ledger = { add: vi.fn(), remove: vi.fn() };
-  const host = new PiNativeHost({ invocation, spawn, force, ledger, publish, requestMs: 200 });
+  const host = new PiNativeHost({ resolveTarget, invocation, spawn, force, ledger, publish, requestMs: 200 });
   return { host, child, sent, record, close, publish, spawn, invocation, force, ledger, manual: () => { auto = false; } };
 }
 afterEach(() => vi.useRealTimers());
@@ -63,6 +63,35 @@ describe('native Pi JSONL and projection', () => {
 });
 
 describe('native Pi host lifetime', () => {
+  it('resolves context only after authorization, publishes the canonical target and starts once', async () => {
+    const gate = deferred(); const resolver = vi.fn(async () => target); const f = fixture(resolver);
+    const starting = f.host.start('surf-1', owner, { host: 'context', shell: 'pwsh' }, () => gate.promise);
+    expect(f.host.attach('surf-1', owner).target).toBeUndefined(); expect(resolver).not.toHaveBeenCalled();
+    const duplicate = f.host.start('surf-1', owner, target, async () => {});
+    expect(duplicate).toBe(starting);
+    gate.resolve(); expect((await starting).target).toEqual(target);
+    expect(resolver).toHaveBeenCalledOnce(); expect(f.spawn).toHaveBeenCalledOnce();
+    await f.host.stopAll();
+  });
+  it.each(['close', 'quit'] as const)('cancels reserved discovery on %s and never spawns after late success', async action => {
+    const entered = deferred(); let finish!: (target: typeof target) => void; let signal!: AbortSignal;
+    const f = fixture((_context, cancellation) => { signal = cancellation; entered.resolve(); return new Promise(resolve => { finish = resolve; }); });
+    const starting = f.host.start('surf-1', owner, { host: 'context', shell: 'wsl' }, async () => {});
+    const rejected = expect(starting).rejects.toThrow('cancelled');
+    await entered.promise;
+    if (action === 'close') await f.host.stop('surf-1', owner); else await f.host.stopAll();
+    expect(signal.aborted).toBe(true); finish(target); await rejected;
+    expect(f.spawn).not.toHaveBeenCalled(); expect(f.invocation).not.toHaveBeenCalled();
+    expect(f.host.attach('surf-1', owner).phase).toBe('stopped');
+  });
+  it('keeps resolution failure visible and never resolves unauthorized context', async () => {
+    const resolver = vi.fn(async () => { throw new Error('Unsupported shell'); }); const f = fixture(resolver);
+    await expect(f.host.start('surf-1', owner, { host: 'context' }, async () => { throw new Error('Unauthorized'); })).rejects.toThrow('Unauthorized');
+    expect(resolver).not.toHaveBeenCalled();
+    await expect(f.host.start('surf-2', owner, { host: 'context' }, async () => {})).rejects.toThrow('Unsupported shell');
+    expect(f.host.attach('surf-2', owner).error).toContain('Unsupported shell'); expect(f.spawn).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
   it.each([false, true])('finishes manual compaction (failure=%s), but waits for automatic work to settle', failed => {
     let state = reducePiEvent(emptyPiProjection(), { type: 'compaction_start', reason: 'manual' }, '1');
     expect(state.busy).toBe(true);

@@ -1,18 +1,21 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
 export type PiNativeTarget = { host: 'windows'; cwd: string } | { host: 'wsl'; distro: string; cwd: string; user?: string };
+/** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
+export interface PiNativeLaunchContext { host: 'context'; shell?: string; cwd?: string; originSurfaceId?: string }
+export type PiNativeStart = PiNativeTarget | PiNativeLaunchContext;
 export type PiRecord = { [key: string]: unknown; type: string };
 export interface PiMessage { role: string; content: string | PiRecord[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
 export interface PiEntry { id: string; message: PiMessage; complete: boolean }
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export interface PiProjection { entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; model?: PiModel }
 export interface PiNativeSnapshot {
-  surfaceId: string; generation: string; seq: number; target: PiNativeTarget;
+  surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
   phase: 'starting' | 'live' | 'stopping' | 'failed' | 'stopped'; projection: PiProjection; error?: string;
 }
 export interface PiNativeBatch { surfaceId: string; generation: string; events: { seq: number; event: PiRecord }[] }
 export type PiPromptDisposition = 'started' | 'queued' | 'handled';
 export interface PiNativeBridge {
-  start(id: string, target: PiNativeTarget): Promise<PiNativeSnapshot>;
+  start(id: string, target: PiNativeStart): Promise<PiNativeSnapshot>;
   attach(id: string): Promise<PiNativeSnapshot>;
   prompt(id: string, message: string): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
@@ -33,6 +36,7 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
     if (seq <= next.seq) continue;
     if (seq !== next.seq + 1) throw new Error('Native Pi sequence gap; reattach');
     next = { ...next, seq, projection: reducePiEvent(next.projection, event, `${next.generation}:${seq}`) };
+    if (event.type === 'runtime_target') next = { ...next, target: event.target as PiNativeTarget };
     if (event.type === 'runtime_phase') next = { ...next, phase: event.phase as PiNativeSnapshot['phase'], error: event.error as string | undefined };
   }
   return next;
