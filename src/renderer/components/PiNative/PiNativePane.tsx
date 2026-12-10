@@ -8,7 +8,7 @@ import { isCurrentPiPresentation, piPresentation } from '../../utils/pi-native-p
 import PiImage from './PiImage';
 import PiDialogs from './PiDialogs';
 import { attachPi } from './attach-pi';
-import { piBridge, pinPiTarget } from './open-pi';
+import { piBridge, startNativePi } from './open-pi';
 import '../../styles/pi-native.css';
 
 export function rawPiText(entry: PiEntry): string {
@@ -102,7 +102,10 @@ export default function PiNativePane({ surface, visible = true, bridge = piBridg
   const composing = useRef(false);
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  useEffect(() => attachPi(bridge, id, next => { pinPiTarget(next); setSnapshot(next); }, e => setNotice(String(e))), [bridge, id]);
+  useEffect(() => {
+    setNotice('');
+    return attachPi(bridge, id, setSnapshot, () => {});
+  }, [bridge, id, presentation.startRevision]);
   const position = () => {
     const el = log.current;
     if (!el || !visible || !el.clientHeight) return;
@@ -156,13 +159,13 @@ export default function PiNativePane({ surface, visible = true, bridge = piBridg
       <button disabled={snapshot?.phase !== 'live' || !snapshot.projection.busy && !snapshot.projection.dialogs.length} onClick={() => void action(() => bridge.abort(id))}>Stop</button>
     </header>
     <div className="pi-native__target">{target ? `${target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : 'Windows'} · ${target.cwd}` : 'Target resolving / not started'}</div>
-    <div className="pi-native__notice">Experimental RPC UI · Custom TUI widgets (including pi-ask) unavailable. No session restore or extension parity.</div>
-    {!snapshot && surface.piSessionFile && <div className="pi-native__notice">Saved session restore is not available in this experimental UI yet.</div>}
-    {!snapshot && !surface.piSessionFile && <button onClick={() => void action(async () => {
-      const next = await bridge.start(id, surface.piTarget ?? { host: 'context', shell: surface.shell, ...(surface.cwd ? { cwd: surface.cwd } : {}) });
-      pinPiTarget(next); setSnapshot(current => current?.generation === next.generation && current.seq > next.seq ? current : next);
-    })}>Start Native Pi</button>}
-    {(snapshot?.error || notice || presentation.promptNotice) && <div role="status" className="pi-native__notice">{snapshot?.error || notice || presentation.promptNotice}</div>}
+    <div className="pi-native__notice">Experimental RPC UI · Custom TUI widgets (including pi-ask) unavailable. No extension parity.</div>
+    {!snapshot && !surface.piSessionFile && !presentation.startError && <button disabled={presentation.startPending} onClick={() => void startNativePi(id, 'new', undefined, bridge)}>Start Native Pi</button>}
+    {(presentation.startError || snapshot?.phase === 'failed' || snapshot?.phase === 'stopped' || !snapshot && surface.piSessionFile) && <div className="pi-native__notice">
+      <button disabled={presentation.startPending} onClick={() => void startNativePi(id, 'retry', undefined, bridge)}>Retry</button>
+      <button disabled={presentation.startPending} onClick={() => void startNativePi(id, 'new', undefined, bridge)}>Start new</button>
+    </div>}
+    {(presentation.startError || snapshot?.error || notice || presentation.promptNotice) && <div role="status" className="pi-native__notice">{presentation.startError || snapshot?.error || notice || presentation.promptNotice}</div>}
     <div className="pi-native__log" ref={log} tabIndex={0} role="log" aria-label="Conversation" onScroll={() => {
       const el = log.current;
       if (!el || !visible || !el.clientHeight) return;

@@ -4,7 +4,9 @@ import '../../src/renderer/styles/global.css';
 import { createRoot } from 'react-dom/client';
 import PiNativePane from '../../src/renderer/components/PiNative/PiNativePane';
 import { applyPiNativeBatch, type PiNativeBridge, type PiNativeBatch, type PiNativeSnapshot, type PiRecord } from '../../src/shared/pi-native-state';
-import type { SurfaceId } from '../../src/shared/types';
+import { useStore } from '../../src/renderer/store';
+import { restoreNativePiSessions, subscribePiMetadata } from '../../src/renderer/components/PiNative/open-pi';
+import type { SurfaceId, WorkspaceId, PaneId } from '../../src/shared/types';
 
 const snapshots = new Map<string, PiNativeSnapshot>();
 const listeners = new Set<(batch: PiNativeBatch) => void>();
@@ -23,13 +25,25 @@ function emit(id: string, event: PiRecord) {
   snapshots.set(id, applyPiNativeBatch(before, batch));
   listeners.forEach(cb => cb(batch));
 }
+let failNextStart = false;
+let runtimeGeneration = 0;
 const bridge: PiNativeBridge = {
-  attach: async id => snapshots.get(id)!, start: async id => snapshots.get(id)!,
+  attach: async id => { const s = snapshots.get(id); if (!s) throw Error('No runtime'); return s; },
+  start: async (id, target, options = {}) => {
+    calls.push(['start', id, target, options]);
+    const old = snapshots.get(id);
+    if (old && !options.restart) return old;
+    if (failNextStart) { failNextStart = false; throw Error('Synthetic launch failure'); }
+    if (target.host === 'context') throw Error('Fixture requires captured target');
+    const next: PiNativeSnapshot = { surfaceId: id, generation: `${id}:${++runtimeGeneration}`, seq: 0, target, phase: 'live', sessionFile: options.sessionFile ?? null,
+      projection: { busy: false, dialogs: [], entries: options.sessionFile ? [{ id: 'saved', complete: true, message: { role: 'assistant', content: 'Synthetic saved history' } }] : [] } };
+    snapshots.set(id, next); return next;
+  },
   prompt: async (id, text) => { calls.push(['prompt', id, text]); emit(id, { type: 'message_start', message: { role: 'user', content: text } }); return 'queued'; },
   abort: async id => { calls.push(['abort', id]); emit(id, { type: 'agent_settled' }); },
   models: async () => [{ provider: 'fixture', id: 'fake', name: 'Fake model' }],
   setModel: async (id, provider, modelId) => { const model = { provider, id: modelId }; emit(id, { type: 'model_changed', model }); return model; },
-  stop: async id => { calls.push(['stop', id]); }, dialog: async (id, generation, requestId, answer) => {
+  stop: async id => { calls.push(['stop', id]); if (snapshots.has(id)) emit(id, { type: 'runtime_phase', phase: 'stopped' }); }, dialog: async (id, generation, requestId, answer) => {
     const snapshot = snapshots.get(id)!;
     if (snapshot.generation !== generation || !snapshot.projection.dialogs.some(d => d.id === requestId)) throw new Error('Stale Pi dialog');
     calls.push(['dialog', id, generation, requestId, answer]); emit(id, { type: 'dialog_closed', id: requestId });
@@ -39,10 +53,18 @@ const bridge: PiNativeBridge = {
 const style = document.createElement('style');
 style.textContent = `:root { --ui-text-primary:#ddd; --ui-text-muted:#999; --ui-bg-1:#181818; --ui-bg-2:#252525; --ui-overlay-rgb:255,255,255; --ui-font:system-ui; --ui-accent:#7bb6e8; } body { margin:0; font:12px system-ui; background:#181818; } #root { display:grid; grid-template-columns:1fr 1fr; gap:1px; height:100vh; } a { color:#7bb6e8; }`;
 document.head.append(style);
-Object.assign(window, { wmux: { system: { openExternal: (url: string) => calls.push(['openExternal', url]) } } });
+useStore.setState({ workspaces: [{ id: 'ws-fixture' as WorkspaceId, title: 'Fixture', splitTree: { type: 'leaf', paneId: 'pane-fixture' as PaneId, activeSurfaceIndex: 0, surfaces: ['surf-left', 'surf-right'].map(id => ({ id: id as SurfaceId, type: 'pi' as const, piTarget: snapshots.get(id)!.target })) } }] });
+subscribePiMetadata(bridge);
+Object.assign(window, { wmux: { piNative: bridge, system: { openExternal: (url: string) => calls.push(['openExternal', url]) } } });
 const root = createRoot(document.getElementById('root')!);
 let generation = 0;
-function render() { root.render(<>{['surf-left', 'surf-right'].map(id => <PiNativePane key={`${id}:${generation}`} surface={{ id: id as SurfaceId, type: 'pi' }} bridge={bridge} />)}</>); }
+function fixtureSurface(id: string) {
+  const tree = useStore.getState().workspaces[0].splitTree;
+  if (tree.type !== 'leaf') throw Error('Fixture leaf');
+  return tree.surfaces.find(s => s.id === id)!;
+}
+useStore.subscribe(() => render());
+function render() { root.render(<>{['surf-left', 'surf-right'].map(id => <PiNativePane key={`${id}:${generation}`} surface={fixtureSurface(id)} bridge={bridge} />)}</>); }
 render();
 function largeImage(): string {
   const canvas = document.createElement('canvas');
@@ -56,7 +78,11 @@ function largeImage(): string {
   for (let y = 80; y < 1200; y += 100) context.fillText(`Synthetic screenshot 2048 × 1200 · row ${y}`, 40, y);
   return canvas.toDataURL('image/png').split(',')[1];
 }
-Object.assign(window, { piFixture: { bridge, emit, snapshots, calls, listeners, remount: () => { generation++; render(); },
+Object.assign(window, { piFixture: { bridge, emit, snapshots, calls, listeners,
+  saved: (id: string, file = 'C:/fixture/saved.jsonl') => { snapshots.delete(id); useStore.getState().updateSurface('ws-fixture' as WorkspaceId, 'pane-fixture' as PaneId, id as SurfaceId, { piSessionFile: file }); restoreNativePiSessions(); generation++; render(); },
+  failNew: (id: string) => { failNextStart = true; emit(id, { type: 'runtime_phase', phase: 'failed', error: 'Synthetic failure' }); },
+  metadata: (id: string, file: string | null) => emit(id, { type: 'session_metadata', sessionFile: file }),
+  surface: fixtureSurface, remount: () => { generation++; render(); },
   stream: (id: string, text: string) => { emit(id, { type: 'agent_start' }); emit(id, { type: 'message_start', message: { role: 'assistant', content: [] } }); emit(id, { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: text } }); },
   image: (id: string, data = largeImage()) => emit(id, { type: 'message_end', message: { role: 'toolResult', toolCallId: 'image', content: [{ type: 'image', mimeType: 'image/png', data }] } }),
 } });

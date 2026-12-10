@@ -1,6 +1,12 @@
 /** Transient document state survives reparenting, never session serialization. */
 export interface PiPresentation {
   draft: string;
+  startPending?: boolean;
+  startOwner?: string;
+  startError?: string;
+  requestTarget?: import('../../shared/pi-native-state').PiNativeStart;
+  metadataToken?: number;
+  startRevision?: number;
   dialogs: Map<string, { value: string; pending?: boolean }>;
   dialogNotice?: string;
   promptPending?: boolean;

@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PiNativePane, { piImageSource } from '../../src/renderer/components/PiNative/PiNativePane';
 import { attachPi } from '../../src/renderer/components/PiNative/attach-pi';
-import { openNativePi, pinPiTarget } from '../../src/renderer/components/PiNative/open-pi';
+import { openNativePi, pinPiTarget, startNativePi } from '../../src/renderer/components/PiNative/open-pi';
 import { useStore } from '../../src/renderer/store';
 import { piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import { killSurfacePty } from '../../src/renderer/store/pty-teardown';
@@ -96,7 +96,8 @@ describe('native Pi surface', () => {
   });
   it('only explicit open launches; generic duplicate/reopen preserves target but no process/handle', async () => {
     const id = openNativePi(ws, pane)!;
-    expect(rpc.bridge.start).toHaveBeenCalledWith(id, { host: 'context', shell: 'wsl.exe -d Ubuntu', cwd: '/work', originSurfaceId: 'surf-terminal' });
+    await act(async () => {});
+    expect(rpc.bridge.start).toHaveBeenCalledWith(id, { host: 'context', shell: 'wsl.exe -d Ubuntu', cwd: '/work', originSurfaceId: 'surf-terminal' }, {});
     pinPiTarget({ ...snapshot(id), target: { host: 'wsl', distro: 'Ubuntu', cwd: '/work' } });
     useStore.getState().updateSurface(ws, pane, id, { piSessionFile: '/old/session' });
     const duplicate = useStore.getState().duplicateSurface(ws, pane, id)!;
@@ -174,6 +175,22 @@ describe('native Pi surface', () => {
     await act(async () => { const select = container.querySelector('select')!; select.value = 'provider/model'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     expect(rpc.bridge.setModel).toHaveBeenCalledWith('surf-pi', 'provider', 'model');
   });
+  it('retains model-action errors across unrelated streamed output', async () => {
+    await mount(); await click('Models');
+    vi.mocked(rpc.bridge.setModel).mockRejectedValueOnce(Error('Model selection failed'));
+    await act(async () => {
+      const select = container.querySelector('select')!;
+      select.value = 'provider/model'; select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.textContent).toContain('Model selection failed');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'message_start', message: { role: 'assistant', content: [] } } },
+      { seq: 2, event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Unrelated output' } } },
+    ] }));
+    expect(container.textContent).toContain('Unrelated output'); expect(container.textContent).toContain('Model selection failed');
+    piPresentation('surf-pi').startRevision = (piPresentation('surf-pi').startRevision ?? 0) + 1;
+    await mount(); expect(container.textContent).not.toContain('Model selection failed');
+  });
   it('updates one stable tool result and keeps thinking collapsed', async () => {
     await mount();
     const events = [
@@ -214,9 +231,35 @@ describe('native Pi surface', () => {
     expect(container.textContent).toContain('Accepted: started');
   });
   it('keeps unused recreated surfaces inactive and uses an explicit start', async () => {
+    useStore.getState().updateSplitTree(ws, { type: 'leaf', paneId: pane, activeSurfaceIndex: 0, surfaces: [surface()] });
     vi.mocked(rpc.bridge.attach).mockRejectedValueOnce(Error('No runtime'));
     await mount(); expect(rpc.bridge.start).not.toHaveBeenCalled();
-    await click('Start Native Pi'); expect(rpc.bridge.start).toHaveBeenCalledWith('surf-pi', { host: 'context', shell: undefined });
+    await click('Start Native Pi'); expect(rpc.bridge.start).toHaveBeenCalledWith('surf-pi', { host: 'context', shell: undefined }, {});
+  });
+  it('keeps startup pending/errors across remount and recovers without stale notices', async () => {
+    useStore.getState().updateSplitTree(ws, { type: 'leaf', paneId: pane, activeSurfaceIndex: 0, surfaces: [surface()] });
+    vi.mocked(rpc.bridge.attach).mockRejectedValue(Error('No runtime'));
+    await mount();
+    let reject!: (e: Error) => void;
+    vi.mocked(rpc.bridge.start).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    await click('Start Native Pi');
+    await act(async () => root.render(null)); await mount();
+    expect(button('Start Native Pi').disabled).toBe(true);
+    await act(async () => reject(Error('Synthetic startup error')));
+    await act(async () => root.render(null)); await mount();
+    expect(container.textContent).toContain('Synthetic startup error'); expect(button('Retry')).toBeTruthy(); expect(button('Start new')).toBeTruthy();
+    vi.mocked(rpc.bridge.start).mockResolvedValue(snapshot()); vi.mocked(rpc.bridge.attach).mockResolvedValue(snapshot());
+    await click('Start new'); expect(container.textContent).not.toContain('Synthetic startup error'); expect(button('Send').disabled).toBe(true);
+  });
+  it('ignores a late start after destructive disposal without touching its replacement', async () => {
+    useStore.getState().updateSplitTree(ws, { type: 'leaf', paneId: pane, activeSurfaceIndex: 0, surfaces: [surface()] });
+    let resolve!: (s: PiNativeSnapshot) => void;
+    vi.mocked(rpc.bridge.start).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    let pending!: Promise<void>;
+    await act(async () => { pending = startNativePi('surf-pi', 'new', undefined, rpc.bridge); });
+    killSurfacePty(surface()); const replacement = piPresentation('surf-pi'); replacement.startError = 'replacement';
+    await act(async () => { resolve({ ...snapshot(), target: { host: 'windows', cwd: 'C:/late' }, sessionFile: null }); await pending; });
+    expect(replacement.startError).toBe('replacement'); expect(rpc.bridge.stop).toHaveBeenCalledTimes(1);
   });
   it.each(['success', 'rejection', 'edited'] as const)('reconciles deferred acceptance after remount: %s', async outcome => {
     await mount();
@@ -320,10 +363,10 @@ describe('native Pi surface', () => {
       await act(async () => item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     };
     await palette(right);
-    expect(rpc.bridge.start).toHaveBeenLastCalledWith(expect.any(String), { host: 'context', shell: 'wsl.exe -d Ubuntu', cwd: '/right-project', originSurfaceId: 'right-terminal' });
+    expect(rpc.bridge.start).toHaveBeenLastCalledWith(expect.any(String), { host: 'context', shell: 'wsl.exe -d Ubuntu', cwd: '/right-project', originSurfaceId: 'right-terminal' }, {});
     useStore.getState().setPaneLocked(ws, right, true);
     await palette(right);
-    expect(rpc.bridge.start).toHaveBeenLastCalledWith(expect.any(String), { host: 'context', shell: 'pwsh.exe', cwd: 'C:/left-project', originSurfaceId: 'left-terminal' });
+    expect(rpc.bridge.start).toHaveBeenLastCalledWith(expect.any(String), { host: 'context', shell: 'pwsh.exe', cwd: 'C:/left-project', originSurfaceId: 'left-terminal' }, {});
     await palette('missing' as PaneId);
     expect(rpc.bridge.start).toHaveBeenCalledTimes(3);
   });
