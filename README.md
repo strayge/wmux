@@ -87,6 +87,14 @@ The sidebar gathers agent activity, working folders, Git branches and listening 
 
 Activity comes from agent integrations and, for supported tools, from reading the screen. How much wmux can report depends on the agent: a recognized agent does not always expose a reliable working or waiting state.
 
+### Native Pi (experimental)
+
+Open the tab-type dropdown beside **+ → Native Pi**, or choose **New Native Pi** in the command palette. It captures the current Windows/WSL folder and host: Windows needs a normal Node/npm Pi installation; WSL needs `pi` and `node` in the selected login environment. SSH is unsupported; there is no executable picker.
+
+This is a standard RPC interface, not the full extension UI: custom widgets, including pi-ask, are unavailable. Use terminal Pi for the full TUI. Extensions whose `session_start` hooks await UI before RPC stdin is installed (known with Windows Pi 1.6.0) can prevent initialization.
+
+Saved native conversations auto-resume independently of terminal restore settings; unused panes stay inactive. Failures offer **Retry / Start new**, never a silent fresh conversation. A successful **Start new** replaces the saved association only after startup. Duplicate-writer protection is not cross-process locking: do not open the same session file in another Pi process.
+
 ### A browser beside the code
 
 Open a local dev server or the docs in the browser panel with **Ctrl+Shift+I**. Agents drive it from the CLI: navigate, read the page, click elements and take screenshots, while you watch it happen. Links open in wmux or in your system browser, as set in **Settings → Browser**.
@@ -107,7 +115,7 @@ Every terminal wmux opens has the `wmux` CLI on its PATH, so you, your scripts a
 
 wmux restores workspace layouts, tabs and working folders. Shells start again; running processes do not survive a restart.
 
-Agent conversation restore has its own opt-in switches in **Settings → Workspace**. See the notes for [Codex](docs/codex-session-restore.md) and [omp](docs/omp-session-restore.md).
+Terminal agent conversation restore has its own opt-in switches in **Settings → Workspace**. See the notes for [Codex](docs/codex-session-restore.md) and [omp](docs/omp-session-restore.md).
 
 Keeping terminal output across restarts is also opt-in, under **Settings → Terminal → Scrollback**. That output is stored locally as unencrypted text and can contain anything printed in the terminal. Named sessions never archive it.
 
