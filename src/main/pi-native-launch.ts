@@ -175,27 +175,27 @@ function deadline<T>(work: Promise<T>, ms: number): Promise<T> {
 }
 
 /** Never accept an arbitrary Windows PID in place of the owned child handle. */
-export async function forceWindowsPi(child: ChildProcessWithoutNullStreams): Promise<void> {
+export async function forceWindowsPi(child: ChildProcessWithoutNullStreams, timeoutMs = 5000): Promise<void> {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  await runCleanup(system32('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F']);
+  await runCleanup(system32('taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'], undefined, timeoutMs);
 }
 
 /** Independent WSL call: killing the Windows wrapper alone does not stop Linux. */
-export async function forceWslPi(target: PiNativeWslTarget, root: PiNativeLinuxRoot, source: NodeJS.ProcessEnv = process.env): Promise<void> {
+export async function forceWslPi(target: PiNativeWslTarget, root: PiNativeLinuxRoot, source: NodeJS.ProcessEnv = process.env, timeoutMs = 5000): Promise<void> {
   parsePiNativeLinuxRoot('wmux-pi-native-root:' + JSON.stringify(root));
   const script = `if(process.platform!=='linux')throw Error('Native WSL cleanup requires Linux Node');const fs=require('fs'),pid=+process.argv[1];let s;try{s=fs.readFileSync('/proc/'+pid+'/stat','utf8')}catch(e){if(e.code==='ENOENT')process.exit(0);throw e}const f=s.slice(s.lastIndexOf(')')+2).trim().split(/\\s+/);if(f[19]!==process.argv[2]||+f[2]!==pid||+f[3]!==pid)throw Error('Linux Pi identity changed');try{process.kill(-pid,'SIGKILL')}catch(e){if(e.code!=='ESRCH')throw e}`;
   // Use the same login environment to find Linux Node, including fish installations.
   const command = loginShellNeutralCommand(posixRemoteCommand('exec node -e "$1" "$2" "$3"', [script, String(root.pid), root.startTime]));
   const bootstrap = 'set -eu; shell=$(getent passwd "$(id -u)" | cut -d: -f7); exec "$shell" -l -c "$1"';
-  await runCleanup(wslExecutable(source), ['-d', target.distro, ...(target.user === undefined ? [] : ['-u', target.user]), '--exec', 'sh', '-c', wslRemoteCommand(posixRemoteCommand(bootstrap, [command]))], piNativeEnv(source));
+  await runCleanup(wslExecutable(source), ['-d', target.distro, ...(target.user === undefined ? [] : ['-u', target.user]), '--exec', 'sh', '-c', wslRemoteCommand(posixRemoteCommand(bootstrap, [command]))], piNativeEnv(source), timeoutMs);
 }
 
-async function runCleanup(file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<void> {
+async function runCleanup(file: string, args: string[], env?: NodeJS.ProcessEnv, timeoutMs = 5000): Promise<void> {
   const child = spawn(file, args, { env, windowsHide: true, stdio: 'ignore', shell: false });
   await deadline(new Promise<void>((resolve, reject) => {
     child.once('error', reject);
     child.once('close', code => code === 0 ? resolve() : reject(new Error(`Native Pi cleanup exited ${code}`)));
-  }), 5000).catch(error => { child.kill(); throw error; });
+  }), timeoutMs).catch(error => { child.kill(); throw error; });
 }
 
 /**

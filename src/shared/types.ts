@@ -27,7 +27,7 @@ export type SplitNode =
  * actually requires. Both drive the same per-surface prompt log, so neither is a
  * second implementation of anything.
  */
-export type SurfaceType = 'terminal' | 'browser' | 'markdown' | 'diff' | 'code' | 'prompts' | 'git' | 'explorer';
+export type SurfaceType = 'pi' | 'terminal' | 'browser' | 'markdown' | 'diff' | 'code' | 'prompts' | 'git' | 'explorer';
 
 /**
  * Which engine backs a `browser` surface.
@@ -123,6 +123,7 @@ export interface WorktreeInspectResult {
 }
 
 export interface SurfaceRef {
+  piTarget?: import('./pi-native-state').PiNativeTarget;
   id: SurfaceId;
   type: SurfaceType;
   customTitle?: string;
@@ -842,6 +843,15 @@ export interface SessionSaveRequest {
 
 // IPC channel names
 export const IPC_CHANNELS = {
+  PI_NATIVE_START: 'pi-native:start',
+  PI_NATIVE_ATTACH: 'pi-native:attach',
+  PI_NATIVE_PROMPT: 'pi-native:prompt',
+  PI_NATIVE_ABORT: 'pi-native:abort',
+  PI_NATIVE_MODELS: 'pi-native:models',
+  PI_NATIVE_SET_MODEL: 'pi-native:set-model',
+  PI_NATIVE_DIALOG: 'pi-native:dialog',
+  PI_NATIVE_STOP: 'pi-native:stop',
+  PI_NATIVE_EVENTS: 'pi-native:events',
   DICTATION_COMMAND: 'dictation:command',
   DICTATION_STATE: 'dictation:state',
   // PTY

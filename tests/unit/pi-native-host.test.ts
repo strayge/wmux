@@ -1,0 +1,348 @@
+import { EventEmitter } from 'events';
+import { PassThrough, Writable } from 'stream';
+import type { ChildProcessWithoutNullStreams } from 'child_process';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PiJsonl, PiNativeHost } from '../../src/main/pi-native-host';
+import { planQuit } from '../../src/main/quit-sequence';
+import { applyPiNativeBatch, emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeBatch } from '../../src/shared/pi-native-state';
+
+const owner = { windowId: 'win-1', webContentsId: 1 };
+const target = { host: 'windows' as const, cwd: 'C:\\work' };
+const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
+function fixture() {
+  const child = new EventEmitter() as ChildProcessWithoutNullStreams;
+  Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
+  const sent: PiRecord[] = [];
+  let auto = true;
+  const record = (value: object) => child.stdout.write(JSON.stringify(value) + '\n');
+  child.stdin = new Writable({ write(bytes, _encoding, done) {
+    const request = JSON.parse(bytes.toString()); sent.push(request);
+    if (auto && request.type !== 'extension_ui_response') record({ type: 'response', command: request.type, id: request.id, success: true, data: request.type === 'prompt' ? { disposition: 'handled' } : { messages: [] } });
+    done();
+  } });
+  const close = () => { child.stdout.end(); child.stderr.end(); Object.assign(child, { exitCode: 0 }); child.emit('close', 0); };
+  child.stdin.on('finish', close);
+  const publish = vi.fn<(owner: unknown, batch: PiNativeBatch) => void>();
+  const spawn = vi.fn(() => child);
+  const invocation = vi.fn(async () => ({ file: 'C:\\node.exe', args: [], cwd: target.cwd, env: {} }));
+  const force = vi.fn<(_child: ChildProcessWithoutNullStreams, _target: unknown, root?: { pid: number; startTime: string }) => Promise<void>>(async () => { if (child.exitCode === null) close(); });
+  const ledger = { add: vi.fn(), remove: vi.fn() };
+  const host = new PiNativeHost({ invocation, spawn, force, ledger, publish, requestMs: 200 });
+  return { host, child, sent, record, close, publish, spawn, invocation, force, ledger, manual: () => { auto = false; } };
+}
+afterEach(() => vi.useRealTimers());
+
+describe('native Pi JSONL and projection', () => {
+  it('splits only LF, preserves split UTF-8 and Unicode separators, accepts CRLF', () => {
+    const records: PiRecord[] = [];
+    const parser = new PiJsonl(r => records.push(r));
+    const bytes = Buffer.from('{"type":"x","text":"é\u2028\u2029"}\r\n');
+    for (const byte of bytes) parser.push(Buffer.from([byte]));
+    parser.push(Buffer.alloc(0), true);
+    expect(records).toEqual([{ type: 'x', text: 'é\u2028\u2029' }]);
+    expect(() => new PiJsonl(() => {}).push(Buffer.from([255]))).toThrow();
+  });
+  it('reconstructs indexed text/thinking/tool calls and replaces with authoritative content', () => {
+    let state = emptyPiProjection();
+    const feed = (e: PiRecord) => { state = reducePiEvent(state, e, 'stable'); };
+    feed({ type: 'message_start', message: { role: 'assistant', content: [] } });
+    feed({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 1, delta: 'partial' } });
+    feed({ type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 0, delta: 'reason' } });
+    feed({ type: 'message_update', assistantMessageEvent: { type: 'toolcall_start', contentIndex: 2, id: 'tool', toolName: 'read' } });
+    expect(state.entries[0].message.content[1]).toEqual({ type: 'text', text: 'partial' });
+    feed({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'final' }] } });
+    expect(state.entries).toEqual([{ id: 'stable', complete: true, message: { role: 'assistant', content: [{ type: 'text', text: 'final' }] } }]);
+    feed({ type: 'tool_execution_end', toolCallId: 'tool', result: { content: [{ type: 'image', data: 'base64', mimeType: 'image/png' }] } });
+    feed({ type: 'message_end', message: { role: 'toolResult', toolCallId: 'tool', content: [{ type: 'text', text: 'result' }] } });
+    expect(state.entries.filter(e => e.id === 'tool:tool')).toHaveLength(1);
+    feed({ type: 'agent_start' }); feed({ type: 'agent_end' }); feed({ type: 'auto_retry_start' });
+    expect(state.busy).toBe(true);
+    feed({ type: 'agent_settled' }); expect(state.busy).toBe(false);
+    expect(reducePiEvent(state, { type: 'future_event' }, 'new')).toBe(state);
+  });
+});
+
+describe('native Pi host lifetime', () => {
+  it.each([false, true])('finishes manual compaction (failure=%s), but waits for automatic work to settle', failed => {
+    let state = reducePiEvent(emptyPiProjection(), { type: 'compaction_start', reason: 'manual' }, '1');
+    expect(state.busy).toBe(true);
+    state = reducePiEvent(state, { type: 'compaction_end', reason: 'manual', willRetry: false, errorMessage: failed ? 'failed' : undefined }, '2');
+    expect(state.busy).toBe(false);
+    for (const event of [
+      { type: 'agent_start' }, { type: 'compaction_start', reason: 'overflow' },
+      { type: 'compaction_end', reason: 'overflow', willRetry: true },
+      { type: 'auto_retry_start' }, { type: 'auto_retry_end' }, { type: 'agent_end' },
+      { type: 'compaction_start', reason: 'threshold' }, { type: 'compaction_end', reason: 'threshold', willRetry: false },
+    ]) {
+      state = reducePiEvent(state, event, '3'); expect(state.busy).toBe(true);
+    }
+    expect(reducePiEvent(state, { type: 'agent_settled' }, '4').busy).toBe(false);
+  });
+
+  it('keeps unexpected exit failure/history equivalent between replay and attachment', async () => {
+    vi.useFakeTimers(); const f = fixture();
+    const initial = await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'message_end', message: { role: 'assistant', content: 'retained' } });
+    f.close();
+    await vi.advanceTimersByTimeAsync(20);
+    const attached = f.host.attach('surf-1', owner);
+    const replay = f.publish.mock.calls.reduce((s, call) => applyPiNativeBatch(s, call[1]), initial);
+    expect(attached.phase).toBe('failed'); expect(attached.error).toContain('exited');
+    expect(attached.projection.entries).toHaveLength(1);
+    expect(replay).toEqual(attached); expect(f.host.pendingCount).toBe(0);
+    await f.host.closeOwner(owner);
+    expect(f.host.attach('surf-1', owner).projection.entries).toEqual([]);
+  });
+
+  it('releases closed owner process/history data into an ownership-checked tombstone', async () => {
+    vi.useFakeTimers(); const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'image', data: 'heavy' }] } });
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'question', timeout: 10000 });
+    await f.host.closeOwner(owner);
+    expect(vi.getTimerCount()).toBe(0);
+    expect((f.host as any).records.size).toBe(0);
+    const tombstone = (f.host as any).tombstones.get('surf-1');
+    expect(Object.keys(tombstone).sort()).toEqual(['owner', 'snapshot']);
+    expect(tombstone.snapshot.projection).toEqual(emptyPiProjection());
+    expect(f.child.listenerCount('close')).toBe(0); expect(f.child.stderr.listenerCount('data')).toBe(0);
+    await f.host.stop('surf-1', owner);
+    expect(() => f.host.stop('surf-1', { ...owner, webContentsId: 99 })).toThrow('Unauthorized');
+  });
+
+  it('does not force a newly captured Linux identity ahead of abort acknowledgement', async () => {
+    const f = fixture(); const linux = { pid: 432, startTime: '789' };
+    await f.host.start('surf-1', owner, { host: 'wsl', distro: 'Ubuntu', cwd: '/work' }, async () => {});
+    f.manual(); const stopped = f.host.stop('surf-1', owner);
+    await new Promise(resolve => setImmediate(resolve));
+    f.child.stderr.write('wmux-pi-native-root:' + JSON.stringify(linux) + '\n');
+    expect(f.force).not.toHaveBeenCalled(); expect(f.child.stdin.writableEnded).toBe(false);
+    const abort = f.sent.find(r => r.type === 'abort')!;
+    f.record({ type: 'response', id: abort.id, success: true });
+    await stopped;
+    expect(f.force).toHaveBeenCalledTimes(1); expect(f.force.mock.calls[0][2]).toEqual(linux);
+  });
+
+  it('cleans the identity captured during wrapper forcing while startup is being closed', async () => {
+    const f = fixture(); f.manual(); const gate = deferred();
+    const linux = { pid: 432, startTime: '789' };
+    f.force.mockImplementation(async (_child, _target, root) => {
+      if (!root) { await gate.promise; throw new Error('identity unavailable'); }
+    });
+    const launch = f.host.start('surf-1', owner, { host: 'wsl', distro: 'Ubuntu', cwd: '/work' }, async () => {});
+    const rejected = expect(launch).rejects.toThrow();
+    await new Promise(resolve => setImmediate(resolve));
+    const stopped = f.host.stop('surf-1', owner);
+    await new Promise(resolve => setImmediate(resolve));
+    const abort = f.sent.find(r => r.type === 'abort')!;
+    f.record({ type: 'response', id: abort.id, success: false, error: 'force instead' });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(f.force).toHaveBeenCalledTimes(1);
+    f.child.stderr.write('wmux-pi-native-root:' + JSON.stringify(linux) + '\n');
+    f.close(); gate.resolve(); await stopped; await rejected;
+    expect(f.force).toHaveBeenCalledTimes(2); expect(f.force.mock.calls[1][2]).toEqual(linux);
+    expect(f.host.pendingCount).toBe(0); expect((f.host as any).records.size).toBe(0);
+  });
+
+  it('releases closed runtime when sequential cleanup finishes after the stop deadline', async () => {
+    vi.useFakeTimers(); const f = fixture(); const linux = { pid: 432, startTime: '789' };
+    await f.host.start('surf-1', owner, { host: 'wsl', distro: 'Ubuntu', cwd: '/work' }, async () => {});
+    f.record({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'image', data: 'heavy' }] } });
+    f.force.mockImplementation(async (_child, _target, root) => {
+      if (!root) {
+        await new Promise(resolve => setTimeout(resolve, 400));
+        f.child.stderr.write('wmux-pi-native-root:' + JSON.stringify(linux) + '\n');
+        f.close();
+        throw new Error('identity unavailable at wrapper cleanup start');
+      }
+      await new Promise(resolve => setTimeout(resolve, 1400));
+    });
+    f.manual(); const stopped = f.host.stop('surf-1', owner);
+    const rejected = expect(stopped).rejects.toThrow('shutdown deadline');
+    await vi.advanceTimersByTimeAsync(0);
+    const abort = f.sent.find(r => r.type === 'abort')!;
+    f.record({ type: 'response', id: abort.id, success: false, error: 'force instead' });
+    await vi.advanceTimersByTimeAsync(1700);
+    await rejected;
+    const runtime = (f.host as any).records.get('surf-1');
+    expect(runtime.closed).toBe(true); expect(runtime.cleanupDone).not.toBe(true);
+    expect(runtime.stopping).toBe(false); expect(runtime.snapshot.projection.entries).toHaveLength(1);
+    expect((f.host as any).tombstones.size).toBe(0); expect(f.host.pendingCount).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(f.force).toHaveBeenCalledTimes(2); expect(f.force.mock.calls[1][2]).toEqual(linux);
+    expect((f.host as any).records.size).toBe(0);
+    expect((f.host as any).tombstones.get('surf-1').snapshot.phase).toBe('stopped');
+    expect(f.host.attach('surf-1', owner).projection).toEqual(emptyPiProjection());
+    expect(runtime.child).toBeUndefined(); expect(runtime.snapshot.projection).toEqual(emptyPiProjection());
+    expect(f.child.stderr.listenerCount('data')).toBe(0);
+    expect(f.host.pendingCount).toBe(0); expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([false, true])('retains unresolved Linux cleanup and retries late identity single-flight (wrapper rejects=%s)', async rejects => {
+    const f = fixture(); const linux = { pid: 432, startTime: '789' }; const gate = deferred();
+    await f.host.start('surf-1', owner, { host: 'wsl', distro: 'Ubuntu', cwd: '/work' }, async () => {});
+    f.force.mockImplementation(async (_child, _target, root) => {
+      if (!root) { if (rejects) throw new Error('identity unavailable'); return; }
+      await gate.promise;
+    });
+    await expect(f.host.stop('surf-1', owner)).rejects.toThrow('identity unavailable');
+    expect(f.host.pendingCount).toBe(1); expect((f.host as any).records.size).toBe(1);
+    expect(planQuit({ ptysAtQuit: 0, agentBrowserPending: false, alreadyDeferred: false, nativePending: f.host.pendingCount > 0 }).defer).toBe(true);
+    await f.host.forceAll(); expect(f.force).toHaveBeenCalledTimes(2);
+    expect(f.host.pendingCount).toBe(1);
+    // Deliver the tagged stderr callback late, independently of physical wrapper closure.
+    f.child.stderr.emit('data', Buffer.from('wmux-pi-native-root:' + JSON.stringify(linux) + '\n'));
+    const quit = f.host.forceAll();
+    expect(f.force).toHaveBeenCalledTimes(3);
+    expect(f.force.mock.calls[2][2]).toEqual(linux);
+    gate.resolve(); await quit;
+    expect(f.host.pendingCount).toBe(0); expect((f.host as any).records.size).toBe(0);
+  });
+
+  it('reserves before authorization and cancels before late spawn on close', async () => {
+    const f = fixture(); const gate = deferred();
+    const launch = f.host.start('surf-1', owner, target, () => gate.promise);
+    const rejected = expect(launch).rejects.toThrow('cancelled');
+    expect(f.host.pendingCount).toBe(1);
+    await f.host.stop('surf-1', owner); gate.resolve(); await rejected;
+    expect(f.invocation).not.toHaveBeenCalled(); expect(f.spawn).not.toHaveBeenCalled();
+    expect((f.host as any).records.size).toBe(0);
+    expect(f.host.attach('surf-1', owner).phase).toBe('stopped');
+  });
+  it('quit cancels discovery and refuses subsequent starts', async () => {
+    const f = fixture(); const gate = deferred();
+    f.invocation.mockImplementation(async () => { await gate.promise; return { file: 'node.exe', args: [], cwd: target.cwd, env: {} }; });
+    const launch = f.host.start('surf-1', owner, target, async () => {});
+    const rejected = expect(launch).rejects.toThrow('cancelled');
+    await Promise.resolve(); await f.host.stopAll(); gate.resolve(); await rejected;
+    expect(f.spawn).not.toHaveBeenCalled();
+    await expect(f.host.start('surf-2', owner, target, async () => {})).rejects.toThrow('shutting down');
+  });
+  it('attaches idempotently and rejects a different owner without launching twice', async () => {
+    const f = fixture(); const authorize = vi.fn(async () => {});
+    const a = f.host.start('surf-1', owner, target, authorize);
+    const b = f.host.start('surf-1', owner, target, authorize);
+    expect(a).toBe(b); await a;
+    expect(f.host.attach('surf-1', owner).phase).toBe('live');
+    expect(() => f.host.attach('surf-1', { ...owner, webContentsId: 2 })).toThrow('Unauthorized');
+    expect(f.spawn).toHaveBeenCalledTimes(1); expect(authorize).toHaveBeenCalledTimes(1);
+    await f.host.stopAll(); expect(f.force).toHaveBeenCalledTimes(1);
+    expect(f.ledger.remove).toHaveBeenCalledWith(123);
+  });
+  it('correlates out-of-order replies and sends every prompt through atomic steer semantics', async () => {
+    const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
+    f.manual();
+    const a = f.host.prompt('surf-1', owner, 'first');
+    const b = f.host.prompt('surf-1', owner, 'second');
+    await new Promise(resolve => setImmediate(resolve));
+    const requests = f.sent.filter(r => r.type === 'prompt');
+    expect(requests.map(r => r.streamingBehavior)).toEqual(['steer', 'steer']);
+    f.record({ type: 'response', id: requests[1].id, success: true, data: { disposition: 'queued' } });
+    f.record({ type: 'response', id: requests[0].id, success: true, data: { disposition: 'started' } });
+    expect(await a).toBe('started'); expect(await b).toBe('queued');
+    const pending = f.host.models('surf-1', owner);
+    const rejected = expect(pending).rejects.toThrow('exited'); f.close(); await rejected;
+    await f.host.stopAll();
+  });
+  it('returns handled without inventing busy and provides ordered batches after a snapshot', async () => {
+    vi.useFakeTimers(); const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
+    expect(await f.host.prompt('surf-1', owner, '/command')).toBe('handled');
+    const snapshot = f.host.attach('surf-1', owner);
+    expect(snapshot.projection.busy).toBe(false);
+    f.record({ type: 'agent_start' }); f.record({ type: 'agent_end' });
+    await vi.advanceTimersByTimeAsync(16);
+    const events = f.publish.mock.calls.flatMap(call => call[1].events).filter(e => e.seq > snapshot.seq);
+    expect(events.map(e => e.seq)).toEqual([snapshot.seq + 1, snapshot.seq + 2]);
+    expect(snapshot.projection.busy).toBe(false); expect(f.host.attach('surf-1', owner).projection.busy).toBe(true);
+    await f.host.stopAll();
+  });
+  it('retains the ledger and stdin until abort acknowledgement, then verifies owned cleanup', async () => {
+    const f = fixture(); await f.host.start('surf-1', owner, target, async () => {}); f.manual();
+    const stopped = f.host.stop('surf-1', owner);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(f.child.stdin.writableEnded).toBe(false);
+    expect(f.ledger.remove).not.toHaveBeenCalled(); expect(f.host.pendingCount).toBe(1);
+    const abort = f.sent.find(r => r.type === 'abort')!;
+    f.record({ type: 'response', command: 'abort', id: abort.id, success: true });
+    await stopped;
+    expect(f.child.stdin.writableEnded).toBe(true);
+    expect(f.force).toHaveBeenCalledTimes(1); expect(f.ledger.remove).toHaveBeenCalledWith(123);
+  });
+
+  it('window closure cancels only its own reserved starts', async () => {
+    const f = fixture(); const gate = deferred(); const second = { windowId: 'win-2', webContentsId: 2 };
+    const a = f.host.start('surf-a', owner, target, () => gate.promise);
+    const b = f.host.start('surf-b', second, target, () => gate.promise);
+    const aRejected = expect(a).rejects.toThrow('cancelled');
+    const bRejected = expect(b).rejects.toThrow('cancelled');
+    await f.host.closeOwner(owner);
+    expect(f.host.attach('surf-a', owner).phase).toBe('stopped');
+    expect(f.host.attach('surf-b', second).phase).toBe('starting');
+    await f.host.stopAll(); gate.resolve(); await Promise.all([aRejected, bRejected]);
+    expect(f.spawn).not.toHaveBeenCalled();
+  });
+
+  it('reconciles initialization messages with events in the same stdout chunk', async () => {
+    const f = fixture(); f.manual();
+    const launch = f.host.start('surf-1', owner, target, async () => {});
+    await new Promise(resolve => setImmediate(resolve));
+    f.record({ type: 'response', command: 'get_state', id: f.sent[0].id, success: true, data: {} });
+    await new Promise(resolve => setImmediate(resolve));
+    const user = { role: 'user', timestamp: 1, content: 'hello' };
+    const assistant = { role: 'assistant', timestamp: 2, content: [{ type: 'text', text: 'final' }] };
+    const events = [
+      { type: 'message_start', message: user }, { type: 'message_end', message: user },
+      { type: 'message_start', message: { ...assistant, content: [] } },
+      { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'partial' } },
+      { type: 'response', command: 'get_messages', id: f.sent[1].id, success: true, data: { messages: [user, assistant] } },
+      { type: 'message_end', message: assistant },
+    ];
+    f.child.stdout.write(events.map(e => JSON.stringify(e)).join('\n') + '\n');
+    const snapshot = await launch;
+    expect(snapshot.projection.entries).toHaveLength(2);
+    expect(snapshot.projection.entries[1].message.content).toEqual(assistant.content);
+    expect((await f.host.start('surf-1', owner, target, async () => {})).seq).toBe(snapshot.seq);
+    f.close(); await f.host.stopAll();
+  });
+
+  it('honors writable backpressure and rejects request deadlines', async () => {
+    const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
+    f.manual();
+    const requests: PiRecord[] = []; let release!: () => void;
+    f.child.stdin = new Writable({ write(bytes, _encoding, done) { requests.push(JSON.parse(bytes.toString())); release = done; } });
+    const a = f.host.models('surf-1', owner); const b = f.host.models('surf-1', owner);
+    const rejectedA = expect(a).rejects.toThrow('deadline'); const rejectedB = expect(b).rejects.toThrow('deadline');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(requests).toHaveLength(1);
+    release(); await new Promise(resolve => setImmediate(resolve));
+    expect(requests).toHaveLength(2); release();
+    await Promise.all([rejectedA, rejectedB]);
+    f.close(); await f.host.stopAll();
+  });
+
+  it('fails unsupported targets without falling back to another host', async () => {
+    const f = fixture();
+    await expect(f.host.start('surf-1', owner, { host: 'ssh', cwd: '/work' } as any, async () => {})).rejects.toThrow('explicit');
+    expect(f.spawn).not.toHaveBeenCalled(); expect(f.invocation).not.toHaveBeenCalled();
+  });
+
+  it('ignores stale generations and duplicate batches, detects gaps for reattachment', async () => {
+    const f = fixture(); const snapshot = await f.host.start('surf-1', owner, target, async () => {});
+    const batch = { surfaceId: 'surf-1', generation: snapshot.generation, events: [{ seq: snapshot.seq + 1, event: { type: 'agent_start' } }] };
+    const next = applyPiNativeBatch(snapshot, batch);
+    expect(next.projection.busy).toBe(true);
+    expect(applyPiNativeBatch(next, batch)).toBe(next);
+    expect(applyPiNativeBatch(snapshot, { ...batch, generation: 'previous-process' })).toBe(snapshot);
+    expect(() => applyPiNativeBatch(snapshot, { ...batch, events: [{ seq: snapshot.seq + 2, event: { type: 'agent_start' } }] })).toThrow('gap');
+    await f.host.stopAll();
+  });
+
+  it('preserves pending dialogs across attach and cancels before abort/EOF', async () => {
+    const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', method: 'confirm', id: 'question' });
+    expect(f.host.attach('surf-1', owner).projection.dialogs).toHaveLength(1);
+    await f.host.stop('surf-1', owner);
+    const types = f.sent.map(r => r.type);
+    expect(types.indexOf('extension_ui_response')).toBeLessThan(types.indexOf('abort'));
+    expect(f.sent.find(r => r.type === 'extension_ui_response')).toEqual({ type: 'extension_ui_response', id: 'question', cancelled: true });
+  });
+});

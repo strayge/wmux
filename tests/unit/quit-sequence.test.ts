@@ -30,6 +30,11 @@ describe('planQuit', () => {
     });
   });
 
+  it('defers a native-only quit, including reserved launches, without a ConPTY drain', () => {
+    expect(planQuit({ ...base, nativePending: true })).toMatchObject({ defer: true, hardExit: true, drainMs: 0 });
+    expect(planQuit({ ...base, nativePending: true, alreadyDeferred: true })).toMatchObject({ defer: true, hardExit: false });
+  });
+
   it('drains and exits hard when PTYs were live at quit', () => {
     const plan = planQuit({ ...base, ptysAtQuit: 5 });
     expect(plan.defer).toBe(true);

@@ -44,6 +44,13 @@ export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type' | 'browse
     if (surface.browserEngine === 'agent') beginAgentBrowserHandoff(surface.id);
     closeAgentBrowserHandoff(surface.id);
   }
+  if (surface.type === 'pi') {
+    try {
+      void (globalThis as { window?: { wmux?: { piNative?: { stop?: (id: string) => Promise<void> } } } }).window
+        ?.wmux?.piNative?.stop?.(surface.id)?.catch(() => {});
+    } catch { /* preload unavailable */ }
+    return;
+  }
   if (surface.type !== 'terminal') return;
   try {
     (globalThis as { window?: { wmux?: { pty?: { kill?: (id: string) => void } } } }).window
@@ -110,7 +117,7 @@ export function killDroppedSurfaces(outgoing: SplitNode[], incoming: SplitNode[]
     if (tree.type === 'leaf') {
       for (const surface of tree.surfaces) {
         const next = kept.get(surface.id);
-        if (!next) killSurfacePty(surface);
+        if (!next || surface.type === 'pi' && next.type !== 'pi') killSurfacePty(surface);
         else if (surface.type === 'browser' && surface.browserEngine === 'agent'
           && (next.type !== 'browser' || next.browserEngine !== 'agent')) {
           void beginAgentBrowserHandoff(surface.id);

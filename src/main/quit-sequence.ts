@@ -83,6 +83,8 @@ export function planQuit(input: {
   ptysAtQuit: number;
   /** Are there agent-browser sessions or a dashboard still to close? */
   agentBrowserPending: boolean;
+  /** Includes reserved launches before authorization/discovery completes. */
+  nativePending?: boolean;
   /** Has an earlier `will-quit` pass already taken charge of finishing? */
   alreadyDeferred: boolean;
 }): QuitPlan {
@@ -95,7 +97,7 @@ export function planQuit(input: {
 
   // No PTYs and no browser sessions: no exit callbacks to race, nothing to
   // close. Quit the ordinary way.
-  if (input.ptysAtQuit <= 0 && !input.agentBrowserPending) {
+  if (input.ptysAtQuit <= 0 && !input.agentBrowserPending && !input.nativePending) {
     return { defer: false, drainMs: 0, hardExit: false, reason: 'nothing-outstanding' };
   }
 

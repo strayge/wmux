@@ -7,6 +7,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import { createIdDispatcher } from '../shared/id-dispatcher';
+import type { PiNativeBridge, PiNativeBatch } from '../shared/pi-native-state';
 import type { BrowserHistory } from '../shared/browser-history';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
 import type { DictationBridge, DictationCommand, DictationState } from '../shared/dictation';
@@ -75,6 +76,21 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   } satisfies DictationBridge,
   terminalHistory,
+  piNative: {
+    start: (id, target) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target),
+    attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),
+    prompt: (id, text) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text),
+    abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),
+    models: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_MODELS, id),
+    setModel: (id, provider, model) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_MODEL, id, provider, model),
+    dialog: (id, generation, request, answer) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_DIALOG, id, generation, request, answer),
+    stop: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_STOP, id),
+    onEvents: callback => {
+      const handler = (_event: Electron.IpcRendererEvent, batch: PiNativeBatch) => callback(batch);
+      ipcRenderer.on(IPC_CHANNELS.PI_NATIVE_EVENTS, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.PI_NATIVE_EVENTS, handler); };
+    },
+  } satisfies PiNativeBridge,
   pty: {
     create: (options: { shell: string; cwd: string; env: Record<string, string>; surfaceId?: string; startupCommands?: string[]; cols?: number; rows?: number; conptyInheritCursor?: boolean }) =>
       ipcRenderer.invoke(IPC_CHANNELS.PTY_CREATE, options) as Promise<{ id: string; shell: string; launchShell: string; startupCommandsConsumed?: boolean; reused: boolean; shellFallbackFrom?: string }>,

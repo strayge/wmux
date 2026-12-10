@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { killSurfacePty, killTreeTerminalPtys } from '../../src/renderer/store/pty-teardown';
+import { killSurfacePty, killTreeTerminalPtys, killDroppedSurfaces } from '../../src/renderer/store/pty-teardown';
 import { SplitNode, SurfaceRef, SurfaceId, PaneId } from '../../src/shared/types';
 
 // Regression coverage for issue #65: PTY teardown must run on every destructive
@@ -25,6 +25,21 @@ describe('pty-teardown', () => {
 
   afterEach(() => {
     delete (globalThis as any).window;
+  });
+
+  it('stops native Pi on destructive close/type replacement, not retained layout movement', () => {
+    const stop = vi.fn(async () => {});
+    (globalThis as any).window.wmux.piNative = { stop };
+    const pi: SurfaceRef = { id: 'surf-pi' as SurfaceId, type: 'pi' };
+    const tree = leaf('pane-pi', [pi]);
+    killDroppedSurfaces([tree], [leaf('pane-moved', [pi])]);
+    expect(stop).not.toHaveBeenCalled();
+    killDroppedSurfaces([tree], [leaf('pane-pi', [{ ...pi, type: 'code' }])]);
+    expect(stop).toHaveBeenCalledExactlyOnceWith(pi.id);
+    stop.mockClear();
+    killTreeTerminalPtys(tree);
+    expect(stop).toHaveBeenCalledExactlyOnceWith(pi.id);
+    expect(kill).not.toHaveBeenCalled();
   });
 
   it('kills the PTY of a terminal surface', () => {
