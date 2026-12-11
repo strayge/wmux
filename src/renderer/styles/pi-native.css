@@ -104,6 +104,8 @@
 .pi-native__popup button { text-align:left; border:0; background:transparent; padding:7px 8px; flex-shrink:0; }
 .pi-native__popup button:hover,.pi-native__popup button:focus-visible { background:rgba(var(--ui-overlay-rgb),.08); }
 .pi-native__popup input { box-sizing:border-box; width:100%; padding:6px; margin-bottom:4px; flex-shrink:0; }
+.pi-native.pi-native__popup:has(> .pi-native__model-options) { max-height:min(320px,40vh); overflow:hidden; }
+.pi-native__model-options { min-height:0; overflow:auto; overscroll-behavior:contain; }
 .pi-native__model-options button { display:block; width:100%; overflow-wrap:anywhere; }
 .pi-native__image-dialog { margin:auto; width:90vw; height:90vh; max-width:90vw; max-height:90vh; padding:8px; color:var(--ui-text-primary); background:var(--ui-bg-1); border:1px solid rgba(var(--ui-overlay-rgb),.3); }
 .pi-native__image-dialog::backdrop { background:rgb(0 0 0 / .65); }
