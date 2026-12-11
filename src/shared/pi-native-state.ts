@@ -1,4 +1,5 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
+import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
 export type PiNativeTarget = { host: 'windows'; cwd: string } | { host: 'wsl'; distro: string; cwd: string; user?: string };
 /** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
 export interface PiNativeLaunchContext { host: 'context'; shell?: string; cwd?: string; originSurfaceId?: string }
@@ -10,7 +11,7 @@ export interface PiEntry { id: string; message: PiMessage; complete: boolean }
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot {
   surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
   /** Undefined preserves saved metadata; null explicitly clears it. */
@@ -50,6 +51,8 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 }
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
+  const subagents = reducePiSubagents(state.subagents, event, state.entries);
+  if (subagents !== state.subagents) state = { ...state, subagents };
   if (event.type === 'initial_history') {
     const messages = event.messages as PiMessage[];
     const consumed = new Set<string>();
@@ -90,8 +93,8 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     const id = 'tool:' + event.toolCallId;
     const old = state.entries.find(e => e.id === id);
     if (old?.complete && event.type !== 'tool_execution_end') return state;
-    const result = (event.result ?? event.partialResult) as { content?: PiRecord[] } | undefined;
-    const message: PiMessage = { ...old?.message, role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName ?? old?.message.toolName, content: result?.content ?? old?.message.content ?? [], args: event.args ?? old?.message.args, isError: event.isError ?? old?.message.isError };
+    const result = (event.result ?? event.partialResult) as { content?: PiRecord[]; details?: unknown } | undefined;
+    const message: PiMessage = { ...old?.message, role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName ?? old?.message.toolName, content: result?.content ?? old?.message.content ?? [], details: result?.details ?? old?.message.details, args: event.args ?? old?.message.args, isError: event.isError ?? old?.message.isError };
     const entry = { id, message, complete: event.type === 'tool_execution_end' || !!old?.complete };
     return { ...state, entries: old ? state.entries.map(e => e.id === id ? entry : e) : [...state.entries, entry] };
   }

@@ -111,6 +111,32 @@ describe('native Pi JSONL and projection', () => {
   });
 });
 
+describe('native Pi subagent RPC ingestion', () => {
+  const saved = (id: string, agentId: string) => ({ type: 'custom', id, parentId: null, customType: 'subagents:record', data: { id: agentId, type: 'Explore', status: 'completed', result: 'Final result' } });
+  it('forwards only recognized live completion fields', async () => {
+    const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    f.record({ type: 'entry_appended', entry: saved('current', 'agent-a') });
+    expect(f.host.attach('s', owner).projection.subagents).toMatchObject([{ agentId: 'agent-a', status: 'completed' }]);
+    const seq = f.host.attach('s', owner).seq;
+    f.record({ type: 'entry_appended', entry: { ...saved('unrelated', 'agent-c'), customType: 'other-extension' } });
+    expect(f.host.attach('s', owner).seq).toBe(seq);
+    f.record({ type: 'entry_appended', entry: { ...saved('next', 'agent-d'), data: { ...saved('next', 'agent-d').data, modelProgressWatchdog: 'do-not-forward' } } });
+    expect(f.host.attach('s', owner).projection.subagents).toHaveLength(2);
+    await f.host.stopAll();
+    expect(JSON.stringify(f.publish.mock.calls)).not.toContain('do-not-forward');
+  });
+  it('reuses parent history without a child reader or unbounded session dump', async () => {
+    const f = fixture();
+    f.rpcData.set('get_messages', { messages: [{ role: 'toolResult', toolCallId: 'old-launch', toolName: 'Agent', content: [], details: { agentId: 'old-agent', status: 'background' } }] });
+    const snapshot = await f.host.start('s', owner, target, async () => {});
+    expect(snapshot.phase).toBe('live'); expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.sent.some(r => r.type === 'get_entries')).toBe(false);
+    expect(snapshot.projection.subagents).toMatchObject([{ agentId: 'old-agent', status: 'unknown' }]);
+    await f.host.stopAll();
+  });
+});
+
 describe('native Pi session controls and footer', () => {
   const tick = () => new Promise(resolve => setImmediate(resolve));
   it('publishes authoritative initial levels and finite stats without inventing unknown usage', async () => {

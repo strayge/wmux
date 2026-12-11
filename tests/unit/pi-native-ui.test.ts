@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { readFileSync } from 'node:fs';
 import hljs from 'highlight.js/lib/core';
 import { crc32, deflateSync } from 'node:zlib';
 import CommandPalette from '../../src/renderer/components/CommandPalette/CommandPalette';
@@ -67,6 +68,118 @@ async function draft(value: string) {
 }
 
 describe('native Pi surface', () => {
+  it('navigates read-only subagent observations without RPC controls and retains parent presentation', async () => {
+    const initial = snapshot();
+    initial.projection.subagents = Array.from({ length: 7 }, (_, i) => ({ id: `child-${i}`, name: `Worker ${i}`, status: i === 0 ? 'accepted' as const : 'completed' as const, background: i === 0, prompt: 'Inspect **task**', result: '<script>unsafe()</script>\n\nResult **ready**' }));
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    await mount(); await draft('parent draft');
+    const state = piPresentation('surf-pi'); state.follow = false; state.top = 123; state.anchor = { id: 'm', offset: 7 }; state.expanded.add('m');
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(7);
+    const nativePiCss = readFileSync('src/renderer/styles/pi-native.css', 'utf8');
+    expect(nativePiCss).toMatch(/subagent-summary[^}]*height:24px/);
+    expect(nativePiCss).toMatch(/subagent-list[^}]*max-height:66px; overflow:auto/);
+    expect(nativePiCss).toMatch(/subagent-row[^}]*height:22px/);
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker 0"]')!.click());
+    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Accepted · Live status unavailable');
+    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Full live child conversation and controls are unavailable via this RPC');
+    expect(container.querySelector('.pi-native__child script')).toBeNull();
+    expect(container.querySelector('.pi-native__child strong')?.textContent).toBe('Accepted');
+    expect(container.querySelector('[aria-label="Message Pi"]')?.closest('[hidden][inert]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Select model"]')?.closest('[hidden]')).not.toBeNull();
+    expect(container.querySelector('.pi-native__log[aria-label="Conversation"]')?.hasAttribute('hidden')).toBe(true);
+    const childLog = container.querySelector<HTMLElement>('.pi-native__child')!;
+    await act(async () => { childLog.scrollTop = 64; childLog.dispatchEvent(new Event('scroll')); });
+    await act(async () => root.render(null)); await mount();
+    expect(state.subagents?.selected).toBe('child-0'); expect(container.querySelector('.pi-native__child')?.scrollTop).toBe(64);
+    expect(container.querySelector('[aria-label="Back from Worker 0"]')).not.toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Back from Worker 0"]')!.click());
+    expect(state.draft).toBe('parent draft'); expect(state.top).toBe(123); expect(state.anchor).toEqual({ id: 'm', offset: 7 }); expect(state.expanded.has('m')).toBe(true);
+    expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Message Pi"]')!.value).toBe('parent draft');
+    for (const method of ['start', 'prompt', 'abort', 'stop', 'models', 'setModel', 'setThinking', 'dialog'] as const) expect(rpc.bridge[method]).not.toHaveBeenCalled();
+  });
+  it('keeps observations updating, freezes navigation order and focuses pending parent questions only on Back', async () => {
+    const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Research', status: 'active' }, { id: 'b', name: 'Review', status: 'unknown' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Research"]')!.click());
+    const back = container.querySelector<HTMLButtonElement>('[aria-label="Back from Research"]')!; back.focus();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' } }] }));
+    expect(document.activeElement).toBe(back); expect(container.textContent).toContain('Parent needs you · 1 questions — use Back');
+    const updated = { ...initial, seq: 3, projection: { ...initial.projection, dialogs: [{ type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' }], subagents: [{ id: 'b', name: 'Review', status: 'unknown' as const }, { id: 'a', name: 'Research', status: 'completed' as const, result: '**Finished**' }] } };
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 3, event: { type: 'agent_settled' } }] }));
+    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Finished');
+    expect(container.querySelector('.pi-native__subagent-name')?.textContent).toBe('Research');
+    await act(async () => back.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })));
+    expect(document.activeElement).toBe(container.querySelector('[aria-label="Answer"]')); expect(rpc.bridge.dialog).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Review"]')!.click());
+    vi.mocked(rpc.bridge.attach).mockResolvedValue({ ...updated, generation: 'replacement' });
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'replacement', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
+    expect(piPresentation('surf-pi').subagents?.selected).toBeUndefined(); expect(container.querySelector('.pi-native__child')).toBeNull();
+  });
+  it('prioritizes parent observations, freezes displayed order, appends newcomers and uses a static child summary', async () => {
+    const initial = snapshot(); initial.projection.subagents = [
+      { id: 'done', name: 'Done', status: 'completed' }, { id: 'unknown', name: 'Unknown', status: 'unknown' },
+      { id: 'live', name: 'Live', status: 'active' }, { id: 'failed', name: 'Failed', status: 'failed' },
+      { id: 'accepted', name: 'Accepted', status: 'accepted' },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    const names = () => Array.from(container.querySelectorAll('.pi-native__subagent-name')).map(el => el.textContent);
+    expect(names()).toEqual(['Failed', 'Live', 'Unknown', 'Accepted', 'Done']);
+    const roster = container.querySelector('.pi-native__subagents')!;
+    expect(roster.firstElementChild?.className).toBe('pi-native__subagent-list');
+    expect(roster.lastElementChild?.className).toBe('pi-native__subagent-summary');
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Live"]')!.click());
+    expect(piPresentation('surf-pi').subagents?.order).toEqual(['failed', 'live', 'unknown', 'accepted', 'done']);
+    expect(roster.querySelector('button.pi-native__subagent-summary')).toBeNull();
+    expect(roster.querySelector('.pi-native__subagent-summary')?.tagName).toBe('DIV');
+    const updated = { ...initial, seq: 2, projection: { ...initial.projection, subagents: [{ id: 'new', name: 'New failure', status: 'failed' as const }, ...initial.projection.subagents.map(a => ({ ...a, status: 'completed' as const }))] } };
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'agent_settled' } }] }));
+    expect(names()).toEqual(['Failed', 'Live', 'Unknown', 'Accepted', 'Done', 'New failure']);
+    await click('Back'); expect(names()).toEqual(['New failure', 'Done', 'Unknown', 'Live', 'Failed', 'Accepted']);
+  });
+  it('preserves measured resized-editor tail height and bounds shrink by editor capacity plus captured chrome', async () => {
+    const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'accepted', tokens: '1.2k token', model: 'Reported model', prompt: 'Task text', activity: 'Last observation', result: 'Final output' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); piPresentation('surf-pi').editorHeight = 120; await mount();
+    const pane = container.querySelector('section.pi-native')!;
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 300 });
+    const parentTail = container.querySelector('[aria-label="Message Pi"]')!.parentElement!.parentElement!;
+    vi.spyOn(parentTail, 'getBoundingClientRect').mockReturnValue({ height: 190 } as DOMRect);
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
+    expect(container.querySelector<HTMLElement>('.pi-native__child-tail')!.style.height).toBe('190px');
+    expect(container.querySelector('.pi-native__auxiliary')!.hasAttribute('hidden')).toBe(true);
+    const child = container.querySelector('.pi-native__child')!;
+    expect(child.textContent).toContain('1.2k token'); expect(child.textContent).not.toContain('1.2k token tokens');
+    expect(Array.from(child.querySelectorAll('h3,h4')).every(el => el.getAttribute('tabindex') === '0')).toBe(true);
+    expect(child.querySelector('button,input,textarea,select')).toBeNull(); expect(child.textContent).toContain('Metadata');
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 }); await mount();
+    expect(container.querySelector<HTMLElement>('.pi-native__child-tail')!.style.height).toBe('150px');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'runtime_phase', phase: 'failed', error: 'Connection lost' } }] }));
+    expect(container.textContent).toContain('Parent notice: Connection lost');
+  });
+  it('distinguishes accepted Agent background launches from completed foreground results', async () => {
+    const initial = snapshot(); initial.projection.entries = ['background', 'completed'].map(status => ({ id: status, complete: true, message: { role: 'toolResult', toolName: 'Agent', details: { status }, content: 'Reported tool output' } }));
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    const background = container.querySelector('[data-entry="background"] summary')!;
+    expect(background.querySelector('.pi-native__glyph')?.textContent).toBe('↳'); expect(background.querySelector('strong')?.textContent).toBe('Agent launch');
+    expect(container.querySelector('[data-entry="completed"] .pi-native__glyph')?.textContent).toBe('✓');
+  });
+  it('marks late nonterminal observations unavailable after parent failure without automatic recovery', async () => {
+    const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Research', status: 'active', activity: 'Last observed progress' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Research"]')!.click());
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'runtime_phase', phase: 'failed', error: 'Parent disconnected' } }] }));
+    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Unknown · Live status unavailable');
+    expect(container.querySelector('.pi-native__subagent-summary')?.textContent).toContain('0 active');
+    expect(container.textContent).toContain('Parent disconnected'); expect(container.textContent).toContain('Parent: failed');
+    expect(button('Retry')).toBeUndefined(); expect(rpc.bridge.start).not.toHaveBeenCalled();
+    await click('Back'); expect(button('Retry')).toBeTruthy(); expect(rpc.bridge.start).not.toHaveBeenCalled();
+  });
   it.each(['select', 'confirm', 'input', 'editor'])('routes inline %s answers to the owning pane without focus theft', async method => {
     vi.mocked(rpc.bridge.attach).mockImplementation(async id => ({ ...snapshot(id), projection: { ...snapshot(id).projection, busy: false, dialogs: [{ type: 'extension_ui_request', id: 'question', method, title: '<script>Question</script>', message: 'Confirm?', options: ['First', 'Second'], prefill: 'line one\nline two' }] } }));
     const focus = document.createElement('input'); document.body.append(focus); focus.focus();

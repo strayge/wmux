@@ -3,6 +3,8 @@ import React from 'react';
 import '../../src/renderer/styles/global.css';
 import { createRoot } from 'react-dom/client';
 import PiNativePane from '../../src/renderer/components/PiNative/PiNativePane';
+import type { PiSubagent } from '../../src/shared/pi-native-subagents';
+import { piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import { applyPiNativeBatch, type PiNativeBridge, type PiNativeBatch, type PiNativeSnapshot, type PiRecord } from '../../src/shared/pi-native-state';
 import { useStore } from '../../src/renderer/store';
 import { restoreNativePiSessions, subscribePiMetadata } from '../../src/renderer/components/PiNative/open-pi';
@@ -116,6 +118,21 @@ const markdownSample = [
   '', '```bash', 'wmux browser open --dir ./preview/markdown-rendering-comparison --entry index.html --panel --js', '```',
 ].join('\n');
 Object.assign(window, { piFixture: { bridge, emit, snapshots, calls, listeners,
+  subagents: (id = 'surf-left') => {
+    const observations: PiSubagent[] = [
+      { id: 'explore', name: 'Explore', description: 'Trace Markdown entry points', prompt: 'Find the renderer entry points and report the ownership boundaries.', status: 'active', activity: 'Reading pi-markdown.ts', model: 'gpt-5.6-luna', toolUses: 7 },
+      { id: 'review', name: 'Review', description: 'Check sanitization and scrolling', status: 'active', activity: 'Waiting in foreground queue' },
+      { id: 'security', name: 'Security', description: 'Check untrusted Markdown boundaries', status: 'accepted', background: true },
+      { id: 'perf', name: 'Performance', description: 'Measure large-message rendering', status: 'completed', result: '### Findings\nRendering stays bounded.\n\n' + 'Observed output. '.repeat(400), tokens: '4.2k tokens', durationMs: 58000 },
+      { id: 'tests', name: 'Tests', description: 'Verify narrow-pane layouts', status: 'failed', error: 'Worker exited before producing a result.' },
+      { id: 'docs', name: 'Docs', description: 'Review task labels', status: 'stopped' },
+      { id: 'history', name: 'Earlier review', description: 'Historical observation', status: 'unknown', result: 'No live status available.' },
+    ];
+    const before = snapshots.get(id)!;
+    snapshots.set(id, { ...before, projection: { ...before.projection, subagents: observations } });
+    piPresentation(id).subagents = { generation: before.generation, expanded: true, order: [], listTop: 0, scroll: new Map() };
+    generation++; render();
+  },
   markdown: (id: string) => emit(id, { type: 'message_end', message: { role: 'assistant', content: markdownSample } }),
   saved: (id: string, file = 'C:/fixture/saved.jsonl') => { snapshots.delete(id); useStore.getState().updateSurface('ws-fixture' as WorkspaceId, 'pane-fixture' as PaneId, id as SurfaceId, { piSessionFile: file }); restoreNativePiSessions(); generation++; render(); },
   failNew: (id: string) => { failNextStart = true; emit(id, { type: 'runtime_phase', phase: 'failed', error: 'Synthetic failure' }); },

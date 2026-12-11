@@ -3,6 +3,7 @@
  * destructive store/window transitions own lifetime. No SDK or user-config writes.
  */
 import type { ReportAgentParams } from './agent-state';
+import { isPiSubagentRecord } from '../shared/pi-native-subagents';
 import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
 import { win32, posix } from 'path';
@@ -367,6 +368,13 @@ export class PiNativeHost {
         p.resolve(event.data);
       } else p.reject(new Error(String(event.error ?? 'Pi RPC failed')));
     } else {
+      if (event.type === 'entry_appended') {
+        if (isPiSubagentRecord(event.entry)) {
+          const { id, type, description, status, result, error, startedAt, completedAt } = event.entry.data;
+          this.emit(r, { type: 'subagent_record', entry: { type: 'custom', customType: 'subagents:record', id: event.entry.id, data: { id, type, description, status, result, error, startedAt, completedAt } } });
+        }
+        return;
+      }
       // Unknown additive records never become a second transcript or IPC flood.
       if (!/^(agent_(start|end|settled)|message_(start|update|end)|tool_execution_(start|update|end)|auto_retry_(start|end)|compaction_(start|end)|summarization_retry_(scheduled|attempt_start|finished)|queue_update|extension_ui_request|extension_error|thinking_level_changed)$/.test(event.type)) return;
       if (event.type === 'thinking_level_changed' && !isThinkingLevel(event.level)) return;

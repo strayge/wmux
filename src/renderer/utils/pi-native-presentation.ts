@@ -1,6 +1,16 @@
 /** Transient document state survives reparenting, never session serialization. */
 export interface PiPresentation {
   draft: string;
+  subagents?: {
+    generation: string;
+    selected?: string;
+    expanded: boolean;
+    order: string[];
+    listTop: number;
+    scroll: Map<string, number>;
+    tailHeight?: number;
+    nonEditorTailHeight?: number;
+  };
   editorHeight?: number;
   startPending?: boolean;
   startOwner?: string;
