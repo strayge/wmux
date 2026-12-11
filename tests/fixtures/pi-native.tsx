@@ -13,11 +13,14 @@ const listeners = new Set<(batch: PiNativeBatch) => void>();
 const calls: unknown[] = [];
 for (const id of ['surf-left', 'surf-right']) snapshots.set(id, {
   surfaceId: id, generation: id, seq: 0, phase: 'live', target: { host: 'windows', cwd: `C:/fixture/${id}` },
-  projection: { busy: false, dialogs: [], entries: Array.from({ length: 20 }, (_, i) => ({
+  projection: { busy: false, dialogs: [], model: { provider: 'fixture', id: 'fake', name: 'Fixture model' }, thinkingLevel: 'high', thinkingLevels: ['off', 'low', 'high'], stats: { cost: 0.125, contextUsage: { tokens: 12480, contextWindow: 100000, percent: 12.48 } }, statuses: [{ key: 'quota', text: 'fixture quota [██░░] 50%' }, { key: 'speed', text: '24 tok/s (sample)' }], entries: [...Array.from({ length: 20 }, (_, i) => ({
     id: `seed:${id}:${i}`, complete: true, message: { role: i % 2 ? 'assistant' : 'user', content: i % 2
       ? [{ type: 'text', text: `### Response ${i}\nOriginal **Markdown**, [safe link](https://example.com).\n\n${'Dense output. '.repeat(60)}` }, { type: 'thinking', thinking: 'Collapsed reasoning example' }]
       : `Prompt ${i}` },
-  })) },
+  })),
+    { id: `tool:${id}:read`, complete: true, message: { role: 'toolResult', toolCallId: `${id}:read`, toolName: 'read', args: { path: 'src/renderer/components/PiNative/PiNativePane.tsx' }, content: [{ type: 'text', text: 'Synthetic fixture output: composer and projection controls found.' }] } },
+    { id: `tool:${id}:check`, complete: id === 'surf-left', message: { role: 'toolResult', toolCallId: `${id}:check`, toolName: 'bash', args: { command: 'vitest run pi-native-ui.test.ts' }, content: [{ type: 'text', text: id === 'surf-left' ? 'Synthetic test output · checks passed' : 'Synthetic pending check…' }] } },
+  ] },
 });
 function emit(id: string, event: PiRecord) {
   const before = snapshots.get(id)!;
@@ -42,6 +45,7 @@ const bridge: PiNativeBridge = {
   prompt: async (id, text) => { calls.push(['prompt', id, text]); emit(id, { type: 'message_start', message: { role: 'user', content: text } }); return 'queued'; },
   abort: async id => { calls.push(['abort', id]); emit(id, { type: 'agent_settled' }); },
   models: async () => [{ provider: 'fixture', id: 'fake', name: 'Fake model' }],
+  setThinking: async (id, level) => { calls.push(['setThinking', id, level]); emit(id, { type: 'thinking_level_changed', level }); },
   setModel: async (id, provider, modelId) => { const model = { provider, id: modelId }; emit(id, { type: 'model_changed', model }); return model; },
   stop: async id => { calls.push(['stop', id]); if (snapshots.has(id)) emit(id, { type: 'runtime_phase', phase: 'stopped' }); }, dialog: async (id, generation, requestId, answer) => {
     const snapshot = snapshots.get(id)!;

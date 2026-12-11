@@ -14,14 +14,16 @@ function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativ
   const child = new EventEmitter() as ChildProcessWithoutNullStreams;
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
+  const rpcData = new Map<string, unknown>();
   let auto = true;
+  let autoDetails = true;
   let heldType: string | undefined;
   let releaseWrite!: (error?: Error) => void;
   const held = deferred();
   const record = (value: object) => child.stdout.write(JSON.stringify(value) + '\n');
   child.stdin = new Writable({ write(bytes, _encoding, done) {
     const request = JSON.parse(bytes.toString()); sent.push(request);
-    if (auto && request.type !== 'extension_ui_response') record({ type: 'response', command: request.type, id: request.id, success: true, data: request.type === 'prompt' ? { disposition: 'handled' } : { messages: [] } });
+    if ((auto || autoDetails && ['get_available_thinking_levels', 'get_session_stats'].includes(request.type)) && request.type !== 'extension_ui_response') record({ type: 'response', command: request.type, id: request.id, success: true, data: rpcData.get(request.type) ?? (request.type === 'prompt' ? { disposition: 'handled' } : { messages: [] }) });
     if (request.type === heldType) {
       heldType = undefined; releaseWrite = error => done(error); held.resolve();
     } else done();
@@ -36,7 +38,7 @@ function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativ
   const report = vi.fn();
   const sessionExists = vi.fn(async (_target: unknown, _file: string) => true);
   const host = new PiNativeHost({ resolveTarget, invocation, sessionExists, spawn, force, ledger, publish, report, requestMs: 200 });
-  return { sessionExists, host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, manual: () => { auto = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
+  return { rpcData, sessionExists, host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, manual: () => { auto = false; }, manualDetails: () => { autoDetails = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -82,6 +84,13 @@ describe('native Pi JSONL and projection', () => {
     expect(state.entries.at(-1)).toMatchObject({ id: 'active', complete: true, message: { content: 'authoritative' } });
     expect(state.entries).toHaveLength(5);
   });
+  it('retains the execution name when subsequent events omit it', () => {
+    let state = reducePiEvent(emptyPiProjection(), { type: 'tool_execution_start', toolCallId: 'read-1', toolName: 'read', args: { path: 'file.ts' } }, 'start');
+    for (const type of ['tool_execution_update', 'tool_execution_end']) {
+      state = reducePiEvent(state, { type, toolCallId: 'read-1', result: { content: [{ type: 'text', text: 'result' }] } }, type);
+      expect(state.entries[0].message.toolName).toBe('read');
+    }
+  });
   it('reconstructs indexed text/thinking/tool calls and replaces with authoritative content', () => {
     let state = emptyPiProjection();
     const feed = (e: PiRecord) => { state = reducePiEvent(state, e, 'stable'); };
@@ -99,6 +108,133 @@ describe('native Pi JSONL and projection', () => {
     expect(state.busy).toBe(true);
     feed({ type: 'agent_settled' }); expect(state.busy).toBe(false);
     expect(reducePiEvent(state, { type: 'future_event' }, 'new')).toBe(state);
+  });
+});
+
+describe('native Pi session controls and footer', () => {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  it('publishes authoritative initial levels and finite stats without inventing unknown usage', async () => {
+    const f = fixture();
+    f.rpcData.set('get_state', { thinkingLevel: 'max', model: { id: 'm', provider: 'p' } });
+    f.rpcData.set('get_available_thinking_levels', { levels: ['off', 'high', 'max'] });
+    f.rpcData.set('get_session_stats', { cost: 0.125, contextUsage: { tokens: null, contextWindow: 200000, percent: null } });
+    const initial = await f.host.start('s', owner, target, async () => {});
+    expect(initial.projection).toMatchObject({ thinkingLevel: 'max', thinkingLevels: ['off', 'high', 'max'], stats: { cost: 0.125, contextUsage: { tokens: null, contextWindow: 200000, percent: null } } });
+    f.rpcData.set('get_session_stats', { cost: Infinity, contextUsage: { contextWindow: 200000 } });
+    f.record({ type: 'compaction_end', reason: 'manual' }); await tick();
+    expect(f.host.attach('s', owner).projection.stats).toBeUndefined();
+    expect(f.sent.filter(r => r.type === 'get_state')).toHaveLength(2);
+    await tick(); expect(f.sent.filter(r => r.type === 'get_session_stats')).toHaveLength(2);
+    await f.host.stopAll();
+  });
+  it('rereads controls changed during history load and tolerates unsupported detail RPCs at launch', async () => {
+    const f = fixture(); f.manual(); f.manualDetails();
+    const launch = f.host.start('s', owner, target, async () => {}); await tick();
+    const state = f.sent[0];
+    f.record({ type: 'response', command: state.type, id: state.id, success: true, data: { thinkingLevel: 'high', isStreaming: false } }); await tick();
+    f.record({ type: 'thinking_level_changed', level: 'low' });
+    const history = f.sent[1];
+    f.record({ type: 'response', command: history.type, id: history.id, success: true, data: { messages: [] } }); await tick();
+    expect(f.sent.slice(-3).map(r => r.type)).toEqual(['get_state', 'get_available_thinking_levels', 'get_session_stats']);
+    f.record({ type: 'agent_start' });
+    for (const request of f.sent.slice(-3)) f.record({ type: 'response', command: request.type, id: request.id, success: request.type === 'get_state', data: { thinkingLevel: 'low', isStreaming: false }, error: 'unsupported' });
+    const launched = await launch;
+    expect(launched.phase).toBe('live');
+    expect(launched.projection).toMatchObject({ thinkingLevel: 'low', busy: true });
+    expect(launched.projection.stats).toBeUndefined();
+    expect(launched.projection.thinkingLevels).toBeUndefined();
+    f.automatic(); await f.host.stopAll();
+  });
+  it('rejects unauthorized and malformed thinking without writes, then publishes the RPC clamp without changing busy', async () => {
+    const f = fixture(); await f.host.start('s', owner, target, async () => {});
+    const count = f.sent.length;
+    await expect(f.host.setThinking('s', { ...owner, webContentsId: 99 }, 'max')).rejects.toThrow('Unauthorized');
+    await expect(f.host.setThinking('s', owner, 'bogus' as any)).rejects.toThrow('Invalid');
+    expect(f.sent).toHaveLength(count);
+    f.rpcData.set('get_state', { thinkingLevel: 'medium', isStreaming: false, model: { id: 'm', provider: 'p' } });
+    f.rpcData.set('get_available_thinking_levels', { levels: ['off', 'medium'] });
+    f.rpcData.set('get_session_stats', { cost: 0, contextUsage: { tokens: 100, contextWindow: 1000, percent: 10 } });
+    f.record({ type: 'agent_start' });
+    await f.host.setThinking('s', owner, 'max');
+    expect(f.sent.find(r => r.type === 'set_thinking_level')).toEqual({ type: 'set_thinking_level', id: expect.any(String), level: 'max' });
+    expect(f.host.attach('s', owner).projection).toMatchObject({ busy: true, thinkingLevel: 'medium', thinkingLevels: ['off', 'medium'], stats: { cost: 0, contextUsage: { tokens: 100, contextWindow: 1000, percent: 10 } } });
+    await f.host.stopAll();
+  });
+  it.each(['set_model', 'set_thinking_level'])('recovers actual controls and stats after failed %s without swallowing the error', async command => {
+    const f = fixture();
+    f.rpcData.set('get_state', { model: { id: 'old', provider: 'p' }, thinkingLevel: 'high' });
+    f.rpcData.set('get_available_thinking_levels', { levels: ['off', 'high'] });
+    f.rpcData.set('get_session_stats', { cost: 1 });
+    const initial = await f.host.start('s', owner, target, async () => {});
+    expect(initial.projection).toMatchObject({ thinkingLevel: 'high', thinkingLevels: ['off', 'high'], stats: { cost: 1 }, busy: false });
+    f.manual(); f.manualDetails();
+    const operation = command === 'set_model' ? f.host.setModel('s', owner, 'p', 'new') : f.host.setThinking('s', owner, 'max');
+    const rejected = expect(operation).rejects.toThrow('selection failed after mutation');
+    await tick();
+    expect(f.host.attach('s', owner).projection.thinkingLevels).toBeUndefined();
+    expect(f.host.attach('s', owner).projection.stats).toBeUndefined();
+    const mutation = f.sent.at(-1)!; expect(mutation.type).toBe(command);
+    f.record({ type: 'response', command, id: mutation.id, success: false, error: 'selection failed after mutation' });
+    await tick();
+    const recovery = f.sent.slice(-3);
+    expect(recovery.map(r => r.type)).toEqual(['get_state', 'get_available_thinking_levels', 'get_session_stats']);
+    const data: Record<string, unknown> = {
+      get_state: { model: { id: 'actual', provider: 'p' }, thinkingLevel: 'medium', isStreaming: false },
+      get_available_thinking_levels: { levels: ['off', 'medium'] },
+      get_session_stats: { cost: 2, contextUsage: { tokens: 100, contextWindow: 1000, percent: 10 } },
+    };
+    for (const request of recovery) f.record({ type: 'response', command: request.type, id: request.id, success: true, data: data[request.type] });
+    await rejected;
+    expect(f.host.attach('s', owner).projection).toMatchObject({ model: { id: 'actual' }, thinkingLevel: 'medium', thinkingLevels: ['off', 'medium'], stats: data.get_session_stats, busy: false });
+    expect(f.host.attach('s', owner).phase).toBe('live');
+    expect(f.sent.filter(r => r.type === 'get_state')).toHaveLength(2);
+    expect(f.sent.filter(r => r.type === 'get_session_stats')).toHaveLength(2);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('fences old reads, coalesces event refreshes and clears unsupported capabilities for the next model', async () => {
+    const f = fixture();
+    f.rpcData.set('get_available_thinking_levels', { levels: ['high', 'max'] });
+    await f.host.start('s', owner, target, async () => {});
+    f.manual(); f.manualDetails();
+    f.record({ type: 'thinking_level_changed', level: 'high' }); await tick();
+    const old = f.sent.slice(-3);
+    const changing = f.host.setModel('s', owner, 'p', 'new'); await tick();
+    const mutation = f.sent.find(r => r.type === 'set_model')!;
+    f.record({ type: 'response', command: 'set_model', id: mutation.id, success: true, data: { id: 'new', provider: 'p' } });
+    f.record({ type: 'thinking_level_changed', level: 'low' });
+    f.record({ type: 'thinking_level_changed', level: 'medium' });
+    for (const request of old) f.record({ type: 'response', command: request.type, id: request.id, success: true, data: request.type === 'get_state' ? { model: { id: 'old', provider: 'p' }, thinkingLevel: 'max' } : request.type === 'get_available_thinking_levels' ? { levels: ['max'] } : { cost: 999 } });
+    await tick();
+    const next = f.sent.slice(-3);
+    expect(next.map(r => r.type)).toEqual(['get_state', 'get_available_thinking_levels', 'get_session_stats']);
+    expect(f.host.attach('s', owner).projection.thinkingLevel).toBe('medium');
+    expect(f.host.attach('s', owner).projection.model?.id).not.toBe('old');
+    expect(f.host.attach('s', owner).projection.thinkingLevels).toBeUndefined();
+    for (const request of next) f.record({ type: 'response', command: request.type, id: request.id, success: request.type === 'get_state', data: { model: { id: 'new', provider: 'p' }, thinkingLevel: 'low', isStreaming: false }, error: 'unsupported' });
+    await changing;
+    expect(f.host.attach('s', owner).projection).toMatchObject({ model: { id: 'new' }, thinkingLevel: 'low' });
+    expect(f.host.attach('s', owner).projection.stats).toBeUndefined();
+    expect(f.host.attach('s', owner).projection.thinkingLevels).toBeUndefined();
+    expect(f.sent.filter(r => r.type === 'get_session_stats')).toHaveLength(3);
+    const count = f.sent.length; await tick(); expect(f.sent).toHaveLength(count);
+    f.automatic(); await f.host.stopAll();
+  });
+  it('never publishes closed-generation detail responses or keeps old-session stats after prompt acceptance', async () => {
+    const f = fixture(); f.rpcData.set('get_session_stats', { cost: 3 });
+    await f.host.start('s', owner, target, async () => {});
+    f.manual(); f.manualDetails();
+    const prompt = f.host.prompt('s', owner, '/new'); await tick();
+    const request = f.sent.find(r => r.type === 'prompt')!;
+    f.record({ type: 'response', command: 'prompt', id: request.id, success: true, data: { disposition: 'handled' } });
+    await prompt; expect(f.host.attach('s', owner).projection.stats).toBeUndefined();
+    await tick();
+    const state = f.sent.at(-1)!;
+    f.record({ type: 'response', command: state.type, id: state.id, success: true, data: { thinkingLevel: 'low' } }); await tick();
+    const pending = f.sent.slice(-2);
+    f.close(); await f.host.stopAll();
+    const closed = f.host.attach('s', owner);
+    for (const request of pending) f.child.stdout.emit('data', Buffer.from(JSON.stringify({ type: 'response', command: request.type, id: request.id, success: true, data: { cost: 999, levels: ['max'] } }) + '\n'));
+    await tick(); expect(f.host.attach('s', owner)).toEqual(closed);
   });
 });
 
@@ -786,7 +922,9 @@ describe('native Pi host lifetime', () => {
     f.record({ type: 'agent_start' }); f.record({ type: 'agent_end' });
     await vi.advanceTimersByTimeAsync(16);
     const events = f.publish.mock.calls.flatMap(call => call[1].events).filter(e => e.seq > snapshot.seq);
-    expect(events.map(e => e.seq)).toEqual([snapshot.seq + 1, snapshot.seq + 2]);
+    expect(events.map(e => e.seq)).toEqual(events.map((_, index) => snapshot.seq + index + 1));
+    expect(events.filter(e => e.event.type !== 'session_details').map(e => e.event.type)).toEqual(['agent_start', 'agent_end']);
+    expect(events.filter(e => e.event.type === 'session_details')).toHaveLength(2);
     expect(snapshot.projection.busy).toBe(false); expect(f.host.attach('surf-1', owner).projection.busy).toBe(true);
     await f.host.stopAll();
   });

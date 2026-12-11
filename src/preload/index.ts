@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('wmux', {
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),
     models: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_MODELS, id),
     setModel: (id, provider, model) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_MODEL, id, provider, model),
+    setThinking: (id, level) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_THINKING, id, level),
     dialog: (id, generation, request, answer) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_DIALOG, id, generation, request, answer),
     stop: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_STOP, id),
     onEvents: callback => {

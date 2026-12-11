@@ -7,14 +7,18 @@ import { randomUUID } from 'crypto';
 import { TextDecoder } from 'util';
 import { win32, posix } from 'path';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeLaunchContext, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel } from '../shared/pi-native-state';
+import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeLaunchContext, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
 import { validatePiNativeSession, piNativeSessionExists, windowsPiInvocation, wslPiInvocation, spawnPiNative, stopPiNative, forceWindowsPi, forceWslPi, parsePiNativeLinuxRoot, type PiNativeInvocation, type PiNativeLinuxRoot } from './pi-native-launch';
 
 export interface PiNativeOwner { windowId: string; webContentsId: number }
+const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
+type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 interface Runtime {
   controller: AbortController; target?: PiNativeTarget;
   sessionKey?: string; initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
+  detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
   declared?: string; reportedAt?: number;
   owner: PiNativeOwner; snapshot: PiNativeSnapshot; child?: ChildProcessWithoutNullStreams;
@@ -184,6 +188,7 @@ export class PiNativeHost {
           this.release(r);
         });
         if (child.pid) this.deps.ledger.add(child.pid, invocation.file.replaceAll('\\', '/').split('/').pop()!);
+        const initialDetailsVersion = r.detailsVersion;
         const state = await this.request(r, 'get_state') as { isStreaming?: boolean; isCompacting?: boolean; model?: unknown; sessionFile?: unknown };
         // One history load per generation; subsequent attachments use the snapshot.
         await this.request(r, 'get_messages');
@@ -193,6 +198,7 @@ export class PiNativeHost {
         if (options.sessionFile === undefined) this.emit(r, { type: 'session_metadata', sessionFile: null });
         await this.updateMetadata(r, state && Object.hasOwn(state, 'sessionFile') ? state.sessionFile : options.sessionFile).catch(() => { /* An unavailable metadata probe is not a failed launch. */ });
         r.initialized = true;
+        await this.refreshDetails(r, initialDetailsVersion === r.detailsVersion ? state as DetailsState : undefined);
         if (r.metadataDirty) this.refreshMetadata(r);
         return this.attach(id, owner);
       } catch (error) {
@@ -244,10 +250,47 @@ export class PiNativeHost {
     void (async () => {
       do {
         r.metadataDirty = false;
-        const state = await this.request(r, 'get_state') as { sessionFile?: unknown };
+        const version = r.detailsVersion;
+        const state = await this.request(r, 'get_state') as DetailsState & { sessionFile?: unknown };
+        if (version === r.detailsVersion) void this.refreshDetails(r, state);
         await this.updateMetadata(r, state?.sessionFile);
       } while (r.metadataDirty && this.currentLive(r));
     })().catch(() => { /* Metadata failure must not change run state or invent a saved handle. */ }).finally(() => { r.refreshing = false; });
+  }
+  private invalidateDetails(r: Runtime): void {
+    r.detailsVersion = (r.detailsVersion ?? 0) + 1;
+    if (this.currentLive(r)) this.emit(r, { type: 'session_details', model: r.snapshot.projection.model, thinkingLevel: r.snapshot.projection.thinkingLevel });
+  }
+  private refreshDetails(r: Runtime, state?: DetailsState): Promise<void> {
+    this.invalidateDetails(r);
+    if (!this.currentLive(r)) return Promise.resolve();
+    r.detailsDirty = true; r.detailsState = state;
+    if (r.detailsRefresh) return r.detailsRefresh;
+    r.detailsRefresh = (async () => {
+      do {
+        r.detailsDirty = false;
+        const version = r.detailsVersion;
+        const seed = r.detailsState; r.detailsState = undefined;
+        // Unsupported old RPCs are unknown details, never a failed conversation.
+        const safe = (type: string) => this.request(r, type).catch(() => undefined);
+        const [actual, available, rawStats] = await Promise.all([
+          seed ? Promise.resolve(seed) : safe('get_state') as Promise<DetailsState | undefined>,
+          safe('get_available_thinking_levels') as Promise<{ levels?: unknown } | undefined>,
+          safe('get_session_stats') as Promise<PiSessionStats | undefined>,
+        ]);
+        if (!this.currentLive(r)) return;
+        if (version !== r.detailsVersion) continue;
+        const levels = Array.isArray(available?.levels) && available.levels.every(isThinkingLevel) ? available.levels : undefined;
+        const stats: PiSessionStats = {};
+        if (typeof rawStats?.cost === 'number' && Number.isFinite(rawStats.cost)) stats.cost = rawStats.cost;
+        const usage = rawStats?.contextUsage;
+        const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
+        if (usage && finite(usage.contextWindow) && usage.contextWindow > 0
+          && (usage.tokens === null || finite(usage.tokens)) && (usage.percent === null || finite(usage.percent))) stats.contextUsage = { tokens: usage.tokens, contextWindow: usage.contextWindow, percent: usage.percent };
+        this.emit(r, { type: 'session_details', model: actual?.model, thinkingLevel: isThinkingLevel(actual?.thinkingLevel) ? actual.thinkingLevel : undefined, thinkingLevels: levels, stats: Object.keys(stats).length ? stats : undefined });
+      } while (r.detailsDirty && this.currentLive(r));
+    })().finally(() => { r.detailsRefresh = undefined; });
+    return r.detailsRefresh;
   }
   private checkStarting(r: Runtime): void { if (r.snapshot.phase !== 'starting' || this.quitting) throw new Error('Native Pi launch cancelled'); }
   private validateTarget(t: PiNativeTarget): void {
@@ -311,7 +354,7 @@ export class PiNativeHost {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
     if (event.type === 'response') {
       // An extension command can finish after its caller's deadline, without a run.
-      if (event.command === 'prompt' && event.success === true) this.refreshMetadata(r);
+      if (event.command === 'prompt' && event.success === true) { this.invalidateDetails(r); this.refreshMetadata(r); }
       const p = r.pending.get(String(event.id));
       if (!p) return;
       r.pending.delete(String(event.id)); clearTimeout(p.timer);
@@ -325,8 +368,10 @@ export class PiNativeHost {
       } else p.reject(new Error(String(event.error ?? 'Pi RPC failed')));
     } else {
       // Unknown additive records never become a second transcript or IPC flood.
-      if (!/^(agent_(start|end|settled)|message_(start|update|end)|tool_execution_(start|update|end)|auto_retry_(start|end)|compaction_(start|end)|summarization_retry_(scheduled|attempt_start|finished)|queue_update|extension_ui_request|extension_error)$/.test(event.type)) return;
+      if (!/^(agent_(start|end|settled)|message_(start|update|end)|tool_execution_(start|update|end)|auto_retry_(start|end)|compaction_(start|end)|summarization_retry_(scheduled|attempt_start|finished)|queue_update|extension_ui_request|extension_error|thinking_level_changed)$/.test(event.type)) return;
+      if (event.type === 'thinking_level_changed' && !isThinkingLevel(event.level)) return;
       this.emit(r, event);
+      if (event.type === 'thinking_level_changed') void this.refreshDetails(r);
       if (event.type === 'agent_settled' || event.type === 'compaction_end' || event.type === 'message_end' && (event.message as { role?: string })?.role === 'assistant') this.refreshMetadata(r);
       if (event.type === 'extension_ui_request' && r.snapshot.projection.dialogs.some(d => d.id === event.id) && typeof event.timeout === 'number' && event.timeout > 0) {
         const id = String(event.id);
@@ -398,9 +443,25 @@ export class PiNativeHost {
   async setModel(id: string, owner: PiNativeOwner, provider: string, modelId: string): Promise<PiModel> {
     if (typeof provider !== 'string' || typeof modelId !== 'string' || !provider || !modelId) throw new Error('Invalid model');
     const r = this.live(id, owner);
-    const model = await this.request(r, 'set_model', { provider, modelId }) as PiModel;
-    this.emit(r, { type: 'model_changed', model });
-    return model;
+    this.invalidateDetails(r);
+    const version = r.detailsVersion;
+    try {
+      const model = await this.request(r, 'set_model', { provider, modelId }) as PiModel;
+      if (this.currentLive(r) && version === r.detailsVersion) this.emit(r, { type: 'model_changed', model });
+      return model;
+    } finally {
+      if (this.currentLive(r)) await this.refreshDetails(r).catch(() => {});
+    }
+  }
+  async setThinking(id: string, owner: PiNativeOwner, level: PiThinkingLevel): Promise<void> {
+    const r = this.live(id, owner);
+    if (!isThinkingLevel(level)) throw new Error('Invalid Pi thinking level');
+    this.invalidateDetails(r);
+    try {
+      await this.request(r, 'set_thinking_level', { level });
+    } finally {
+      if (this.currentLive(r)) await this.refreshDetails(r).catch(() => {});
+    }
   }
   async dialog(id: string, owner: PiNativeOwner, generation: string, requestId: string, answer: { cancelled?: boolean; value?: string; confirmed?: boolean }): Promise<void> {
     const r = this.live(id, owner);

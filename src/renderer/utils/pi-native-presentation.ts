@@ -1,6 +1,7 @@
 /** Transient document state survives reparenting, never session serialization. */
 export interface PiPresentation {
   draft: string;
+  editorHeight?: number;
   startPending?: boolean;
   startOwner?: string;
   startError?: string;

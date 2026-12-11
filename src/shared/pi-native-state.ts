@@ -8,7 +8,9 @@ export type PiRecord = { [key: string]: unknown; type: string };
 export interface PiMessage { role: string; content: string | PiRecord[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
 export interface PiEntry { id: string; message: PiMessage; complete: boolean }
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
-export interface PiProjection { entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
+export interface PiProjection { thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot {
   surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
   /** Undefined preserves saved metadata; null explicitly clears it. */
@@ -24,6 +26,7 @@ export interface PiNativeBridge {
   abort(id: string): Promise<void>;
   models(id: string): Promise<PiModel[]>;
   setModel(id: string, provider: string, modelId: string): Promise<PiModel>;
+  setThinking(id: string, level: PiThinkingLevel): Promise<void>;
   dialog(id: string, generation: string, requestId: string, answer: { cancelled: true } | { value: string } | { confirmed: boolean }): Promise<void>;
   stop(id: string): Promise<void>;
   /** Subscribe BEFORE attach; discard sequences <= snapshot.seq, require the same generation. */
@@ -64,6 +67,8 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     return { ...state, entries: [...history, ...state.entries.filter(e => !consumed.has(e.id))] };
   }
   if (event.type === 'initial_state') return { ...state, busy: event.busy === true, model: event.model as PiModel | undefined };
+  if (event.type === 'session_details') return { ...state, model: event.model as PiModel | undefined, thinkingLevel: event.thinkingLevel as PiThinkingLevel | undefined, thinkingLevels: event.thinkingLevels as PiThinkingLevel[] | undefined, stats: event.stats as PiSessionStats | undefined };
+  if (event.type === 'thinking_level_changed') return { ...state, thinkingLevel: event.level as PiThinkingLevel };
   if (event.type === 'model_changed') return { ...state, model: event.model as PiModel };
   if (event.type === 'agent_start' || event.type === 'auto_retry_start' || event.type === 'compaction_start') return { ...state, busy: true };
   if (event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual') return { ...state, busy: false };
@@ -86,7 +91,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     const old = state.entries.find(e => e.id === id);
     if (old?.complete && event.type !== 'tool_execution_end') return state;
     const result = (event.result ?? event.partialResult) as { content?: PiRecord[] } | undefined;
-    const message: PiMessage = { ...old?.message, role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName, content: result?.content ?? old?.message.content ?? [], args: event.args ?? old?.message.args, isError: event.isError ?? old?.message.isError };
+    const message: PiMessage = { ...old?.message, role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName ?? old?.message.toolName, content: result?.content ?? old?.message.content ?? [], args: event.args ?? old?.message.args, isError: event.isError ?? old?.message.isError };
     const entry = { id, message, complete: event.type === 'tool_execution_end' || !!old?.complete };
     return { ...state, entries: old ? state.entries.map(e => e.id === id ? entry : e) : [...state.entries, entry] };
   }

@@ -21,7 +21,7 @@ import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from '.
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps, type PiNativeOwner } from './pi-native-host';
-import type { PiNativeStart, PiNativeStartOptions } from '../shared/pi-native-state';
+import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
 import { SshDetector } from './ssh-detect';
 import { agentIdentity } from './agent-identity';
@@ -647,6 +647,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_MODELS, (e, id: string) => piNativeHost.models(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_MODEL, (e, id: string, provider: string, model: string) => piNativeHost.setModel(id, nativeOwner(e, id), provider, model));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_THINKING, (e, id: string, level: PiThinkingLevel) => piNativeHost.setThinking(id, nativeOwner(e, id), level));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_DIALOG, (e, id: string, generation: string, request: string, answer) => piNativeHost.dialog(id, nativeOwner(e, id), generation, request, answer));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_STOP, (e, id: string) => piNativeHost.stop(id, nativeOwner(e, id)));
   ipcMain.on(IPC_CHANNELS.BROWSER_PREVIEW_REMOVED_WORKSPACES, (event, ids: unknown) => {

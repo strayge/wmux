@@ -18,7 +18,7 @@ function saved() { const tree = useStore.getState().workspaces[0].splitTree; ret
 const flush = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
 beforeEach(() => {
   disposePiPresentation(id); install();
-  bridge = { attach: vi.fn(async () => snap()), start: vi.fn(async () => snap()), stop: vi.fn(async () => {}), onEvents: vi.fn(cb => { listener = cb; return () => {}; }) } as unknown as PiNativeBridge;
+  bridge = { setThinking: vi.fn(async () => {}), attach: vi.fn(async () => snap()), start: vi.fn(async () => snap()), stop: vi.fn(async () => {}), onEvents: vi.fn(cb => { listener = cb; return () => {}; }) } as unknown as PiNativeBridge;
   Object.assign(window, { wmux: { piNative: bridge } });
 });
 afterEach(() => disposePiPresentation(id));

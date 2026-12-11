@@ -4,6 +4,7 @@ import { crc32, deflateSync } from 'node:zlib';
 import CommandPalette from '../../src/renderer/components/CommandPalette/CommandPalette';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import PiPopup from '../../src/renderer/components/PiNative/PiPopup';
 import PiNativePane, { piImageSource } from '../../src/renderer/components/PiNative/PiNativePane';
 import { attachPi } from '../../src/renderer/components/PiNative/attach-pi';
 import { openNativePi, pinPiTarget, startNativePi } from '../../src/renderer/components/PiNative/open-pi';
@@ -23,6 +24,7 @@ function fake() {
   const bridge: PiNativeBridge = {
     start: vi.fn(async id => snapshot(id)), attach: vi.fn(async id => snapshot(id)),
     prompt: vi.fn(async () => 'queued' as const), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    setThinking: vi.fn(async () => {}),
     models: vi.fn(async () => [{ id: 'model', provider: 'provider' }]), setModel: vi.fn(async () => ({ id: 'model', provider: 'provider' })),
     dialog: vi.fn(async () => {}), onEvents: cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };
@@ -46,8 +48,15 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); killSurfacePty(surface()); });
 const mount = async (id = 'surf-pi') => act(async () => root.render(React.createElement(PiNativePane, { surface: surface(id), bridge: rpc.bridge })));
-const button = (text: string) => Array.from(container.querySelectorAll('button')).find(b => b.textContent === text)!;
-const click = async (text: string) => act(async () => button(text).click());
+const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === text)!;
+const enter = async () => act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+const click = async (text: string) => {
+  if (text === 'Send') { await enter(); return; }
+  if (text === 'Models') { await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.click()); return; }
+  if (text === 'Copy Markdown') await act(async () => container.querySelector('[data-entry]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
+  await act(async () => button(text).click());
+};
+const chooseModel = async () => act(async () => document.querySelector<HTMLButtonElement>('[role="option"]')!.click());
 async function draft(value: string) {
   await act(async () => {
     const el = container.querySelector('textarea')!;
@@ -172,22 +181,20 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.prompt).mockResolvedValueOnce('handled'); await click('Send'); expect(container.textContent).toContain('Accepted: handled');
     await click('Stop'); expect(rpc.bridge.abort).toHaveBeenCalledWith('surf-pi'); expect(rpc.bridge.stop).not.toHaveBeenCalled();
     await click('Models');
-    await act(async () => { const select = container.querySelector('select')!; select.value = 'provider/model'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+    await chooseModel();
     expect(rpc.bridge.setModel).toHaveBeenCalledWith('surf-pi', 'provider', 'model');
   });
   it('retains model-action errors across unrelated streamed output', async () => {
     await mount(); await click('Models');
     vi.mocked(rpc.bridge.setModel).mockRejectedValueOnce(Error('Model selection failed'));
-    await act(async () => {
-      const select = container.querySelector('select')!;
-      select.value = 'provider/model'; select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    await chooseModel();
     expect(container.textContent).toContain('Model selection failed');
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
       { seq: 1, event: { type: 'message_start', message: { role: 'assistant', content: [] } } },
       { seq: 2, event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Unrelated output' } } },
     ] }));
     expect(container.textContent).toContain('Unrelated output'); expect(container.textContent).toContain('Model selection failed');
+    await draft('continue'); await enter(); expect(container.textContent).toContain('Model selection failed');
     piPresentation('surf-pi').startRevision = (piPresentation('surf-pi').startRevision ?? 0) + 1;
     await mount(); expect(container.textContent).not.toContain('Model selection failed');
   });
@@ -200,11 +207,15 @@ describe('native Pi surface', () => {
       { type: 'tool_execution_end', toolCallId: 'call', result: { content: [{ type: 'text', text: 'complete' }] } },
       { type: 'message_end', message: { role: 'toolResult', toolCallId: 'call', content: [{ type: 'text', text: 'complete' }] } },
     ];
-    for (let i = 0; i < events.length; i++) await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: i + 1, event: events[i] }] }));
+    for (let i = 0; i < events.length; i++) {
+      await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: i + 1, event: events[i] }] }));
+      expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
+    }
     expect(container.querySelectorAll('[data-entry="tool:call"]')).toHaveLength(1);
     expect(container.querySelector('[data-entry="tool:call"]')?.textContent).toContain('complete');
     expect(container.querySelector('details')?.open).toBe(false);
     expect(container.textContent).toContain('file.ts');
+    expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
   });
   it('unfollows on upward scroll, ignores hidden measurements and jumps to latest', async () => {
     await mount();
@@ -249,7 +260,7 @@ describe('native Pi surface', () => {
     await act(async () => root.render(null)); await mount();
     expect(container.textContent).toContain('Synthetic startup error'); expect(button('Retry')).toBeTruthy(); expect(button('Start new')).toBeTruthy();
     vi.mocked(rpc.bridge.start).mockResolvedValue(snapshot()); vi.mocked(rpc.bridge.attach).mockResolvedValue(snapshot());
-    await click('Start new'); expect(container.textContent).not.toContain('Synthetic startup error'); expect(button('Send').disabled).toBe(true);
+    await click('Start new'); expect(container.textContent).not.toContain('Synthetic startup error'); expect(piPresentation('surf-pi').draft).toBe('');
   });
   it('ignores a late start after destructive disposal without touching its replacement', async () => {
     useStore.getState().updateSplitTree(ws, { type: 'leaf', paneId: pane, activeSurfaceIndex: 0, surfaces: [surface()] });
@@ -270,7 +281,7 @@ describe('native Pi surface', () => {
     await click('Send');
     await act(async () => root.render(null));
     await mount();
-    expect(button('Send').disabled).toBe(true);
+    expect(piPresentation('surf-pi').promptPending).toBe(true);
     await click('Send');
     await act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
     expect(rpc.bridge.prompt).toHaveBeenCalledTimes(1);
@@ -279,7 +290,7 @@ describe('native Pi surface', () => {
     expect(container.querySelector('textarea')?.value).toBe(outcome === 'success' ? '' : outcome === 'edited' ? 'new edit' : 'pending draft');
     expect(container.textContent).toContain(outcome === 'rejection' ? 'provider rejected' : 'Accepted: started');
     expect(piPresentation('surf-pi').promptPending).toBe(false);
-    if (outcome !== 'success') expect(button('Send').disabled).toBe(false);
+    if (outcome !== 'success') expect(piPresentation('surf-pi').draft).not.toBe('');
   });
   it('does not resurrect a destructively closed presentation on late acceptance', async () => {
     await mount();
@@ -370,13 +381,182 @@ describe('native Pi surface', () => {
     await palette('missing' as PaneId);
     expect(rpc.bridge.start).toHaveBeenCalledTimes(3);
   });
+  it('keeps the transcript quiet without dropping failures, images or custom bodies', async () => {
+    const quiet = snapshot(); quiet.projection.busy = false;
+    quiet.projection.entries = [
+      { id: 'system', complete: true, message: { role: 'system', content: 'internal patch' } },
+      { id: 'hidden', complete: true, message: { role: 'custom', display: false, content: 'hidden' } },
+      { id: 'empty', complete: true, message: { role: 'assistant', content: [] } },
+      { id: 'empty-thought', complete: true, message: { role: 'assistant', content: [{ type: 'thinking', thinking: '' }] } },
+      { id: 'custom', complete: true, message: { role: 'custom', display: true, content: 'Extension body' } },
+      { id: 'abort', complete: true, message: { role: 'assistant', content: [], stopReason: 'aborted' } },
+      { id: 'image', complete: true, message: { role: 'assistant', content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }] } },
+      { id: 'thought', complete: true, message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'reason' }] } },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(quiet); await mount();
+    expect(container.querySelectorAll('[data-entry]')).toHaveLength(4);
+    expect(container.querySelector('header')).toBeNull();
+    expect(button('Send')).toBeUndefined(); expect(button('Stop')).toBeUndefined(); expect(button('Copy Markdown')).toBeUndefined();
+    expect(container.textContent).not.toContain('Send a prompt'); expect(container.querySelector('textarea')?.placeholder).toBe('');
+    expect(container.textContent).toContain('Aborted'); expect(container.textContent).toContain('Extension body'); expect(container.querySelector('img')).not.toBeNull();
+  });
+  it('uses only supported thinking levels and waits for main state including clamps and errors', async () => {
+    const initial = snapshot(); initial.projection.thinkingLevel = 'high'; initial.projection.thinkingLevels = ['off', 'high', 'max'];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); await draft('retained');
+    const control = () => container.querySelector<HTMLButtonElement>('[aria-label="Select thinking level"]')!;
+    await act(async () => control().click());
+    expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['off', 'high', 'max']);
+    let resolve!: () => void; vi.mocked(rpc.bridge.setThinking).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    await act(async () => button('max').click()); expect(rpc.bridge.setThinking).toHaveBeenCalledWith('surf-pi', 'max');
+    expect(control().disabled).toBe(true); expect(container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.disabled).toBe(true);
+    await act(async () => resolve()); expect(control().textContent).toContain('high');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'thinking_level_changed', level: 'off' } }] }));
+    expect(control().textContent).toContain('off');
+    vi.mocked(rpc.bridge.setThinking).mockRejectedValueOnce(Error('Thinking failed'));
+    await act(async () => control().click()); await act(async () => button('max').click());
+    expect(container.textContent).toContain('Thinking failed'); expect(container.querySelector('textarea')?.value).toBe('retained');
+  });
+  it('renders keyed extension text safely and only known numeric stats', async () => {
+    const initial = snapshot(); initial.projection.statuses = [{ key: 'quota', text: '\u001b[31m<b>26%</b>\u001b[0m\n' }];
+    initial.projection.stats = { contextUsage: { tokens: null, contextWindow: 100000, percent: null } };
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    const footer = container.querySelector('footer')!;
+    expect(footer.textContent).toContain('<b>26%</b>'); expect(footer.querySelector('b')).toBeNull(); expect(footer.textContent).not.toContain('$'); expect(footer.textContent).not.toContain('tokens');
+    expect(footer.querySelector('[aria-label="quota: <b>26%</b>"]')).not.toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Select thinking level"]')!.disabled).toBe(true);
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'session_details', model: { provider: 'fixture', id: 'model' }, stats: { cost: 1.25, contextUsage: { tokens: 143000, contextWindow: 272000, percent: 52.5 } } } }] }));
+    expect(footer.textContent).toContain('143k'); expect(footer.querySelector('[aria-label="143,000 tokens"]')).not.toBeNull(); expect(footer.textContent).toContain('(52.5%)'); expect(footer.textContent).toContain('$1.250');
+    const meter = footer.querySelector<HTMLElement>('[aria-label="Context usage 52.5%"]')!;
+    expect(meter.firstElementChild?.getAttribute('style')).toContain('52.5%');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'session_details', model: { provider: 'fixture', id: 'model' }, stats: { contextUsage: { tokens: null, contextWindow: 100, percent: 125 } } } }] }));
+    expect(footer.querySelector('[aria-label="Context usage 125%"]')?.firstElementChild?.getAttribute('style')).toContain('100%'); expect(footer.textContent).toContain('(125.0%)');
+  });
+  it('does not re-render history for unchanged execution IDs on streaming or status updates', async () => {
+    const initial = snapshot(); const read = vi.fn(() => 'Stable history');
+    Object.defineProperty(initial.projection.entries[0].message, 'content', { enumerable: true, get: read });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); read.mockClear();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'message_start', message: { role: 'assistant', content: [] } } },
+      { seq: 2, event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Streaming' } } },
+      { seq: 3, event: { type: 'extension_ui_request', method: 'setStatus', statusKey: 'key', statusText: 'status' } },
+    ] }));
+    await draft('local draft'); expect(read).not.toHaveBeenCalled(); expect(container.textContent).toContain('Streaming');
+  });
+  it('shows the first tool error line while collapsed and retains full expanded output', async () => {
+    const initial = snapshot(); initial.projection.entries.push({ id: 'tool:error', complete: true, message: { role: 'toolResult', toolCallId: 'error', toolName: 'bash', isError: true, args: { command: 'check' }, content: '\nExpected a saved pane to resume.\nFull diagnostic output.' } });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    const tool = container.querySelector<HTMLDetailsElement>('[data-entry="tool:error"] details')!;
+    expect(tool.open).toBe(false); expect(tool.querySelector('summary')?.textContent).toContain('Expected a saved pane to resume.'); expect(tool.querySelector('summary')?.textContent).not.toContain('Full diagnostic');
+    await act(async () => { tool.open = true; tool.dispatchEvent(new Event('toggle')); });
+    expect(tool.textContent).toContain('Full diagnostic output.');
+  });
+  it('repositions growing and shrinking popups without resetting input focus or selection', async () => {
+    let height = 80; let onResize = () => {}; const disconnect = vi.fn();
+    vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { onResize = callback; } observe = vi.fn(); disconnect = disconnect; });
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return this.classList.contains('pi-native__popup') ? { x: 0, y: 0, left: 0, right: 240, top: 0, bottom: height, width: 240, height, toJSON: () => ({}) } : original.call(this);
+    });
+    const owner = document.createElement('button'); document.body.append(owner);
+    try {
+      await act(async () => root.render(React.createElement(PiPopup, { anchor: { owner, x: 500, y: 600 }, above: true, close: vi.fn(), label: 'Geometry', children: React.createElement('input', { defaultValue: 'abcdef' }) })));
+      const popup = document.querySelector<HTMLElement>('.pi-native__popup')!; const input = popup.querySelector('input')!;
+      expect(popup.style.top).toBe('520px'); expect(document.activeElement).toBe(input);
+      input.setSelectionRange(2, 4); const focus = vi.spyOn(input, 'focus');
+      height = 500; await act(async () => onResize()); expect(popup.style.top).toBe('100px');
+      height = 40; await act(async () => onResize()); expect(popup.style.top).toBe('560px');
+      expect(focus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(input); expect([input.selectionStart, input.selectionEnd]).toEqual([2, 4]);
+      await act(async () => root.render(null)); expect(disconnect).toHaveBeenCalledOnce();
+    } finally { geometry.mockRestore(); vi.unstubAllGlobals(); owner.remove(); }
+  });
+  it('ignores sibling and foreign-pane scrolling but closes when the anchor ancestor or viewport scrolls', async () => {
+    await act(async () => root.render(React.createElement(React.Fragment, null, ...['surf-pi', 'surf-other'].map(id => React.createElement(PiNativePane, { key: id, surface: surface(id), bridge: rpc.bridge })))));
+    const logs = container.querySelectorAll('.pi-native__log');
+    await click('Models'); const search = document.querySelector<HTMLInputElement>('[aria-label="Filter models"]')!;
+    await act(async () => { logs[1].dispatchEvent(new Event('scroll')); logs[0].dispatchEvent(new Event('scroll')); });
+    expect(document.querySelector('[aria-label="Filter models"]')).toBe(search);
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    const entry = logs[0].querySelector<HTMLElement>('[data-entry]')!;
+    await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true })));
+    await act(async () => logs[1].dispatchEvent(new Event('scroll'))); expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    await act(async () => logs[0].dispatchEvent(new Event('scroll'))); expect(document.querySelector('[role="menu"]')).toBeNull();
+    await click('Models'); await act(async () => window.dispatchEvent(new Event('scroll'))); expect(document.querySelector('[aria-label="Filter models"]')).toBeNull();
+    killSurfacePty(surface('surf-other'));
+  });
+  it('clears cached models when a new generation cannot load its own list', async () => {
+    await mount(); await click('Models'); expect(document.querySelector('[role="option"]')?.textContent).toBe('provider · model');
+    vi.mocked(rpc.bridge.attach).mockResolvedValue({ ...snapshot(), generation: 'new' });
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'new', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
+    vi.mocked(rpc.bridge.models).mockRejectedValueOnce(Error('Current model list unavailable'));
+    await click('Models'); expect(document.querySelector('[role="option"]')).toBeNull();
+    expect(container.textContent).toContain('Current model list unavailable'); expect(document.querySelector('.pi-native__popup')?.textContent).toContain('No models available');
+  });
+  it('does not replace a new-generation model list with a delayed old-generation reply', async () => {
+    let resolveOld!: (models: Awaited<ReturnType<PiNativeBridge['models']>>) => void;
+    vi.mocked(rpc.bridge.models).mockImplementationOnce(() => new Promise(r => { resolveOld = r; })).mockResolvedValueOnce([{ provider: 'new', id: 'current' }]);
+    await mount(); await click('Models');
+    vi.mocked(rpc.bridge.attach).mockResolvedValue({ ...snapshot(), generation: 'new' });
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'new', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
+    await click('Models'); expect(document.querySelector('[role="option"]')?.textContent).toBe('new · current');
+    await act(async () => resolveOld([{ provider: 'old', id: 'stale' }]));
+    expect(document.querySelector('[role="option"]')?.textContent).toBe('new · current');
+  });
+  it('filters model provider, name and ID without stealing focus on list updates', async () => {
+    let resolve!: (models: Awaited<ReturnType<PiNativeBridge['models']>>) => void;
+    vi.mocked(rpc.bridge.models).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+    await mount(); await click('Models');
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Filter models"]')!;
+    expect(document.activeElement).toBe(search); const focus = vi.spyOn(search, 'focus');
+    await act(async () => resolve([{ provider: 'alpha', id: 'one', name: 'First' }, { provider: 'beta', id: 'two', name: 'Second' }]));
+    for (const filter of ['BETA', 'Second', 'two']) {
+      await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, filter); search.dispatchEvent(new Event('input', { bubbles: true })); });
+      expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['beta · Second']);
+    }
+    expect(focus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(search);
+    for (const key of ['Home', 'End']) { const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); await act(async () => search.dispatchEvent(event)); expect(event.defaultPrevented).toBe(false); }
+    await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+    const option = document.querySelector<HTMLButtonElement>('[role="option"]')!; expect(document.activeElement).toBe(option);
+    await act(async () => option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    expect(document.querySelector('[aria-label="Filter models"]')).toBeNull(); expect(document.activeElement).toBe(container.querySelector('[aria-label="Select model"]'));
+  });
+  it('keeps a focused unsent draft when a question arrives', async () => {
+    await mount(); await draft('unfinished draft'); const textarea = container.querySelector('textarea')!; textarea.focus();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'extension_ui_request', id: 'later', method: 'input', title: 'Question' } }] }));
+    expect(document.activeElement).toBe(textarea); expect(textarea.value).toBe('unfinished draft');
+    await click('Cancel'); expect(rpc.bridge.dialog).toHaveBeenCalledWith('surf-pi', 'g', 'later', { cancelled: true }); expect(textarea.value).toBe('unfinished draft');
+  });
+  it('captures selection before a keyboard menu and returns focus on Escape', async () => {
+    await mount(); const entry = container.querySelector<HTMLElement>('[data-entry]')!;
+    const range = document.createRange(); range.selectNodeContents(entry.querySelector('strong')!); window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
+    await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true })));
+    window.getSelection()!.removeAllRanges();
+    await act(async () => button('Copy selection').click()); expect(navigator.clipboard.writeText).toHaveBeenCalledWith('original'); expect(document.activeElement).toBe(entry);
+    await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true })));
+    await act(async () => button('Copy Markdown').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+    expect(document.activeElement).toBe(button('Copy text'));
+    await act(async () => button('Copy text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    expect(document.querySelector('[role="menu"]')).toBeNull(); expect(document.activeElement).toBe(entry);
+  });
+  it('resizes upward by keyboard, retains manual height on remount and resets', async () => {
+    await mount(); const grip = () => container.querySelector<HTMLElement>('[aria-label="Resize editor upward"]')!;
+    await act(async () => grip().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })));
+    expect(piPresentation('surf-pi').editorHeight).toBe(78);
+    await act(async () => root.render(null)); await mount(); expect(grip().getAttribute('aria-valuenow')).toBe('78');
+    await act(async () => grip().dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })));
+    expect(piPresentation('surf-pi').editorHeight).toBeUndefined();
+  });
   it('leaves Shift+Enter, composition, copy and browser editing keys intact', async () => {
     await mount(); await draft('hello');
     const el = container.querySelector('textarea')!;
-    for (const init of [{ key: 'Enter', shiftKey: true }, { key: 'Enter', isComposing: true }, { key: 'c', ctrlKey: true }, { key: 'ArrowLeft' }, { key: 'Tab' }]) {
+    for (const init of [{ key: 'Enter', shiftKey: true }, { key: 'Enter', isComposing: true }, { key: 'Enter', ctrlKey: true }, { key: 'Enter', altKey: true }, { key: 'Enter', metaKey: true }, { key: 'c', ctrlKey: true }, { key: 'ArrowLeft' }, { key: 'Tab' }]) {
       const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
       await act(async () => el.dispatchEvent(event)); expect(event.defaultPrevented).toBe(false);
     }
+    await act(async () => el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })));
+    const composingEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    await act(async () => el.dispatchEvent(composingEnter)); expect(composingEnter.defaultPrevented).toBe(false);
+    await act(async () => el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
+    expect(rpc.bridge.prompt).not.toHaveBeenCalled();
     expect(isEditableTarget(container.querySelector('.pi-native__log'))).toBe(true);
     await act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(rpc.bridge.prompt).toHaveBeenCalledTimes(1);
