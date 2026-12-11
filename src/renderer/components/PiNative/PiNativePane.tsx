@@ -2,8 +2,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { SurfaceRef } from '../../../shared/types';
 import type { PiEntry, PiModel, PiNativeBridge, PiNativeSnapshot, PiRecord } from '../../../shared/pi-native-state';
-import { renderMarkdown } from '../Markdown/markdown-utils';
-import { isHttpUrl, openLinkFromBridge } from '../../utils/open-link';
+import { renderPiMarkdown } from './pi-markdown';
+import { openLinkFromBridge } from '../../utils/open-link';
 import { isCurrentPiPresentation, piPresentation } from '../../utils/pi-native-presentation';
 import PiImage from './PiImage';
 import PiPopup from './PiPopup';
@@ -28,25 +28,8 @@ export function piImageSource(block: PiRecord): string | undefined {
     && block.data.length > 0 && block.data.length <= 20_000_000 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(block.data)
     ? `data:${block.mimeType};base64,${block.data}` : undefined;
 }
-function safeMarkdown(text: string): string {
-  const template = document.createElement('template');
-  template.innerHTML = renderMarkdown(text);
-  // RPC images have a separate restricted path. Never fetch Markdown/local images.
-  template.content.querySelectorAll('img,svg,video,audio,source,iframe,object').forEach(el => el.remove());
-  // renderMarkdown already forbids style/forms and sanitizes HTML. Remove the
-  // remaining automatic-fetch attributes too; even a table background loads URLs.
-  template.content.querySelectorAll('*').forEach(el => {
-    for (const attr of ['src', 'srcset', 'poster', 'background', 'ping']) el.removeAttribute(attr);
-  });
-  template.content.querySelectorAll('a').forEach(el => {
-    if (!isHttpUrl(el.getAttribute('href'))) el.removeAttribute('href');
-    el.removeAttribute('ping');
-    el.removeAttribute('target');
-  });
-  return template.innerHTML;
-}
-const Text = memo(function Text({ text, complete }: { text: string; complete: boolean }) {
-  return complete ? <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: safeMarkdown(text) }} /> : <pre>{text}</pre>;
+const Text = memo(function Text({ text, complete, highlight }: { text: string; complete: boolean; highlight: boolean }) {
+  return complete ? <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderPiMarkdown(text, highlight) }} /> : <pre>{text}</pre>;
 });
 const Entry = memo(function Entry({ entry, surfaceId, visible, executions }: { entry: PiEntry; surfaceId: string; visible: boolean; executions: Set<string> }) {
   const [menu, setMenu] = useState<{ x: number; y: number; owner: HTMLElement; selection: string; text: string }>();
@@ -74,7 +57,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions }: { e
       {entry.message.stopReason === 'aborted' ? 'Aborted' : 'Assistant error'}{errorMessage ? `: ${errorMessage}` : ''}
     </pre>}
     {entry.message.args !== undefined && <pre className="pi-native__args">{JSON.stringify(entry.message.args)}</pre>}
-    {text && <Text text={large && !outputExpanded ? text.slice(0, 2400) : text} complete={entry.complete} />}
+    {text && <Text text={large && !outputExpanded ? text.slice(0, 2400) : text} complete={entry.complete} highlight={!tool} />}
     {large && <button aria-expanded={outputExpanded} onClick={() => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); }}>{outputExpanded ? 'Collapse output' : 'Expand output'}</button>}
     {blocks.map(block => {
       const key = `${entry.id}:${content.indexOf(block)}`;

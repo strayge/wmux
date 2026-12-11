@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import hljs from 'highlight.js/lib/core';
 import { crc32, deflateSync } from 'node:zlib';
 import CommandPalette from '../../src/renderer/components/CommandPalette/CommandPalette';
 import { createRoot, type Root } from 'react-dom/client';
@@ -171,6 +172,29 @@ describe('native Pi surface', () => {
     expect(piImageSource({ type: 'image', mimeType: 'image/svg+xml', data: 'PHN2Zz4=' })).toBeUndefined();
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'AAAA' })).toBe('data:image/png;base64,AAAA');
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'bad<script>' })).toBeUndefined();
+  });
+  it('highlights only complete prose, memoizes history and copies untouched Markdown', async () => {
+    const raw = '```ts\r\n\tconst x = "hello";\r\n```';
+    const initial = snapshot();
+    initial.projection.entries = [
+      { id: 'm', complete: true, message: { role: 'assistant', content: raw } },
+      { id: 'stream', complete: false, message: { role: 'assistant', content: raw } },
+      { id: 'tool', complete: true, message: { role: 'toolResult', content: raw, toolName: 'read' } },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    const highlight = vi.spyOn(hljs, 'highlight');
+    try {
+      await mount();
+      expect(container.querySelector('[data-entry="m"] .hljs-keyword')?.textContent).toBe('const');
+      expect(container.querySelector('[data-entry="stream"] .pi-native__markdown')).toBeNull();
+      expect(container.querySelector('[data-entry="tool"] .pi-native__markdown')).not.toBeNull();
+      expect(container.querySelector('[data-entry="tool"] [class*="hljs-"]')).toBeNull();
+      expect(highlight).toHaveBeenCalledTimes(1);
+      await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
+      expect(highlight).toHaveBeenCalledTimes(1);
+      await click('Copy Markdown');
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(raw);
+    } finally { highlight.mockRestore(); }
   });
   it('sends steering, handles acceptance/rejection without losing draft, aborts not stops, selects models', async () => {
     await mount(); await draft('steer'); await click('Send');
