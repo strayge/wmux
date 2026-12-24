@@ -1,59 +1,34 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-
-vi.mock('electron', () => ({}));
-import {
-  HISTORY_RESTORE_PREFIX,
-  MAX_HISTORY_ENTRIES,
-  decodeHistoryRestoreSrc,
-  encodeHistoryRestoreSrc,
-  sameBrowserHistory,
-  sanitizeBrowserHistory,
-} from '../../src/shared/browser-history';
-import {
-  __resetHistoryRestore,
-  applyHistoryRestore,
-  claimHistoryRestore,
-  forgetHistoryRestore,
-  parkHistoryRestore,
-  readGuestHistory,
-  type HistoryGuest,
-} from '../../src/main/browser-history-restore';
-import { historyRestoreSrc } from '../../src/renderer/components/Browser/BrowserPane';
-
-/**
- * Issue #315 — Back/Forward across a restart. The mechanism (sentinel src →
- * will-attach blanks it → web-contents-created claims → did-attach restores)
- * was measured against a real Electron 43 with three webviews attaching at
- * once; these pin the decisions around it.
- */
+import { describe, it, expect, vi } from 'vitest';
+import { MAX_HISTORY_ENTRIES, sameBrowserHistory, sanitizeBrowserHistory } from '../../src/shared/browser-history';
+import { restoreInitialHistory, readGuestHistory, type HistoryGuest } from '../../src/main/browser-history-restore';
 
 const e = (path: string, title = path) => ({ url: `https://example.com/${path}`, title });
 
+const guest = (entries: Array<{ url: string; title: string }> = [], index = 0) => {
+  const restore = vi.fn().mockResolvedValue(undefined);
+  const g: HistoryGuest = { navigationHistory: { getAllEntries: () => entries, getActiveIndex: () => index, restore } };
+  return { g, restore };
+};
+
 describe('sanitizeBrowserHistory', () => {
-  it('keeps url and title only — never pageState, which carries form values', () => {
-    const clean = sanitizeBrowserHistory({
-      entries: [{ ...e('a'), pageState: 'c2VjcmV0' }, e('b')],
-      index: 1,
-    });
-    expect(clean).toEqual({ entries: [e('a'), e('b')], index: 1 });
+  it('keeps URL and title only, never serialized form values', () => {
+    expect(sanitizeBrowserHistory({ entries: [{ ...e('a'), pageState: 'secret' }, e('b')], index: 1 }))
+      .toEqual({ entries: [e('a'), e('b')], index: 1 });
   });
 
-  it('drops pages that are not http(s), and the active index follows its entry', () => {
-    const clean = sanitizeBrowserHistory({
-      entries: [e('a'), { url: 'file:///C:/secret.txt', title: 'x' }, { url: 'javascript:alert(1)', title: '' }, e('b'), e('c')],
-      index: 3,
-    });
-    expect(clean).toEqual({ entries: [e('a'), e('b'), e('c')], index: 1 });
+  it('drops non-web entries and follows the active entry', () => {
+    expect(sanitizeBrowserHistory({
+      entries: [e('a'), { url: 'file:///secret', title: 'x' }, { url: 'javascript:alert(1)', title: '' }, e('b'), e('c')], index: 3,
+    })).toEqual({ entries: [e('a'), e('b'), e('c')], index: 1 });
   });
 
   it('falls back to the nearest older entry when the active one is dropped', () => {
-    const clean = sanitizeBrowserHistory({ entries: [e('a'), { url: 'chrome://gpu', title: '' }, e('b')], index: 1 });
-    expect(clean?.index).toBe(0);
-    const first = sanitizeBrowserHistory({ entries: [{ url: 'data:,x', title: '' }, e('a')], index: 0 });
-    expect(first).toEqual({ entries: [e('a')], index: 0 });
+    expect(sanitizeBrowserHistory({ entries: [e('a'), { url: 'chrome://gpu', title: '' }, e('b')], index: 1 })?.index).toBe(0);
+    expect(sanitizeBrowserHistory({ entries: [{ url: 'data:,x', title: '' }, e('a')], index: 0 }))
+      .toEqual({ entries: [e('a')], index: 0 });
   });
 
-  it('keeps Back over Forward when the stack is over the cap', () => {
+  it('keeps Back over Forward within the bounded stack', () => {
     const entries = Array.from({ length: 100 }, (_, i) => e(String(i)));
     const atEnd = sanitizeBrowserHistory({ entries, index: 99 })!;
     expect(atEnd.entries).toHaveLength(MAX_HISTORY_ENTRIES);
@@ -64,32 +39,11 @@ describe('sanitizeBrowserHistory', () => {
     expect(early.entries[early.index].url).toBe(e('10').url);
   });
 
-  it('answers null for anything that is not a history', () => {
+  it('rejects malformed or empty histories and caps titles', () => {
     expect(sanitizeBrowserHistory(null)).toBeNull();
     expect(sanitizeBrowserHistory({ entries: 'nope' })).toBeNull();
     expect(sanitizeBrowserHistory({ entries: [{ url: 'about:blank' }], index: 0 })).toBeNull();
-  });
-
-  it('caps titles', () => {
-    const clean = sanitizeBrowserHistory({ entries: [{ url: e('a').url, title: 'x'.repeat(999) }], index: 0 });
-    expect(clean?.entries[0].title.length).toBe(200);
-  });
-});
-
-describe('the restore sentinel', () => {
-  it('round-trips a history and refuses any other src', () => {
-    const h = { entries: [e('a'), e('b?q=1&r=2#frag')], index: 0 };
-    expect(decodeHistoryRestoreSrc(encodeHistoryRestoreSrc(h))).toEqual(h);
-    expect(decodeHistoryRestoreSrc('https://example.com/')).toBeNull();
-    expect(decodeHistoryRestoreSrc(`${HISTORY_RESTORE_PREFIX}%7Bnot-json`)).toBeNull();
-  });
-
-  it('restores a real stack only when its active page is the one being opened', () => {
-    const h = { entries: [e('a'), e('b')], index: 1 };
-    expect(historyRestoreSrc(e('b').url, h)).toBe(encodeHistoryRestoreSrc(h));
-    expect(historyRestoreSrc(e('a').url, h)).toBeNull(); // stale stack: the URL rules win
-    expect(historyRestoreSrc(e('a').url, { entries: [e('a')], index: 0 })).toBeNull();
-    expect(historyRestoreSrc(e('b').url, undefined)).toBeNull();
+    expect(sanitizeBrowserHistory({ entries: [{ url: e('a').url, title: 'x'.repeat(999) }], index: 0 })?.entries[0].title.length).toBe(200);
   });
 
   it('compares stacks by entries and position', () => {
@@ -101,58 +55,32 @@ describe('the restore sentinel', () => {
   });
 });
 
-describe('main: pairing a restore with its own guest', () => {
-  beforeEach(() => __resetHistoryRestore());
-
-  const guest = (id: number, entries: Array<{ url: string; title: string }> = [], index = 0) => {
-    const restore = vi.fn(() => Promise.resolve());
-    const g: HistoryGuest = {
-      id,
-      navigationHistory: { getAllEntries: () => entries, getActiveIndex: () => index, restore },
-    };
-    return { g, restore };
-  };
-
-  it('blanks the sentinel src and restores into the guest created right after it', () => {
-    const hA = { entries: [e('a0'), e('a1')], index: 1 };
-    const hB = { entries: [e('b0'), e('b1'), e('b2')], index: 0 };
-    const a = guest(2);
-    const b = guest(3);
-    // Measured order: will-attach A, created A, will-attach B, created B; the
-    // did-attach events are async and may come in either order.
-    const pA: Record<string, unknown> = { src: encodeHistoryRestoreSrc(hA) };
-    parkHistoryRestore(pA);
-    claimHistoryRestore(2);
-    const pB: Record<string, unknown> = { src: encodeHistoryRestoreSrc(hB) };
-    parkHistoryRestore(pB);
-    claimHistoryRestore(3);
-    expect(pA.src).toBe('');
-    expect(pB.src).toBe('');
-    expect(applyHistoryRestore(b.g)).toBe(true);
-    expect(applyHistoryRestore(a.g)).toBe(true);
-    expect(a.restore).toHaveBeenCalledWith({ entries: hA.entries, index: 1 });
-    expect(b.restore).toHaveBeenCalledWith({ entries: hB.entries, index: 0 });
-    expect(applyHistoryRestore(a.g)).toBe(false); // once
+describe('direct main-owned history restore', () => {
+  it('restores into the supplied guest with sanitized entries only', () => {
+    const a = guest();
+    const b = guest();
+    const raw = { entries: [{ ...e('a'), pageState: 'secret' }, e('b')], index: 1 };
+    expect(restoreInitialHistory(a.g, e('b').url, raw)).toBe(true);
+    expect(a.restore).toHaveBeenCalledWith({ entries: [e('a'), e('b')], index: 1 });
+    expect(b.restore).not.toHaveBeenCalled();
   });
 
-  it('leaves an ordinary webview alone, even right after a park nobody claimed', () => {
-    parkHistoryRestore({ src: encodeHistoryRestoreSrc({ entries: [e('a'), e('b')], index: 0 }) });
-    const plain: Record<string, unknown> = { src: 'https://example.com/' };
-    parkHistoryRestore(plain); // a fresh attach overwrites the stale slot
-    claimHistoryRestore(7);
-    expect(plain.src).toBe('https://example.com/');
-    expect(applyHistoryRestore(guest(7).g)).toBe(false);
+  it('never lets stale or invalid history choose the initial page', () => {
+    const { g, restore } = guest();
+    expect(restoreInitialHistory(g, e('a').url, { entries: [e('a'), e('b')], index: 1 })).toBe(false);
+    expect(restoreInitialHistory(g, 'about:blank', { entries: [{ url: 'file:///secret' }], index: 0 })).toBe(false);
+    expect(restore).not.toHaveBeenCalled();
   });
 
-  it('forgets a claim whose guest died before attaching', () => {
-    parkHistoryRestore({ src: encodeHistoryRestoreSrc({ entries: [e('a'), e('b')], index: 0 }) });
-    claimHistoryRestore(9);
-    forgetHistoryRestore(9);
-    expect(applyHistoryRestore(guest(9).g)).toBe(false);
+  it('does not turn a failed active-page load into a fallback navigation', async () => {
+    const { g, restore } = guest();
+    restore.mockRejectedValue(new Error('ERR_ABORTED'));
+    expect(restoreInitialHistory(g, e('a').url, { entries: [e('a')], index: 0 })).toBe(true);
+    await Promise.resolve();
   });
 
-  it('reads a guest\'s stack in the persisted shape', () => {
-    const { g } = guest(1, [{ ...e('a'), pageState: 'x' } as never, e('b')], 0);
+  it('reads a live stack in the persisted shape', () => {
+    const { g } = guest([{ ...e('a'), pageState: 'x' } as never, e('b')], 0);
     expect(readGuestHistory(g)).toEqual({ entries: [e('a'), e('b')], index: 0 });
   });
 });

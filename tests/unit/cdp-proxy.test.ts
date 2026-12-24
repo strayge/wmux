@@ -2,7 +2,12 @@ import { EventEmitter, once } from 'events';
 import http from 'http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
-vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: { partitionForGuest: () => 'test-partition' } }));
+const owners = vi.hoisted(() => new WeakMap<object, any>());
+vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: (host: any) => host.window } }));
+vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: {
+  hostForGuest: (guest: object) => owners.get(guest),
+  partitionForGuest: (guest: object) => owners.has(guest) ? 'test-partition' : undefined,
+} }));
 import { startBrowserProxy, isAllowedCdpHost, isAllowedCdpOrigin } from '../../src/main/cdp-proxy';
 
 function guest(id = 42) {
@@ -15,12 +20,13 @@ function guest(id = 42) {
     sendCommand: vi.fn(async () => ({ value: id })),
   });
   Object.assign(wc, {
-    id, isDestroyed: () => false, getType: () => 'webview', getTitle: () => `page ${id}`,
+    id, isDestroyed: () => false, getTitle: () => `page ${id}`,
     getURL: () => `https://page-${id}.test/`, getUserAgent: () => 'test', isDevToolsOpened: () => false,
-    hostWebContents: { isDestroyed: () => false, executeJavaScriptInIsolatedWorld: vi.fn(async () => 'epoch') },
     debugger: debuggerApi, insertText: vi.fn(async () => {}), sendInputEvent: vi.fn(),
     reload: vi.fn(), reloadIgnoringCache: vi.fn(),
   });
+  owners.set(wc, { window: { isDestroyed: () => false, isMinimized: () => false, isVisible: () => true },
+    isDestroyed: () => false, executeJavaScriptInIsolatedWorld: vi.fn(async () => 'epoch') });
   return wc;
 }
 const stops: (() => void)[] = [];
@@ -98,6 +104,43 @@ describe('guest browser capabilities', () => {
     expect((await command(ws, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab' })).error).toBeTruthy();
     expect(p.wc.debugger.sendCommand).not.toHaveBeenCalled();
     ws.terminate();
+  });
+  it('rechecks native window visibility after driver startup without blocking reads', async () => {
+    const p = await start();
+    const ws = await connect(p.endpoint);
+    const win = { isDestroyed: () => false, isMinimized: () => false, isVisible: () => false };
+    owners.get(p.wc).window = win;
+    expect((await command(ws, 'Page.captureScreenshot')).error.message).toMatch(/Restore/);
+    expect((await command(ws, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })).error.message).toMatch(/Restore/);
+    expect(p.wc.debugger.sendCommand).not.toHaveBeenCalled();
+    expect((await command(ws, 'Runtime.evaluate', { expression: '1' })).result.value).toBe(42);
+    win.isVisible = () => true;
+    expect((await command(ws, 'Page.captureScreenshot')).result.value).toBe(42);
+    ws.terminate();
+  });
+  it('requires an exact registered owner and rejects ownership changes during a command', async () => {
+    const unowned = guest();
+    owners.delete(unowned);
+    await expect(startBrowserProxy(unowned as unknown as Electron.WebContents)).rejects.toThrow(/owned guest/);
+    const p = await start();
+    const ws = await connect(p.endpoint);
+    p.wc.debugger.sendCommand.mockImplementationOnce(async () => {
+      owners.set(p.wc, { isDestroyed: () => false });
+      return {};
+    });
+    expect((await command(ws, 'Runtime.evaluate')).error.message).toMatch(/revoked/);
+    expect((await command(ws, 'Runtime.evaluate')).error.message).toMatch(/revoked/);
+    expect(p.wc.debugger.sendCommand).toHaveBeenCalledOnce();
+  });
+  it('refuses mouse input when a main document changes during cold paint', async () => {
+    const p = await start();
+    const ws = await connect(p.endpoint);
+    p.wc.capturePage = vi.fn(async () => {
+      p.wc.emit('did-navigate');
+      return { isEmpty: () => false };
+    });
+    expect((await command(ws, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 })).error.message).toMatch(/document changed/);
+    expect(p.wc.debugger.sendCommand).not.toHaveBeenCalled();
   });
   it('rejects startup if the guest is destroyed during listen', async () => {
     const wc = guest();

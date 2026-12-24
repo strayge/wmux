@@ -54,10 +54,9 @@ import {
 } from './session-persistence';
 import { randomUUID } from 'crypto';
 import { SessionFlushWaiters, SESSION_FLUSH_TIMEOUT_MS } from './session-flush';
-import { hardenWebviewPreferences } from './webview-prefs';
+import { browserViews } from './browser-views';
 import { ignoreMenuShortcutsInGuest } from './webview-menu-shortcuts';
 import { forwardGuestKeys } from './webview-guest-keys';
-import { applyHistoryRestore, claimHistoryRestore, forgetHistoryRestore, parkHistoryRestore } from './browser-history-restore';
 import { stampAgentSessionIds } from './agent-session-persistence';
 import { noteIconRevision } from './icon-cache';
 import { installGpuWatchdog } from './gpu-watchdog';
@@ -91,7 +90,6 @@ import { directoryFromArgv } from './shell-context-menu';
 import { trackGuestContextMenu } from './browser-tools';
 import { reportExplorerCwd } from './explorer-roots';
 import { ensurePowerShellShim } from './powershell-shim';
-import { installPageZoom } from './webcontents-zoom';
 import { installAppMenu } from './app-menu';
 import { loadSettings } from './settings-store';
 import { translateKeyName } from './pty-keys';
@@ -873,22 +871,16 @@ if (!gotInstanceLock) {
 }
 
 // ─── Webview / navigation hardening (issue #9) ────────────────────────────────
-// The renderer hosts <webview> tags that load arbitrary web content. Lock down
-// the attack surface so a compromised/hostile page can't escalate:
-//  - strip Node integration & preload from attached webviews
-//  - block window.open popups (route http/https to the OS browser instead)
-//  - prevent the top-level app window from navigating away from its own UI
+const browserPopups = new Set<BrowserWindow>();
+
+/** A native browser view reports type `window` too. Only our factory can claim it. */
 function hardenWebContents(): void {
   app.on('web-contents-created', (_event, contents) => {
     const type = contents.getType();
+    const browser = browserViews.isCreating(contents);
     const dictation = isChatGPTDictationContents(contents);
 
-    // Guest pages zoom through Electron's zoom-changed. The desktop already
-    // handles its captured DOM gesture through WINDOW_ZOOM: Electron emits
-    // zoom-changed even when that gesture is prevented, so handling both
-    // would apply two zoom steps to the same wheel input.
-    if (type === 'webview') {
-      installPageZoom(contents);
+    if (browser) {
       // Electron's default menu would otherwise take keys the page leaves
       // unhandled: Ctrl+W ran Window → Close and quit wmux. See
       // webview-menu-shortcuts.ts.
@@ -899,53 +891,18 @@ function hardenWebContents(): void {
       // Where the right-click menu was opened, for its Copy image. See
       // browser-tools.ts.
       trackGuestContextMenu(contents);
-    }
 
-    // Enforce safe webview preferences regardless of attributes set in the DOM,
-    // plus Chrome's autoplay rule (#287). The event fires on the HOST — the
-    // wmux window — so it must be registered there; see webview-prefs.ts.
-    if (type === 'window' || type === 'webview') {
-      contents.on('will-attach-webview', (event, webPreferences, params) => {
-        if (type !== 'window' || !browserProfiles.allows(contents, params.partition)) {
-          event.preventDefault();
-          return;
-        }
-        // A webpreferences attribute must never override the authorized partition.
-        webPreferences.partition = params.partition;
-        webPreferences.sandbox = true;
-        hardenWebviewPreferences(webPreferences as Record<string, unknown>, params as Record<string, unknown>);
-        // A browser pane mounting on its saved back/forward stack (#315).
-        // Order matters: see browser-history-restore.ts.
-        if (type === 'window') parkHistoryRestore(params as Record<string, unknown>);
-      });
-    }
-    if (type === 'window') {
-      contents.on('did-attach-webview', (_e, guest) => {
-        if (!browserProfiles.attach(contents, guest)) {
-          guest.close({ waitForBeforeUnload: false });
-          return;
-        }
-        applyHistoryRestore(guest);
-      });
-    }
-    if (type === 'webview') {
-      claimHistoryRestore(contents.id);
-      contents.once('destroyed', () => forgetHistoryRestore(contents.id));
-    }
-
-    if (type === 'webview') {
       // The browser panel (#281): a sized popup — popup sign-in — opens as a
       // real window that keeps its opener; a Ctrl+click or middle-click opens
       // a new wmux browser tab; every other http(s) request navigates the
       // panel in place, as the popup bridge has since #126.
       // See webviewWindowOpenPolicy for the measured dispositions.
       contents.setWindowOpenHandler((details) => {
+        const owner = browserProfiles.hostForGuest(contents);
+        if (!owner || getAppLock().isLocked()) return { action: 'deny' };
         const decision = webviewWindowOpenPolicy(details);
         if (decision.kind === 'new-tab') {
-          const host = contents.hostWebContents;
-          if (host && !host.isDestroyed()) {
-            host.send(IPC_CHANNELS.BROWSER_OPEN_IN_NEW_TAB, contents.id, decision.url);
-          }
+          owner.send(IPC_CHANNELS.BROWSER_OPEN_IN_NEW_TAB, contents.id, decision.url);
           return { action: 'deny' };
         }
         if (decision.kind === 'navigate-in-place') {
@@ -953,22 +910,25 @@ function hardenWebContents(): void {
           return { action: 'deny' };
         }
         if (decision.kind === 'drop') return { action: 'deny' };
-        const host = contents.hostWebContents ? BrowserWindow.fromWebContents(contents.hostWebContents) : null;
+        const host = BrowserWindow.fromWebContents(owner);
+        // Even showInactive() can unhide the whole application after Cmd+H.
+        if (!host || host.isDestroyed() || host.isMinimized() || !host.isVisible()) return { action: 'deny' };
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
             // A child of the wmux window: above it, minimised with it, and
             // never a stray top-level window in the taskbar.
-            ...(host ? { parent: host } : {}),
+            parent: host,
+            show: false,
             autoHideMenuBar: true,
-            // A popup inherits the opener's webPreferences, which
-            // will-attach-webview has already stripped; stated again rather
-            // than trusted, because this window is outside the webview tag.
-            webPreferences: { session: contents.session, nodeIntegration: false, contextIsolation: true, sandbox: true },
+            webPreferences: { session: contents.session, nodeIntegration: false, contextIsolation: true, sandbox: true, focusOnNavigation: false },
           },
         };
       });
       contents.on('did-create-window', (child, { url }) => {
+        const host = browserProfiles.hostForGuest(contents);
+        if (!host || getAppLock().isLocked()) { child.destroy(); return; }
+        browserPopups.add(child);
         child.setMenu(null);
         // No address bar, so the title says whose page this is.
         child.setTitle(popupWindowTitle(url, ''));
@@ -976,21 +936,21 @@ function hardenWebContents(): void {
           e.preventDefault();
           child.setTitle(popupWindowTitle(child.webContents.getURL(), title));
         });
-        // The popup exists for the page that opened it. When that page's
-        // webview goes — the pane closed, the tab removed — the popup has
-        // nobody left to hand its result to, so it goes too.
-        const host = contents.hostWebContents;
+        // The sign-in result has no recipient once its opener is gone.
         const surfaceId = browserProfiles.surfaceForGuest(contents);
         const pin = (active: boolean) => {
-          if (surfaceId && host && !host.isDestroyed()) host.send(IPC_CHANNELS.BROWSER_PROFILE_PIN, surfaceId, active);
+          if (surfaceId && !host.isDestroyed()) host.send(IPC_CHANNELS.BROWSER_PROFILE_PIN, surfaceId, active);
         };
         pin(true);
         const closeChild = () => { if (!child.isDestroyed()) child.destroy(); };
         contents.once('destroyed', closeChild);
         child.once('closed', () => {
+          browserPopups.delete(child);
           pin(false);
           contents.removeListener('destroyed', closeChild);
         });
+        // A trusted automation click can open this window while the user is typing.
+        child.showInactive();
       });
     } else if (dictation) {
       // Only the dedicated profile, created without a preload, may keep its
@@ -1021,13 +981,13 @@ function hardenWebContents(): void {
     }
 
     // The main app window (loads localhost in dev, file:// in prod) must never
-    // be navigated to remote content. Webviews host their own contents and are
-    // exempt — their navigation is the whole point — and so is a popup the
+    // be navigated to remote content. Native browser views are exempt by
+    // factory identity, not by their type, and so is a popup the
     // panel opened (#281), which has an opener and no wmux UI in it. This
     // handles same-frame navigations only; new-window requests never reach it
     // (setWindowOpenHandler above owns those), so a single gesture is launched
     // by one path, never both.
-    if (needsAppWindowNavigationLock(type, !!contents.opener, dictation)) {
+    if (!browser && needsAppWindowNavigationLock(type, !!contents.opener, dictation)) {
       contents.on('will-navigate', (e, url) => {
         const { preventDefault, openExternal } = willNavigatePolicy(url);
         if (preventDefault) e.preventDefault();
@@ -1505,8 +1465,11 @@ app.whenReady().then(async () => {
   // The password that opens wmux (#473): every window is told, and a locked
   // window loses the menu accelerators that could get behind the lock screen.
   getAppLock().onStateChange((state) => {
+    // A native child sits above every DOM overlay, including the lock screen.
+    if (state.locked) for (const popup of browserPopups) popup.destroy();
     for (const win of BrowserWindow.getAllWindows()) {
       if (win.isDestroyed()) continue;
+      browserViews.setLocked(win.webContents, state.locked);
       applyLockToWindow(win, state.locked, app.isPackaged);
       win.webContents.send(IPC_CHANNELS.APP_LOCK_STATE_CHANGED, state);
     }

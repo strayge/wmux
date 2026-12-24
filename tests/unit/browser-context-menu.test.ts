@@ -189,10 +189,7 @@ describe('runBrowserMenuAction (#439)', () => {
       srcURL: 'https://example.com/i.png',
       x: 10,
       y: 20,
-      webview: {
-        goBack: vi.fn(), goForward: vi.fn(), reload: vi.fn(), cut: vi.fn(), copy: vi.fn(), paste: vi.fn(),
-        selectAll: vi.fn(), inspectElement: vi.fn(),
-      },
+      command: vi.fn(),
       openInNewTab: vi.fn(),
       copyImage: vi.fn(),
       openExternal: vi.fn(),
@@ -219,23 +216,19 @@ describe('runBrowserMenuAction (#439)', () => {
     expect(ctx.openInNewTab).not.toHaveBeenCalled();
   });
 
-  // The <webview> element has no copyImageAt (only the guest's WebContents in
-  // main does), so calling it on the element threw and Copy image did nothing.
-  // The fake above no longer has one either.
-  it('copies the image through the context, not the webview element', () => {
+  it('copies the image through main rather than a view command', () => {
     runBrowserMenuAction('copyImage', ctx);
     expect(ctx.copyImage).toHaveBeenCalledOnce();
   });
 
-  it('drives the webview for edit, navigation and inspect actions', () => {
-    runBrowserMenuAction('inspect', ctx);
-    runBrowserMenuAction('copy', ctx);
-    runBrowserMenuAction('back', ctx);
-    runBrowserMenuAction('reload', ctx);
-    expect(ctx.webview.inspectElement).toHaveBeenCalledWith(10, 20);
-    expect(ctx.webview.copy).toHaveBeenCalled();
-    expect(ctx.webview.goBack).toHaveBeenCalled();
-    expect(ctx.webview.reload).toHaveBeenCalled();
+  it('routes edit, navigation and inspect actions as native view commands', () => {
+    for (const action of ['inspect', 'copy', 'cut', 'paste', 'selectAll', 'back', 'forward', 'reload'] as const) {
+      runBrowserMenuAction(action, ctx);
+    }
+    expect(vi.mocked(ctx.command).mock.calls.map(([command]) => command)).toEqual([
+      { type: 'inspect', x: 10, y: 20 }, { type: 'copy' }, { type: 'cut' }, { type: 'paste' },
+      { type: 'selectAll' }, { type: 'back' }, { type: 'forward' }, { type: 'reload' },
+    ]);
   });
 });
 

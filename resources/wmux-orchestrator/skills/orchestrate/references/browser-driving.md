@@ -33,7 +33,8 @@ Never choose another workspace implicitly. See `wmux help browser` for all verbs
 - **Copy the complete `ref=` value, including its suffix.** A new snapshot, page change,
   restart or idle disconnect invalidates previous references. Inspect the result of an
   interrupted command before deciding whether another action is needed.
-- Clicks are synthetic. Ask the user to click manually for sites requiring a trusted gesture.
+- Prefer `click` over JavaScript `.click()`: it sends a single left click through Chromium.
+  Clicks and screenshots require a restored wmux window; the tab itself can be in the background.
 
 - Keep `eval` self-contained with an IIFE: `(() => { …; return 'result' })()`.
   Do not depend on bindings surviving later calls, navigation or driver restarts.

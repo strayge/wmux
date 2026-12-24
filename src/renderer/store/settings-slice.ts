@@ -907,7 +907,7 @@ export interface BrowserPrefs {
    */
   autoOpenDevServer: boolean;
   /**
-   * Unmount a browser surface's webview once it has been hidden this many
+   * Hibernate a browser surface's native view once it has been hidden this many
    * minutes (another workspace, a background tab), giving its page process
    * back; it reloads from the remembered URL and history when shown again.
    * 0 = off, the default: a hibernated surface cannot be driven by

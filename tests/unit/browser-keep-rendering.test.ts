@@ -7,7 +7,6 @@ import {
   keepRenderingLeft,
   KEEP_RENDERING_EVENT,
 } from '../../src/renderer/utils/browser-keep-rendering';
-import { webviewHiding, KEEP_RENDERING_STYLE } from '../../src/renderer/components/Browser/BrowserPane';
 
 const SRC = join(__dirname, '../../src');
 const read = (rel: string) => readFileSync(join(SRC, rel), 'utf8');
@@ -50,33 +49,6 @@ describe('renderer leases', () => {
   });
 });
 
-describe('webviewHiding', () => {
-  const base = { isBlank: false, visible: true, keepRendering: false };
-
-  it('leaves a pane on screen alone, lease or not', () => {
-    expect(webviewHiding(base)).toEqual({});
-    expect(webviewHiding({ ...base, keepRendering: true })).toEqual({});
-  });
-
-  it('lets a hidden pane nobody drives inherit the hiding, as before', () => {
-    expect(webviewHiding({ ...base, visible: false })).toEqual({});
-  });
-
-  it('keeps a hidden pane an agent drives painting, transparent and out of reach', () => {
-    const hiding = webviewHiding({ ...base, visible: false, keepRendering: true });
-    expect(hiding.style).toBe(KEEP_RENDERING_STYLE);
-    expect(hiding.tabIndex).toBe(-1);
-    expect(KEEP_RENDERING_STYLE).toEqual({ visibility: 'visible', opacity: 0, pointerEvents: 'none' });
-  });
-
-  it('still hides a blank page even while a lease is active', () => {
-    for (const visible of [true, false]) {
-      expect(webviewHiding({ ...base, isBlank: true, visible, keepRendering: true }))
-        .toEqual({ style: { visibility: 'hidden' } });
-    }
-  });
-});
-
 describe('every parent that hides a browser pane says so', () => {
   it('a split-tree pane gets the same visibility its layer uses', () => {
     const pane = read('renderer/components/SplitPane/PaneWrapper.tsx');
@@ -87,8 +59,6 @@ describe('every parent that hides a browser pane says so', () => {
   it('the browser panel hides inactive workspaces with visibility, never display:none', () => {
     const app = read('renderer/App.tsx');
     const panel = app.slice(app.indexOf('key={ws.browserSurfaceId}'), app.indexOf('surfaceId={ws.browserSurfaceId!}') + 200);
-    // `display: none` cannot be overridden by a descendant: the webview under
-    // it can never be kept painting.
     expect(panel).not.toMatch(/display:/);
     expect(panel).toMatch(/visibility: ws\.id === activeWorkspaceId && ws\.browserOpen \? 'visible' : 'hidden'/);
     expect(panel).toMatch(/visible=\{ws\.id === activeWorkspaceId && !!ws\.browserOpen\}/);
@@ -97,9 +67,4 @@ describe('every parent that hides a browser pane says so', () => {
     expect(app).toContain("position: sideBrowserVisible ? 'relative' : 'absolute'");
   });
 
-  it('the webview takes its hiding from webviewHiding, not a hand-written style', () => {
-    const pane = read('renderer/components/Browser/BrowserPane.tsx');
-    expect(pane).toMatch(/\{\.\.\.webviewHiding\(\{ isBlank, visible, keepRendering \}\)\}/);
-    expect(pane).toMatch(/const keepRendering = useKeepRendering\(surfaceId\)/);
-  });
 });

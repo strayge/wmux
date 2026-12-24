@@ -299,7 +299,7 @@ export default function CommandPalette({ onClose, handlers, focusedPaneId }: Com
   };
 
   return (
-    <div className="command-palette-overlay" onMouseDown={handleOverlayClick}>
+    <div className="command-palette-overlay" data-browser-cover onMouseDown={handleOverlayClick}>
       <div className="command-palette">
         <input
           ref={inputRef}

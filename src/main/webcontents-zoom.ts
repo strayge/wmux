@@ -1,13 +1,30 @@
 import { nextZoomFactor } from './zoom-factor';
+import { browserProfiles } from './browser-profiles';
 
-/** Guest Ctrl+wheel comes through zoom-changed, a distinct Electron event
- * from before-input-event (keyboard). The desktop captures its DOM gesture
- * before xterm can forward it, and uses WINDOW_ZOOM instead. */
-export function installPageZoom(contents: Electron.WebContents): void {
-  // The host also emits this event for a prevented DOM wheel gesture. Its
-  // WINDOW_ZOOM handler already owns the step; only guests use this path.
-  if (contents.getType() !== 'webview') return;
+/**
+ * A native guest doesn't inherit CSS pane zoom. Chromium remembers the combined
+ * factor per site, so reapply the current pane scale on navigation and keep
+ * only the user's Ctrl+wheel adjustments separate from it.
+ */
+export function installPageZoom(contents: Electron.WebContents, pageZoom = new Map<string, number>()): (scale: number) => void {
+  let paneZoom = 1;
+  const site = () => URL.parse(contents.getURL())?.hostname ?? '';
+  const apply = () => {
+    const factor = paneZoom * (pageZoom.get(site()) ?? 1);
+    if (Math.abs(contents.getZoomFactor() - factor) > 0.0001) contents.setZoomFactor(factor);
+  };
+  // Changing zoom at commit can stall the first paint of a background page.
+  contents.on('dom-ready', apply);
   contents.on('zoom-changed', (_event, direction) => {
-    contents.setZoomFactor(nextZoomFactor(contents.getZoomFactor(), direction === 'in' ? -1 : 1));
+    if (!browserProfiles.hostForGuest(contents)) return;
+    const key = site();
+    const factor = nextZoomFactor(contents.getZoomFactor() / paneZoom, direction === 'in' ? -1 : 1);
+    if (factor === 1) pageZoom.delete(key); else pageZoom.set(key, factor);
+    contents.setZoomFactor(factor * paneZoom);
   });
+  return (scale) => {
+    if (paneZoom === scale) return;
+    paneZoom = scale;
+    apply();
+  };
 }

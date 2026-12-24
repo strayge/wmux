@@ -9,7 +9,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
 } from '../shared/types';
 import { createIdDispatcher } from '../shared/id-dispatcher';
 import type { PiNativeBridge, PiNativeBatch } from '../shared/pi-native-state';
-import type { BrowserHistory } from '../shared/browser-history';
+import type { BrowserViewApi, BrowserViewEvent } from '../shared/browser-view';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
 import type { DictationBridge, DictationCommand, DictationState } from '../shared/dictation';
 import type { GuestKey } from '../shared/guest-key';
@@ -21,6 +21,18 @@ import type {
 } from '../shared/remote-console-config';
 
 if (typeof window !== 'undefined') installBrowserInputFocusGuard();
+
+const browserViews: BrowserViewApi = {
+  mountView: (id, slot, url, history) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_VIEW_MOUNT, id, slot, url, history),
+  layoutView: (id, slot, layout) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_VIEW_LAYOUT, id, slot, layout),
+  commandView: (id, slot, command) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_VIEW_COMMAND, id, slot, command),
+  hibernateView: (id) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_VIEW_HIBERNATE, id),
+  onViewEvent: (callback) => {
+    const listener = (_event: unknown, id: string, slot: string, event: BrowserViewEvent) => callback(id, slot, event);
+    ipcRenderer.on(IPC_CHANNELS.BROWSER_VIEW_EVENT, listener);
+    return () => { ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_VIEW_EVENT, listener); };
+  },
+};
 
 const remoteConsole: RemoteConsoleBridge = {
   getState: () => ipcRenderer.invoke(IPC_CHANNELS.REMOTE_CONSOLE_GET_STATE),
@@ -203,15 +215,12 @@ contextBridge.exposeInMainWorld('wmux', {
       ipcRenderer.on(IPC_CHANNELS.BROWSER_PROFILE_PIN, listener);
       return () => { ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_PROFILE_PIN, listener); };
     },
-    prepareProfile: (surfaceId: string): Promise<string> => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_PREPARE_PROFILE, surfaceId),
+    ...browserViews,
     retireProfile: (surfaceId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_RETIRE_PROFILE, surfaceId),
     navigate: (surfaceId: string, url: string) => {
       // Dispatch a custom event that BrowserPane listens for
       window.dispatchEvent(new CustomEvent('wmux:browser-navigate', { detail: { url, surfaceId: surfaceId || undefined } }));
     },
-    /** The webview's back/forward stack, to persist it (#315). Null for a guest this window does not host. */
-    getHistory: (webContentsId: number): Promise<BrowserHistory | null> =>
-      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GET_HISTORY, webContentsId),
     focusDevTools: (webContentsId: number): Promise<boolean> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_FOCUS_DEVTOOLS, webContentsId),
     /** Shortcut-shaped keys pressed inside a browser pane's page. See webview-guest-keys.ts. */

@@ -1,4 +1,5 @@
 import { BrowserWindow, webContents } from 'electron';
+import { browserProfiles } from './browser-profiles';
 
 /**
  * The browser-pane guest `id` names, when `host` is the window that embeds it.
@@ -8,7 +9,7 @@ import { BrowserWindow, webContents } from 'electron';
 export function hostedGuest(host: Electron.WebContents, id: unknown): Electron.WebContents | null {
   if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) return null;
   const guest = webContents.fromId(id);
-  if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== host) return null;
+  if (!guest || browserProfiles.hostForGuest(guest) !== host) return null;
   return guest;
 }
 
@@ -19,17 +20,18 @@ export function hostedGuest(host: Electron.WebContents, id: unknown): Electron.W
  *
  * The menu's Copy image (#439) copies here, as Chrome's own Copy image uses
  * its menu's params, so the renderer sends no coordinates for main to trust.
- * Main's listener runs when the event is emitted, before the <webview>
- * element's copy of it reaches the renderer, so the point is always the open
- * menu's.
+ * Main records the point before forwarding the event to the renderer, so it
+ * always belongs to the open menu and the exact live guest.
  */
-const lastContextPoint = new Map<number, { x: number; y: number }>();
+const lastContextPoint = new Map<Electron.WebContents, { x: number; y: number }>();
 
-/** Call once per webview guest, from web-contents-created. */
+/** Install before profile attachment; ownership is checked when events arrive. */
 export function trackGuestContextMenu(guest: Electron.WebContents): void {
-  const id = guest.id;
-  guest.on('context-menu', (_event, params) => { lastContextPoint.set(id, { x: params.x, y: params.y }); });
-  guest.once('destroyed', () => { lastContextPoint.delete(id); });
+  guest.on('context-menu', (_event, params) => {
+    if (!browserProfiles.hostForGuest(guest)) return;
+    lastContextPoint.set(guest, { x: params.x, y: params.y });
+  });
+  guest.once('destroyed', () => { lastContextPoint.delete(guest); });
 }
 
 /**
@@ -38,7 +40,7 @@ export function trackGuestContextMenu(guest: Electron.WebContents): void {
  */
 export function copyGuestImage(host: Electron.WebContents, id: unknown): boolean {
   const guest = hostedGuest(host, id);
-  const point = guest ? lastContextPoint.get(guest.id) : undefined;
+  const point = guest ? lastContextPoint.get(guest) : undefined;
   if (!guest || !point) return false;
   guest.copyImageAt(point.x, point.y);
   return true;
@@ -46,6 +48,7 @@ export function copyGuestImage(host: Electron.WebContents, id: unknown): boolean
 
 /** Open once; subsequent toolbar clicks restore and raise the same window. */
 export function focusBrowserDevTools(guest: Electron.WebContents): void {
+  if (!browserProfiles.hostForGuest(guest)) return;
   if (!guest.isDevToolsOpened()) guest.openDevTools({ mode: 'detach', activate: true });
   const tools = guest.devToolsWebContents;
   if (!tools || tools.isDestroyed()) return;

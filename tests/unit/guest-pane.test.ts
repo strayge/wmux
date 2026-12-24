@@ -1,23 +1,25 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { paneOfGuest } from '../../src/renderer/utils/guest-pane';
 
-function webview(id: number | 'unattached', paneId: string | null) {
+function slot(id: string | null, paneId: string | null) {
   return {
-    getWebContentsId: () => { if (id === 'unattached') throw new Error('not attached'); return id; },
-    closest: (sel: string) => (sel === '[data-pane-id]' && paneId ? { getAttribute: () => paneId } : null),
+    getAttribute: (name: string) => name === 'data-browser-guest-id' ? id : null,
+    closest: (selector: string) => selector === '[data-pane-id]' && paneId ? { getAttribute: () => paneId } : null,
   };
 }
+const root = (slots: unknown[]) => ({ querySelectorAll: vi.fn(() => slots) });
 
-const root = (els: unknown[]) => ({ querySelectorAll: () => els });
-
-it('finds the pane hosting a guest by its webContents id', () => {
-  expect(paneOfGuest(5, root([webview(4, 'pane-a'), webview(5, 'pane-b')]))).toBe('pane-b');
+it('finds the pane hosting the native guest by its slot data attribute', () => {
+  const host = root([slot('4', 'pane-a'), slot('5', 'pane-b')]);
+  expect(paneOfGuest(5, host)).toBe('pane-b');
+  expect(host.querySelectorAll).toHaveBeenCalledWith('[data-browser-guest-id]');
 });
 
-it('skips a webview that is not attached yet', () => {
-  expect(paneOfGuest(5, root([webview('unattached', 'pane-a'), webview(5, 'pane-b')]))).toBe('pane-b');
+it('ignores unattached slots and malformed or partial guest ids', () => {
+  expect(paneOfGuest(5, root([slot(null, 'pane-a'), slot('5x', 'pane-a'), slot('50', 'pane-a'), slot('5', 'pane-b')]))).toBe('pane-b');
 });
 
-it('answers null for a guest this window does not show', () => {
-  expect(paneOfGuest(9, root([webview(4, 'pane-a')]))).toBeNull();
+it('answers null for an absent guest or a slot outside a pane', () => {
+  expect(paneOfGuest(9, root([slot('4', 'pane-a')]))).toBeNull();
+  expect(paneOfGuest(4, root([slot('4', null)]))).toBeNull();
 });

@@ -1,11 +1,6 @@
 /**
- * Which hidden browser surfaces an agent is driving, so they keep painting
- * while the user looks at another workspace or tab.
- *
- * Main grants a lease through `window.__wmux_keepBrowserRendering` each time an
- * agent's command reaches a browser. BrowserPane reads it with `useKeepRendering`
- * and, while it runs, keeps a hidden webview on the visible-but-transparent
- * path instead of letting it inherit `visibility: hidden`.
+ * Main grants a lease through `window.__wmux_keepBrowserRendering` so a hidden
+ * native view stays alive during automation without becoming visible.
  *
  * The leases live here rather than in the pane so a split-tree change that
  * remounts the pane does not drop one halfway through an agent's turn.
@@ -26,7 +21,7 @@ export function pinBrowserProfile(surfaceId: string, pinned: boolean): void {
   window.dispatchEvent(new CustomEvent(KEEP_RENDERING_EVENT, { detail: { surfaceId } }));
 }
 
-/** Keep `surfaceId` painting for `ms` from `now`. A shorter grant never cuts a
+/** Keep `surfaceId` awake for `ms` from `now`. A shorter grant never cuts a
  *  longer one short. */
 export function grantKeepRendering(surfaceId: string, ms: number, now = Date.now()): void {
   if (!surfaceId || !(ms > 0)) return;

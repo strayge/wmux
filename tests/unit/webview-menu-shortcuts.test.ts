@@ -1,14 +1,25 @@
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
+
+const owners = vi.hoisted(() => new Map<any, any>());
+vi.mock('../../src/main/browser-profiles', () => ({
+  browserProfiles: {
+    hostForGuest: (guest: any) => {
+      const host = owners.get(guest);
+      return !guest.isDestroyed() && host && !host.isDestroyed() ? host : undefined;
+    },
+  },
+}));
+beforeEach(() => owners.clear());
 import { ignoreMenuShortcutsInGuest } from '../../src/main/webview-menu-shortcuts';
 import * as fs from 'fs';
 import * as path from 'path';
 
-function contents(type: string) {
-  return { getType: () => type, setIgnoreMenuShortcuts: vi.fn(), on: vi.fn() };
+function contents(type = 'window') {
+  return { getType: () => type, isDestroyed: () => false, setIgnoreMenuShortcuts: vi.fn(), on: vi.fn() };
 }
 
-it('keeps menu accelerators such as Window → Close (Ctrl+W) away from a browser guest', () => {
-  const guest = contents('webview');
+it('suppresses menu accelerators synchronously before native guest attachment', () => {
+  const guest = contents();
   const quit = vi.fn();
   ignoreMenuShortcutsInGuest(guest as any, quit, 'win32');
   expect(guest.setIgnoreMenuShortcuts).toHaveBeenCalledWith(true);
@@ -17,9 +28,10 @@ it('keeps menu accelerators such as Window → Close (Ctrl+W) away from a browse
 });
 
 it('quits once on an exact Mac guest Cmd+Q keydown without enabling menu shortcuts', () => {
-  const guest = contents('webview');
+  const guest = contents();
   const quit = vi.fn();
   ignoreMenuShortcutsInGuest(guest as any, quit, 'darwin');
+  owners.set(guest, { isDestroyed: () => false });
   const [name, beforeInput] = guest.on.mock.calls[0];
   expect(name).toBe('before-input-event');
   const event = { preventDefault: vi.fn() };
@@ -36,13 +48,39 @@ it('quits once on an exact Mac guest Cmd+Q keydown without enabling menu shortcu
   expect(guest.setIgnoreMenuShortcuts).toHaveBeenCalledExactlyOnceWith(true);
 });
 
-it.each(['window', 'remote', 'backgroundPage'])('leaves the menu alone for %s contents', (type) => {
+it.each(['window', 'webview', 'remote', 'backgroundPage', 'browserView'])('does not quit from unregistered %s contents', (type) => {
   const other = contents(type);
-  ignoreMenuShortcutsInGuest(other as any, vi.fn());
-  expect(other.setIgnoreMenuShortcuts).not.toHaveBeenCalled();
+  const quit = vi.fn();
+  ignoreMenuShortcutsInGuest(other as any, quit, 'darwin');
+  const [, beforeInput] = other.on.mock.calls[0];
+  const event = { preventDefault: vi.fn() };
+  beforeInput(event, { type: 'keyDown', key: 'q', meta: true });
+  expect(quit).not.toHaveBeenCalled();
+  expect(event.preventDefault).not.toHaveBeenCalled();
 });
 
-// Wiring: the helper only helps if hardenWebContents calls it for every guest.
+it('rechecks live ownership for Cmd+Q after retirement or destruction', () => {
+  const guest = contents();
+  const host = { isDestroyed: vi.fn(() => false) };
+  const quit = vi.fn();
+  ignoreMenuShortcutsInGuest(guest as any, quit, 'darwin');
+  const [, beforeInput] = guest.on.mock.calls[0];
+  const event = { preventDefault: vi.fn() };
+  const input = { type: 'keyDown', key: 'Q', meta: true };
+  owners.set(guest, host);
+  owners.delete(guest);
+  beforeInput(event, input);
+  owners.set(guest, host);
+  host.isDestroyed.mockReturnValue(true);
+  beforeInput(event, input);
+  host.isDestroyed.mockReturnValue(false);
+  guest.isDestroyed = () => true;
+  beforeInput(event, input);
+  expect(quit).not.toHaveBeenCalled();
+  expect(event.preventDefault).not.toHaveBeenCalled();
+});
+
+// Wiring: the helper must run synchronously for factory-created browser views.
 // The block is sliced out by brace counting (comments blanked, string bodies
 // skipped) so a nested block or a brace in a comment cannot fool the check.
 const QUOTES = new Set(["'", '"', '`']);
@@ -99,20 +137,21 @@ function blockFrom(src: string, from: number): string {
   throw new Error(`unbalanced block at ${from}`);
 }
 
-function webviewBlocksOfHardenWebContents(source: string): string[] {
+function browserBlocksOfHardenWebContents(source: string): string[] {
   const code = blankComments(source);
   const fnAt = code.indexOf('function hardenWebContents(');
   expect(fnAt).toBeGreaterThanOrEqual(0);
   const body = blockFrom(code, fnAt);
   const blocks: string[] = [];
-  const guard = /if\s*\(\s*type\s*===\s*'webview'\s*\)/g;
+  expect(body).toMatch(/const\s+browser\s*=\s*browserViews\.isCreating\(contents\)/);
+  const guard = /if\s*\(\s*browser\s*\)/g;
   for (const m of body.matchAll(guard)) blocks.push(blockFrom(body, m.index));
   return blocks;
 }
 
 it('hardenWebContents gives the guest handler the application quit callback', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8');
-  const blocks = webviewBlocksOfHardenWebContents(source);
+  const blocks = browserBlocksOfHardenWebContents(source);
   expect(blocks.length).toBeGreaterThan(0);
   expect(blocks.some((b) => /\bignoreMenuShortcutsInGuest\(\s*contents,\s*\(\)\s*=>\s*app\.quit\(\)\s*\)/.test(b))).toBe(true);
 });

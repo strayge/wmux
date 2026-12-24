@@ -1,5 +1,6 @@
 import { IPC_CHANNELS } from '../shared/types';
 import { guestKeyFromInput } from '../shared/guest-key';
+import { browserProfiles } from './browser-profiles';
 
 /**
  * Hand a browser guest's shortcut-shaped keys to the window that hosts it, so
@@ -11,12 +12,11 @@ import { guestKeyFromInput } from '../shared/guest-key';
  * still works.
  */
 export function forwardGuestKeys(contents: Electron.WebContents): void {
-  if (contents.getType() !== 'webview') return;
   contents.on('before-input-event', (_event, input) => {
     const key = guestKeyFromInput(input);
     if (!key) return;
-    const host = contents.hostWebContents;
-    if (!host || host.isDestroyed()) return;
+    const host = browserProfiles.hostForGuest(contents);
+    if (!host) return;
     host.send(IPC_CHANNELS.BROWSER_GUEST_KEY, contents.id, key);
   });
 }

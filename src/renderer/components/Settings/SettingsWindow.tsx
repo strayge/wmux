@@ -61,6 +61,7 @@ export default function SettingsWindow({ onClose, initialTab, onOpenTutorial, in
   return (
     <div
       className="settings-overlay"
+      data-browser-cover
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

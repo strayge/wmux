@@ -1889,6 +1889,7 @@ export default function App() {
         ) : (
           <div
             className="sidebar-expand-strip"
+            data-browser-resize
             onClick={toggleSidebar}
             onMouseDown={(e) => {
               // Allow drag-to-expand: start listening for mousemove
@@ -1936,6 +1937,7 @@ export default function App() {
               key={ws.id}
               data-workspace-id={ws.id}
               data-hidden-layer={ws.id === activeWorkspaceId ? undefined : ''}
+              data-browser-cover={surfaceDrag?.workspaceId === ws.id ? '' : undefined}
               style={{
                 position: 'absolute',
                 inset: 0,
@@ -1988,6 +1990,7 @@ export default function App() {
           <>
             <div
               className="explorer-resize-handle"
+              data-browser-resize
               style={{ width: PANEL_HANDLE_WIDTH, cursor: 'col-resize', flexShrink: 0, position: 'relative' }}
               onMouseDown={(e) => {
                 e.preventDefault();
@@ -2040,6 +2043,7 @@ export default function App() {
           <>
             <div
               className="browser-resize-handle"
+              data-browser-resize
               style={{
                 width: sideBrowserVisible ? PANEL_HANDLE_WIDTH : 0,
                 visibility: sideBrowserVisible ? 'visible' : 'hidden',
@@ -2115,11 +2119,7 @@ export default function App() {
                 onMouseLeave={(e) => { (e.target as HTMLElement).style.color = '#999'; (e.target as HTMLElement).style.background = 'rgba(0,0,0,0.5)'; }}
                 title={t('app.closeBrowserPanel', 'Close browser panel')}
               >×</button>
-              {/* Keep open panels mounted across switches, with only the active one visible.
-                  Hidden with `visibility`, not `display: none`, like a
-                  workspace's own panes: a webview under `display: none` cannot
-                  be kept painting, so an agent driving another workspace's
-                  panel could not take a screenshot. */}
+              {/* Only the active panel can place its native view over the workspace. */}
               {openBrowserWorkspaces.map((ws) => (
                 <div
                   key={ws.browserSurfaceId}

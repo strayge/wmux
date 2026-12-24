@@ -949,15 +949,13 @@ export const IPC_CHANNELS = {
   AGENT_UPDATE: 'agent:update',
   // Embedded browser profiles and tools
   BROWSER_PROFILE_PIN: 'browser:profile-pin',
-  BROWSER_PREPARE_PROFILE: 'browser:prepare-profile',
+  BROWSER_VIEW_MOUNT: 'browser:view-mount',
+  BROWSER_VIEW_LAYOUT: 'browser:view-layout',
+  BROWSER_VIEW_COMMAND: 'browser:view-command',
+  BROWSER_VIEW_HIBERNATE: 'browser:view-hibernate',
+  BROWSER_VIEW_EVENT: 'browser:view-event',
   BROWSER_RETIRE_PROFILE: 'browser:retire-profile',
   BROWSER_FOCUS_DEVTOOLS: 'browser:focus-devtools',
-  /**
-   * The back/forward stack of a browser pane's webview, read so it can be
-   * persisted (#315). Takes the guest's webContentsId and answers only for a
-   * guest hosted by the window that asks.
-   */
-  BROWSER_GET_HISTORY: 'browser:get-history',
   /**
    * A shortcut-shaped key pressed inside a browser pane's page (main → the
    * window hosting that guest). The page keeps the key; the desktop decides

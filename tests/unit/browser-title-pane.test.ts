@@ -5,6 +5,7 @@ import { create } from 'zustand';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaneId, SplitNode, SurfaceId, SurfaceRef } from '../../src/shared/types';
 import BrowserPane from '../../src/renderer/components/Browser/BrowserPane';
+import type { BrowserViewEvent, BrowserViewState } from '../../src/shared/browser-view';
 import SplitPreviewOverlay from '../../src/renderer/components/SplitPane/SplitPreviewOverlay';
 import SurfaceTabBar from '../../src/renderer/components/SplitPane/SurfaceTabBar';
 
@@ -18,16 +19,23 @@ const store = create(() => ({
 }));
 vi.mock('../../src/renderer/store', () => ({ get useStore() { return store; } }));
 vi.mock('../../src/renderer/i18n', () => ({ useT: () => (_key: string, fallback: string) => fallback }));
+vi.mock('../../src/renderer/components/Browser/use-browser-view-layout', () => ({ useBrowserViewLayout: () => null }));
 const PAGE = 'http://127.0.0.1:5208/a';
-const webviewApi = { getURL: () => PAGE, getTitle: () => 'Page A', canGoBack: () => false,
-  canGoForward: () => false, loadURL: vi.fn(() => Promise.resolve()) };
+const initialState: BrowserViewState = { guestId: 7, url: PAGE, title: '', loading: false,
+  canGoBack: false, canGoForward: false, history: null };
+let events: (id: string, slot: string, event: BrowserViewEvent) => void;
+let slot: string;
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
-  Object.assign(HTMLElement.prototype, webviewApi);
-  window.wmux = { browser: { prepareProfile: vi.fn(async () => 'memory-title') } } as any;
+  window.wmux = { browser: {
+    mountView: vi.fn(async (_id: string, ownSlot: string) => { slot = ownSlot; return initialState; }),
+    commandView: vi.fn(async () => {}),
+    onViewEvent: vi.fn((callback) => { events = callback; return () => {}; }),
+    onOpenInNewTab: vi.fn(() => () => {}),
+  } } as any;
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -35,7 +43,6 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
-  for (const key of Object.keys(webviewApi)) delete (HTMLElement.prototype as unknown as Record<string, unknown>)[key];
   delete (window as unknown as { wmux?: unknown }).wmux;
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -46,44 +53,51 @@ async function renderPane(props: Partial<PaneProps> = {}) {
   await act(async () => root.render(React.createElement(BrowserPane, { surfaceId: 'surf-b', initialUrl: PAGE, onTitleChange, ...props })));
   return onTitleChange;
 }
-function fire(type: string, fields: Record<string, unknown> = {}): void {
-  act(() => container.querySelector('webview')!.dispatchEvent(Object.assign(new Event(type), fields)));
+function report(patch: Partial<BrowserViewState>): void {
+  act(() => events('surf-b', slot, { type: 'state', state: { ...initialState, ...patch } }));
 }
 
 describe('BrowserPane reports the page title', () => {
-  it('publishes each title the page sets', async () => {
+  it('publishes the mounted title and each distinct title main supplies', async () => {
     const title = await renderPane();
-    fire('page-title-updated', { title: 'Page A' });
-    fire('page-title-updated', { title: 'Page A, later' });
-    expect(title.mock.calls).toEqual([['Page A'], ['Page A, later']]);
+    report({ title: 'Page A' });
+    report({ title: 'Page A', loading: true });
+    report({ title: 'Page A, later' });
+    expect(title.mock.calls).toEqual([[''], ['Page A'], ['Page A, later']]);
   });
-  it('clears on a new document and records its URL', async () => {
+  it('clears a previous title when main reports an untitled new document', async () => {
     const onUrlChange = vi.fn();
     const title = await renderPane({ onUrlChange });
-    fire('did-navigate', { url: 'http://127.0.0.1:5208/b' });
+    report({ title: 'Page A' });
+    title.mockClear();
+    onUrlChange.mockClear();
+    report({ url: 'http://127.0.0.1:5208/b', title: '' });
     expect(title).toHaveBeenCalledExactlyOnceWith('');
     expect(onUrlChange).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:5208/b');
   });
-  it('keeps the title through in-page navigation and ignores subframe navigation', async () => {
+  it('keeps an unchanged title while main reports in-page navigation', async () => {
     const onUrlChange = vi.fn();
     const title = await renderPane({ onUrlChange });
-    fire('did-navigate-in-page', { url: `${PAGE}#x`, isMainFrame: true });
-    fire('did-navigate', { url: 'https://frame.test/', isMainFrame: false });
+    report({ title: 'Page A' });
+    title.mockClear();
+    onUrlChange.mockClear();
+    report({ title: 'Page A', url: `${PAGE}#x` });
     expect(title).not.toHaveBeenCalled();
     expect(onUrlChange).toHaveBeenCalledExactlyOnceWith(`${PAGE}#x`);
   });
-  it('clears on a failed main-frame load but not aborts or subframe failures', async () => {
+  it('uses the latest callback without remounting the guest', async () => {
     const title = await renderPane();
-    fire('did-fail-load', { isMainFrame: true, errorCode: -3 });
-    fire('did-fail-load', { isMainFrame: false, errorCode: -102 });
+    const next = await renderPane();
+    title.mockClear();
+    report({ title: 'Updated' });
     expect(title).not.toHaveBeenCalled();
-    fire('did-fail-load', { isMainFrame: true, errorCode: -102 });
-    expect(title).toHaveBeenCalledExactlyOnceWith('');
+    expect(next).toHaveBeenCalledExactlyOnceWith('Updated');
+    expect(window.wmux.browser.mountView).toHaveBeenCalledOnce();
   });
   it('works without a title listener, as the side panel mounts it', async () => {
     await renderPane({ onTitleChange: undefined });
-    fire('page-title-updated', { title: 'Page A' });
-    fire('did-navigate', { url: PAGE });
+    report({ title: 'Page A' });
+    report({ url: `${PAGE}#x` });
   });
 });
 

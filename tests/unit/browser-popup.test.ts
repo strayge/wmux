@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { installPopupBridge, popupBridgeSource } from '../../src/renderer/components/Browser/popup-bridge';
+import { installPopupBridge, popupBridgeSource } from '../../src/shared/popup-bridge';
 
 // Issue #126: a `<webview>` without `allowpopups` discards window-open requests
 // entirely — no popup, no navigation, no event anywhere — so every

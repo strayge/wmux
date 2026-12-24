@@ -8,7 +8,7 @@ import { popupBrowserContextMenu } from './browser-context-menu-popup';
 import { isSystemBrowserUrl } from '../shared/browser-context-menu';
 import * as path from 'path';
 import { promises as fsp } from 'fs';
-import { IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type InsertionResult, type ExplorerListError } from '../shared/types';
+import { BROWSER_SURFACE_ID_RE, IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type InsertionResult, type ExplorerListError } from '../shared/types';
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
 import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
@@ -115,7 +115,7 @@ import { getAwakeManager, isKeepAwakeMode } from './awake-manager';
 import { getAppLock } from './app-lock';
 import { SURFACE_ID_RE } from '../shared/types';
 import { resolveSurfaceEnv } from './surface-env';
-import { readGuestHistory } from './browser-history-restore';
+import { browserViews } from './browser-views';
 import { recordTopology } from './topology-mirror';
 
 // Claimed at module load, before anything can spawn a PTY, so the candidate
@@ -842,24 +842,25 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     else notificationManager.stopFlash(win);
   });
 
-  ipcMain.handle(IPC_CHANNELS.BROWSER_PREPARE_PROFILE, (event, id: string) => {
-    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string') throw new Error('Unauthorized browser owner');
-    return browserProfiles.prepare(event.sender, id);
+  const browserOwner = (event: Electron.IpcMainInvokeEvent, id: string) => {
+    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !BROWSER_SURFACE_ID_RE.test(id)) {
+      throw new Error('Unauthorized browser owner');
+    }
+    return event.sender;
+  };
+  ipcMain.handle(IPC_CHANNELS.BROWSER_VIEW_MOUNT, (event, id, slot, url, history) => {
+    const host = browserOwner(event, id);
+    if (getAppLock().isLocked()) throw new Error('Browser is locked');
+    return browserViews.mountView(host, id, slot, url, history);
   });
-  ipcMain.handle(IPC_CHANNELS.BROWSER_RETIRE_PROFILE, (event, id: string) => {
-    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string') throw new Error('Unauthorized browser owner');
-    return browserProfiles.retire(event.sender, id);
-  });
-
-  /**
-   * A browser pane's back/forward stack (#315). The id comes from the renderer,
-   * so it must name a webview guest that THIS window hosts — never another
-   * window's pane, and never a window's own webContents.
-   */
-  ipcMain.handle(IPC_CHANNELS.BROWSER_GET_HISTORY, (event, webContentsId: unknown) => {
-    const guest = hostedGuest(event.sender, webContentsId);
-    return guest ? readGuestHistory(guest) : null;
-  });
+  ipcMain.handle(IPC_CHANNELS.BROWSER_VIEW_LAYOUT, (event, id, slot, layout) =>
+    browserViews.layoutView(browserOwner(event, id), id, slot, layout));
+  ipcMain.handle(IPC_CHANNELS.BROWSER_VIEW_COMMAND, (event, id, slot, command) =>
+    browserViews.commandView(browserOwner(event, id), id, slot, command));
+  ipcMain.handle(IPC_CHANNELS.BROWSER_VIEW_HIBERNATE, (event, id) =>
+    browserViews.hibernateView(browserOwner(event, id), id));
+  ipcMain.handle(IPC_CHANNELS.BROWSER_RETIRE_PROFILE, (event, id) =>
+    browserProfiles.retire(browserOwner(event, id), id));
 
   // The browser panel's right-click menu (#439): main only pops it and
   // answers the choice. See browser-context-menu-popup.ts.
@@ -874,7 +875,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   // clicking it again used to leave DevTools behind wmux (#413).
   ipcMain.handle(IPC_CHANNELS.BROWSER_FOCUS_DEVTOOLS, (event, webContentsId: unknown) => {
     const guest = hostedGuest(event.sender, webContentsId);
-    if (!guest) return false;
+    if (!guest || getAppLock().isLocked()) return false;
     try {
       focusBrowserDevTools(guest);
       return true;

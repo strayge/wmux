@@ -67,6 +67,7 @@ export default function SplitDivider({ direction, onRatioChange, onDoubleClick, 
   return (
     <div
       ref={dividerRef}
+      data-browser-resize={locked ? undefined : ''}
       className={`split-divider split-divider--${direction}${dragging ? ' split-divider--dragging' : ''}${locked ? ' split-divider--locked' : ''}`}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -76,10 +77,9 @@ export default function SplitDivider({ direction, onRatioChange, onDoubleClick, 
       onDoubleClick={locked ? undefined : onDoubleClick}
     >
       <div className="split-divider__line" />
-      {/* While dragging, a full-window overlay sits above every pane (and above
-          the out-of-process <webview>, via z-index) so the host keeps receiving
-          pointer events and the webview can't hijack the drag (issue #59). */}
-      {dragging && <div className={`split-divider__drag-overlay split-divider__drag-overlay--${direction}`} />}
+      {/* The cover freezes native browser views too, so no child view can
+          intercept the host's pointer while the divider is being dragged. */}
+      {dragging && <div data-browser-cover className={`split-divider__drag-overlay split-divider__drag-overlay--${direction}`} />}
     </div>
   );
 }

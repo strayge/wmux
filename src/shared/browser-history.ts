@@ -1,26 +1,5 @@
-// ─── Browser back/forward history across a restart (issue #315) ──────────────
-//
-// A browser surface used to come back with one entry: the page it was on. Its
-// Back and Forward were gone, because a <webview> is a fresh WebContents every
-// time it mounts — after a restart, and also after a split-tree restructure
-// remounts the pane.
-//
-// Electron 43's `navigationHistory.restore({ entries, index })` rebuilds the
-// stack, but only on a WebContents that has never loaded anything: even
-// `about:blank` counts ("Cannot restore history on webContents that have
-// previously loaded a page", measured), and a <webview> with no `src` never
-// attaches at all. So the pane mounts on a SENTINEL src carrying the history,
-// main recognises it in `will-attach-webview`, blanks the src so the guest
-// loads nothing of its own, and restores in `did-attach-webview`. The history
-// rides inside the src itself rather than over a separate IPC, so there is no
-// race between "main was told" and "the webview attached".
-//
-// What is kept is the URL and title of each entry, and nothing else. Electron
-// also offers `pageState`, Chromium's serialized page state — scroll position,
-// but also FORM VALUES, which is exactly what must never land in session.json.
-//
-// Pure, and shared: main sanitizes what it reads off a guest and what it
-// decodes from a src; the renderer sanitizes what came back from session.json.
+// Keep only URLs and titles across restarts. Chromium's serialized pageState
+// can contain form values and must never land in session.json.
 
 export interface BrowserHistoryEntry {
   url: string;
@@ -37,9 +16,6 @@ export interface BrowserHistory {
 export const MAX_HISTORY_ENTRIES = 50;
 const MAX_URL_LENGTH = 2048;
 const MAX_TITLE_LENGTH = 200;
-
-/** The src a pane mounts on to ask main for a history restore. */
-export const HISTORY_RESTORE_PREFIX = 'about:blank#wmux-history=';
 
 /**
  * Only pages a user navigated to on the web. `file:`, `data:`, `javascript:`,
@@ -97,19 +73,4 @@ export function sameBrowserHistory(a: BrowserHistory | null | undefined, b: Brow
   if (!a || !b) return a === b;
   if (a.index !== b.index || a.entries.length !== b.entries.length) return false;
   return a.entries.every((e, i) => e.url === b.entries[i].url && e.title === b.entries[i].title);
-}
-
-/** The sentinel src that asks main to restore `history` into the guest. */
-export function encodeHistoryRestoreSrc(history: BrowserHistory): string {
-  return HISTORY_RESTORE_PREFIX + encodeURIComponent(JSON.stringify(history));
-}
-
-/** The history a sentinel src carries, sanitized; null for any other src. */
-export function decodeHistoryRestoreSrc(src: unknown): BrowserHistory | null {
-  if (typeof src !== 'string' || !src.startsWith(HISTORY_RESTORE_PREFIX)) return null;
-  try {
-    return sanitizeBrowserHistory(JSON.parse(decodeURIComponent(src.slice(HISTORY_RESTORE_PREFIX.length))));
-  } catch {
-    return null;
-  }
 }

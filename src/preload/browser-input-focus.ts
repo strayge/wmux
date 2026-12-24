@@ -10,12 +10,8 @@ export function installBrowserInputFocusGuard(): void {
 
   // Visible only to the isolated preload world, never exposed via contextBridge.
   Object.assign(globalThis, {
-    __wmuxBrowserInputFocusGuard(partition: string): string | null {
-      if (composing || !partition) return null;
-      const matches = Array.from(document.querySelectorAll('webview')).filter(
-        element => element.getAttribute('partition') === partition,
-      );
-      return matches.length === 1 ? epoch : null;
+    __wmuxBrowserInputFocusGuard(): string | null {
+      return composing ? null : epoch;
     },
   });
 }

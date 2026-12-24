@@ -26,7 +26,7 @@ Long working sessions with multiple projects, split panes and tabs, live termina
 - Preserve user terminal color schemes, transparency preferences, independent UI themes, and status color meanings.
 - Retain almost all existing information density; the owner confirmed this tradeoff and delegated remaining design decisions.
 - Keep platform-native window controls and drag regions functional, including Windows caption buttons and macOS traffic lights.
-- The renderer uses React 19, Zustand and xterm.js. Browser surfaces use Electron webviews.
+- The renderer uses React 19, Zustand and xterm.js. Browser surfaces use sandboxed Electron `WebContentsView` guests; automation targets those embedded tabs through the wmux CLI, without external Chrome or browser MCP setup.
 - The requested work changes desktop workspace chrome; the Remote Console and website remain separate surfaces.
 
 ## Brand Commitments

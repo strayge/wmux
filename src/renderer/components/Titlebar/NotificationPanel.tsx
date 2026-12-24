@@ -35,7 +35,7 @@ export default function NotificationPanel({
   const sorted = [...notifications].sort((a, b) => b.timestamp - a.timestamp);
 
   return (
-    <div className="notif-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="notif-panel" data-browser-cover onClick={(e) => e.stopPropagation()}>
       <div className="notif-panel__header">
         <span className="notif-panel__title">{t('notifPanel.title', 'Notifications')}</span>
         {notifications.some((n) => !n.read) && (

@@ -81,10 +81,8 @@ export function willNavigatePolicy(url: string): {
 }
 
 // ─── New-window requests from the BROWSER PANEL (#281) ────────────────────────
-// The panel's <webview> carries `allowpopups` since #281, so every new-window
-// request it makes now reaches `setWindowOpenHandler` — before, Chromium dropped
-// them silently and the popup bridge (renderer/components/Browser/popup-bridge.ts)
-// turned the ones it could see into in-place navigations (#126).
+// `setWindowOpenHandler` covers requests the shared popup bridge did not
+// already route into the current page.
 //
 // One kind is let out as a real window: a SIZED popup, the shape every popup
 // sign-in SDK (Firebase `signInWithPopup`, Google Identity, MSAL, Auth0) uses.
@@ -137,8 +135,8 @@ export function webviewWindowOpenPolicy(details: {
  * too, and its whole job is navigating — a sign-in hops provider → consent →
  * callback, and each hop is a `will-navigate`, including the first. Locked, it
  * would bounce every hop to the OS browser. Its `opener` is what tells it
- * apart: measured, it is set by the time `web-contents-created` fires, and is
- * null for every window wmux creates itself.
+ * apart. Main separately excludes native browser views by factory identity:
+ * they have neither an opener nor a distinct WebContents type.
  */
 export function needsAppWindowNavigationLock(type: string, hasOpener: boolean, isolatedDictation = false): boolean {
   return type !== 'webview' && !hasOpener && !isolatedDictation;

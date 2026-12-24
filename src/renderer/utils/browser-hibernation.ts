@@ -1,20 +1,9 @@
 /**
  * Hibernate a browser surface nobody is looking at.
  *
- * Every workspace stays mounted so its terminals keep running (App.tsx), and
- * that used to hold for its browser surfaces too: a split-tree browser tab and
- * a workspace's side-panel browser kept a live <webview>, and with it a guest
- * renderer process, for as long as the workspace existed. Hidden with
- * `visibility`, the guest is throttled like a background tab, but its memory
- * stays where it is. Fourteen workspaces that each opened a page once kept
- * fourteen page processes alive.
- *
- * With hibernation on, a surface that has been hidden for the configured time
- * unmounts its webview, which destroys the guest and gives its process back.
- * The page comes back when the surface is shown again: the URL and the
- * back/forward stack are already persisted on every navigation (#40, #315), so
- * remounting restores them the way a restart does. What is lost is what a
- * restart loses too: scroll position, unsaved form input, a running page.
+ * Hiding a native view does not release its renderer process. Hibernation
+ * closes the page but keeps its profile and navigation history. It loses
+ * live document state such as scroll position and unsaved form input.
  *
  * Off by default. An automation command wakes a sleeping browser without
  * selecting it. Leases and auth popups keep the guest alive until they finish.
@@ -33,7 +22,7 @@ export function clampHibernateMinutes(value: unknown): number {
 /**
  * Milliseconds a surface must stay hidden before it hibernates, or null when it
  * must stay awake. Pure, so every reason to stay awake is testable without a
- * webview or a React renderer.
+ * native view or a React renderer.
  */
 export function hibernationDelayMs(s: {
   /** The setting; 0 means off. */

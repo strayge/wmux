@@ -3,12 +3,7 @@ import BrowserPane, { type BrowserPaneProps } from './BrowserPane';
 import { useKeepRendering } from '../../utils/browser-keep-rendering';
 import { hibernationDelayMs } from '../../utils/browser-hibernation';
 
-/**
- * A BrowserPane that unmounts its webview after the surface has been hidden
- * for `hibernateAfterMinutes`, and mounts it again the moment the surface is
- * shown. See utils/browser-hibernation.ts for what that costs and when it
- * never happens. 0 keeps the pane mounted for good, as it always was.
- */
+/** Hidden unleased pages may sleep; moving a mounted pane only releases its slot. */
 export default function HibernatingBrowserPane({
   hibernateAfterMinutes,
   ...props
@@ -31,6 +26,11 @@ export default function HibernatingBrowserPane({
     const timer = setTimeout(() => setAsleep(true), delay);
     return () => clearTimeout(timer);
   }, [delay]);
+
+  useEffect(() => {
+    // Child cleanup releases the slot before this passive effect asks main to sleep.
+    if (asleep && delay !== null) void window.wmux.browser.hibernateView(props.surfaceId).catch(() => {});
+  }, [asleep, delay, props.surfaceId]);
 
   // `delay !== null` as well as `asleep`: a surface shown again wakes in the
   // same render, not one effect later, so it never paints the placeholder.

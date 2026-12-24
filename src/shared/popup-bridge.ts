@@ -1,25 +1,12 @@
 /**
  * Popup bridge for the browser pane.
  *
- * A `<webview>` without `allowpopups` doesn't just refuse to open a popup — it
- * drops the request on the floor. No window, no navigation, and no event on
- * either side, so the main process' `setWindowOpenHandler` never even runs.
- * Every `target="_blank"` link and every `window.open()` in the browser panel
- * was therefore a dead click (issue #126, reported against a note-taking app
- * whose "+ New" button is `<a href="#new" target="_blank">`).
- *
- * The fix routes those intents into the pane itself: opening in place keeps
- * the page in the panel, and the address bar's Back button is the way out — the
- * same bargain every docked browser view makes.
- *
- * Since #281 the webview DOES carry `allowpopups`, for one case only: a sized
- * popup, which popup sign-in needs as a real window that keeps its opener.
- * Main decides (webviewWindowOpenPolicy) and contains it — a child of the wmux
- * window, hardened, closed with its opener. Everything else still opens in
- * place, here and, for the requests this bridge never sees, in main.
+ * Route ordinary new-window requests in place, preserving fragments and form
+ * submissions. Sized sign-in windows need a live opener, so leave those to
+ * the main-process popup policy.
  *
  * Written as a self-contained function taking its globals as an argument so it
- * can be shipped through `webview.executeJavaScript` (see BrowserPane) *and*
+ * can be shipped through `WebContents.executeJavaScript` and
  * exercised directly against a stub in tests, without a DOM environment.
  * Because it is serialised with `Function.prototype.toString`, it must not
  * reference anything from module scope.
@@ -73,14 +60,7 @@ export function installPopupBridge(scope: any): void {
     }
   }, true);
 
-  // A SIZED popup is not a new tab (#281). Popup sign-in (Firebase
-  // signInWithPopup and every SDK shaped like it) opens one and then waits on
-  // `window.opener` for the result, so the page that asked must stay alive —
-  // navigating the panel in place replaced it with the provider's page and the
-  // sign-in could never complete. Those go to the native open, which the
-  // webview now lets out (`allowpopups`) and main turns into a contained child
-  // window (webviewWindowOpenPolicy). noopener/noreferrer alone do not make a
-  // popup — Chromium opens those as a tab — so they do not count here either.
+  // noopener/noreferrer alone open a tab, not a sized popup.
   function wantsPopup(features: any): boolean {
     if (typeof features !== 'string') return false;
     return features

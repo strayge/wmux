@@ -18,7 +18,8 @@ directories are included.
 - Inactive-pane dimming is disabled through the appearance preference.
 
 For future captures, use an isolated wmux instance, populate a disposable demo
-repository, and capture the renderer after terminal writes have painted. Keep
+repository, and capture the whole window after terminal writes have painted.
+Renderer-only screenshots omit native browser views. Keep
 terminal text readable at the README's displayed width. Check the full image for
 personal data, clipped content, transient overlays and stale version references
 before replacing the asset.

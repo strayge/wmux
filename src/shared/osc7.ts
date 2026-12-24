@@ -29,7 +29,7 @@ const DRIVE = /^[A-Za-z]:(?:\\|$)/;
 export function parseOsc7Cwd(
   data: string,
   localHostname: string,
-  platform: NodeJS.Platform = 'win32',
+  platform = 'win32',
 ): string | null {
   if (typeof data !== 'string' || data.length === 0 || data.length > MAX_OSC7_LENGTH) return null;
   const m = /^file:\/\/([^/]*)(\/.*)$/i.exec(data);

@@ -1,13 +1,13 @@
-import { useState, useRef, useCallback, useEffect, type CSSProperties } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import AddressBar from './AddressBar';
+import { useBrowserViewLayout } from './use-browser-view-layout';
 import { useT } from '../../i18n';
-import { popupBridgeSource } from './popup-bridge';
 import { BROWSER_BLANK_PAGE } from '../../utils/browser-start-page';
-import { useKeepRendering } from '../../utils/browser-keep-rendering';
 import { openInNewBrowserTab } from '../../utils/open-in-browser';
-import { buildBrowserContextMenu, isTabOpenableUrl, linkStatusText } from '../../../shared/browser-context-menu';
+import { buildBrowserContextMenu, isTabOpenableUrl, linkStatusText, type BrowserMenuAction } from '../../../shared/browser-context-menu';
 import { labelBrowserMenu, runBrowserMenuAction } from './browser-menu-actions';
-import { activeHistoryUrl, encodeHistoryRestoreSrc, sameBrowserHistory, sanitizeBrowserHistory, type BrowserHistory } from '../../../shared/browser-history';
+import { sameBrowserHistory, type BrowserHistory } from '../../../shared/browser-history';
+import type { BrowserViewCommand, BrowserViewEvent, BrowserViewState } from '../../../shared/browser-view';
 import { useStore } from '../../store';
 import { newBrowserSurfaceId, remapBrowserId } from '../../store/browser-identity';
 import '../../styles/browser.css';
@@ -27,257 +27,161 @@ export interface BrowserPaneProps {
   onOpenInNewTab?: (url: string, opts?: { background?: boolean }) => void;
 }
 
-/** Restore only a stack whose active page agrees with the caller's start-page policy. */
-export function historyRestoreSrc(initialUrl: string, history: BrowserHistory | undefined): string | null {
-  const clean = sanitizeBrowserHistory(history);
-  if (!clean || clean.entries.length < 2 || activeHistoryUrl(clean) !== initialUrl) return null;
-  return encodeHistoryRestoreSrc(clean);
-}
-
 export function resolveInputUrl(input: string): string {
   if (/^https?:\/\//.test(input)) return input;
   if (input.includes('.') && !input.includes(' ')) return 'https://' + input;
   return `https://www.google.com/search?q=${encodeURIComponent(input)}`;
 }
 
-export const KEEP_RENDERING_STYLE: CSSProperties = { visibility: 'visible', opacity: 0, pointerEvents: 'none' };
-
-/** Hidden leased guests keep painting without taking clicks or keyboard focus. */
-export function webviewHiding(s: { isBlank: boolean; visible: boolean; keepRendering: boolean }): { style?: CSSProperties; tabIndex?: number } {
-  if (s.isBlank) return { style: { visibility: 'hidden' } };
-  if (!s.visible && s.keepRendering) return { style: KEEP_RENDERING_STYLE, tabIndex: -1 };
-  return {};
-}
-
-export default function BrowserPane(props: BrowserPaneProps) {
+export default function BrowserPane({ onMoveToWorkspace, initialUrl = BROWSER_BLANK_PAGE, surfaceId,
+  onUrlChange, onTitleChange, initialHistory, onHistoryChange, visible = true, onActivate, focused,
+  onOpenInNewTab }: BrowserPaneProps) {
   const t = useT();
-  const [profile, setProfile] = useState<{ id: string; partition?: string } | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [view, setView] = useState<{ surfaceId: string; slot: string; state: BrowserViewState | null; ready: boolean; error: boolean } | null>(null);
+  const [hoverUrl, setHoverUrl] = useState('');
+  const currentView = view?.surfaceId === surfaceId ? view : null;
+  const slot = currentView?.slot ?? '';
+  const ready = currentView?.ready ?? false;
+  const state = currentView?.state;
+  const currentUrl = state?.url ?? initialUrl;
+  const isBlank = !currentUrl || currentUrl === BROWSER_BLANK_PAGE;
+  const frame = useBrowserViewLayout(bodyRef, surfaceId, slot, visible && !isBlank, ready);
+  const callbacks = useRef({ onUrlChange, onTitleChange, onHistoryChange, onActivate, onOpenInNewTab, t });
+  callbacks.current = { onUrlChange, onTitleChange, onHistoryChange, onActivate, onOpenInNewTab, t };
+  const command = useCallback((action: BrowserViewCommand) => {
+    if (ready) void window.wmux.browser.commandView(surfaceId, slot, action).catch(() => {});
+  }, [surfaceId, slot, ready]);
+  const navigate = useCallback((url: string) => command({ type: 'navigate', url: resolveInputUrl(url) }), [command]);
+
   useEffect(() => {
+    const browser = window.wmux.browser;
+    // Each attachment, including a StrictMode replay, owns a distinct release token.
+    const ownSlot = crypto.randomUUID();
     let live = true;
-    // Fail closed: even a history restore cannot create a default-session guest.
-    void window.wmux.browser.prepareProfile(props.surfaceId).then((partition: string) => {
-      if (live) setProfile({ id: props.surfaceId, partition });
-    }).catch((error: unknown) => {
-      if (!live) return;
-      if (!String(error).includes('browser_surface_conflict')) {
-        setProfile({ id: props.surfaceId });
-        return;
+    let mounted = false;
+    let latestState: BrowserViewState | null = null;
+    let lastHistory: BrowserHistory | null = null;
+    let lastUrl: string | undefined;
+    let lastTitle: string | undefined;
+    setView({ surfaceId, slot: ownSlot, state: null, ready: false, error: false });
+    setHoverUrl('');
+    const applyState = (next: BrowserViewState) => {
+      latestState = next;
+      setView({ surfaceId, slot: ownSlot, state: next, ready: mounted, error: false });
+      if (next.url !== lastUrl) {
+        lastUrl = next.url;
+        setHoverUrl('');
+        callbacks.current.onUrlChange?.(next.url);
       }
-      const next = newBrowserSurfaceId();
-      const state = useStore.getState();
-      for (const ws of state.workspaces) {
-        state.updateWorkspaceMetadata(ws.id, {
-          splitTree: remapBrowserId(ws.splitTree, props.surfaceId, next),
-          ...(ws.browserSurfaceId === props.surfaceId ? { browserSurfaceId: next } : {}),
+      if (next.title !== lastTitle) {
+        lastTitle = next.title;
+        callbacks.current.onTitleChange?.(next.title);
+      }
+      if (next.history && !sameBrowserHistory(next.history, lastHistory)) {
+        lastHistory = next.history;
+        callbacks.current.onHistoryChange?.(next.history);
+      }
+    };
+    const send = (action: BrowserViewCommand) => { void browser.commandView(surfaceId, ownSlot, action).catch(() => {}); };
+    const openTab = (url: string, background = false) => {
+      const open = callbacks.current.onOpenInNewTab;
+      if (open) {
+        if (background) open(url, { background: true });
+        else open(url);
+      } else if (!openInNewBrowserTab(url)) send({ type: 'navigate', url });
+    };
+    const unsubscribe = browser.onViewEvent((id: string, eventSlot: string, event: BrowserViewEvent) => {
+      if (!live || id !== surfaceId || eventSlot !== ownSlot) return;
+      if (event.type === 'state') applyState(event.state);
+      else if (event.type === 'focus') callbacks.current.onActivate?.();
+      else if (event.type === 'hover') setHoverUrl(linkStatusText(event.url));
+      else if (event.type === 'context') {
+        const params = event.params;
+        const entries = buildBrowserContextMenu(params, {
+          canGoBack: latestState?.canGoBack ?? false, canGoForward: latestState?.canGoForward ?? false,
         });
+        void browser.showContextMenu(labelBrowserMenu(entries, callbacks.current.t)).then((action: BrowserMenuAction | null) => {
+          if (!live || !action) return;
+          runBrowserMenuAction(action, {
+            linkURL: params.linkURL ?? '', srcURL: params.srcURL ?? '', x: params.x, y: params.y,
+            command: send, openInNewTab: openTab,
+            openExternal: (url) => { void window.wmux.system.openExternal(url); },
+            copyText: (text) => { void window.wmux.clipboard.writeText(text).catch(() => {}); },
+            copyImage: () => { if (latestState) void browser.copyImage(latestState.guestId).catch(() => {}); },
+          });
+        }).catch(() => {});
       }
     });
-    return () => { live = false; };
-  }, [props.surfaceId]);
-  if (!profile || profile.id !== props.surfaceId) return <div className="browser-pane" role="status" />;
-  if (!profile.partition) return <div className="browser-pane" role="alert">
-    {t('browser.profileError', 'Could not start an isolated browser. Close this tab and open a new one.')}
-  </div>;
-  return <ReadyBrowserPane key={profile.partition} {...props} partition={profile.partition} />;
-}
+    const unsubscribeTabs = browser.onOpenInNewTab((guestId: number, url: string) => {
+      if (live && latestState?.guestId === guestId && isTabOpenableUrl(url)) openTab(url, true);
+    });
+    const mount = browser.mountView(surfaceId, ownSlot, initialUrl, initialHistory);
+    void mount.then((next: BrowserViewState) => {
+      if (!live) return;
+      mounted = true;
+      applyState(latestState ?? next);
+    }).catch((error: unknown) => {
+      if (!live) return;
+      if (String(error).includes('browser_surface_conflict')) {
+        const next = newBrowserSurfaceId();
+        const store = useStore.getState();
+        for (const ws of store.workspaces) {
+          store.updateWorkspaceMetadata(ws.id, {
+            splitTree: remapBrowserId(ws.splitTree, surfaceId, next),
+            ...(ws.browserSurfaceId === surfaceId ? { browserSurfaceId: next } : {}),
+          });
+        }
+      } else setView({ surfaceId, slot: ownSlot, state: null, ready: false, error: true });
+    });
+    return () => {
+      live = false;
+      unsubscribe();
+      unsubscribeTabs();
+      void browser.commandView(surfaceId, ownSlot, { type: 'release' }).catch(() => {});
+    };
+  }, [surfaceId]);
 
-function ReadyBrowserPane({ onMoveToWorkspace, initialUrl = BROWSER_BLANK_PAGE, surfaceId, onUrlChange,
-  onTitleChange, initialHistory, onHistoryChange, visible = true, onActivate, focused, onOpenInNewTab,
-  partition }: BrowserPaneProps & { partition: string }) {
-  const t = useT();
-  const keepRendering = useKeepRendering(surfaceId);
-  // src is immutable; subsequent navigations use loadURL once, not a second src load.
-  const [initialSrc] = useState(() => historyRestoreSrc(initialUrl, initialHistory) ?? initialUrl);
-  const [currentUrl, setCurrentUrl] = useState(initialUrl);
-  const [isLoading, setIsLoading] = useState(false);
-  const [canGoBack, setCanGoBack] = useState(false);
-  const [canGoForward, setCanGoForward] = useState(false);
-  const [hoverUrl, setHoverUrl] = useState('');
-  const webviewRef = useRef<any>(null);
-  const mountedRef = useRef(true);
-  const activateRef = useRef(onActivate);
-  activateRef.current = onActivate;
-  const onUrlChangeRef = useRef(onUrlChange);
-  onUrlChangeRef.current = onUrlChange;
-  const onHistoryChangeRef = useRef(onHistoryChange);
-  onHistoryChangeRef.current = onHistoryChange;
-  const onTitleChangeRef = useRef(onTitleChange);
-  onTitleChangeRef.current = onTitleChange;
-  const lastHistoryRef = useRef<BrowserHistory | null>(null);
-  const tRef = useRef(t);
-  tRef.current = t;
-  const onOpenInNewTabRef = useRef(onOpenInNewTab);
-  onOpenInNewTabRef.current = onOpenInNewTab;
-
+  const previouslyFocused = useRef(focused);
   useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-
-  const navigate = useCallback((url: string) => { webviewRef.current?.loadURL(resolveInputUrl(url)).catch(() => {}); }, []);
-  const goBack = useCallback(() => webviewRef.current?.goBack(), []);
-  const goForward = useCallback(() => webviewRef.current?.goForward(), []);
-  const reload = useCallback(() => webviewRef.current?.reload(), []);
-  const stop = useCallback(() => webviewRef.current?.stop(), []);
-  const openDevTools = useCallback(() => {
-    const id = webviewRef.current?.getWebContentsId?.();
-    if (typeof id === 'number') window.wmux?.browser?.focusDevTools?.(id);
-  }, []);
+    if (previouslyFocused.current === true && focused === false) command({ type: 'blur' });
+    previouslyFocused.current = focused;
+  }, [focused, command]);
 
   useEffect(() => {
     const onRefresh = (event: Event) => {
-      if ((event as CustomEvent<{ surfaceId?: string }>).detail?.surfaceId === surfaceId) reload();
+      if ((event as CustomEvent<{ surfaceId?: string }>).detail?.surfaceId === surfaceId) command({ type: 'reload' });
     };
-    document.addEventListener('wmux:refresh-surface', onRefresh);
-    return () => document.removeEventListener('wmux:refresh-surface', onRefresh);
-  }, [reload, surfaceId]);
-
-  useEffect(() => {
-    const wv = webviewRef.current;
-    if (!wv) return;
-    const refreshHistory = () => {
-      if (!onHistoryChangeRef.current) return;
-      let id: number | undefined;
-      try { id = wv.getWebContentsId?.(); } catch { return; }
-      if (typeof id !== 'number') return;
-      window.wmux?.browser?.getHistory?.(id).then((history: BrowserHistory | null) => {
-        if (!history || !mountedRef.current || sameBrowserHistory(history, lastHistoryRef.current)) return;
-        lastHistoryRef.current = history;
-        onHistoryChangeRef.current?.(history);
-      }).catch(() => {});
-    };
-    const reportUrl = (url: string) => { setCurrentUrl(url); onUrlChangeRef.current?.(url); };
-    const onNavigate = (e: any) => {
-      if (e.isMainFrame === false) return;
-      reportUrl(e.url);
-      setCanGoBack(wv.canGoBack());
-      setCanGoForward(wv.canGoForward());
-      refreshHistory();
-    };
-    const onNewDocument = (e: any) => {
-      if (e.isMainFrame === false) return;
-      onNavigate(e);
-      // An untitled new document may never fire page-title-updated.
-      onTitleChangeRef.current?.('');
-    };
-    const onTitle = (e: any) => onTitleChangeRef.current?.(e.title ?? '');
-    const onStartLoad = () => setIsLoading(true);
-    const onStopLoad = () => { setIsLoading(false); reportUrl(wv.getURL()); refreshHistory(); };
-    const onFailLoad = (e: any) => {
-      // ERR_ABORTED means interrupted navigation, not a lost document.
-      if (e?.isMainFrame !== false && e?.errorCode !== -3) onTitleChangeRef.current?.('');
-    };
-    const listeners = { 'did-navigate': onNewDocument, 'did-navigate-in-page': onNavigate,
-      'page-title-updated': onTitle, 'did-start-loading': onStartLoad,
-      'did-stop-loading': onStopLoad, 'did-fail-load': onFailLoad };
-    for (const [event, listener] of Object.entries(listeners)) wv.addEventListener(event, listener);
-    return () => { for (const [event, listener] of Object.entries(listeners)) wv.removeEventListener(event, listener); };
-  }, []);
-
-  useEffect(() => {
-    const wv = webviewRef.current;
-    if (!wv) return;
-    const onTargetUrl = (e: any) => setHoverUrl(linkStatusText(e?.url));
-    const clearHover = () => setHoverUrl('');
-    const onStartNavigation = (e: any) => { if (e?.isMainFrame !== false) clearHover(); };
-    const onContextMenu = (e: any) => {
-      const params = e?.params ?? {};
-      const entries = buildBrowserContextMenu(params, { canGoBack: !!wv.canGoBack?.(), canGoForward: !!wv.canGoForward?.() });
-      const show = window.wmux?.browser?.showContextMenu;
-      if (!show) return;
-      show(labelBrowserMenu(entries, tRef.current)).then((action: Parameters<typeof runBrowserMenuAction>[0] | null) => {
-        if (!action || !mountedRef.current) return;
-        runBrowserMenuAction(action, {
-          linkURL: params.linkURL ?? '', srcURL: params.srcURL ?? '', x: params.x ?? 0, y: params.y ?? 0,
-          webview: wv,
-          openInNewTab: (url) => {
-            if (onOpenInNewTabRef.current) onOpenInNewTabRef.current(url);
-            else if (!openInNewBrowserTab(url)) wv?.loadURL?.(url)?.catch?.(() => {});
-          },
-          openExternal: (url) => window.wmux?.system?.openExternal?.(url),
-          copyText: (text) => { window.wmux?.clipboard?.writeText?.(text)?.catch?.(() => {}); },
-          copyImage: () => {
-            let id: unknown;
-            try { id = wv.getWebContentsId?.(); } catch { return; }
-            if (typeof id === 'number') window.wmux?.browser?.copyImage?.(id)?.catch?.(() => {});
-          },
-        });
-      }).catch(() => {});
-    };
-    const listeners = { 'update-target-url': onTargetUrl, 'context-menu': onContextMenu,
-      'did-start-navigation': onStartNavigation, mouseleave: clearHover };
-    for (const [event, listener] of Object.entries(listeners)) wv.addEventListener(event, listener);
-    return () => { for (const [event, listener] of Object.entries(listeners)) wv.removeEventListener(event, listener); };
-  }, []);
-
-  useEffect(() => {
-    const wv = webviewRef.current;
-    if (!wv) return;
-    const onFocus = () => activateRef.current?.();
-    wv.addEventListener('focus', onFocus);
-    return () => wv.removeEventListener('focus', onFocus);
-  }, []);
-  useEffect(() => {
-    const wv = webviewRef.current;
-    if (focused === false && wv && document.activeElement === wv) wv.blur();
-  }, [focused]);
-
-  const lastRecoveryRef = useRef(0);
-  useEffect(() => {
-    const wv = webviewRef.current;
-    if (!wv) return;
-    // The bridge is document-local; SPA re-entry is idempotent.
-    const onDomReady = () => { wv.executeJavaScript?.(popupBridgeSource()).catch(() => {}); };
-    const onGone = () => {
-      const now = Date.now();
-      if (now - lastRecoveryRef.current < 10_000) return;
-      lastRecoveryRef.current = now;
-      try { wv.reload(); } catch { /* already torn down */ }
-    };
-    wv.addEventListener('dom-ready', onDomReady);
-    wv.addEventListener('render-process-gone', onGone);
-    wv.addEventListener('crashed', onGone);
-    wv.addEventListener('destroyed', onGone);
-    return () => {
-      wv.removeEventListener('dom-ready', onDomReady);
-      wv.removeEventListener('render-process-gone', onGone);
-      wv.removeEventListener('crashed', onGone);
-      wv.removeEventListener('destroyed', onGone);
-    };
-  }, []);
-
-  useEffect(() => {
-    const handler = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
+    const onNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ surfaceId?: string; url?: string }>).detail;
       if (detail?.url && (!detail.surfaceId || detail.surfaceId === surfaceId)) navigate(detail.url);
     };
-    window.addEventListener('wmux:browser-navigate', handler);
-    return () => window.removeEventListener('wmux:browser-navigate', handler);
-  }, [navigate, surfaceId]);
+    document.addEventListener('wmux:refresh-surface', onRefresh);
+    window.addEventListener('wmux:browser-navigate', onNavigate);
+    return () => {
+      document.removeEventListener('wmux:refresh-surface', onRefresh);
+      window.removeEventListener('wmux:browser-navigate', onNavigate);
+    };
+  }, [surfaceId, command, navigate]);
 
-  useEffect(() => window.wmux?.browser?.onOpenInNewTab?.((guestId: number, url: string) => {
-    const wv = webviewRef.current;
-    let ownId: number | undefined;
-    try { ownId = wv?.getWebContentsId?.(); } catch { return; }
-    if (ownId !== guestId || !isTabOpenableUrl(url)) return;
-    if (onOpenInNewTabRef.current) onOpenInNewTabRef.current(url, { background: true });
-    else if (!openInNewBrowserTab(url)) wv?.loadURL?.(url)?.catch?.(() => {});
-  }), []);
-
-  const isBlank = !currentUrl || currentUrl === BROWSER_BLANK_PAGE;
-  return <div className="browser-pane">
-    <AddressBar url={isBlank ? '' : currentUrl} isLoading={isLoading} canGoBack={canGoBack} canGoForward={canGoForward}
-      onNavigate={navigate} onBack={goBack} onForward={goForward} onReload={reload} onStop={stop}
-      onDevTools={openDevTools} onMoveToWorkspace={onMoveToWorkspace} />
-    <div className="browser-pane__body">
-      {/* @ts-ignore — webview is an Electron-specific HTML element */}
-      <webview ref={webviewRef} src={initialSrc} partition={partition} {...{ allowpopups: 'true' }}
-        className="browser-pane__webview" {...webviewHiding({ isBlank, visible, keepRendering })} />
-      {isBlank && <div className="browser-pane__blank">
+  return <div className="browser-pane" onFocusCapture={() => onActivate?.()}>
+    <div className="browser-pane__chrome">
+      <AddressBar url={isBlank ? '' : currentUrl} isLoading={state?.loading ?? false}
+        canGoBack={state?.canGoBack ?? false} canGoForward={state?.canGoForward ?? false}
+        onNavigate={navigate} onBack={() => command({ type: 'back' })} onForward={() => command({ type: 'forward' })}
+        onReload={() => command({ type: 'reload' })} onStop={() => command({ type: 'stop' })}
+        onDevTools={() => { if (state) void window.wmux.browser.focusDevTools(state.guestId); }}
+        onMoveToWorkspace={onMoveToWorkspace} />
+      {hoverUrl && !isBlank && <div className="browser-pane__link-status" title={hoverUrl}>{hoverUrl}</div>}
+    </div>
+    <div ref={bodyRef} className="browser-pane__body" data-browser-guest-id={ready ? state?.guestId : undefined}>
+      {frame && <img className="browser-pane__frame" src={frame} alt="" draggable={false} />}
+      {currentView?.error ? <div className="browser-pane__blank" role="alert">
+        {t('browser.profileError', 'Could not start an isolated browser. Close this tab and open a new one.')}
+      </div> : isBlank && <div className="browser-pane__blank">
         <p className="browser-pane__blank-title">{t('browser.blank.title', 'No page open')}</p>
         <p className="browser-pane__blank-hint">{t('browser.blank.hint', 'Type a URL above, or set a start page in Settings → Browser.')}</p>
       </div>}
-      {hoverUrl && !isBlank && <div className="browser-pane__link-status" title={hoverUrl}>{hoverUrl}</div>}
     </div>
   </div>;
 }

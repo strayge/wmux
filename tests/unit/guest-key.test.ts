@@ -1,5 +1,16 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const owners = vi.hoisted(() => new Map<any, any>());
+vi.mock('../../src/main/browser-profiles', () => ({
+  browserProfiles: {
+    hostForGuest: (guest: any) => {
+      const host = owners.get(guest);
+      return !guest.isDestroyed() && host && !host.isDestroyed() ? host : undefined;
+    },
+  },
+}));
+beforeEach(() => owners.clear());
 import { guestKeyFromInput, type GuestInputLike } from '../../src/shared/guest-key';
 import { forwardGuestKeys } from '../../src/main/webview-guest-keys';
 import { IPC_CHANNELS } from '../../src/shared/types';
@@ -40,16 +51,20 @@ describe('guestKeyFromInput', () => {
 });
 
 describe('forwardGuestKeys', () => {
-  function guest(type = 'webview', host: unknown = { isDestroyed: () => false, send: vi.fn() }) {
-    return Object.assign(new EventEmitter(), { id: 7, getType: () => type, hostWebContents: host });
+  function guest(type = 'window') {
+    return Object.assign(new EventEmitter(), { id: 7, getType: () => type, isDestroyed: () => false });
   }
 
-  it('sends a guest chord to its host window without preventing it', () => {
+  it('sends a guest chord to its attached host window without preventing it', () => {
     const g = guest();
+    const host = { isDestroyed: () => false, send: vi.fn() };
     forwardGuestKeys(g as any);
+    g.emit('before-input-event', {}, input({ control: true }));
+    expect(host.send).not.toHaveBeenCalled();
+    owners.set(g, host);
     const event = { preventDefault: vi.fn() };
     g.emit('before-input-event', event, input({ control: true }));
-    expect((g.hostWebContents as any).send).toHaveBeenCalledWith(
+    expect(host.send).toHaveBeenCalledWith(
       IPC_CHANNELS.BROWSER_GUEST_KEY, 7, expect.objectContaining({ key: 'w', ctrlKey: true }),
     );
     // The page keeps every key; main has no bindings to judge it by.
@@ -58,21 +73,45 @@ describe('forwardGuestKeys', () => {
 
   it('sends nothing for plain typing', () => {
     const g = guest();
+    const host = { isDestroyed: () => false, send: vi.fn() };
+    owners.set(g, host);
     forwardGuestKeys(g as any);
     g.emit('before-input-event', { preventDefault: vi.fn() }, input({}));
-    expect((g.hostWebContents as any).send).not.toHaveBeenCalled();
+    expect(host.send).not.toHaveBeenCalled();
   });
 
-  it('survives a host that has gone', () => {
-    const g = guest('webview', { isDestroyed: () => true, send: vi.fn() });
+  it('stops forwarding when ownership is retired or either contents is destroyed', () => {
+    const g = guest();
+    const host = { isDestroyed: vi.fn(() => false), send: vi.fn() };
     forwardGuestKeys(g as any);
+    owners.set(g, host);
+    owners.delete(g);
+    g.emit('before-input-event', {}, input({ control: true }));
+    owners.set(g, host);
+    host.isDestroyed.mockReturnValue(true);
+    g.emit('before-input-event', {}, input({ control: true }));
+    host.isDestroyed.mockReturnValue(false);
+    g.isDestroyed = () => true;
     expect(() => g.emit('before-input-event', {}, input({ control: true }))).not.toThrow();
-    expect((g.hostWebContents as any).send).not.toHaveBeenCalled();
+    expect(host.send).not.toHaveBeenCalled();
   });
 
-  it('only listens on browser guests', () => {
-    const w = guest('window');
-    forwardGuestKeys(w as any);
-    expect(w.listenerCount('before-input-event')).toBe(0);
+  it.each(['window', 'webview', 'browserView'])('does not trust unregistered %s contents or hostWebContents', (type) => {
+    const host = { isDestroyed: () => false, send: vi.fn() };
+    const other = Object.assign(guest(type), { hostWebContents: host });
+    forwardGuestKeys(other as any);
+    other.emit('before-input-event', {}, input({ control: true }));
+    expect(host.send).not.toHaveBeenCalled();
+  });
+
+  it('uses the current exact owner rather than a stale hostWebContents', () => {
+    const oldHost = { isDestroyed: () => false, send: vi.fn() };
+    const host = { isDestroyed: () => false, send: vi.fn() };
+    const g = Object.assign(guest(), { hostWebContents: oldHost });
+    forwardGuestKeys(g as any);
+    owners.set(g, host);
+    g.emit('before-input-event', {}, input({ control: true }));
+    expect(oldHost.send).not.toHaveBeenCalled();
+    expect(host.send).toHaveBeenCalledOnce();
   });
 });

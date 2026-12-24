@@ -1,8 +1,5 @@
-// The renderer half of the browser panel's right-click menu (#439): labels in
-// the UI language, and what each chosen action does. Which entries a click gets
-// is decided in shared/browser-context-menu.ts; main only pops the menu.
-
-import type { WebviewTag } from 'electron';
+// Labels and host-side actions for the native browser view's context menu.
+import type { BrowserViewCommand } from '../../../shared/browser-view';
 import type { TranslationKey, Translator } from '../../i18n/core';
 import {
   isSystemBrowserUrl,
@@ -38,27 +35,16 @@ export function labelBrowserMenu(entries: BrowserMenuEntry[], t: Translator): Br
   });
 }
 
-/**
- * The <webview> methods an action calls, picked from Electron's own type so a
- * method the element does not have fails to compile. A hand-written interface
- * here once listed copyImageAt, which exists only on the guest's WebContents
- * in main, and Copy image threw "not a function" instead of copying.
- */
-export type BrowserMenuWebview = Pick<
-  WebviewTag,
-  'goBack' | 'goForward' | 'reload' | 'cut' | 'copy' | 'paste' | 'selectAll' | 'inspectElement'
->;
-
 export interface BrowserMenuContext {
   linkURL: string;
   srcURL: string;
   x: number;
   y: number;
-  webview: BrowserMenuWebview;
+  command: (command: BrowserViewCommand) => void;
   openInNewTab: (url: string) => void;
   openExternal: (url: string) => void;
   copyText: (text: string) => void;
-  /** Copy the image the menu was opened on; main does it (see BrowserMenuWebview). */
+  /** Main retains the image coordinates from the guest's context event. */
   copyImage: () => void;
 }
 
@@ -67,7 +53,6 @@ export interface BrowserMenuContext {
  * menu that offered them: this is the line right before they leave the page.
  */
 export function runBrowserMenuAction(action: BrowserMenuAction, ctx: BrowserMenuContext): void {
-  const wv = ctx.webview;
   const handlers: Record<BrowserMenuAction, () => void> = {
     openLinkInNewTab: () => { if (isTabOpenableUrl(ctx.linkURL)) ctx.openInNewTab(ctx.linkURL); },
     openLinkExternal: () => { if (isSystemBrowserUrl(ctx.linkURL)) ctx.openExternal(ctx.linkURL); },
@@ -75,14 +60,14 @@ export function runBrowserMenuAction(action: BrowserMenuAction, ctx: BrowserMenu
     openImageInNewTab: () => { if (isTabOpenableUrl(ctx.srcURL)) ctx.openInNewTab(ctx.srcURL); },
     copyImage: () => ctx.copyImage(),
     copyImageAddress: () => { if (ctx.srcURL) ctx.copyText(ctx.srcURL); },
-    cut: () => wv.cut(),
-    copy: () => wv.copy(),
-    paste: () => wv.paste(),
-    selectAll: () => wv.selectAll(),
-    back: () => wv.goBack(),
-    forward: () => wv.goForward(),
-    reload: () => wv.reload(),
-    inspect: () => wv.inspectElement(ctx.x, ctx.y),
+    cut: () => ctx.command({ type: 'cut' }),
+    copy: () => ctx.command({ type: 'copy' }),
+    paste: () => ctx.command({ type: 'paste' }),
+    selectAll: () => ctx.command({ type: 'selectAll' }),
+    back: () => ctx.command({ type: 'back' }),
+    forward: () => ctx.command({ type: 'forward' }),
+    reload: () => ctx.command({ type: 'reload' }),
+    inspect: () => ctx.command({ type: 'inspect', x: ctx.x, y: ctx.y }),
   };
   handlers[action]();
 }

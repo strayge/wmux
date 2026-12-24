@@ -30,6 +30,7 @@ export default function SidebarResizeHandle({ onWidthChange }: SidebarResizeHand
   return (
     <div
       className="sidebar-resize-handle"
+      data-browser-resize
       onMouseDown={handleMouseDown}
     />
   );

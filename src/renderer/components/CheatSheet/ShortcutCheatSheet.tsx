@@ -72,7 +72,7 @@ export default function ShortcutCheatSheet({ onClose }: ShortcutCheatSheetProps)
   }, [shortcuts, keyboardPrefs, hubEnabled, query, t]);
 
   return (
-    <div className="cheat-sheet-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className="cheat-sheet-overlay" data-browser-cover onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cheat-sheet">
         <div className="cheat-sheet__header">
           <h2 className="cheat-sheet__title">{t('settings.keyboard.title', 'Keyboard Shortcuts')}</h2>

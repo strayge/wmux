@@ -1,10 +1,10 @@
 import http from 'http';
 import { randomBytes } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { WebContents } from 'electron';
+import { BrowserWindow, type WebContents } from 'electron';
 import { browserProfiles } from './browser-profiles';
 import { BrowserDomainContext, handleBrowserCommand } from './cdp-browser-domain';
-import { sendBrowserPageCommand, type BrowserPageInputState } from './cdp-input';
+import { requireBrowserPaintWindow, sendBrowserPageCommand, type BrowserPageInputState } from './cdp-input';
 
 /** Reject rebinding names and malformed loopback authorities. */
 export function isAllowedCdpHost(host: string | undefined): boolean {
@@ -18,9 +18,15 @@ export function isAllowedCdpOrigin(origin: string | undefined): boolean {
 
 /** One revocable capability for one guest; no discovery or application-wide debugger. */
 export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint: string; stop(): void }> {
-  if (guest.isDestroyed() || guest.getType() !== 'webview' || !guest.hostWebContents) {
-    throw new Error('Browser proxy requires a live embedded guest');
+  const host = browserProfiles.hostForGuest(guest);
+  const partition = browserProfiles.partitionForGuest(guest);
+  if (guest.isDestroyed() || !host || host.isDestroyed() || !partition) {
+    throw new Error('Browser proxy requires a live owned guest');
   }
+  const assertOwner = (): void => {
+    if (guest.isDestroyed() || host.isDestroyed() || browserProfiles.hostForGuest(guest) !== host ||
+        browserProfiles.partitionForGuest(guest) !== partition) throw new Error('Browser endpoint revoked');
+  };
   const path = `/devtools/browser/${randomBytes(32).toString('hex')}`;
   const targetId = `guest-${guest.id}`;
   const sessionId = `wmux-${randomBytes(16).toString('hex')}`;
@@ -30,6 +36,10 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
   let sessionAttached = false;
   let queue = Promise.resolve();
   const inputState: BrowserPageInputState = {};
+  const documentChanged = (): void => { inputState.document = (inputState.document ?? 0) + 1; };
+  const navigation = (event: any, _url: string, _inPlace: boolean, mainFrame: boolean): void => {
+    if (event?.isMainFrame ?? mainFrame) documentChanged();
+  };
   let rejectStart: ((error: Error) => void) | undefined;
   const server = http.createServer((_req, res) => {
     res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -42,6 +52,9 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
     rejectStart?.(new Error('Browser endpoint revoked'));
     rejectStart = undefined;
     guest.removeListener('destroyed', stop);
+    guest.removeListener('did-start-navigation', navigation);
+    guest.removeListener('did-navigate', documentChanged);
+    guest.removeListener('render-process-gone', documentChanged);
     guest.debugger.removeListener('detach', onDetach);
     guest.debugger.removeListener('message', onMessage);
     for (const ws of wss.clients) ws.terminate();
@@ -60,15 +73,18 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
   const onMessage = (_event: unknown, method: string, params: Record<string, unknown>, childSession?: string): void => {
     // Never leak child targets or events from a different debugger session.
     if (!active || active.readyState !== WebSocket.OPEN || !sessionAttached || childSession || method.startsWith('Target.')) return;
+    try { assertOwner(); } catch { stop(); return; }
     active.send(JSON.stringify({ method, params, sessionId }));
   };
   const assertLive = (): void => {
-    if (stopped || guest.isDestroyed() || !active || active.readyState !== WebSocket.OPEN || !browserProfiles.partitionForGuest(guest)) {
+    assertOwner();
+    if (stopped || !active || active.readyState !== WebSocket.OPEN) {
       throw new Error('Browser endpoint revoked');
     }
     if (!ownsDebugger || !guest.debugger.isAttached()) throw new Error('Browser debugger unavailable');
   };
   const attach = (): void => {
+    assertOwner();
     if (ownsDebugger) return;
     if (stopped || guest.isDestroyed() || guest.debugger.isAttached()) {
       throw new Error('Browser debugger is already in use');
@@ -83,6 +99,9 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
     userAgent: guest.getUserAgent(), targetId, sessionId,
   });
   guest.once('destroyed', stop);
+  guest.on('did-start-navigation', navigation);
+  guest.on('did-navigate', documentChanged);
+  guest.on('render-process-gone', documentChanged);
   guest.debugger.on('detach', onDetach);
   guest.debugger.on('message', onMessage);
   server.on('upgrade', (req, socket, head) => {
@@ -108,14 +127,22 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
       queue = queue.then(async () => {
         if (stopped || active !== ws || ws.readyState !== WebSocket.OPEN) return;
         try {
+          assertOwner();
           const { events, action } = handleBrowserCommand(msg.method, msg.params, msg.sessionId, context());
           if (action.type === 'error') {
             reply(msg, { error: { code: action.code, message: action.message } });
             return;
           }
           if (action.type === 'forward') {
+            // The window can hide while the driver starts or waits in its queue.
+            // A press that already landed must still get its matching release.
+            if (msg.method === 'Page.captureScreenshot' ||
+                (msg.method === 'Input.dispatchMouseEvent' && msg.params?.type !== 'mouseReleased')) {
+              requireBrowserPaintWindow(BrowserWindow.fromWebContents(host));
+            }
             attach();
             const result = await sendBrowserPageCommand(guest, msg.method, msg.params ?? {}, assertLive, inputState);
+            assertLive();
             reply(msg, { result });
             return;
           }
@@ -149,6 +176,7 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
       });
     });
     if (stopped) throw new Error('Browser endpoint revoked');
+    assertOwner();
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Browser endpoint unavailable');
     return { endpoint: `ws://127.0.0.1:${address.port}${path}`, stop };

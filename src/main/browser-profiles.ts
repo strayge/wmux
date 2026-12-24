@@ -2,18 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { BROWSER_SURFACE_ID_RE } from '../shared/types';
 import { session, type Session, type WebContents } from 'electron';
 
-/** Logical browsers own memory-only profiles; React guests merely borrow them. */
+/** Logical browsers own memory-only profiles, independent of their display slots. */
 export class BrowserProfiles {
-  private profiles = new Map<string, { partition: string; session: Session; host: WebContents }>();
+  private profiles = new Map<string, {
+    partition: string;
+    session: Session;
+    host: WebContents;
+    dispose?: () => void;
+    guest?: { contents: WebContents; ready: boolean };
+  }>();
   private hosts = new WeakSet<WebContents>();
-  private guests = new Map<string, { guest: WebContents; ready: boolean }>();
 
   constructor(private fromPartition: (partition: string) => Session = (partition) => session.fromPartition(partition, { cache: false })) {}
 
   prepare(host: WebContents, surfaceId: string): string {
-    if (!BROWSER_SURFACE_ID_RE.test(surfaceId)) {
-      throw new Error('Invalid browser surface identity');
-    }
+    if (typeof surfaceId !== 'string' || !BROWSER_SURFACE_ID_RE.test(surfaceId)) throw new Error('Invalid browser surface identity');
+    if (host.isDestroyed()) throw new Error('browser_host_destroyed');
     const existing = this.profiles.get(surfaceId);
     if (existing) {
       if (existing.host !== host) throw new Error('browser_surface_conflict');
@@ -21,13 +25,17 @@ export class BrowserProfiles {
     }
     if (!this.hosts.has(host)) {
       this.hosts.add(host);
-      host.once('destroyed', () => {
+      const retireAll = () => {
         for (const [id, profile] of this.profiles) {
           if (profile.host === host) void this.retire(host, id).catch(() => {});
         }
+      };
+      host.once('destroyed', retireAll);
+      host.on('render-process-gone', retireAll);
+      host.on('did-start-navigation', (details) => {
+        if (details.isMainFrame && !details.isSameDocument) retireAll();
       });
     }
-    // Never use persist: or the default session, including history restores.
     const partition = `wmux-browser-${surfaceId}-${randomUUID()}`;
     const profile = this.fromPartition(partition);
     profile.setPermissionCheckHandler(() => false);
@@ -36,51 +44,70 @@ export class BrowserProfiles {
     return partition;
   }
 
-  surfaceForGuest(guest: WebContents): string | undefined {
-    for (const [surfaceId, profile] of this.profiles) {
-      if (profile.session === guest.session) return surfaceId;
+  sessionFor(host: WebContents, surfaceId: string): Session | undefined {
+    const profile = this.profiles.get(surfaceId);
+    return profile?.host === host && !host.isDestroyed() ? profile.session : undefined;
+  }
+
+  onRetire(host: WebContents, surfaceId: string, dispose: () => void): void {
+    const profile = this.profiles.get(surfaceId);
+    if (!profile || profile.host !== host) throw new Error('browser_surface_conflict');
+    profile.dispose = dispose;
+  }
+
+  private profileForGuest(guest: WebContents) {
+    if (guest.isDestroyed()) return undefined;
+    for (const entry of this.profiles) {
+      const [, profile] = entry;
+      if (profile.guest?.contents === guest && profile.session === guest.session && !profile.host.isDestroyed()) return entry;
     }
     return undefined;
+  }
+
+  hostForGuest(guest: WebContents): WebContents | undefined {
+    return this.profileForGuest(guest)?.[1].host;
+  }
+
+  surfaceForGuest(guest: WebContents): string | undefined {
+    return this.profileForGuest(guest)?.[0];
   }
 
   partitionForGuest(guest: WebContents): string | undefined {
-    for (const [surfaceId, record] of this.guests) {
-      const profile = this.profiles.get(surfaceId);
-      if (record.guest === guest && !guest.isDestroyed() && profile?.session === guest.session && !profile.host.isDestroyed()) return profile.partition;
-    }
-    return undefined;
-  }
-
-  allows(host: WebContents, partition: unknown): boolean {
-    return typeof partition === 'string' && [...this.profiles.values()].some((profile) => profile.host === host && profile.partition === partition);
+    return this.profileForGuest(guest)?.[1].partition;
   }
 
   attach(host: WebContents, guest: WebContents): boolean {
-    const entry = [...this.profiles].find(([, profile]) => profile.host === host && profile.session === guest.session);
-    if (!entry) return false;
-    const [surfaceId] = entry;
-    const record = { guest, ready: false };
-    this.guests.set(surfaceId, record);
-    guest.on('dom-ready', () => { if (this.guests.get(surfaceId) === record) record.ready = true; });
-    const forget = () => { if (this.guests.get(surfaceId) === record) this.guests.delete(surfaceId); };
-    guest.once('destroyed', forget);
+    if (host.isDestroyed() || guest.isDestroyed()) return false;
+    const profile = [...this.profiles.values()].find((profile) => profile.host === host && profile.session === guest.session);
+    if (!profile) return false;
+    const previous = profile.guest?.contents;
+    if (previous === guest) return true;
+    if (previous && !previous.isDestroyed()) previous.close({ waitForBeforeUnload: false });
+    const record = { contents: guest, ready: false };
+    profile.guest = record;
+    guest.on('dom-ready', () => { if (profile.guest === record) record.ready = true; });
+    guest.once('destroyed', () => { if (profile.guest === record) profile.guest = undefined; });
     guest.on('render-process-gone', () => { record.ready = false; });
     return true;
   }
 
   guestFor(host: WebContents, surfaceId: string): WebContents | undefined {
     const profile = this.profiles.get(surfaceId);
-    const record = this.guests.get(surfaceId);
-    return profile?.host === host && record?.ready && !record.guest.isDestroyed() ? record.guest : undefined;
+    const guest = profile?.guest;
+    return profile?.host === host && !host.isDestroyed() && guest?.ready && !guest.contents.isDestroyed() ? guest.contents : undefined;
   }
 
-  /** Only a logical close retires credentials; remounts retain the same profile. */
+  /** A logical close must dispose the native view as well as its credentials. */
   async retire(host: WebContents, surfaceId: string): Promise<void> {
     const profile = this.profiles.get(surfaceId);
     if (!profile || profile.host !== host) return;
     this.profiles.delete(surfaceId);
-    this.guests.delete(surfaceId);
-    await Promise.all([profile.session.clearStorageData(), profile.session.clearCache()]);
+    try {
+      if (profile.dispose) profile.dispose();
+      else if (profile.guest && !profile.guest.contents.isDestroyed()) profile.guest.contents.close({ waitForBeforeUnload: false });
+    } finally {
+      await Promise.all([profile.session.clearStorageData(), profile.session.clearCache()]);
+    }
   }
 }
 

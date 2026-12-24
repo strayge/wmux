@@ -99,7 +99,7 @@ export default function Tutorial({ onClose }: TutorialProps) {
   };
 
   return (
-    <div className="tutorial-overlay" onClick={(e) => e.stopPropagation()}>
+    <div className="tutorial-overlay" data-browser-cover onClick={(e) => e.stopPropagation()}>
       <div className="tutorial-card">
         {!isLast && (
           <button className="tutorial-skip" onClick={onClose}>

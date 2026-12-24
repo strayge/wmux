@@ -1,7 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const env = vi.hoisted(() => ({ windows: [] as any[], focused: null as any, guests: new Map<string, any>(), run: vi.fn(async () => ({ tree: 'page', refCount: 0 })) }));
+const env = vi.hoisted(() => ({ windows: [] as any[], focused: null as any, guests: new Map<string, any>(), owners: new WeakMap<object, any>(), run: vi.fn(async () => ({ tree: 'page', refCount: 0 })) }));
 vi.mock('electron', () => ({ BrowserWindow: { getFocusedWindow: () => env.focused } }));
-vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: { guestFor: (host: any, id: string) => { const guest = env.guests.get(id); return guest?.hostWebContents === host ? guest : undefined; } } }));
+vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: {
+  guestFor: (host: any, id: string) => { const guest = env.guests.get(id); return guest && env.owners.get(guest) === host ? guest : undefined; },
+  hostForGuest: (guest: object) => [...env.guests.values()].includes(guest) ? env.owners.get(guest) : undefined,
+  partitionForGuest: (guest: object) => [...env.guests.values()].includes(guest) ? 'test-partition' : undefined,
+} }));
 vi.mock('../../src/main/browser-driver', () => ({ runBrowserCommand: env.run }));
 import { handleBrowserV2, redactBrowserUrl } from '../../src/main/v2-browser';
 const id = (n: number) => `surf-00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -14,8 +18,9 @@ function host(n: number, panel = false) {
     __wmux_keepBrowserRendering: vi.fn(() => true),
     __wmux_openBrowser: vi.fn(() => ({ surfaceId: id(n + 10), workspaceId: row.workspaceId })),
   };
-  const win: any = { isDestroyed: () => false, webContents: { isDestroyed: () => false, executeJavaScript: vi.fn(async (script: string) => Function('window', `return ${script}`)(globals)) } };
-  const guest = { isDestroyed: () => false, hostWebContents: win.webContents };
+  const win: any = { isDestroyed: () => false, isMinimized: () => false, isVisible: () => true, webContents: { isDestroyed: () => false, executeJavaScript: vi.fn(async (script: string) => Function('window', `return ${script}`)(globals)) } };
+  const guest = { isDestroyed: () => false };
+  env.owners.set(guest, win.webContents);
   env.windows.push(win); env.guests.set(row.surfaceId, guest);
   return { win, globals, row, rows, guest };
 }
@@ -68,6 +73,17 @@ it('rejects closed and duplicate identities rather than guessing', async () => {
   expect((await request('browser.snapshot', { surfaceId: id(99) })).error.message).toMatch(/Unknown/);
   expect(env.run).not.toHaveBeenCalled();
 });
+it.each(['hidden', 'minimized'])('refuses paint-dependent commands for a %s window but still allows snapshots', async state => {
+  const { win } = host(1);
+  win.isVisible = () => state !== 'hidden';
+  win.isMinimized = () => state === 'minimized';
+  const params = { surfaceId: id(1) };
+  for (const method of ['browser.click', 'browser.screenshot']) {
+    expect((await request(method, params)).error.message).toMatch(/Restore.*does not need focus/);
+  }
+  expect(env.run).not.toHaveBeenCalled();
+  expect((await request('browser.snapshot', params)).result.surfaceId).toBe(id(1));
+});
 it('wakes a sleeping logical tab before resolving its guest', async () => {
   const target = host(1); env.guests.clear();
   target.globals.__wmux_keepBrowserRendering.mockImplementation(() => { env.guests.set(id(1), target.guest); return true; });
@@ -79,6 +95,23 @@ it('does not execute against a stale logical tab or guest from another host', as
   target.globals.__wmux_keepBrowserRendering.mockImplementation(() => { target.rows.length = 0; return true; });
   expect((await request('browser.snapshot', { surfaceId: id(1) })).error.message).toMatch(/closed/);
   expect(env.run).not.toHaveBeenCalled();
+});
+it('refuses a guest replaced while logical readiness is checked', async () => {
+  const target = host(1);
+  target.globals.__wmux_listBrowsers.mockImplementationOnce(() => target.rows).mockImplementationOnce(() => {
+    const replacement = { isDestroyed: () => false };
+    env.owners.set(replacement, target.win.webContents);
+    env.guests.set(id(1), replacement);
+    return target.rows;
+  });
+  expect((await request('browser.snapshot', { surfaceId: id(1) })).error.message).toMatch(/changed during readiness/);
+  expect(env.run).not.toHaveBeenCalled();
+});
+it('does not acknowledge a command after its exact guest ownership is revoked', async () => {
+  host(1);
+  env.run.mockImplementationOnce(async () => { env.guests.clear(); return { tree: 'page', refCount: 0 }; });
+  expect((await request('browser.snapshot', { surfaceId: id(1) })).error.message).toMatch(/no longer live/);
+  expect(env.run).toHaveBeenCalledOnce();
 });
 it('open always creates fresh tabs without invoking the browser driver', async () => {
   const target = host(1);

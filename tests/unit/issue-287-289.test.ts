@@ -3,42 +3,11 @@ import { spawn } from 'child_process';
 import { readFileSync, existsSync, mkdtempSync } from 'fs';
 import { join } from 'path';
 import os from 'os';
-import { hardenWebviewPreferences, WEBVIEW_AUTOPLAY_POLICY } from '../../src/main/webview-prefs';
 import { exitWatchdogScript } from '../../src/main/exit-watchdog';
 import { rendererRecoveryCopy, isRecoverableGone } from '../../src/main/renderer-recovery';
 
 const root = join(__dirname, '../..');
 const read = (p: string) => readFileSync(join(root, p), 'utf8');
-
-// ─── #287 — a video in the browser panel started playing, with sound, on load ──
-
-describe('hardenWebviewPreferences (#287)', () => {
-  it('applies Chrome\'s autoplay rule: media with sound waits for the user', () => {
-    const prefs: Record<string, unknown> = {};
-    hardenWebviewPreferences(prefs, {});
-    expect(prefs.autoplayPolicy).toBe('document-user-activation-required');
-    expect(WEBVIEW_AUTOPLAY_POLICY).toBe('document-user-activation-required');
-  });
-
-  it('still strips what a DOM attribute could have asked for', () => {
-    const prefs: Record<string, unknown> = { preload: 'x.js', preloadURL: 'file:///x.js', nodeIntegration: true, contextIsolation: false };
-    const params: Record<string, unknown> = { nodeintegration: 'true' };
-    hardenWebviewPreferences(prefs, params);
-    expect(prefs).not.toHaveProperty('preload');
-    expect(prefs).not.toHaveProperty('preloadURL');
-    expect(prefs.nodeIntegration).toBe(false);
-    expect(prefs.contextIsolation).toBe(true);
-    expect(params.nodeintegration).toBe('false');
-  });
-
-  it('is registered on the HOST window — the only contents will-attach-webview fires on', () => {
-    // It used to be registered on `type === 'webview'` alone, i.e. on a guest,
-    // where it never fires for a panel wmux draws.
-    const index = read('src/main/index.ts');
-    expect(index).toMatch(/if \(type === 'window' \|\| type === 'webview'\) \{\s*contents\.on\('will-attach-webview'/);
-    expect(index).toMatch(/hardenWebviewPreferences\(/);
-  });
-});
 
 // ─── #289 — main survived app.exit for 16 h ───────────────────────────────────
 

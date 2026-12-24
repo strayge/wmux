@@ -297,7 +297,6 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
-        webviewTag: true,
       },
     });
 

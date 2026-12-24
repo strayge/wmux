@@ -84,7 +84,7 @@ export function isWslShell(shell: string | undefined): boolean {
  */
 export function cwdReportPatch(
   pwd: string | undefined,
-  platform: NodeJS.Platform = 'win32',
+  platform = 'win32',
 ): { cwd?: string; posixCwd?: string } {
   return { cwd: pwd, ...(platform === 'win32' && pwd && isPosixPath(pwd) ? { posixCwd: pwd } : {}) };
 }
@@ -103,7 +103,7 @@ export function cwdReportPatch(
 export function workspaceFallbackCwd(
   shell: string | undefined,
   workspace: { cwd?: string; posixCwd?: string } | null | undefined,
-  platform: NodeJS.Platform = 'win32',
+  platform = 'win32',
 ): string | undefined {
   if (!workspace) return undefined;
   if (platform !== 'win32') return workspace.cwd;

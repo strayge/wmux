@@ -45,7 +45,7 @@ export default function LockGate({ children }: { children: ReactNode }) {
   return (
     <>
       {(mounted || !locked) && (
-        <div className="app-lock__app" inert={locked} aria-hidden={locked}>
+        <div className="app-lock__app" data-browser-locked={locked ? '' : undefined} inert={locked} aria-hidden={locked}>
           {children}
         </div>
       )}

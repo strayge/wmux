@@ -1,9 +1,72 @@
 import type { WebContents, KeyboardInputEvent } from 'electron';
 import { withBrowserInputFocus } from './cdp-input-focus';
-import { BROWSER_CLICK_WORLD, dispatchBrowserDomClick } from './cdp-dom-click';
+
+/** Hiding the native window can suspend the compositor even with throttling disabled. */
+export function requireBrowserPaintWindow(win: Electron.BrowserWindow | null): void {
+  if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) {
+    throw new Error('Restore the hidden or minimized wmux window for clicks and screenshots. It does not need focus.');
+  }
+}
 
 export interface BrowserPageInputState {
-  click?: { x: number; y: number; status: 'accepted' | 'failed' };
+  document?: number;
+  click?: { x: number; y: number; status: 'pending' | 'pressed' | 'failed' };
+}
+
+/** Serialized into an isolated guest world; it never dispatches events or changes focus. */
+export function browserClickPreflight(x: number, y: number): boolean {
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+    throw new Error('Browser click point is outside the viewport');
+  }
+  let target = document.elementFromPoint(x, y);
+  if (!target) throw new Error('Browser click has no target');
+  while (target.shadowRoot) {
+    const inner = target.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === target) break;
+    target = inner;
+  }
+  for (let element: Element | null = target; element;) {
+    if (element.matches('iframe, frame, object, embed')) throw new Error('Browser clicks do not support embedded frames');
+    if (element.matches(':disabled, [inert], [aria-disabled="true"]')) throw new Error('Browser click target is disabled');
+    const control = element instanceof HTMLLabelElement ? element.control : element;
+    if (control?.matches(':disabled, [inert], [aria-disabled="true"]')) throw new Error('Browser click control is disabled');
+    if ((control instanceof HTMLInputElement && ['file', 'color'].includes(control.type)) || control instanceof HTMLSelectElement) {
+      throw new Error('Browser clicks cannot open a native picker');
+    }
+    element = element.parentElement ?? ((element.getRootNode() as ShadowRoot).host ?? null);
+  }
+  return true;
+}
+
+/** A hung guest cannot retain its input queue indefinitely; uncertain delivery is never replayed. */
+async function boundedInput<T>(operation: Promise<T>, message = 'Browser input timed out; outcome is unknown', timeout = 2000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), timeout);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+/** A cold hidden native view can acknowledge CDP while dropping all pointer input. */
+async function paintBrowserGuest(guest: WebContents, assertDocument: () => void): Promise<void> {
+  await boundedInput((async () => {
+    try {
+      const image = await guest.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true });
+      assertDocument();
+      if (!image.isEmpty()) return;
+    } catch { /* An empty or unavailable native capture needs a Chromium paint. */ }
+    assertDocument();
+    const paint = await guest.debugger.sendCommand('Page.captureScreenshot', {
+      format: 'png', clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
+    });
+    assertDocument();
+    if (typeof paint?.data !== 'string' || !paint.data.trim()) throw new Error('Browser cold paint unavailable');
+  })(), 'Browser cold paint timed out before mouse input', 5000);
+  assertDocument();
 }
 
 const NAMED_KEYS: Record<string, string> = {
@@ -73,43 +136,74 @@ export async function sendBrowserPageCommand(
   if (method.startsWith('Input.')) {
     if (method !== 'Input.dispatchMouseEvent' ||
         !['mousePressed', 'mouseReleased', 'mouseMoved', 'mouseWheel'].includes(String(params.type)) ||
-        !Number.isFinite(params.x) || !Number.isFinite(params.y)) {
-      throw new Error('Unsupported focus-routed browser input');
+        !Number.isFinite(params.x) || !Number.isFinite(params.y) || (params.x as number) < 0 || (params.y as number) < 0) {
+      throw new Error('Unsupported browser input');
     }
     if ((params.modifiers ?? 0) !== 0 || (params.pointerType ?? 'mouse') !== 'mouse') {
       throw new Error('Unsupported browser mouse modifiers or pointer type');
     }
+    const x = params.x as number, y = params.y as number;
+    const document = inputState.document ?? 0;
+    const assertDocument = (): void => {
+      assertLive();
+      if ((inputState.document ?? 0) !== document) throw new Error('Browser document changed before mouse input');
+    };
     if (params.type === 'mousePressed' || params.type === 'mouseReleased') {
+      const pressed = params.type === 'mousePressed';
       if (params.button !== 'left' || (params.clickCount ?? 1) !== 1 ||
-          (params.buttons !== undefined && params.buttons !== (params.type === 'mousePressed' ? 1 : 0))) {
-        throw new Error('Browser DOM clicks support only an unmodified single left click');
+          (params.buttons !== undefined && params.buttons !== (pressed ? 1 : 0))) {
+        throw new Error('Browser clicks support only an unmodified single left click');
       }
-      if (params.type === 'mouseReleased') {
+      const event = { type: params.type, x, y, button: 'left', buttons: pressed ? 1 : 0, clickCount: 1 };
+      if (!pressed) {
         const click = inputState.click;
-        if (!click || click.status !== 'accepted' || click.x !== params.x || click.y !== params.y) {
-          throw new Error('Browser mouse release has no matching accepted DOM click');
+        if (!click || click.status !== 'pressed' || click.x !== x || click.y !== y) {
+          throw new Error('Browser mouse release has no matching accepted press');
         }
+        // A down handler may move/remove its target. Never re-hit-test or repeat admission on release.
+        click.status = 'failed';
+        const result = await boundedInput(guest.debugger.sendCommand(method, event));
+        assertLive();
         inputState.click = undefined;
-        return {};
+        return result;
       }
-      if (inputState.click) throw new Error('Browser DOM click sequence is already active or failed');
-      return withBrowserInputFocus(guest, async () => {
-        assertLive();
-        const x = params.x as number, y = params.y as number;
-        // An uncertain or partially delivered action is never replayed on this endpoint.
-        inputState.click = { x, y, status: 'failed' };
-        await guest.executeJavaScriptInIsolatedWorld(BROWSER_CLICK_WORLD, [{
-          code: `(${dispatchBrowserDomClick.toString()})(${JSON.stringify(x)}, ${JSON.stringify(y)})`,
-        }], false);
-        assertLive();
-        inputState.click.status = 'accepted';
-        return {};
-      });
+      if (inputState.click) throw new Error('Browser click sequence is already active or failed');
+      const click: NonNullable<BrowserPageInputState['click']> = { x, y, status: 'pending' };
+      inputState.click = click;
+      try {
+        await paintBrowserGuest(guest, assertDocument);
+        const safe = await boundedInput(guest.executeJavaScriptInIsolatedWorld(1001, [{
+          code: `(${browserClickPreflight.toString()})(${JSON.stringify(x)}, ${JSON.stringify(y)})`,
+        }], false), 'Browser click preflight timed out before mouse press');
+        assertDocument();
+        if (safe !== true) throw new Error('Browser click preflight unavailable');
+        const result = await withBrowserInputFocus(guest, async () => {
+          assertDocument();
+          // Once dispatch begins, timeout or uncertain delivery must never permit replay.
+          click.status = 'failed';
+          const response = await boundedInput(guest.debugger.sendCommand(method, event));
+          assertLive();
+          return response;
+        });
+        click.status = 'pressed';
+        return result;
+      } catch (error) {
+        if (click.status === 'pending') inputState.click = undefined;
+        throw error;
+      }
     }
     if (inputState.click || (params.buttons ?? 0) !== 0 || (params.button ?? 'none') !== 'none') {
-      throw new Error('Browser DOM clicks do not support dragging or held mouse buttons');
+      throw new Error('Browser clicks do not support dragging or held mouse buttons');
     }
-    return guest.debugger.sendCommand(method, params);
+    const event: Record<string, unknown> = { type: params.type, x, y, button: 'none', buttons: 0 };
+    if (params.type === 'mouseWheel') {
+      if (!Number.isFinite(params.deltaX) || !Number.isFinite(params.deltaY)) throw new Error('Unsupported browser wheel delta');
+      event.deltaX = params.deltaX; event.deltaY = params.deltaY;
+    }
+    await paintBrowserGuest(guest, assertDocument);
+    const result = await boundedInput(guest.debugger.sendCommand(method, event));
+    assertLive();
+    return result;
   }
   if (method === 'DOM.focus') {
     return withBrowserInputFocus(guest, async () => {

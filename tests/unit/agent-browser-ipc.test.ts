@@ -8,7 +8,9 @@ import { createLeaf } from '../../src/renderer/store/split-utils';
 import type { PaneId, SurfaceId, WorkspaceId, SurfaceRef, SplitNode } from '../../src/shared/types';
 
 const registeredIpc = vi.hoisted(() => ({ handles: new Map<string, Function>(), events: new Map<string, Function>() }));
-const profiles = vi.hoisted(() => ({ prepare: vi.fn(async () => 'private-partition'), retire: vi.fn() }));
+const profiles = vi.hoisted(() => ({ retire: vi.fn() }));
+const views = vi.hoisted(() => ({ mountView: vi.fn(), commandView: vi.fn(), layoutView: vi.fn(), hibernateView: vi.fn() }));
+vi.mock('../../src/main/browser-views', () => ({ browserViews: views }));
 vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: profiles }));
 type TestStore = WorkspaceSlice & SurfaceSlice;
 const makeStore = () => create<TestStore>()((...args) => ({ ...createWorkspaceSlice(...args), ...createSurfaceSlice(...args) }));
@@ -92,18 +94,23 @@ describe('desktop IPC ownership', () => {
     } finally { start.mockRestore(); }
   });
 
-  it.each(['BROWSER_PREPARE_PROFILE', 'BROWSER_RETIRE_PROFILE'] as const)('gates %s on the exact desktop main frame', async (channel) => {
-    profiles.prepare.mockClear(); profiles.retire.mockClear();
+  it.each([
+    [IPC_CHANNELS.BROWSER_VIEW_MOUNT, views.mountView, ['slot', 'https://example.test/', undefined]],
+    [IPC_CHANNELS.BROWSER_VIEW_COMMAND, views.commandView, ['slot', { type: 'reload' }]],
+    [IPC_CHANNELS.BROWSER_VIEW_LAYOUT, views.layoutView, ['slot', { mode: 'hidden' }]],
+    [IPC_CHANNELS.BROWSER_VIEW_HIBERNATE, views.hibernateView, []],
+    [IPC_CHANNELS.BROWSER_RETIRE_PROFILE, profiles.retire, []],
+  ] as const)('gates %s on the exact desktop main frame', async (channel, operation, args) => {
+    operation.mockClear();
     const h = owner(); registerIpcHandlers(h.manager as any);
-    const handle = registeredIpc.handles.get(IPC_CHANNELS[channel])!;
-    const operation = channel === 'BROWSER_PREPARE_PROFILE' ? profiles.prepare : profiles.retire;
+    const handle = registeredIpc.handles.get(channel)!;
     expect(() => handle({ ...h.event, senderFrame: {} }, SURF)).toThrow('Unauthorized browser owner');
     const foreign = { ...h.sender, id: 99 };
     expect(() => handle({ sender: foreign, senderFrame: foreign.mainFrame }, SURF)).toThrow('Unauthorized browser owner');
     expect(() => handle(h.event, 42)).toThrow('Unauthorized browser owner');
     expect(operation).not.toHaveBeenCalled();
-    await handle(h.event, SURF);
-    expect(operation).toHaveBeenCalledExactlyOnceWith(h.sender, SURF);
+    await handle(h.event, SURF, ...args);
+    expect(operation).toHaveBeenCalledExactlyOnceWith(h.sender, SURF, ...args);
     h.sender.isDestroyed = () => true;
     expect(() => handle(h.event, SURF)).toThrow('Unauthorized browser owner');
     expect(operation).toHaveBeenCalledTimes(1);

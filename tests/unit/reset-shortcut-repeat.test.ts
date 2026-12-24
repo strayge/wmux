@@ -120,8 +120,8 @@ describe('Mac app shortcuts and editable focus', () => {
     });
     const pane = document.createElement('div');
     pane.dataset.paneId = paneId;
-    const guest = document.createElement('webview');
-    Object.assign(guest, { getWebContentsId: () => 42 });
+    const guest = document.createElement('div');
+    guest.dataset.browserGuestId = '42';
     pane.append(guest);
     host.append(pane);
     const leaf = () => findLeaf(useStore.getState().workspaces[0].splitTree, paneId)!;

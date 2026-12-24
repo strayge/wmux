@@ -2,9 +2,10 @@
 import { BrowserWindow } from 'electron';
 import { browserProfiles } from './browser-profiles';
 import { runBrowserCommand } from './browser-driver';
+import { requireBrowserPaintWindow } from './cdp-input';
 import { BROWSER_SURFACE_ID_RE } from '../shared/types';
 
-// A hidden webview must keep painting for background screenshots and navigation.
+// Hidden native views retain a lease for background screenshots and navigation.
 const KEEP_RENDERING_MS = 5 * 60_000;
 
 type Respond = (result: any) => void;
@@ -99,12 +100,17 @@ async function readyGuest(target: LocatedBrowser): Promise<Electron.WebContents>
   do {
     const guest = browserProfiles.guestFor(win.webContents, info.surfaceId);
     if (guest) {
-      if (guest.isDestroyed() || win.isDestroyed() || win.webContents.isDestroyed() || guest.hostWebContents !== win.webContents) {
+      if (guest.isDestroyed() || win.isDestroyed() || win.webContents.isDestroyed() || browserProfiles.hostForGuest(guest) !== win.webContents) {
         fail('Browser guest does not belong to its live host window', -32000);
       }
+      const partition = browserProfiles.partitionForGuest(guest);
       // A stale registration must not drive a guest after its logical tab closed.
       const current = await rendererCall(win, 'window.__wmux_listBrowsers?.() ?? []');
       if (!Array.isArray(current) || current.filter((row: BrowserInfo) => row.surfaceId === info.surfaceId).length !== 1) fail('Browser surface is closed or has a duplicate identity', -32000);
+      if (!partition || browserProfiles.partitionForGuest(guest) !== partition ||
+          browserProfiles.hostForGuest(guest) !== win.webContents || browserProfiles.guestFor(win.webContents, info.surfaceId) !== guest) {
+        fail('Browser guest changed during readiness', -32000);
+      }
       return guest;
     }
     await new Promise(resolve => setTimeout(resolve, 50));
@@ -114,7 +120,14 @@ async function readyGuest(target: LocatedBrowser): Promise<Electron.WebContents>
 
 /** Long explicit waits must not lose their wake lease midway through a command. */
 async function runWithLease(target: LocatedBrowser, guest: Electron.WebContents, method: string, params: any, started: number): Promise<any> {
-  if (target.win.isDestroyed() || target.win.webContents.isDestroyed() || guest.isDestroyed() || guest.hostWebContents !== target.win.webContents || browserProfiles.guestFor(target.win.webContents, target.info.surfaceId) !== guest) fail('Browser guest is no longer live in its host window', -32000);
+  const partition = browserProfiles.partitionForGuest(guest);
+  const assertLive = (): void => {
+    if (!partition || target.win.isDestroyed() || target.win.webContents.isDestroyed() || guest.isDestroyed() ||
+        browserProfiles.hostForGuest(guest) !== target.win.webContents || browserProfiles.partitionForGuest(guest) !== partition ||
+        browserProfiles.guestFor(target.win.webContents, target.info.surfaceId) !== guest) fail('Browser guest is no longer live in its host window', -32000);
+  };
+  assertLive();
+  if (method === 'browser.click' || method === 'browser.screenshot') requireBrowserPaintWindow(target.win);
   const renew = () => {
     if (!target.win.isDestroyed() && !target.win.webContents.isDestroyed()) {
       void rendererCall(target.win,
@@ -123,8 +136,11 @@ async function runWithLease(target: LocatedBrowser, guest: Electron.WebContents,
     }
   };
   const timer = setInterval(renew, Math.floor(KEEP_RENDERING_MS / 2));
-  try { return await runBrowserCommand(guest, method, params, started); }
-  finally { clearInterval(timer); }
+  try {
+    const result = await runBrowserCommand(guest, method, params, started);
+    assertLive();
+    return result;
+  } finally { clearInterval(timer); }
 }
 
 function validate(method: string, params: any): void {

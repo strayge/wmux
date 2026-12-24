@@ -49,7 +49,7 @@ export default function SessionMenu({ mode = 'load', onSelect, onClose }: Sessio
   };
 
   return (
-    <div ref={menuRef} className="session-menu">
+    <div ref={menuRef} className="session-menu" data-browser-cover>
       {isSave && (
         <input
           className="sidebar__save-input session-menu__save-input"
