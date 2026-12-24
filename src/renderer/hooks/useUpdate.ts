@@ -40,11 +40,13 @@ export function fallbackReleaseUrl(
  * machine; duplicating the IPC wiring is how they would drift.
  */
 export function useUpdate() {
+  const supported = window.wmux?.system?.platform === 'win32';
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [state, setState] = useState<UpdateState>(IDLE);
   const [upToDate, setUpToDate] = useState(false);
 
   useEffect(() => {
+    if (!supported) return;
     const wmux = (window as any).wmux;
     if (!wmux?.update) return;
 
@@ -69,9 +71,10 @@ export function useUpdate() {
       offAvailable?.();
       offState?.();
     };
-  }, []);
+  }, [supported]);
 
   const trigger = useCallback(async (): Promise<UpdateTriggerResult> => {
+    if (!supported) return { handled: false, reason: 'not_supported' };
     const api = (window as any).wmux?.update;
     if (!api) return { handled: false, reason: 'not_supported' };
     const openRelease = (result?: UpdateTriggerResult) => {
@@ -97,7 +100,7 @@ export function useUpdate() {
       openRelease();
       return { handled: false, reason: 'error' };
     }
-  }, [update]);
+  }, [supported, update]);
 
-  return { update, state, upToDate, trigger };
+  return { supported, update, state, upToDate, trigger };
 }

@@ -271,7 +271,9 @@ export class WindowManager {
       // The cost is the native caption buttons, since titleBarOverlay needs
       // that frame. The renderer draws its own in clear mode — see
       // WindowControls in the Titlebar.
-      ...(transparent
+      ...(process.platform === 'darwin'
+        ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 12 } }
+        : transparent
         ? { frame: false }
         : {
             titleBarStyle: 'hidden' as const,
@@ -363,7 +365,7 @@ export class WindowManager {
       bypass: guard?.bypass() ?? true,
       confirmed: entry.closeConfirmed,
       pending: entry.closePending,
-      toTray: guard?.toTray() ?? false,
+      toTray: process.platform === 'win32' && (guard?.toTray() ?? false),
       lastVisibleWindow: !this.getAllWindows().some(e => e !== entry && e.window.isVisible()),
     };
     let decision = decideClose(input);
@@ -608,6 +610,7 @@ export class WindowManager {
     material: WindowMaterial,
     sender?: Electron.WebContents,
   ): { needsRestart: boolean } {
+    if (process.platform !== 'win32') return { needsRestart: false };
     const wantsTransparent = needsTransparentWindow(enabled, material);
     let needsRestart = false;
 

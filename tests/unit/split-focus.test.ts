@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaneId } from '../../src/shared/types';
 import { useKeyboardShortcuts } from '../../src/renderer/hooks/useKeyboardShortcuts';
 import { useStore } from '../../src/renderer/store';
-import { createLeaf, findLeaf, getAllPaneIds } from '../../src/renderer/store/split-utils';
+import { createLeaf, findLeaf, getAllPaneIds, splitNode } from '../../src/renderer/store/split-utils';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -46,6 +46,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.unstubAllGlobals();
 });
 
 describe.each([
@@ -78,6 +79,47 @@ describe.each([
     const created = target.surfaces[target.activeSurfaceIndex];
     expect(created.id).not.toBe('surf-active');
     expect(created.shell).toBe('wsl.exe -d Ubuntu');
+  });
+
+  it.each(['darwin', 'win32'])('inherits the active terminal cwd only on Mac (%s)', (platform) => {
+    vi.stubGlobal('wmux', { system: { platform } });
+    const leaf = createLeaf();
+    leaf.surfaces[0].currentCwd = '/Users/dev/Project/Nested';
+    useStore.getState().createWorkspace({ title: 'ws', shell: '/bin/zsh', splitTree: leaf });
+    mount(leaf.paneId);
+
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', {
+        key, ctrlKey: true, shiftKey, bubbles: true, cancelable: true,
+      }));
+    });
+
+    const tree = useStore.getState().workspaces[0].splitTree;
+    const targetPane = key === 't' ? leaf.paneId : focused[0];
+    const target = findLeaf(tree, targetPane)!;
+    expect(target.surfaces[target.activeSurfaceIndex].cwd).toBe(platform === 'darwin' ? '/Users/dev/Project/Nested' : undefined);
+  });
+});
+
+describe('Mac cwd inheritance boundaries', () => {
+  it('uses the matched leaf and never copies startup commands, shell or cwd into unrelated targets', () => {
+    vi.stubGlobal('wmux', { system: { platform: 'darwin' } });
+    const first = createLeaf();
+    first.surfaces[0].currentCwd = '/a/Repo';
+    const tree = splitNode(first, first.paneId, 'pane-second' as PaneId, 'terminal', 'horizontal');
+    const second = findLeaf(tree, 'pane-second' as PaneId)!;
+    second.surfaces[0].currentCwd = '/b/Other';
+    second.surfaces[0].shell = 'ssh remote';
+    second.surfaces[0].startupCommands = ['must-not-copy'];
+    const split = splitNode(tree, second.paneId, 'pane-third' as PaneId, 'terminal', 'vertical');
+    const created = findLeaf(split, 'pane-third' as PaneId)!.surfaces[0];
+    expect(created).toEqual({ id: expect.any(String), type: 'terminal', cwd: '/b/Other' });
+    const wsId = useStore.getState().createWorkspace({ title: 'ws', splitTree: split });
+    const explicit = useStore.getState().addSurface(wsId, second.paneId, 'terminal', { cwd: '/explicit', startupCommands: ['run-here'] });
+    const browser = useStore.getState().addSurface(wsId, first.paneId, 'browser');
+    const ws = useStore.getState().workspaces[0];
+    expect(findLeaf(ws.splitTree, second.paneId)!.surfaces.find((s) => s.id === explicit)).toMatchObject({ cwd: '/explicit', startupCommands: ['run-here'] });
+    expect(findLeaf(ws.splitTree, first.paneId)!.surfaces.find((s) => s.id === browser)?.cwd).toBeUndefined();
   });
 });
 

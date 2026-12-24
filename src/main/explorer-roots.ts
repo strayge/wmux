@@ -9,7 +9,7 @@
 // showing a markdown tab still belongs to the folder its shell is in (the
 // renderer asks with that terminal's surface id — `pickRootSurface` in
 // explorer-state.ts). It is
-// normalized through `trustedWindowsCwd` (and then the realpath above), so a
+// normalized through `trustedLocalCwd` (and then the realpath above), so a
 // Git Bash `/c/Users/...` report and a PowerShell junction alias both land on
 // the same spelling main can jail against.
 //
@@ -19,7 +19,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { trustedWindowsCwd } from './ssh-detect';
+import { trustedLocalCwd } from './ssh-detect';
 
 export interface ExplorerRoot {
   /** Exactly what the shell reported, for display. */
@@ -37,7 +37,11 @@ const roots = new Map<string, ExplorerRoot>();
  * on EVERY prompt, and realpath is a syscall. Without the guard the explorer
  * would add a filesystem hit to every command the user runs.
  */
-export function reportExplorerCwd(surfaceId: string, cwd: string): void {
+export function reportExplorerCwd(
+  surfaceId: string,
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+): void {
   const trimmed = typeof cwd === 'string' ? cwd.trim() : '';
   if (!trimmed) {
     roots.delete(surfaceId);
@@ -51,20 +55,20 @@ export function reportExplorerCwd(surfaceId: string, cwd: string): void {
   // as-is — falling back to path.resolve on the raw string would coincidentally
   // land on a wrong-but-real Windows directory (e.g. /tmp -> C:\tmp). WSL's
   // /mnt/c/foo is deliberately left unresolved rather than guessed at.
-  const windowsCwd = trustedWindowsCwd(trimmed);
-  if (!windowsCwd) {
+  const localCwd = trustedLocalCwd(trimmed, platform);
+  if (!localCwd) {
     roots.delete(surfaceId);
     return;
   }
 
   let realRoot: string;
   try {
-    realRoot = fs.realpathSync.native(windowsCwd);
+    realRoot = fs.realpathSync.native(localCwd);
   } catch {
     // The directory may not exist locally at all — a remote path, or one
     // deleted under the shell. Store the resolved form anyway; listDir returns
     // not_found, which is the honest answer.
-    realRoot = path.resolve(windowsCwd);
+    realRoot = path.resolve(localCwd);
   }
   roots.set(surfaceId, { cwd: trimmed, realRoot });
 }

@@ -24,7 +24,8 @@ import { applyPrCommand } from './pr-metadata';
 import Titlebar from './components/Titlebar/Titlebar';
 import { dictationDelivery } from './utils/dictation-delivery';
 import type { DictationResult } from '../shared/dictation';
-import { useKeyboardShortcuts, matchesBinding } from './hooks/useKeyboardShortcuts';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
+import { claimsKeyEvent } from './utils/shortcut-binding';
 import SettingsWindow, { type SettingsTab } from './components/Settings/SettingsWindow';
 import CommandPalette from './components/CommandPalette/CommandPalette';
 import { lockAppNow, OPEN_SETTINGS_EVENT } from './utils/app-lock';
@@ -399,7 +400,7 @@ function handleSurfaceMetadata(cmd: any, ws: WorkspaceInfo, deps: MetaDeps): voi
       // Records the POSIX path separately so a pwsh report cannot erase the
       // WSL fallback its neighbours depend on — without this, the next WSL
       // pane in the workspace gets `--cd ~`.
-      deps.updateWorkspaceMetadata(ws.id, cwdReportPatch(pwd));
+      deps.updateWorkspaceMetadata(ws.id, cwdReportPatch(pwd, window.wmux?.system?.platform));
       // Also store cwd at the surface level so the tab label can show the project folder.
       if (pwd && cmd.surfaceId) patchSurface(ws, cmd.surfaceId, { currentCwd: pwd });
       break;
@@ -787,12 +788,12 @@ export default function App() {
   // Global keyboard listener for command palette toggle (Ctrl+Shift+P)
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent): void {
-      // matchesBinding lowercases single-letter keys before comparing — Shift
-      // uppercases e.key (Ctrl+Shift+P fires with e.key='P'), but bindings are
-      // stored lowercase. A naive e.key === binding.key here never matched.
-      const matches = matchesBinding(e, shortcuts.commandPalette);
-
-      if (matches) {
+      if (claimsKeyEvent(e, shortcuts, useStore.getState().keyboardPrefs, {
+        action: 'commandPalette',
+        terminal: !!(e.target as HTMLElement | null)?.closest?.('.xterm'),
+        target: e.target as HTMLElement | null,
+        inPage: !!(e.target as HTMLElement | null)?.closest?.('.agent-browser-viewer'),
+      })) {
         e.preventDefault();
         setCommandPaletteOpen((open) => !open);
         return;

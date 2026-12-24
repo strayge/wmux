@@ -73,9 +73,15 @@ export default function Titlebar({
   onToggleBrowser,
 }: TitlebarProps) {
   const t = useT();
-  const sidebarLabel = sidebarVisible
+  const mac = window.wmux?.system?.platform === 'darwin';
+  const settingsBinding = formatBinding(useStore((s) => s.shortcuts.openSettings));
+  const settingsAction = t('titlebar.settings', 'Settings');
+  const settingsLabel = settingsBinding ? `${settingsAction} (${settingsBinding})` : settingsAction;
+  const sidebarBinding = formatBinding(useStore((s) => s.shortcuts.toggleSidebar));
+  const sidebarAction = (sidebarVisible
     ? t('sidebar.collapse', 'Collapse sidebar (Ctrl+B)')
-    : t('app.expandSidebar', 'Expand sidebar (Ctrl+B)');
+    : t('app.expandSidebar', 'Expand sidebar (Ctrl+B)')).replace(/\s*\([^)]*\)$/, '');
+  const sidebarLabel = sidebarBinding ? `${sidebarAction} (${sidebarBinding})` : sidebarAction;
   // The tooltip names the CONFIGURED key, not the default: a rebound shortcut
   // advertised as Ctrl+Shift+X would teach the user a key that does nothing.
   const explorerBinding = formatBinding(useStore((s) => s.shortcuts.toggleExplorer));
@@ -97,7 +103,7 @@ export default function Titlebar({
   // developer tools moved to Settings → Help: neither is a per-session action,
   // and both keep their shortcuts and command-palette entries.
   return (
-    <div className="titlebar">
+    <div className={`titlebar${mac ? ' titlebar--mac' : ''}`}>
       <div className="titlebar__left">
         <img
           src={logoSrc}
@@ -185,14 +191,14 @@ export default function Titlebar({
         <button
           className="titlebar__btn"
           onClick={onSettingsClick}
-          title={t('titlebar.settings')}
-          aria-label={t('titlebar.settings')}
+          title={settingsLabel}
+          aria-label={settingsLabel}
         >
           <IconSettings />
         </button>
       </div>
       <div className="titlebar__right">
-        {frameless && <WindowControls />}
+        {!mac && frameless && <WindowControls />}
       </div>
     </div>
   );

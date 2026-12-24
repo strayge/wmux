@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import * as os from 'os';
 import * as path from 'path';
+import { EventEmitter } from 'node:events';
 import { IPC_CHANNELS } from '../../src/shared/types';
 
 const registeredHandlers = new Map<string, Function>();
@@ -17,6 +18,7 @@ vi.mock('electron', () => ({
     fromWebContents: () => null,
     getFocusedWindow: () => null,
   },
+  webContents: { fromId: () => null },
   clipboard: { readText: () => '', writeText: () => {} },
   shell: {},
   dialog: {},
@@ -41,7 +43,7 @@ vi.mock('../../src/main/git-worktree', () => ({
   probeRepo: (...args: any[]) => mockProbeRepo(...args),
 }));
 
-import { registerIpcHandlers } from '../../src/main/ipc-handlers';
+import { ptyManager, registerIpcHandlers } from '../../src/main/ipc-handlers';
 
 const WT = 'C:\\Users\\user\\AppData\\Local\\wmux\\wt\\repo\\feat-12345678';
 
@@ -61,6 +63,34 @@ describe('worktree IPC handlers (#366)', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it.runIf(process.platform === 'darwin')('refuses explorer external open before resolving a Mac script or app bundle', async () => {
+    const open = registeredHandlers.get(IPC_CHANNELS.EXPLORER_OPEN_IN_APP)!;
+    for (const relPath of ['run.command', 'Application.app']) {
+      expect(await open({}, 'surf-test', relPath)).toMatchObject({ code: 'not_supported' });
+    }
+  });
+
+  it.each(['darwin', 'win32'])('leaves absent PTY cwd native only on %s', async platform => {
+    const host = process.platform;
+    const sender = Object.assign(new EventEmitter(), { id: 901 });
+    const desktop = { webContents: sender, isDestroyed: () => false };
+    const create = vi.spyOn(ptyManager, 'create').mockReturnValue({
+      id: 'surf-cwd-default' as any, shell: '', launchShell: '', startupCommandsConsumed: false, reused: true,
+    });
+    try {
+      Object.defineProperty(process, 'platform', { value: platform });
+      registerIpcHandlers({ idForWebContents: () => 'win-fixture', getWindow: () => desktop } as any);
+      await registeredHandlers.get(IPC_CHANNELS.PTY_CREATE)!({ sender }, { shell: '', env: {}, startupCommands: ['pi --continue'] });
+      expect(create).toHaveBeenCalledWith(expect.objectContaining({
+        cwd: platform === 'win32' ? process.env.USERPROFILE || 'C:\\' : undefined,
+        startupCommands: ['pi --continue'],
+      }));
+    } finally {
+      Object.defineProperty(process, 'platform', { value: host });
+      create.mockRestore();
+    }
   });
 
   it('registers the worktree handlers', () => {

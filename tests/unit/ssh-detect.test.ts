@@ -153,7 +153,7 @@ describe('SshDetector precedence', () => {
 
   it('carries a trusted Git Bash cwd into a reported session', () => {
     const detector = new SshDetector(source({ 'surf-1': 100 }));
-    detector.reportCwd('surf-1', '/c/work/project');
+    detector.reportCwd('surf-1', '/c/work/project', 'win32');
     detector.reportCommand('surf-1', 'ssh -i keys/id host');
     expect(detector.detect('surf-1')?.workingDirectory).toBe('C:\\work\\project');
   });

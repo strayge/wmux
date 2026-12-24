@@ -4,18 +4,41 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 function contents(type: string) {
-  return { getType: () => type, setIgnoreMenuShortcuts: vi.fn() };
+  return { getType: () => type, setIgnoreMenuShortcuts: vi.fn(), on: vi.fn() };
 }
 
 it('keeps menu accelerators such as Window → Close (Ctrl+W) away from a browser guest', () => {
   const guest = contents('webview');
-  ignoreMenuShortcutsInGuest(guest as any);
+  const quit = vi.fn();
+  ignoreMenuShortcutsInGuest(guest as any, quit, 'win32');
   expect(guest.setIgnoreMenuShortcuts).toHaveBeenCalledWith(true);
+  expect(guest.on).not.toHaveBeenCalled();
+  expect(quit).not.toHaveBeenCalled();
+});
+
+it('quits once on an exact Mac guest Cmd+Q keydown without enabling menu shortcuts', () => {
+  const guest = contents('webview');
+  const quit = vi.fn();
+  ignoreMenuShortcutsInGuest(guest as any, quit, 'darwin');
+  const [name, beforeInput] = guest.on.mock.calls[0];
+  expect(name).toBe('before-input-event');
+  const event = { preventDefault: vi.fn() };
+  const input = { type: 'keyDown', key: 'q', meta: true, control: false, alt: false, shift: false, isAutoRepeat: false };
+  beforeInput(event, input);
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(quit).toHaveBeenCalledOnce();
+  for (const other of [
+    { key: 'w' }, { key: 'c' }, { key: 'v' }, { control: true }, { shift: true },
+    { alt: true }, { meta: false }, { isAutoRepeat: true }, { type: 'keyUp' }, { type: 'char' },
+  ]) beforeInput(event, { ...input, ...other });
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(quit).toHaveBeenCalledOnce();
+  expect(guest.setIgnoreMenuShortcuts).toHaveBeenCalledExactlyOnceWith(true);
 });
 
 it.each(['window', 'remote', 'backgroundPage'])('leaves the menu alone for %s contents', (type) => {
   const other = contents(type);
-  ignoreMenuShortcutsInGuest(other as any);
+  ignoreMenuShortcutsInGuest(other as any, vi.fn());
   expect(other.setIgnoreMenuShortcuts).not.toHaveBeenCalled();
 });
 
@@ -87,9 +110,9 @@ function webviewBlocksOfHardenWebContents(source: string): string[] {
   return blocks;
 }
 
-it('hardenWebContents calls ignoreMenuShortcutsInGuest(contents) inside its webview block', () => {
+it('hardenWebContents gives the guest handler the application quit callback', () => {
   const source = fs.readFileSync(path.resolve(__dirname, '../../src/main/index.ts'), 'utf8');
   const blocks = webviewBlocksOfHardenWebContents(source);
   expect(blocks.length).toBeGreaterThan(0);
-  expect(blocks.some((b) => /\bignoreMenuShortcutsInGuest\(\s*contents\s*\)/.test(b))).toBe(true);
+  expect(blocks.some((b) => /\bignoreMenuShortcutsInGuest\(\s*contents,\s*\(\)\s*=>\s*app\.quit\(\)\s*\)/.test(b))).toBe(true);
 });

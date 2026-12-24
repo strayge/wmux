@@ -5,13 +5,17 @@ description: How a wmux release is cut and shipped - the version bump and tag, t
 
 # Releasing wmux
 
-CI builds and publishes every release. Pushing a `v<version>` tag runs `.github/workflows/release.yml` on `windows-latest`, which publishes three assets to a GitHub release:
+CI builds and publishes Windows releases. Pushing a `v<version>` tag runs `.github/workflows/release.yml`: the Ubuntu POSIX suites gate the `windows-latest` build, which publishes three assets to a GitHub release:
 
 - `wmux-<version>-setup.exe`, the NSIS installer
 - `wmux-<version>-win-x64.zip`, the portable zip
 - `latest.yml`, which installed copies read to auto-update through the installer
 
 Don't build or upload a release by hand. Only this workflow produces the installer that `latest.yml` points at.
+
+## Local macOS package
+
+`npm run build:mac` builds an arm64 `.app` directory with `--publish never`, after main, resource verification and renderer builds. This is separate from Windows CI: `local.wmux.macos`, ad-hoc signing (`identity: "-"`), no notarization or hardened runtime. It is not a universal/x64 package or a published auto-update channel. `postinstall`/`prebuild` run `scripts/prepare-darwin-executables.mjs` to restore executable bits on node-pty's Darwin `spawn-helper` and `src/cli-bin/wmux`; verify those bits and the matching Darwin prebuild inside the bundle.
 
 Run the commands below in Git Bash (`rm -rf`, `VAR=1 cmd` and `$(mktemp -d)` fail in PowerShell), in the checkout that has `master`, where `origin` is amirlehmam/wmux. The `gh` commands pass `--repo amirlehmam/wmux` because a checkout may also have a fork remote.
 
@@ -72,6 +76,7 @@ In order. Each of these fails the run before anything is published:
 
 | Step | Fails when |
 |---|---|
+| `npm run test:posix` (Ubuntu job) | A shell/git-dependent suite fails; `WMUX_REQUIRE_POSIX=1` prevents silently skipping missing tools. |
 | `npm test` | Any unit test fails, including the renderer typecheck (`tests/unit/renderer-typecheck.test.ts`) and `tests/unit/packaging.test.ts`, which is where a missing `extraResources` entry shows up. |
 | `npm run build:main` | `tsc` fails for main, preload, shared or the CLI. |
 | `npm run verify:resources` | A `resources/` copy differs from its source. |
@@ -134,7 +139,7 @@ git push origin master
 
 - A runtime resource that `src/main/` resolves through `process.resourcesPath` needs an `extraResources` entry. `packaging.test.ts` finds these only as a string literal right after `process.resourcesPath` (`path.join(process.resourcesPath, '<name>', …)`) in a top-level `src/main/*.ts` file, and compares only the first path segment. A computed path, or a lookup in a subdirectory, escapes the test; `codex-bin` and `codex-bin-ps` are already computed in `codex-launcher.ts`. Check those in a packaged build.
 - The CLI ships file by file under `resources/cli/`, outside the asar. Every `src/cli/` file that runs in an install needs its own `dist/cli/<name>.js` entry: one that a shipped CLI file imports, and one that main launches by path (as `pty-manager.ts` launches `wmux-codex.js`). `packaging.test.ts` catches only the imports, and since `cli` is already packaged, a missing `cli/<name>.js` lookup passes. It follows only `./` sibling imports, so keep CLI imports that way: a `../shared/…` import would ship a CLI that fails with `MODULE_NOT_FOUND`. An npm package the CLI imports needs a `node_modules/<pkg>` → `cli/node_modules/<pkg>` entry (as `ws` has), and the test sees only single-line imports.
-- `src/shell-integration/` ships whole through `extraResources`, so every file added there reaches users.
+- `src/shell-integration/` ships whole through `extraResources`, including hidden macOS `zsh/.zshenv`, `.zprofile` and `.zshrc` via the explicit `**/.*` filter. Keep it: default globs omit the wrappers.
 - To try a packaging change before tagging, build it locally. Never dispatch `release.yml` to test, since every run publishes. On a checkout path without spaces (node-gyp and electron-builder's winCodeSign both break on one), run `rm -rf dist release && npm run build:main && npx vite build && npx electron-builder --win --dir --publish never`. Then inspect `release/win-unpacked/resources/` and `npx asar list release/win-unpacked/resources/app.asar`. `--dir` skips the installer, so a change to the `nsis` block or `build/installer.nsh` needs the same command without `--dir`.
 
 ## Check that a fix shipped

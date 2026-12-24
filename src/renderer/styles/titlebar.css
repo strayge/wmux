@@ -10,6 +10,11 @@
   padding: 0 8px;
 }
 
+/* Native traffic lights stay at the left; retain the compact existing bar. */
+.titlebar--mac {
+  padding-left: 80px;
+}
+
 .titlebar__left {
   display: flex;
   align-items: center;
@@ -79,6 +84,10 @@
      way the native overlay does — the top-right corner is an infinitely large
      mouse target only if nothing sits between it and Close. */
   margin-right: -8px;
+}
+
+.titlebar--mac .titlebar__right {
+  display: none;
 }
 
 /* Caption buttons for frameless (clear-transparency) windows. The reserved

@@ -3,7 +3,7 @@ import { QuickLaunchProfile, SavedLayout } from '../../shared/types';
 import { DEFAULT_INACTIVE_PANE_DIM_PCT } from '../../shared/inactive-pane-dim';
 import { DEFAULT_FOCUSED_PANE_BORDER_PCT } from '../../shared/focused-pane-border';
 import { INDEX_MODIFIER_CHOICES, IndexModifiers, reconcileIndexModifiers } from '../utils/index-shortcuts';
-import { bindingsEqual } from '../utils/shortcut-binding';
+import { bindingsEqual, shortcutPlatform } from '../utils/shortcut-binding';
 import type { BellStyle } from '../utils/terminal-bell';
 import type { RightClickMode } from '../utils/terminal-right-click';
 import type { WorkspaceLayout } from './split-utils';
@@ -135,6 +135,7 @@ export interface ShortcutBinding {
   ctrl?: boolean;
   shift?: boolean;
   alt?: boolean;
+  meta?: boolean;
 }
 
 export type ShortcutAction =
@@ -213,7 +214,7 @@ export type ShortcutAction =
 
 // ─── Default shortcuts ────────────────────────────────────────────────────────
 
-export const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutBinding> = {
+const WINDOWS_SHORTCUTS: Record<ShortcutAction, ShortcutBinding> = {
   newWorkspace:      { key: 'n', ctrl: true },
   newWindow:         { key: 'n', ctrl: true, shift: true },
   closeWorkspace:    { key: 'w', ctrl: true, shift: true },
@@ -339,6 +340,24 @@ export const DEFAULT_SHORTCUTS: Record<ShortcutAction, ShortcutBinding> = {
   refreshSurface:         { key: 'F5' },
 };
 
+/** Platform defaults never rewrite a saved binding from another host. */
+export function defaultShortcutsForPlatform(platform: string): Record<ShortcutAction, ShortcutBinding> {
+  if (platform !== 'darwin') return { ...WINDOWS_SHORTCUTS };
+  const defaults = Object.fromEntries(Object.entries(WINDOWS_SHORTCUTS).map(([action, binding]) => {
+    const { ctrl, ...rest } = binding;
+    return [action, ctrl ? { ...rest, meta: true } : rest];
+  })) as Record<ShortcutAction, ShortcutBinding>;
+  // Cmd+Tab belongs to macOS, and Cmd+Shift+W already closes a workspace.
+  defaults.nextSurface = WINDOWS_SHORTCUTS.nextSurface;
+  defaults.prevSurface = WINDOWS_SHORTCUTS.prevSurface;
+  defaults.closeWindow = { key: '' };
+  defaults.copy = { key: 'c', meta: true };
+  defaults.paste = { key: 'v', meta: true };
+  return defaults;
+}
+
+export const DEFAULT_SHORTCUTS = defaultShortcutsForPlatform(shortcutPlatform());
+
 // ─── Shortcut default promotions (#249) ──────────────────────────────────────
 // Changing a value in DEFAULT_SHORTCUTS reaches almost nobody on its own:
 // `setShortcut` persists the WHOLE merged table, so the first rebind of any
@@ -419,6 +438,7 @@ const SHORTCUT_PROMOTIONS: ReadonlyArray<ShortcutPromotion> = [
 export function loadShortcuts(): Record<ShortcutAction, ShortcutBinding> {
   const stored = loadPersisted<Record<ShortcutAction, ShortcutBinding>>(STORAGE_KEYS.shortcuts);
   const merged: Record<ShortcutAction, ShortcutBinding> = { ...DEFAULT_SHORTCUTS, ...stored };
+  if (shortcutPlatform() === 'darwin') return merged;
 
   const rev = loadPersisted<ShortcutDefaultsState>(STORAGE_KEYS.shortcutDefaults).shortcutDefaultRev ?? 0;
   const due = SHORTCUT_PROMOTIONS.filter((p) => rev < p.current);
@@ -1133,10 +1153,9 @@ export interface KeyboardPrefs {
 }
 
 export const DEFAULT_KEYBOARD_PREFS: KeyboardPrefs = {
-  // Both defaults reproduce the pre-1.14.0 hardcoded listeners exactly — this
-  // issue asked for the ability to change them, not for different ones.
-  workspaceIndexModifiers: 'ctrl',
-  surfaceIndexModifiers: 'ctrl-alt',
+  // Keep Windows' digit row unchanged; Mac defaults do not rewrite saved modes.
+  workspaceIndexModifiers: shortcutPlatform() === 'darwin' ? 'meta' : 'ctrl',
+  surfaceIndexModifiers: shortcutPlatform() === 'darwin' ? 'meta-alt' : 'ctrl-alt',
 };
 
 /** Merge stored keyboard prefs over the defaults, then enforce the invariant. */

@@ -18,7 +18,7 @@ import GitWorkingView from './GitWorkingView';
 import GitBranchView from './GitBranchView';
 import GitGraphView from './GitGraphView';
 import { requestFocusSurface } from './open-git';
-import { terminalsByWorktree, worktreeForCwd, type TerminalLocation } from './worktree-terminals';
+import { pathKey, terminalsByWorktree, worktreeForCwd, type TerminalLocation } from './worktree-terminals';
 import '../../styles/diff.css';
 import '../../styles/git.css';
 
@@ -151,8 +151,8 @@ export default function GitPane({ surfaceId, cwd, surface, onPatch }: Readonly<P
 
   const usable = useMemo(() => (repo?.worktrees ?? []).filter((w) => !w.bare && !w.prunable), [repo]);
   const selected = useMemo(() => {
-    const want = surface.gitWorktree?.replace(/\\/g, '/').toLowerCase();
-    const byPick = want ? usable.find((w) => w.path.replace(/\\/g, '/').toLowerCase() === want) : undefined;
+    const want = pathKey(surface.gitWorktree);
+    const byPick = want ? usable.find((w) => pathKey(w.path) === want) : undefined;
     if (byPick) return byPick;
     const containing = worktreeForCwd(usable.map((w) => w.path), cwd);
     return usable.find((w) => w.path === containing) ?? usable[0] ?? null;

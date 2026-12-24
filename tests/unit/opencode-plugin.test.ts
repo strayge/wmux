@@ -130,9 +130,10 @@ describe('resolveNodeRuntime (#187)', () => {
 
   it('rejects opencode.exe and finds a real node instead', async () => {
     const { resolveNodeRuntime } = await internals();
-    const nodePath = path.join('C:\\Program Files\\nodejs', 'node.exe');
+    const programFiles = path.resolve('Program Files');
+    const nodePath = path.join(programFiles, 'nodejs', 'node.exe');
     const runtime = resolveNodeRuntime(
-      { ProgramFiles: 'C:\\Program Files' },
+      { ProgramFiles: programFiles },
       'C:\\Users\\stefan\\.opencode\\bin\\opencode.exe',
       'win32',
       only(nodePath),
@@ -159,8 +160,9 @@ describe('resolveNodeRuntime (#187)', () => {
 
   it('keeps using the host when the host is node — the Claude Code case', async () => {
     const { resolveNodeRuntime } = await internals();
-    const runtime = resolveNodeRuntime({}, 'C:\\Program Files\\nodejs\\node.exe', 'win32', () => false);
-    expect(runtime).toEqual({ file: 'C:\\Program Files\\nodejs\\node.exe', electron: false });
+    const execPath = path.resolve('Program Files', 'nodejs', 'node.exe');
+    const runtime = resolveNodeRuntime({}, execPath, 'win32', () => false);
+    expect(runtime).toEqual({ file: execPath, electron: false });
   });
 });
 

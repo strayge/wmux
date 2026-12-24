@@ -27,6 +27,7 @@ interface PaletteItem {
 
 function formatBinding(binding: ShortcutBinding): string {
   const parts: string[] = [];
+  if (binding.meta) parts.push('Cmd');
   if (binding.ctrl) parts.push('Ctrl');
   if (binding.alt) parts.push('Alt');
   if (binding.shift) parts.push('Shift');

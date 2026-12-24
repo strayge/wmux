@@ -68,12 +68,16 @@ export class AgentManager {
     // a blind timer; one delivery path means one idea of "ready".
     const created = this.ptyManager.create({
       shell: '',  // Use default shell (resolves to pwsh/powershell/bash, not hardcoded cmd.exe)
-      cwd: params.cwd || process.env.USERPROFILE || 'C:\\',
+      cwd: params.cwd || (process.platform === 'darwin' ? '' : process.env.USERPROFILE || 'C:\\'),
       // Straight to PtyManager.create(), not through resolveSurfaceEnv
       // (surface-env.ts): that filter drops every WMUX_* key, these included.
       env: { ...(params.env || {}), WMUX_AGENT_ID: agentId, WMUX_AGENT_LABEL: params.label },
       startupCommands: [params.cmd],
     });
+    if (created.cwdFallback) {
+      this.ptyManager.kill(created.id);
+      throw new Error(`Cannot spawn agent: working directory ${JSON.stringify(params.cwd)} is unavailable. Choose an existing --cwd or omit --cwd to use the default directory.`);
+    }
     const surfaceId = created.id;
 
     const info: AgentInfo = {

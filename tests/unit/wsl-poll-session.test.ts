@@ -10,7 +10,7 @@ vi.mock('../../src/main/system32', async (importOriginal) => ({
   wslExecutable: () => fakeState.exe,
   wslSystemRoot: () => fakeState.cwd,
 }));
-// A UNC path means nothing to this (Linux) test's file system: `statSync` of one answers for the directory it stands for.
+// A UNC path means nothing to the POSIX test host: `statSync` answers for the directory it stands for.
 vi.mock('fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs')>();
   const standsFor = (p: unknown): unknown => {
@@ -47,7 +47,7 @@ import { git, makeTmpDir } from '../helpers/git-repo';
  */
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-describe.skipIf(!hasPosixTools(['git']))('a 60 s session of the three pollers on a WSL folder', () => {
+describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'stat-c', 'sha1sum', 'awk']))('a 60 s session of the three pollers on a WSL folder', () => {
   let tmp: string;
   let repo: string;
   let counter: WslSpawnCounter;

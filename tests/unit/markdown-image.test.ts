@@ -6,7 +6,7 @@ import {
   MAX_IMAGE_BYTES,
   bytesMatchExtension,
   readMarkdownImage,
-  resolveImagePath,
+  resolveImagePath as resolveForPlatform,
   sniffImageType,
 } from '../../src/main/markdown-image';
 
@@ -16,7 +16,8 @@ import {
 
 const DOC = 'C:\\Users\\me\\notes\\README.md';
 
-describe('resolveImagePath', () => {
+describe('resolveImagePath on Windows', () => {
+  const resolveImagePath = (doc: string | null, src: string) => resolveForPlatform(doc, src, 'win32');
   it('resolves a relative src against the document folder', () => {
     expect(resolveImagePath(DOC, 'img/a.png')).toEqual({ path: 'C:\\Users\\me\\notes\\img\\a.png' });
     expect(resolveImagePath(DOC, './a.png')).toEqual({ path: 'C:\\Users\\me\\notes\\a.png' });
@@ -72,6 +73,25 @@ describe('resolveImagePath', () => {
   it('refuses a base that is not a markdown document', () => {
     expect(resolveImagePath('C:\\Users\\me\\x.exe', 'a.png')).toMatchObject({ code: 'unsupported_path' });
     expect(resolveImagePath('notes/README.md', 'a.png')).toMatchObject({ code: 'unsupported_path' });
+  });
+});
+
+describe('resolveImagePath on macOS', () => {
+  const doc = '/Users/test/my notes/README.md';
+  const resolve = (src: string) => resolveForPlatform(doc, src, 'darwin');
+
+  it('resolves local image references without losing spaces, case or Unicode', () => {
+    expect(resolve('../Фото%201.png?raw=true#view')).toEqual({ path: '/Users/test/Фото 1.png' });
+    expect(resolve('file://localhost/tmp/a%20b.png')).toEqual({ path: '/tmp/a b.png' });
+    expect(resolve('file:///tmp/x.png')).toEqual({ path: '/tmp/x.png' });
+    expect(resolveForPlatform(null, '/tmp/x.png', 'darwin')).toEqual({ path: '/tmp/x.png' });
+  });
+
+  it('rejects network paths and relative references without a document', () => {
+    for (const src of ['//host/share/x.png', 'file://host/share/x.png', '%2F%2Fhost/share/x.png']) {
+      expect(resolve(src)).toMatchObject({ code: 'unc_refused' });
+    }
+    expect(resolveForPlatform(null, 'x.png', 'darwin')).toMatchObject({ code: 'unsupported_path' });
   });
 });
 
@@ -144,6 +164,12 @@ describe('readMarkdownImage', () => {
     PNG.copy(big);
     fs.writeFileSync(path.join(dir, 'big.png'), big);
     expect(await readMarkdownImage(doc, 'big.png')).toMatchObject({ code: 'too_large' });
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses a symlink even when the target is an image', async () => {
+    fs.writeFileSync(path.join(dir, 'real.png'), PNG);
+    fs.symlinkSync('real.png', path.join(dir, 'link.png'));
+    expect(await readMarkdownImage(doc, 'link.png')).toMatchObject({ code: 'symlink' });
   });
 
   it('refuses a missing file and a directory', async () => {

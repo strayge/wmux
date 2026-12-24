@@ -957,9 +957,9 @@ describe('useTerminal history ownership wiring', () => {
     expect(source).toContain('retained.attach(onData, onExit, afterParsed)');
     expect(source).toMatch(/const afterParsed = \(callback: \(\) => void\) => \{\s*terminal\.write\('', \(\) => \{ if \(isCurrent\(\)\) callback\(\); \}\);/);
     expect(source).toContain('window.wmux.pty.onData(id, onData), window.wmux.pty.onExit(id, onExit)');
-    expect(source).toContain('const reflows = !!ptyIdRef.current &&');
+    expect(source).toContain("const conptyReflow = window.wmux?.system?.platform === 'win32'");
     expect(source).toMatch(/create: \(inheritCursor\) => \{[\s\S]*?inheritCursor \? terminal : proposeInitialDims\(fitAddon\)/);
-    expect(source).toContain('conptyInheritCursor: inheritCursor');
+    expect(source).toContain("conptyInheritCursor: window.wmux?.system?.platform === 'win32' && inheritCursor");
   });
   it('only reaps an abandoned new process for a closed surface with no replacement owner', () => {
     expect(source).toContain('if (!created.reused && !open && (!replacement || replacement === terminal)) window.wmux.pty.kill(created.id)');

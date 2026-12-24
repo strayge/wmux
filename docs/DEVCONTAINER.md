@@ -1,8 +1,9 @@
 # Driving wmux from a devcontainer
 
-wmux runs on Windows, but a Claude Code session often does not: it runs in a
-Linux devcontainer on top of WSL2 + Docker. Nothing in that container can open
-`\\.\pipe\wmux`, so the `wmux` CLI, the Claude Code hooks and the shell
+This guide covers Windows-hosted wmux with a Claude Code session in a
+Linux devcontainer on top of WSL2 + Docker. macOS Apple Silicon builds support
+local workflows only; this WSL bridge setup does not apply there. Nothing in that
+container can open `\\.\pipe\wmux`, so the `wmux` CLI, the Claude Code hooks and the shell
 integration all fail silently — panes show no cwd or git branch, the sidebar
 never leaves "Running", and `wmux agent spawn` cannot reach the app at all.
 
@@ -26,8 +27,9 @@ long-running command, and two environment variables.
 
 Three hops, one protocol. The container speaks the same JSON-RPC (V2) and
 line (V1) protocol it would speak to a local pipe; only the socket underneath
-changes. Auth is unchanged end to end — every request still carries the wmux
-instance's pipe token, which `wmux bridge` forwards without inspecting.
+changes. Auth is unchanged end to end: `wmux bridge` forwards the instance's
+pipe token without inspecting it. Only `ping`, `system.identify` and
+`system.capabilities` are public.
 
 The bridge deliberately runs **inside WSL2**, not on Windows. Under WSL2's
 default **NAT** networking, `0.0.0.0` there is the distro's own network
@@ -98,8 +100,8 @@ Set-NetFirewallHyperVVMSetting -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}' -D
 ```
 
 Mirrored mode **plus** that setting puts wmux's control pipe on the LAN. The
-pipe token still authenticates every request, so this is exposure rather than an
-open door — but it is not a default anything should pick for you, so `--wsl`
+pipe token still protects workspace data and commands, but the public probes
+are exposed. This is not a default anything should pick for you, so `--wsl`
 refuses under mirrored mode and tells you to name an address:
 
 ```bash
@@ -402,9 +404,9 @@ workspace path instead.
   required. Use it where the networking mode makes a TCP bind hard to reason
   about; see [Unix socket instead of a port](#unix-socket-instead-of-a-port).
 - The bridge authenticates nothing and parses nothing — it copies bytes. wmux's
-  own pipe server verifies the per-instance token on every request, V1
-  (`auth <token> …`) and V2 (`token` field) alike, so the bridge grants no
-  access that the token does not already grant.
+  own pipe server verifies the per-instance token for non-public requests,
+  both V1 (`auth <token> …`) and V2 (`token` field). The bridge does not add
+  permissions.
 - The token is per-instance and rotates on restart. Pass it through the
   environment; do not commit it.
 - `npiperelay.exe` is fetched over HTTPS from a pinned release tag, and its

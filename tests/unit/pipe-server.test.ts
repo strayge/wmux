@@ -1,11 +1,44 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import fs from 'fs';
 import net from 'net';
-import { PipeServer } from '../../src/main/pipe-server';
+import path from 'path';
+import { spawn } from 'child_process';
+import { PipeServer, classifySocketProbeError } from '../../src/main/pipe-server';
 
-// Each test gets a unique pipe name to avoid reuse conflicts on Windows
+// Each test gets a unique endpoint to avoid reuse conflicts.
 let testCounter = 0;
+const unixPaths: string[] = [];
+const unixDirs: string[] = [];
 function uniquePipe(): string {
-  return `\\\\.\\pipe\\wmux-test-${process.pid}-${++testCounter}`;
+  if (process.platform === 'win32') return `\\\\.\\pipe\\wmux-test-${process.pid}-${++testCounter}`;
+  const socketPath = path.join('/tmp', `wmux-test-${process.pid}-${++testCounter}.sock`);
+  unixPaths.push(socketPath);
+  return socketPath;
+}
+
+function privateSocketPath(): { dir: string; socketPath: string } {
+  const dir = fs.mkdtempSync(path.join('/tmp', 'wmux-pipe-test-'));
+  fs.chmodSync(dir, 0o700);
+  unixDirs.push(dir);
+  return { dir, socketPath: path.join(dir, 'wmux.sock') };
+}
+
+function once<T>(emitter: { once(event: string, listener: (value: T) => void): unknown }, event: string): Promise<T> {
+  return new Promise((resolve) => emitter.once(event, resolve));
+}
+
+async function leaveStaleSocket(socketPath: string): Promise<void> {
+  const child = spawn(process.execPath, ['-e', `
+    const net = require('net');
+    net.createServer(() => {}).listen(process.env.SOCK, () => process.stdout.write('ready\\n'));
+  `], { env: { ...process.env, SOCK: socketPath }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.once('data', () => resolve());
+    child.once('error', reject);
+    child.once('exit', (code) => reject(new Error(`stale socket helper exited early: ${code}`)));
+  });
+  child.kill('SIGKILL');
+  await once(child, 'exit');
 }
 
 function connectAndSend(pipePath: string, message: string): Promise<string> {
@@ -26,11 +59,23 @@ function connectAndSend(pipePath: string, message: string): Promise<string> {
   });
 }
 
+describe('socket probe classification', () => {
+  it('only treats ECONNREFUSED as confirmation that an endpoint is stale', () => {
+    const error = (code: string) => Object.assign(new Error(code), { code });
+    expect(classifySocketProbeError(error('ECONNREFUSED'))).toBe('refused');
+    expect(classifySocketProbeError(error('ENOENT'))).toBe('missing');
+    expect(classifySocketProbeError(error('EACCES'))).toBe('ambiguous');
+    expect(classifySocketProbeError(error('ETIMEDOUT'))).toBe('ambiguous');
+  });
+});
+
 describe('PipeServer', () => {
   let server: PipeServer;
 
   afterEach(() => {
     server?.stop();
+    while (unixPaths.length > 0) fs.rmSync(unixPaths.pop()!, { force: true });
+    while (unixDirs.length > 0) fs.rmSync(unixDirs.pop()!, { recursive: true, force: true });
   });
 
   it('responds to V1 ping', async () => {
@@ -305,6 +350,102 @@ describe('PipeServer', () => {
       expect(parsed.result).toEqual({ ok: true });
     }
   });
+
+  it.skipIf(process.platform === 'win32')('removes a confirmed stale socket after lock acquisition', async () => {
+    const { dir, socketPath } = privateSocketPath();
+    await leaveStaleSocket(socketPath);
+    expect(fs.lstatSync(socketPath).isSocket()).toBe(true);
+
+    server = new PipeServer(socketPath);
+    const listening = once<void>(server, 'listening');
+    server.start({ allowStaleCleanup: true, staleSocketDir: dir });
+    await listening;
+
+    expect(await connectAndSend(socketPath, 'ping')).toBe('pong');
+  });
+
+  it.skipIf(process.platform === 'win32')('does not remove a stale socket before lock acquisition', async () => {
+    const { socketPath } = privateSocketPath();
+    await leaveStaleSocket(socketPath);
+
+    server = new PipeServer(socketPath);
+    const failed = once<Error>(server, 'startupError');
+    server.start();
+    expect((await failed).message).toMatch(/without the instance lock/);
+    expect(fs.lstatSync(socketPath).isSocket()).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('leaves a replacement socket alone when a previous listener refused the probe', async () => {
+    const { dir, socketPath } = privateSocketPath();
+    await leaveStaleSocket(socketPath);
+    const replacement = net.createServer();
+    server = new PipeServer(socketPath, '', async () => {
+      fs.renameSync(socketPath, path.join(dir, 'old.sock'));
+      await new Promise<void>((resolve, reject) => replacement.listen(socketPath, resolve).once('error', reject));
+      return 'refused';
+    });
+    try {
+      const failed = once<Error>(server, 'startupError');
+      server.start({ allowStaleCleanup: true, staleSocketDir: dir });
+      expect((await failed).message).toMatch(/changed during stale cleanup/);
+      expect(fs.lstatSync(socketPath).isSocket()).toBe(true);
+    } finally {
+      replacement.close();
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('does not unlink after an ambiguous or timed-out probe', async () => {
+    const { dir, socketPath } = privateSocketPath();
+    await leaveStaleSocket(socketPath);
+
+    server = new PipeServer(socketPath, '', async () => 'ambiguous');
+    const failed = once<Error>(server, 'startupError');
+    server.start({ allowStaleCleanup: true, staleSocketDir: dir });
+    expect((await failed).message).toMatch(/Could not confirm/);
+    expect(fs.lstatSync(socketPath).isSocket()).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('bounds a disappeared-endpoint retry without unlinking', async () => {
+    const { dir, socketPath } = privateSocketPath();
+    await leaveStaleSocket(socketPath);
+    let probes = 0;
+
+    server = new PipeServer(socketPath, '', async () => {
+      probes++;
+      return 'missing';
+    });
+    const failed = once<Error>(server, 'startupError');
+    server.start({ allowStaleCleanup: true, staleSocketDir: dir });
+    expect((await failed).message).toMatch(/bounded retry/);
+    expect(probes).toBe(2);
+    expect(fs.lstatSync(socketPath).isSocket()).toBe(true);
+  });
+
+  it.skipIf(process.platform === 'win32')('refuses to delete an unexpected file at the socket path', async () => {
+    const { dir, socketPath } = privateSocketPath();
+    fs.writeFileSync(socketPath, 'keep me');
+
+    server = new PipeServer(socketPath, '', async () => 'refused');
+    const failed = once<Error>(server, 'startupError');
+    server.start({ allowStaleCleanup: true, staleSocketDir: dir });
+    expect((await failed).message).toMatch(/unexpected socket-path entry/);
+    expect(fs.readFileSync(socketPath, 'utf8')).toBe('keep me');
+  });
+
+  it.skipIf(process.platform === 'win32')('treats a connectable endpoint as live and leaves it alone', async () => {
+    const { dir, socketPath } = privateSocketPath();
+    const live = net.createServer(() => {});
+    await new Promise<void>((resolve, reject) => live.listen(socketPath, resolve).once('error', reject));
+    try {
+      server = new PipeServer(socketPath);
+      const failed = once<Error>(server, 'startupError');
+      server.start({ allowStaleCleanup: true, staleSocketDir: dir });
+      expect((await failed).message).toMatch(/already in use/);
+      expect(fs.lstatSync(socketPath).isSocket()).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => live.close(() => resolve()));
+    }
+  });
 });
 
 // The server closes the connection itself, right behind the reply.
@@ -344,6 +485,8 @@ describe('PipeServer closes right behind its reply (libuv eof_timeout)', () => {
 
   afterEach(() => {
     server?.stop();
+    while (unixPaths.length > 0) fs.rmSync(unixPaths.pop()!, { force: true });
+    while (unixDirs.length > 0) fs.rmSync(unixDirs.pop()!, { recursive: true, force: true });
   });
 
   it('V1: the client sees close within 20 ms of pong', async () => {

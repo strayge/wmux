@@ -27,6 +27,7 @@
  * second half is `ensureBindable` below.
  */
 import type { SurfaceId } from '../shared/types';
+import { instanceSuffix } from '../cli/instance-paths';
 
 /** agent-browser's dashboard default. */
 export const DASHBOARD_PORT = 4848;
@@ -89,14 +90,15 @@ const INSTANCE_NAME_RE = /[^A-Za-z0-9-]/g;
  * `wmux-dev-surf-x` read with the default prefix leaves `dev-surf-x`, which is
  * not a surface id, and `wmux-surf-x` does not start with `wmux-dev-` at all.
  *
- * Read from the environment at call time rather than captured at module load,
- * matching how `shared/instance.ts` derives its own suffix. Duplicated from
- * there rather than imported because that module's `suffix()` is private and
- * builds a different string (`-name`, for a path).
+ * Read from the environment at call time rather than captured at module load.
+ * macOS uses the same hashed instance identity as its profiles and sockets:
+ * filtering punctuation or truncating would merge otherwise distinct instances.
+ * Other platforms retain the existing filtered, bounded session names.
  */
 export function sessionPrefix(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.WMUX_INSTANCE?.trim() ?? '';
-  const name = raw.replace(INSTANCE_NAME_RE, '').slice(0, 32);
+  const name = process.platform === 'darwin'
+    ? instanceSuffix(env, process.platform).slice(1)
+    : (env.WMUX_INSTANCE ?? '').replace(INSTANCE_NAME_RE, '').slice(0, 32);
   return name ? `${WMUX_SESSION_PREFIX}${name}-` : WMUX_SESSION_PREFIX;
 }
 

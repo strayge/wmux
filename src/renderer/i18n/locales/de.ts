@@ -52,7 +52,7 @@ export const de: Translation = {
   'palette.current': 'aktuell',
   'titlebar.help': 'Hilfe / Tutorial',
   'titlebar.devtools': 'Entwicklertools umschalten',
-  'titlebar.settings': 'Einstellungen (Strg+,)',
+  'titlebar.settings': 'Einstellungen',
   'titlebar.updateAvailable': 'Update verfügbar',
   'titlebar.updateDownload': 'Klicken, um von GitHub herunterzuladen',
   'titlebar.updateInstall': 'Klicken, um herunterzuladen und zu installieren',
@@ -174,22 +174,27 @@ export const de: Translation = {
     'wmux ist ein Terminal-Multiplexer zum parallelen Ausführen von KI-Coding-Agenten. Diese kurze Tour zeigt das Wichtigste.',
   'tutorial.step.workspaces.title': 'Arbeitsbereiche',
   'tutorial.step.workspaces.body':
-    'Die Seitenleiste links zeigt Ihre Arbeitsbereiche. Jeder Arbeitsbereich ist eine unabhängige Sitzung mit eigenem Terminal-Layout. Neue mit Strg+N erstellen. Doppelklick auf einen Titel zum Umbenennen.',
+    'Die Seitenleiste links zeigt Ihre Arbeitsbereiche. Jeder Arbeitsbereich ist eine unabhängige Sitzung mit eigenem Terminal-Layout. Doppelklick auf einen Titel zum Umbenennen.',
   'tutorial.step.splitPanes.title': 'Geteilte Bereiche',
   'tutorial.step.splitPanes.body':
-    'Terminals horizontal oder vertikal teilen. Jeder Bereich führt eine eigene Shell aus. Trennlinien ziehen, um die Größe zu ändern. Jeden Bereich mit Strg+Umschalt+Eingabe auf volle Größe vergrößern.',
+    'Terminals horizontal oder vertikal teilen. Jeder Bereich führt eine eigene Shell aus. Trennlinien ziehen, um die Größe zu ändern. Jeden Bereich auch auf volle Größe vergrößern.',
   'tutorial.step.surfaceTabs.title': 'Tabs',
   'tutorial.step.surfaceTabs.body':
-    'Jeder Bereich kann mehrere Tabs haben — Terminals, Browser-Panels oder Markdown-Ansichten. Tabs zwischen Bereichen ziehen, um sie neu anzuordnen. Neue Tabs mit Strg+T erstellen.',
+    'Jeder Bereich kann mehrere Tabs haben — Terminals, Browser-Panels oder Markdown-Ansichten. Tabs zwischen Bereichen ziehen, um sie neu anzuordnen.',
   'tutorial.step.browserPanel.title': 'Browser-Panel',
   'tutorial.step.browserPanel.body':
-    'Das Browser-Panel rechts zeigt eine Vorschau dessen, was Ihre Agenten bauen. Mit Strg+Umschalt+I umschalten. Zu localhost oder jeder beliebigen URL navigieren. Der Browser ist über die Socket-API skriptfähig.',
+    'Das Browser-Panel zeigt eine Vorschau dessen, was Ihre Agenten bauen. Zu localhost oder jeder beliebigen URL navigieren. Der Browser ist über die Socket-API skriptfähig.',
   'tutorial.step.notifications.title': 'Benachrichtigungen',
   'tutorial.step.notifications.body':
-    'Wenn ein Agent Ihre Aufmerksamkeit braucht, erhält sein Bereich einen blauen Ring und der Arbeitsbereich-Badge erhöht sich. Auch eine Windows-Toast-Benachrichtigung erscheint. Mit Strg+Umschalt+U zur neuesten ungelesenen springen.',
+    'Wenn ein Agent Ihre Aufmerksamkeit braucht, erhält sein Bereich einen blauen Ring und der Arbeitsbereich-Badge erhöht sich. Auch eine Desktop-Benachrichtigung erscheint. Sie können zur neuesten ungelesenen Benachrichtigung springen.',
   'tutorial.step.allSet.title': 'Alles bereit',
   'tutorial.step.allSet.body':
-    'Dieser Leitfaden kann jederzeit über die Hilfe-Schaltfläche (?) in der Titelleiste erneut geöffnet werden. Für alle Tastenkürzel die Einstellungen mit Strg+, oder die Befehlspalette mit Strg+Umschalt+P öffnen.',
+    'Dieser Leitfaden kann jederzeit unter Einstellungen → Hilfe erneut geöffnet werden. Für alle Tastenkürzel die Einstellungen oder die Befehlspalette öffnen.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Aktuelles Verzeichnis (z. B. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Was ein neuer Arbeitsbereich öffnet — das „+“ in der Seitenleiste, der erste Start und wmux new-workspace verwenden diese Einstellung. Ein unten als Standard markiertes gespeichertes Layout hat Vorrang.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'Bei Agenten ohne eigene Statusmeldungen (Codex, Gemini, Aider…) wird die Bildschirmausgabe mit mitgelieferten Regeln verglichen, um Warten auf Eingaben von laufender Arbeit zu unterscheiden. Alles läuft lokal und überschreibt nie einen vom Agenten gemeldeten Status: Nur ein gemeldeter Leerlauf wird bei einer noch sichtbaren Frage präzisiert. Bereiche mit gemeldetem Arbeits- oder Blockierungsstatus werden gar nicht gelesen. Regeln lassen sich im Ordner agent-detection im Anwendungsdatenverzeichnis von wmux überschreiben; `wmux detect explain` zeigt die angewendete Regel.',
   // Sidebar — Arbeitsbereichszeile: Aktivitätsbezeichnungen pro Werkzeug
   'workspaceRow.tool.bash': 'Befehl wird ausgeführt...',
   'workspaceRow.tool.read': 'Datei wird gelesen...',

@@ -60,8 +60,8 @@ Newlines are flattened and terminal control characters are rejected.
   session expiring during an operation also blocks transcript delivery.
 - **Existing draft:** open the dedicated ChatGPT window and clear its draft
   yourself. Starting dictation never overwrites an existing draft.
-- **Microphone unavailable:** check Windows microphone privacy settings and the
-  selected device in Voice. wmux does not silently choose another physical
+- **Microphone unavailable:** check your operating system's microphone privacy
+  settings and the selected device in Voice. wmux does not silently choose another physical
   device when a specifically selected device is missing.
 - **Website changed or timed out:** open ChatGPT and check its state. Unknown or
   ambiguous controls fail closed. Navigation during capture invalidates the

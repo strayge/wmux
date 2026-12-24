@@ -185,6 +185,17 @@ export function activeTerminalShell(leaf: (SplitNode & { type: 'leaf' }) | undef
   return surface?.type === 'terminal' ? (surface.launchShell || surface.shell || undefined) : undefined;
 }
 
+export function inheritedTerminalCwd(
+  leaf: (SplitNode & { type: 'leaf' }) | undefined,
+  type: SurfaceType,
+  cwd?: string,
+): string | undefined {
+  if (cwd !== undefined) return cwd;
+  if (type !== 'terminal' || typeof window === 'undefined' || window.wmux?.system?.platform !== 'darwin') return undefined;
+  const surface = leaf?.surfaces[leaf.activeSurfaceIndex];
+  return surface?.type === 'terminal' ? (surface.currentCwd || surface.cwd || undefined) : undefined;
+}
+
 // ─── splitNode ───────────────────────────────────────────────────────────────
 
 export function splitNode(
@@ -203,6 +214,8 @@ export function splitNode(
     if (tree.paneId !== targetPaneId || tree.sizeLocked === true) return tree;
     const newLeaf = createLeaf(newPaneId, surfaceType);
     if (shell && surfaceType === 'terminal') newLeaf.surfaces[0].shell = shell;
+    const cwd = inheritedTerminalCwd(tree, surfaceType);
+    if (cwd) newLeaf.surfaces[0].cwd = cwd;
     return {
       type: 'branch',
       direction,

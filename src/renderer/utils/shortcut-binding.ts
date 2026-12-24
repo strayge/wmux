@@ -10,6 +10,11 @@
 
 import { matchIndexShortcut, type IndexKeyEventLike } from './index-shortcuts';
 import type { ShortcutBinding, ShortcutAction, KeyboardPrefs } from '../store/settings-slice';
+import { GLOBAL_IN_EDITOR, GLOBAL_IN_PAGE, isEditableTarget, type EditableTargetLike } from '../hooks/shortcut-target';
+
+export function shortcutPlatform(): string {
+  return typeof window === 'undefined' ? 'win32' : window.wmux?.system?.platform ?? 'win32';
+}
 
 /** Bare modifiers never complete a combo — they only decorate the next key. */
 export const MODIFIER_KEYS: ReadonlySet<string> = new Set(['Control', 'Alt', 'Shift', 'Meta']);
@@ -20,6 +25,7 @@ export interface KeyEventLike {
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
+  metaKey?: boolean;
 }
 
 /**
@@ -35,12 +41,13 @@ export function normalizeKey(key: string): string {
   return key.length === 1 ? key.toLowerCase() : key;
 }
 
-/** True when two bindings are the same combo (key + all three modifiers). */
+/** True when two bindings are the same combo, including Command separately. */
 export function bindingsEqual(a: ShortcutBinding, b: ShortcutBinding): boolean {
   return normalizeKey(a.key) === normalizeKey(b.key)
     && !!a.ctrl === !!b.ctrl
     && !!a.shift === !!b.shift
-    && !!a.alt === !!b.alt;
+    && !!a.alt === !!b.alt
+    && !!a.meta === !!b.meta;
 }
 
 /** Build a binding from a keydown-like event; null for a bare modifier press. */
@@ -51,7 +58,24 @@ export function bindingFromEvent(e: KeyEventLike): ShortcutBinding | null {
     ctrl: e.ctrlKey || undefined,
     shift: e.shiftKey || undefined,
     alt: e.altKey || undefined,
+    ...(e.metaKey ? { meta: true } : {}),
   };
+}
+
+const UNSHIFTED_BY_CODE: Readonly<Record<string, string>> = {
+  BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'",
+  Comma: ',', Period: '.', Slash: '/', Backquote: '`',
+  Minus: '-', Equal: '=', Backslash: '\\',
+};
+
+/** Physical punctuation rescues shifted defaults without changing recorded layouts. */
+export function matchesBinding(e: ShortcutKeyEvent, binding: ShortcutBinding): boolean {
+  if (!binding?.key) return false;
+  const pressed = bindingFromEvent(e);
+  if (!pressed) return false;
+  if (bindingsEqual(pressed, binding)) return true;
+  const unshifted = e.shiftKey && UNSHIFTED_BY_CODE[e.code ?? ''];
+  return !!unshifted && bindingsEqual({ ...pressed, key: unshifted }, binding);
 }
 
 // ─── "Does wmux claim this keystroke?" (#225: Ctrl+N dead over a terminal) ──
@@ -81,7 +105,10 @@ export function bindingFromEvent(e: KeyEventLike): ShortcutBinding | null {
 export const SAFE_CTRL_KEYS: ReadonlySet<string> = new Set(['b', 'd', 'n', 't', 'w', 'f', ',']);
 
 /** True when intercepting `e` would not steal a keystroke the shell needs. */
-export function isSafeToIntercept(e: KeyEventLike): boolean {
+export function isSafeToIntercept(e: KeyEventLike, platform = shortcutPlatform()): boolean {
+  // On Mac, even Ctrl+D is EOF. Command is a separate modifier, not Ctrl.
+  if (platform === 'darwin' && e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey
+    && e.key.length === 1) return false;
   if (!e.ctrlKey) return true; // Not a Ctrl combo — always safe
 
   // Ctrl+Shift+* and Ctrl+Alt+* are safe (terminal uses bare Ctrl combos)
@@ -131,10 +158,16 @@ export function claimsKeyEvent(
   e: ShortcutKeyEvent,
   shortcuts: Readonly<Partial<Record<ShortcutAction, ShortcutBinding>>>,
   keyboardPrefs: Pick<KeyboardPrefs, 'workspaceIndexModifiers' | 'surfaceIndexModifiers'>,
+  context: { terminal?: boolean; target?: EditableTargetLike | null; inPage?: boolean; platform?: string; action?: ShortcutAction } = {},
 ): boolean {
+  const platform = context.platform ?? shortcutPlatform();
+  // Clipboard belongs to the terminal or native field/page. Main owns Quit,
+  // through the application menu or the explicit browser-guest handler.
+  if (platform === 'darwin' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+    && ['c', 'v', 'q'].includes(e.key.toLowerCase())) return false;
   const indexEvent = e as IndexKeyEventLike;
-  if (matchIndexShortcut(indexEvent, keyboardPrefs.workspaceIndexModifiers) !== null) return true;
-  if (matchIndexShortcut(indexEvent, keyboardPrefs.surfaceIndexModifiers) !== null) return true;
+  if (matchIndexShortcut(indexEvent, keyboardPrefs.workspaceIndexModifiers) !== null) return !context.action;
+  if (matchIndexShortcut(indexEvent, keyboardPrefs.surfaceIndexModifiers) !== null) return !context.action;
 
   // Bare function keys included. Three bindings are bare (F1 cheat sheet,
   // F3/Shift+F3 find next/previous) and xterm turns those into escape
@@ -152,15 +185,24 @@ export function claimsKeyEvent(
   // records a bare letter as a binding — with no modifier required and no
   // warning — so without this a rebind to `a` would swallow every `a` the user
   // types into the shell. Named keys carry no such risk: nothing types F3.
-  if (!e.ctrlKey && !e.altKey && e.key.length === 1) return false;
+  if (context.terminal !== false && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) return false;
   // Tab is the one NAMED key that is also typing (#249): completion in every
   // shell, field cycling in every TUI, and Shift+Tab is back-tab. Freeing
   // Ctrl+Tab above must not make a bare Tab or Shift+Tab claimable over a
   // terminal — a rebind to either would eat completion outright.
-  if (!e.ctrlKey && !e.altKey && e.key === 'Tab') return false;
+  if (context.terminal !== false && !e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') return false;
 
-  if (!isSafeToIntercept(e)) return false;
-  const pressed = bindingFromEvent(e);
-  if (!pressed) return false;
-  return Object.values(shortcuts).some((b) => !!b && bindingsEqual(pressed, b));
+  if (context.terminal !== false && !isSafeToIntercept(e, platform)) return false;
+  const match = (Object.entries(shortcuts) as [ShortcutAction, ShortcutBinding][])
+    .find(([, binding]) => matchesBinding(e, binding));
+  if (!match) return false;
+  const [action] = match;
+  // Dedicated palette/find listeners may only answer for the first owner too.
+  if (context.action && context.action !== action) return false;
+  const macGlobalAction = platform === 'darwin' && !!e.metaKey
+    && (GLOBAL_IN_PAGE.has(action) || ['splitRight', 'splitDown', 'splitBrowserRight', 'splitBrowserDown'].includes(action));
+  if (context.inPage) return GLOBAL_IN_PAGE.has(action) || macGlobalAction;
+  // Find must also close its own bar without claiming another editor's Find.
+  const ownFindBar = action === 'find' && !!context.target?.closest?.('.find-bar__input');
+  return !isEditableTarget(context.target) || GLOBAL_IN_EDITOR.has(action) || macGlobalAction || ownFindBar;
 }

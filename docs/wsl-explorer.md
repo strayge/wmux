@@ -1,5 +1,8 @@
 # Explorer follows a WSL shell
 
+This guide applies to WSL terminals on a Windows host. macOS Apple Silicon builds
+support local workflows, not WSL.
+
 The explorer panel shows the folder of the focused terminal. A PowerShell, cmd or
 Git Bash pane tells wmux where it is through wmux's shell integration. A WSL shell
 does not load that integration by itself (see "wmux's bash integration in WSL"

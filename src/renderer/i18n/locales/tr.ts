@@ -60,7 +60,7 @@ export const tr: Translation = {
   // Pencere başlığı
   'titlebar.help': 'Yardım / Eğitim',
   'titlebar.devtools': 'Geliştirici Araçlarını Aç/Kapat',
-  'titlebar.settings': 'Ayarlar (Ctrl+,)',
+  'titlebar.settings': 'Ayarlar',
   // Pencere başlığı — güncelleme rozeti (issue #88; uygulama içi kurulum, issue #125)
   'titlebar.updateAvailable': 'Güncelleme mevcut',
   'titlebar.updateDownload': 'GitHub\'dan indirmek için tıklayın',
@@ -185,22 +185,27 @@ export const tr: Translation = {
     'wmux, kod yazan yapay zekâ aracılarını paralel çalıştırmak için bir terminal çoklayıcıdır. Bu kısa tur size temel bilgileri gösterecek.',
   'tutorial.step.workspaces.title': 'Çalışma Alanları',
   'tutorial.step.workspaces.body':
-    'Soldaki kenar çubuğu çalışma alanlarınızı gösterir. Her çalışma alanı kendi terminal düzenine sahip bağımsız bir oturumdur. Yenilerini Ctrl+N ile oluşturun. Bir çalışma alanı başlığını yeniden adlandırmak için çift tıklayın.',
+    'Soldaki kenar çubuğu çalışma alanlarınızı gösterir. Her çalışma alanı kendi terminal düzenine sahip bağımsız bir oturumdur. Bir çalışma alanı başlığını yeniden adlandırmak için çift tıklayın.',
   'tutorial.step.splitPanes.title': 'Panelleri Bölme',
   'tutorial.step.splitPanes.body':
-    'Terminallerinizi yatay veya dikey olarak bölün. Her panel kendi kabuğunu çalıştırır. Boyutlandırmak için ayırıcıları sürükleyin. Herhangi bir paneli Ctrl+Shift+Enter ile tam ekrana büyütün.',
+    'Terminallerinizi yatay veya dikey olarak bölün. Her panel kendi kabuğunu çalıştırır. Boyutlandırmak için ayırıcıları sürükleyin. Herhangi bir paneli tam ekrana da büyütebilirsiniz.',
   'tutorial.step.surfaceTabs.title': 'Yüzey Sekmeleri',
   'tutorial.step.surfaceTabs.body':
-    'Her panelin birden çok sekmesi olabilir — terminaller, tarayıcı panelleri veya markdown görünümleri. Yeniden düzenlemek için sekmeleri paneller arasında sürükleyin. Yeni sekmeleri Ctrl+T ile oluşturun.',
+    'Her panelin birden çok sekmesi olabilir — terminaller, tarayıcı panelleri veya markdown görünümleri. Yeniden düzenlemek için sekmeleri paneller arasında sürükleyin.',
   'tutorial.step.browserPanel.title': 'Tarayıcı Paneli',
   'tutorial.step.browserPanel.body':
-    'Sağdaki tarayıcı paneli, aracılarınızın ne ürettiğini önizlemenizi sağlar. Ctrl+Shift+I ile açıp kapatın. localhost\'a veya herhangi bir URL\'ye gidin. Tarayıcı, soket API\'si ile betiksel olarak denetlenebilir.',
+    'Tarayıcı paneli, aracılarınızın ne ürettiğini önizlemenizi sağlar. localhost\'a veya herhangi bir URL\'ye gidin. Tarayıcı, soket API\'si ile betiksel olarak denetlenebilir.',
   'tutorial.step.notifications.title': 'Bildirimler',
   'tutorial.step.notifications.body':
-    'Bir aracının ilginize ihtiyacı olduğunda paneli mavi bir halka alır ve çalışma alanı rozeti artar. Bir Windows bildirimi de açılır. Son okunmamışa Ctrl+Shift+U ile atlayın.',
+    'Bir aracının ilginize ihtiyacı olduğunda paneli mavi bir halka alır ve çalışma alanı rozeti artar. Bir sistem bildirimi de gösterilir. En son okunmamış bildirime atlayabilirsiniz.',
   'tutorial.step.allSet.title': 'Hazırsınız',
   'tutorial.step.allSet.body':
-    'Bu kılavuzu pencere başlığındaki yardım düğmesinden (?) her zaman yeniden açabilirsiniz. Tüm klavye kısayolları için Ayarlar\'ı (Ctrl+,) veya Komut Paleti\'ni (Ctrl+Shift+P) açın.',
+    'Bu kılavuzu Ayarlar → Yardım bölümünden her zaman yeniden açabilirsiniz. Tüm klavye kısayolları için Ayarlar’ı veya Komut Paleti’ni açın.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Geçerli dizin (ör. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Yeni bir çalışma alanında ne açılacağını belirler — kenar çubuğundaki «+», ilk başlatma ve wmux new-workspace bu ayarı kullanır. Aşağıda varsayılan olarak işaretlenmiş kayıtlı bir düzen önceliklidir.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'Kendi durumunu bildirmeyen aracılarda (Codex, Gemini, Aider…) ekrandaki arayüzü yerleşik kurallarla karşılaştırarak yanıt beklemeyi çalışmaktan ayırır. Tamamen bu bilgisayarda çalışır ve aracının bildirdiği durumu asla geçersiz kılmaz: yalnızca ekranda hâlâ bir soru varsa bildirilen boşta durumunu netleştirir. Çalıştığını veya engellendiğini bildiren aracıların panelleri hiç okunmaz. Kuralları wmux uygulama verileri dizinindeki agent-detection klasöründe özelleştirebilir ve uygulanan kuralı `wmux detect explain` ile görebilirsiniz.',
   // Kenar çubuğu — çalışma alanı satırı: araç başına etkinlik etiketleri
   'workspaceRow.tool.bash': 'Komut çalıştırılıyor...',
   'workspaceRow.tool.read': 'Dosya okunuyor...',

@@ -1,8 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import type { AgentBrowserTab, AgentViewerAction, AgentViewerBridge, AgentViewerEvent, AgentViewerInput } from '../../../shared/types';
 import { useStore } from '../../store';
-import { guestShortcutAction } from '../../hooks/useKeyboardShortcuts';
-import { matchIndexShortcut } from '../../utils/index-shortcuts';
+import { claimsKeyEvent } from '../../utils/shortcut-binding';
 import { useT } from '../../i18n';
 
 export interface AgentViewerHandle {
@@ -361,11 +360,12 @@ export default function AgentBrowserViewer({ surfaceId, visible, focused, onActi
   const key = (e: React.KeyboardEvent<HTMLTextAreaElement>, eventType: 'keyDown' | 'keyUp') => {
     if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const { shortcuts, keyboardPrefs } = useStore.getState();
-    if (guestShortcutAction({ key: e.key, code: e.code, ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, altKey: e.altKey, repeat: false }, shortcuts)
-      || matchIndexShortcut(e.nativeEvent, keyboardPrefs.workspaceIndexModifiers) !== null
-      || matchIndexShortcut(e.nativeEvent, keyboardPrefs.surfaceIndexModifiers) !== null) return;
-    e.stopPropagation();
     const lower = e.key.toLowerCase();
+    // Native Quit must not be prevented or sent to the remote page.
+    if (window.wmux?.system?.platform === 'darwin' && e.metaKey && !e.ctrlKey
+      && !e.shiftKey && !e.altKey && lower === 'q') return;
+    if (claimsKeyEvent(e.nativeEvent, shortcuts, keyboardPrefs, { terminal: false, inPage: true })) return;
+    e.stopPropagation();
     if ((e.ctrlKey || e.metaKey) && !e.altKey && ['c', 'v'].includes(lower)) {
       e.preventDefault();
       if (eventType === 'keyDown' && !e.repeat) action({ type: lower === 'c' ? 'copy' : 'paste' });

@@ -646,7 +646,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     try {
       const resolvedOptions = {
         ...options,
-        cwd: options.cwd || process.env.USERPROFILE || 'C:\\',
+        cwd: options.cwd || (process.platform === 'win32' ? process.env.USERPROFILE || 'C:\\' : undefined),
         // A renderer's env is a surface's (#284): valid keys only, never a
         // WMUX_* identity key, `${env:NAME}` resolved here and only here.
         env: resolveSurfaceEnv(options?.env, process.env),
@@ -810,7 +810,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
 
   // Installed font families for the Settings font picker (issue #89).
   ipcMain.handle(IPC_CHANNELS.SYSTEM_GET_FONTS, async () => {
-    return listSystemFonts();
+    return process.platform === 'win32' ? listSystemFonts() : [];
   });
 
   // http(s), plus mailto since the browser panel's "Open link in system
@@ -849,7 +849,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   });
 
   ipcMain.handle(IPC_CHANNELS.CONFIG_IMPORT_WT, async () => {
-    return parseWindowsTerminalConfig();
+    return process.platform === 'win32' ? parseWindowsTerminalConfig() : null;
   });
 
   ipcMain.handle(IPC_CHANNELS.CONFIG_IMPORT_GHOSTTY, async () => {
@@ -861,7 +861,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     return loadProjectProfiles(cwd);
   });
   ipcMain.handle('config:importWindowsTerminalProfiles', async () => {
-    return importWindowsTerminalProfiles();
+    return process.platform === 'win32' ? importWindowsTerminalProfiles() : [];
   });
 
   // User config (~/.wmux/config.toml) — read on startup, reloadable at runtime.
@@ -951,7 +951,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
       });
     }
     // Flash taskbar (a no-op while the window is focused)
-    if (effects.taskbarFlash && window && !window.isDestroyed()) {
+    if (process.platform === 'win32' && effects.taskbarFlash && window && !window.isDestroyed()) {
       notificationManager.flashTaskbar(window);
     }
     // Ask the renderer to play the notification sound. The main process can't
@@ -1044,6 +1044,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
    * path is mostly for a block that resolves while the user is still away.
    */
   ipcMain.on(IPC_CHANNELS.WINDOW_FLASH, (e, on: boolean) => {
+    if (process.platform !== 'win32') return;
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || win.isDestroyed()) return;
     if (on) notificationManager.flashTaskbar(win);
@@ -1276,8 +1277,10 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     // pasting files — and `refresh()` cannot answer anything but null there.
     const remoteHint = sshDetector.remoteHint(surfaceId);
     if (!remoteHint) return resolveInsertion(source, null, true, signal);
-    sshDetector.start();
-    const session = await sshDetector.refresh(surfaceId);
+    if (process.platform === 'win32') sshDetector.start();
+    const session = process.platform === 'win32'
+      ? await sshDetector.refresh(surfaceId)
+      : sshDetector.detect(surfaceId);
     if (!session) {
       return {
         text: null,
@@ -1923,7 +1926,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     (event, surfaceId: unknown, data: unknown): string | null => {
       if (!ownsLiveSurface(surfaceId, event.sender) || typeof data !== 'string') return null;
       if (sshDetector.detect(surfaceId)) return null;
-      const cwd = parseOsc7Cwd(data, os.hostname());
+      const cwd = parseOsc7Cwd(data, os.hostname(), process.platform);
       if (!cwd) return null;
       reportExplorerCwd(surfaceId, cwd);
       return cwd;
@@ -2087,6 +2090,8 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   ipcMain.handle(
     IPC_CHANNELS.EXPLORER_OPEN_IN_APP,
     async (event, surfaceId: unknown, relPath: unknown) => {
+      // macOS bundles and scripts are not covered by the Windows executable filter.
+      if (process.platform === 'darwin') return { error: 'Open in default app is unavailable on macOS', code: 'not_supported' };
       if (await remoteTargetFor(surfaceId, event.sender)) return REMOTE_NOT_SUPPORTED;
       const resolved = await resolveExplorerPath(surfaceId, relPath, event.sender, 'any');
       if ('error' in resolved) return resolved;
@@ -2247,6 +2252,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   // workspace rooted there. Previously `openFolder` was a bound-but-no-op stub.
   // "Open in wmux" Explorer verb (HKCU shell keys — see shell-context-menu.ts).
   ipcMain.handle(IPC_CHANNELS.SYSTEM_GET_CONTEXT_MENU, () => {
+    if (process.platform !== 'win32') return false;
     try {
       return isContextMenuInstalled();
     } catch {
@@ -2255,6 +2261,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   });
 
   ipcMain.handle(IPC_CHANNELS.SYSTEM_SET_CONTEXT_MENU, (_event, enabled: boolean, label?: string) => {
+    if (process.platform !== 'win32') return { ok: false, enabled: false, error: 'Unsupported on this platform' };
     try {
       if (enabled) {
         // app.getPath('exe') is Electron's own binary in dev, which is correct:
@@ -2275,6 +2282,7 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
   // the renderer: the action closes every File Explorer window the user has
   // open, and the process that does it must be the one that said so.
   ipcMain.handle(IPC_CHANNELS.SYSTEM_REFRESH_ICON_CACHE, async (event) => {
+    if (process.platform !== 'win32') return { ran: false };
     const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;
     const { response } = await dialog.showMessageBox(win as BrowserWindow, {
       type: 'warning',
@@ -2293,7 +2301,8 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     refreshShellIconCache();
     return { ran: true };
   });
-  ipcMain.handle(IPC_CHANNELS.SYSTEM_TAKE_ICON_CHANGE_NOTICE, () => takeIconChangeNotice());
+  ipcMain.handle(IPC_CHANNELS.SYSTEM_TAKE_ICON_CHANGE_NOTICE, () =>
+    process.platform === 'win32' ? takeIconChangeNotice() : false);
 
   ipcMain.handle(IPC_CHANNELS.SYSTEM_PICK_FOLDER, async (event) => {
     const win = BrowserWindow.fromWebContents(event.sender) ?? undefined;

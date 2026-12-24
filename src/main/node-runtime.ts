@@ -49,30 +49,31 @@ function runtimeNames(platform: string): string[] {
  * simply is not on the PATH the agent process inherited.
  */
 function wellKnownDirs(env: NodeJS.ProcessEnv, platform: string): string[] {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
   if (platform === 'win32') {
     return [
-      env.ProgramFiles && path.join(env.ProgramFiles, 'nodejs'),
-      env['ProgramFiles(x86)'] && path.join(env['ProgramFiles(x86)']!, 'nodejs'),
-      env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs', 'nodejs'),
-      env.APPDATA && path.join(env.APPDATA, 'npm'),
-      env.USERPROFILE && path.join(env.USERPROFILE, '.bun', 'bin'),
-      env.USERPROFILE && path.join(env.USERPROFILE, 'scoop', 'shims'),
+      env.ProgramFiles && paths.join(env.ProgramFiles, 'nodejs'),
+      env['ProgramFiles(x86)'] && paths.join(env['ProgramFiles(x86)']!, 'nodejs'),
+      env.LOCALAPPDATA && paths.join(env.LOCALAPPDATA, 'Programs', 'nodejs'),
+      env.APPDATA && paths.join(env.APPDATA, 'npm'),
+      env.USERPROFILE && paths.join(env.USERPROFILE, '.bun', 'bin'),
+      env.USERPROFILE && paths.join(env.USERPROFILE, 'scoop', 'shims'),
     ].filter((d): d is string => typeof d === 'string');
   }
   return [
     '/usr/local/bin',
     '/usr/bin',
     '/opt/homebrew/bin',
-    env.HOME ? path.join(env.HOME, '.bun', 'bin') : '',
-    env.HOME ? path.join(env.HOME, '.local', 'bin') : '',
+    env.HOME ? paths.join(env.HOME, '.bun', 'bin') : '',
+    env.HOME ? paths.join(env.HOME, '.local', 'bin') : '',
   ].filter((d) => d !== '');
 }
 
 /** The PATH entries of `env`, under whichever casing this platform used. */
-function pathDirs(env: NodeJS.ProcessEnv): string[] {
+function pathDirs(env: NodeJS.ProcessEnv, delimiter: string): string[] {
   const key = Object.keys(env).find((k) => k.toLowerCase() === 'path');
   const raw = key ? env[key] : undefined;
-  return raw ? raw.split(path.delimiter).filter((d) => d !== '') : [];
+  return raw ? raw.split(delimiter).filter((d) => d !== '') : [];
 }
 
 /**
@@ -89,10 +90,11 @@ export function findNodeRuntime(
   exists: (p: string) => boolean,
 ): NodeRuntime | null {
   const names = runtimeNames(platform);
-  if (JS_RUNTIME_RE.test(path.basename(execPath))) return { path: execPath, electron: false };
-  for (const dir of [...pathDirs(env), ...wellKnownDirs(env, platform)]) {
+  const paths = platform === 'win32' ? path.win32 : path.posix;
+  if (JS_RUNTIME_RE.test(paths.basename(execPath))) return { path: execPath, electron: false };
+  for (const dir of [...pathDirs(env, paths.delimiter), ...wellKnownDirs(env, platform)]) {
     for (const name of names) {
-      const candidate = path.join(dir, name);
+      const candidate = paths.join(dir, name);
       if (exists(candidate)) return { path: candidate, electron: false };
     }
   }

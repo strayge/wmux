@@ -28,7 +28,10 @@ body:
     attributes:
       label: Crash fingerprint
       description: |
-        Run `wmux crash-report` and paste the output. It needs no running wmux.
+        For a local macOS build, give the build commit and the exception type
+        from the macOS crash report. Do not paste the full report.
+
+        On Windows, run `wmux crash-report` and paste the output. It needs no running wmux.
         It reads the Windows Event Log and wmux's own lifecycle log — no memory,
         so no environment variables, no pane contents, no command lines.
 
@@ -61,9 +64,9 @@ body:
       required: false
 
   - type: input
-    id: windows
+    id: os
     attributes:
-      label: Windows version
-      placeholder: "winver, e.g. Windows 11 Pro 26200"
+      label: Operating system and version
+      placeholder: "Windows version and WSL distro if relevant, or macOS version on Apple Silicon"
     validations:
       required: false

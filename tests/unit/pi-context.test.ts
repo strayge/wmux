@@ -64,6 +64,11 @@ describe('Pi scoped instruction installation', () => {
     expect(fs.existsSync(dest())).toBe(false);
   });
 
+  it('does not redirect a relative agent directory override into the default profile', () => {
+    process.env.PI_CODING_AGENT_DIR = 'relative-agent';
+    expect(getPiAgentDir()).toBe(path.resolve('relative-agent'));
+  });
+
   it('installs compact rules and a separate detailed reference, without a presence probe or global context', async () => {
     ensurePiExtension(BOTH);
     const guide = read(reference());

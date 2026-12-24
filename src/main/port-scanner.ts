@@ -22,6 +22,7 @@ export class PortScanner {
    * Pattern: 200ms coalesce, then scans at [0.5, 1.5, 3, 5, 7.5, 10] seconds
    */
   kick(): void {
+    if (process.platform !== 'win32') return;
     // Clear existing coalesce timer
     if (this.coalesceTimer) clearTimeout(this.coalesceTimer);
 

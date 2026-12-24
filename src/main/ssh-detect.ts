@@ -93,15 +93,19 @@ export interface SurfaceProcessSource {
 }
 
 /**
- * Normalize a shell-reported cwd into a trusted Windows path, or undefined
+ * Normalize a shell-reported cwd into a local absolute path, or undefined
  * when it isn't one. Exported so other consumers of the same report_pwd
  * signal (explorer-roots.ts) cannot drift from this logic by reimplementing
  * it — Git Bash `/c/foo` and WSL's deliberately-unresolved `/mnt/c/foo` must
  * mean the same thing everywhere this repo reasons about a reported cwd.
  */
-export function trustedWindowsCwd(cwd: string | undefined): string | undefined {
+export function trustedLocalCwd(
+  cwd: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
   if (!cwd) return undefined;
   const trimmed = cwd.trim();
+  if (platform !== 'win32') return path.posix.isAbsolute(trimmed) ? trimmed : undefined;
   // Git Bash's `pwd` uses /c/foo. WSL's /mnt/c/foo deliberately does not match.
   const msys = /^\/([A-Za-z])(?:\/(.*))?$/.exec(trimmed);
   if (msys) return `${msys[1].toUpperCase()}:\\${(msys[2] ?? '').replace(/\//g, '\\')}`;
@@ -122,7 +126,7 @@ function sshSessionFrom(
   if (context.executable && normalizedExecutableName(context.executable) === 'ssh') {
     session.sshExecutable = context.executable;
   }
-  session.workingDirectory = trustedWindowsCwd(context.cwd);
+  session.workingDirectory = context.cwd;
   return session;
 }
 
@@ -227,12 +231,12 @@ export class SshDetector {
   ): void {
     this.lastSequence.delete(surfaceId);
     this.bump(surfaceId);
-    this.record(this.managed, surfaceId, sshSessionFrom(shell, { executable, cwd }));
+    this.record(this.managed, surfaceId, sshSessionFrom(shell, { executable, cwd: trustedLocalCwd(cwd) }));
   }
 
   /** Latest local prompt cwd, used by child scp/ssh for relative connection files. */
-  reportCwd(surfaceId: string, cwd: string): void {
-    const trusted = trustedWindowsCwd(cwd);
+  reportCwd(surfaceId: string, cwd: string, platform: NodeJS.Platform = process.platform): void {
+    const trusted = trustedLocalCwd(cwd, platform);
     if (trusted) this.cwd.set(surfaceId, trusted);
     else this.cwd.delete(surfaceId);
   }

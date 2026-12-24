@@ -67,16 +67,18 @@ describe('expandPathVars', () => {
 });
 
 describe('resolveSpawnCwd with a user-typed starting path', () => {
+  const env = { USERPROFILE: HOME } as NodeJS.ProcessEnv;
+
   it('spawns in the home directory for ~', () => {
-    expect(resolveSpawnCwd('~')).toBe(process.env.USERPROFILE || 'C:\\');
+    expect(resolveSpawnCwd('~', 'win32', env)).toBe(HOME);
   });
 
   it('expands %USERPROFILE% to the same directory the literal path gives', () => {
-    expect(resolveSpawnCwd('%USERPROFILE%')).toBe(resolveSpawnCwd(process.env.USERPROFILE));
+    expect(resolveSpawnCwd('%USERPROFILE%', 'win32', env)).toBe(resolveSpawnCwd(HOME, 'win32', env));
   });
 
   it('falls back rather than spawning in a drive root for an unset var', () => {
-    expect(resolveSpawnCwd('%WMUX_NO_SUCH_VAR%\\projects')).toBe(process.env.USERPROFILE || 'C:\\');
+    expect(resolveSpawnCwd('%WMUX_NO_SUCH_VAR%\\projects', 'win32', env)).toBe(HOME);
   });
 
   // Was `toBeUndefined()` — node-pty's default, which is "inherit wmux.exe's own
@@ -86,11 +88,10 @@ describe('resolveSpawnCwd with a user-typed starting path', () => {
   // transcripts under system32. A directory nobody chose is not a better answer
   // than the home directory every other branch here already falls back to.
   it('falls back to the home directory for no cwd at all, never wmux\'s own', () => {
-    const home = process.env.USERPROFILE || 'C:\\';
-    expect(resolveSpawnCwd('')).toBe(home);
-    expect(resolveSpawnCwd(undefined)).toBe(home);
+    expect(resolveSpawnCwd('', 'win32', env)).toBe(HOME);
+    expect(resolveSpawnCwd(undefined, 'win32', env)).toBe(HOME);
     // Whitespace-only is "the user cleared the field", not a directory.
-    expect(resolveSpawnCwd('   ')).toBe(home);
+    expect(resolveSpawnCwd('   ', 'win32', env)).toBe(HOME);
   });
 });
 

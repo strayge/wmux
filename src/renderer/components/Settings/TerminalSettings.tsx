@@ -28,6 +28,7 @@ let importInFlight = false;
 
 export default function TerminalSettings() {
   const t = useT();
+  const isWindows = window.wmux?.system?.platform === 'win32';
   const { terminalPrefs, setTerminalPrefs } = useStore();
   const history = useTerminalHistoryState();
   const historyWarning = terminalHistoryWarning(history.error);
@@ -310,9 +311,11 @@ export default function TerminalSettings() {
       </div>
       <div className="settings-row">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button className="settings-btn settings-btn--secondary" disabled={importing} onClick={() => runImport('wt')}>
-            {t('settings.terminalPanel.importWt', 'From Windows Terminal')}
-          </button>
+          {isWindows && (
+            <button className="settings-btn settings-btn--secondary" disabled={importing} onClick={() => runImport('wt')}>
+              {t('settings.terminalPanel.importWt', 'From Windows Terminal')}
+            </button>
+          )}
           <button className="settings-btn settings-btn--secondary" disabled={importing} onClick={() => runImport('ghostty')}>
             {t('settings.terminalPanel.importGhostty', 'From Ghostty')}
           </button>

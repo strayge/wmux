@@ -145,7 +145,7 @@ export const ko: Translation = {
   // 제목 표시줄
   'titlebar.help': '도움말 / 튜토리얼',
   'titlebar.devtools': '개발자 도구 열기/닫기',
-  'titlebar.settings': '설정 (Ctrl+,)',
+  'titlebar.settings': '설정',
   'titlebar.browserPanel': '브라우저 패널 열기/닫기',
   'titlebar.gitView': 'Git 보기 열기/닫기',
   'titlebar.gitViewTab': '탭으로',
@@ -298,22 +298,22 @@ export const ko: Translation = {
     'wmux는 AI 코딩 에이전트를 병렬로 실행하기 위한 터미널 멀티플렉서입니다. 이 짧은 둘러보기에서 핵심 기능을 소개합니다.',
   'tutorial.step.workspaces.title': '작업 공간',
   'tutorial.step.workspaces.body':
-    '왼쪽 사이드바에 작업 공간이 표시됩니다.\n각 작업 공간은 고유한 터미널 레이아웃을 가진 독립된 세션입니다.\nCtrl+N으로 새로 만들 수 있고, 작업 공간 제목을 두 번 클릭하면 이름을 변경할 수 있습니다.',
+    '왼쪽 사이드바에 작업 공간이 표시됩니다.\n각 작업 공간은 고유한 터미널 레이아웃을 가진 독립된 세션입니다.\n작업 공간 제목을 두 번 클릭하면 이름을 변경할 수 있습니다.',
   'tutorial.step.splitPanes.title': '창 분할',
   'tutorial.step.splitPanes.body':
-    '터미널을 가로 또는 세로로 분할할 수 있습니다.\n각 창은 자체 셸을 실행합니다.\n구분선을 끌어 크기를 조절하고, Ctrl+Shift+Enter로 원하는 창을 전체 크기로 확대하세요.',
+    '터미널을 가로 또는 세로로 분할할 수 있습니다.\n각 창은 자체 셸을 실행합니다.\n구분선을 끌어 크기를 조절하고, 원하는 창을 전체 크기로 확대할 수도 있습니다.',
   'tutorial.step.surfaceTabs.title': '탭',
   'tutorial.step.surfaceTabs.body':
-    '각 창은 터미널, 브라우저 패널, 마크다운 보기 등 여러 탭을 가질 수 있습니다.\n탭을 창 사이로 끌어 옮겨 재배치하고, Ctrl+T로 새 탭을 만드세요.',
+    '각 창은 터미널, 브라우저 패널, 마크다운 보기 등 여러 탭을 가질 수 있습니다.\n탭을 창 사이로 끌어 옮겨 재배치하세요.',
   'tutorial.step.browserPanel.title': '브라우저 패널',
   'tutorial.step.browserPanel.body':
-    '오른쪽 브라우저 패널에서 에이전트가 만든 결과를 바로 확인할 수 있습니다.\nCtrl+Shift+I로 열고 닫으며, localhost나 원하는 URL로 이동할 수 있습니다.\n브라우저는 소켓 API로 제어할 수도 있습니다.',
+    '브라우저 패널에서 에이전트가 만든 결과를 바로 확인할 수 있습니다.\nlocalhost나 원하는 URL로 이동할 수 있습니다.\n브라우저는 소켓 API로 제어할 수도 있습니다.',
   'tutorial.step.notifications.title': '알림',
   'tutorial.step.notifications.body':
-    '에이전트가 사용자의 확인을 기다리면 해당 창에 파란 테두리가 생기고 작업 공간 배지 숫자가 올라갑니다.\nWindows 토스트 알림도 함께 표시됩니다.\nCtrl+Shift+U로 가장 최근의 읽지 않은 알림으로 이동하세요.',
+    '에이전트가 사용자의 확인을 기다리면 해당 창에 파란 테두리가 생기고 작업 공간 배지 숫자가 올라갑니다.\n시스템 알림도 함께 표시됩니다.\n가장 최근의 읽지 않은 알림으로 이동할 수 있습니다.',
   'tutorial.step.allSet.title': '준비가 끝났습니다',
   'tutorial.step.allSet.body':
-    '이 안내는 제목 표시줄의 도움말 버튼(?)에서 언제든 다시 열 수 있습니다.\n전체 단축키는 Ctrl+,로 설정을 열거나 Ctrl+Shift+P로 명령 팔레트를 열어 확인하세요.',
+    '이 안내는 설정 → 도움말에서 언제든 다시 열 수 있습니다.\n전체 단축키는 설정이나 명령 팔레트를 열어 확인하세요.',
   // 사이드바 — 작업 공간 행: 도구별 활동 표시
   'workspaceRow.tool.bash': '명령 실행 중...',
   'workspaceRow.tool.read': '파일 읽는 중...',
@@ -800,13 +800,13 @@ export const ko: Translation = {
   'settings.workspacePanel.defaultShell': '기본 셸',
   'settings.workspacePanel.shell.systemDefault': '시스템 기본값',
   'settings.workspacePanel.defaultCwd': '시작 디렉터리',
-  'settings.workspacePanel.defaultCwdPlaceholder': '현재 디렉터리 (예: ~\\projects)',
+  'settings.workspacePanel.defaultCwdPlaceholder': '현재 디렉터리 (예: {example})',
   'settings.workspacePanel.browse': '찾아보기…',
   'settings.workspacePanel.defaultCwdHint':
     '따로 정해진 곳이 없을 때 새 터미널이 열릴 위치입니다.\n분할, "wmux에서 열기", --cwd, 복원된 세션은 각자의 디렉터리를 유지합니다.\n~와 %VARIABLES%는 확장됩니다.\n비워 두면 기존 동작을 유지합니다.',
   'settings.workspacePanel.newWorkspaceSection': '새 작업 공간',
   'settings.workspacePanel.newWorkspaceHint':
-    '새 작업 공간을 어떻게 열지 정합니다.\n사이드바의 "+", Ctrl+N, 첫 실행, wmux new-workspace가 모두 이 설정을 씁니다.\n아래에서 기본값으로 표시한 저장된 레이아웃이 있으면 그쪽이 우선합니다.',
+    '새 작업 공간을 어떻게 열지 정합니다.\n사이드바의 "+", 첫 실행, wmux new-workspace가 모두 이 설정을 씁니다.\n아래에서 기본값으로 표시한 저장된 레이아웃이 있으면 그쪽이 우선합니다.',
   'settings.workspacePanel.panes': '터미널 창 수',
   'settings.workspacePanel.layout': '배치',
   'settings.workspacePanel.layoutGrid': '격자 (균등한 행)',
@@ -1070,7 +1070,7 @@ export const ko: Translation = {
   'agentNavigator.fromScreen': '화면에서 읽음',
   'settings.workspacePanel.detectAgentScreens': '에이전트 화면을 읽어 상태 추정',
   'settings.workspacePanel.detectAgentScreensHint':
-    '스스로 상태를 알리지 않는 에이전트(Codex, Gemini, Aider 등)의 화면을 내장 규칙과 대조해 대기 중인지 작업 중인지 구분합니다.\n전부 이 컴퓨터에서만 실행되며 에이전트가 직접 알린 상태를 덮어쓰지 않습니다.\n알려진 유휴 상태를 화면에 남은 질문으로 구체화할 뿐이고, 작업 중이나 대기를 알리는 에이전트의 창은 아예 읽지 않습니다.\n규칙은 %APPDATA%\\wmux\\agent-detection에서 바꿀 수 있고, 어떤 규칙이 적용됐는지는 `wmux detect explain`으로 확인할 수 있습니다.',
+    '스스로 상태를 알리지 않는 에이전트(Codex, Gemini, Aider 등)의 화면을 내장 규칙과 대조해 확인이 필요한지 작업 중인지 구분합니다.\n전부 이 컴퓨터에서만 실행되며 에이전트가 직접 알린 상태를 덮어쓰지 않습니다.\n알려진 유휴 상태를 화면에 남은 질문으로 구체화할 뿐이고, 작업 중이거나 확인이 필요하다고 알리는 에이전트의 창은 아예 읽지 않습니다.\n규칙은 wmux 애플리케이션 데이터 디렉터리의 agent-detection 폴더에서 바꿀 수 있고, 어떤 규칙이 적용됐는지는 `wmux detect explain`으로 확인할 수 있습니다.',
   'agentNavigator.silentProbed': '감지됨, 상태를 알리지 않음',
   'agentNavigator.hint': '↑↓ 선택 · Enter 이동 · a/b/q/w/i/u 필터 · Esc 닫기',
   'agentNavigator.workspacesWithAgents': '작업 공간',

@@ -102,10 +102,16 @@ export function worktreeRoot(): string {
   return path.join(getLocalAppDataDir(), 'wt');
 }
 
-export function worktreeSlug(repoRoot: string, branch: string): string {
-  const repoSlug = slugSegment(path.basename(repoRoot)) || 'repo';
+export function worktreeSlug(
+  repoRoot: string,
+  branch: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const repoName = platform === 'win32' ? path.win32.basename(repoRoot) : path.posix.basename(repoRoot);
+  const repoSlug = slugSegment(repoName) || 'repo';
   const branchSlug = slugSegment(branch) || 'branch';
-  const hashInput = (repoRoot || '').toLowerCase() + '\0' + (branch || '');
+  const repoKey = platform === 'win32' ? (repoRoot || '').toLowerCase() : (repoRoot || '');
+  const hashInput = repoKey + '\0' + (branch || '');
   const sha = crypto.createHash('sha256').update(hashInput).digest('hex').slice(0, 8);
   return `${repoSlug}/${branchSlug}-${sha}`;
 }

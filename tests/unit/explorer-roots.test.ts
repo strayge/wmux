@@ -78,7 +78,7 @@ describe('explorer roots', () => {
     expect(second.realRoot).not.toBe(first.realRoot);
   });
 
-  it('normalizes a Git Bash cwd (/c/...) to the equivalent Windows path', () => {
+  it.runIf(process.platform === 'win32')('normalizes a Git Bash cwd (/c/...) to the equivalent Windows path', () => {
     const driveLetter = path.parse(real).root.charAt(0).toLowerCase();
     const rest = real.slice(3).replace(/\\/g, '/');
     const gitBashCwd = `/${driveLetter}/${rest}`;
@@ -89,7 +89,7 @@ describe('explorer roots', () => {
   });
 
   it('does not root a WSL cwd (/mnt/c/...) — left deliberately unresolved', () => {
-    reportExplorerCwd('surf-wsl', '/mnt/c/Users/someone/project');
+    reportExplorerCwd('surf-wsl', '/mnt/c/Users/someone/project', 'win32');
     expect(getExplorerRoot('surf-wsl')).toBeNull();
   });
 });

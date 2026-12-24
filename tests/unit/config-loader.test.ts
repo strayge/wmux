@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { getDefaultTheme } from '../../src/main/theme-loader';
 import {
   parseGhosttyConfigString,
@@ -429,7 +429,9 @@ describe('parseWindowsTerminalSettingsJson', () => {
 // ---------------------------------------------------------------------------
 
 describe('mapWindowsTerminalProfiles', () => {
-  it('maps commandline to shell and startingDirectory to cwd', () => {
+  it('maps commandline to shell and startingDirectory to cwd', ({ onTestFinished }) => {
+    vi.stubEnv('USERPROFILE', 'C:\\Users\\Test User');
+    onTestFinished(() => vi.unstubAllEnvs());
     const result = mapWindowsTerminalProfiles([
       {
         guid: 'a',
@@ -439,7 +441,7 @@ describe('mapWindowsTerminalProfiles', () => {
       },
     ]);
     expect(result[0].shell).toBe('"C:\\Program Files\\Git\\bin\\bash.exe" -i -l');
-    expect(result[0].cwd).toBe(process.env.USERPROFILE || '');
+    expect(result[0].cwd).toBe('C:\\Users\\Test User');
   });
 
   it('maps dynamic stable PowerShell Core profile to pwsh', () => {

@@ -64,7 +64,7 @@ export const cs: Translation = {
   // Horní lišta
   'titlebar.help': 'Nápověda / Úvodní příručka',
   'titlebar.devtools': 'Přepnout nástroje pro vývojáře',
-  'titlebar.settings': 'Nastavení (Ctrl+,)',
+  'titlebar.settings': 'Nastavení',
   // Horní lišta — odznak aktualizace (issue #88; instalace v aplikaci, issue #125)
   'titlebar.updateAvailable': 'Je k dispozici aktualizace',
   'titlebar.updateDownload': 'Klikněte pro stažení z GitHubu',
@@ -194,22 +194,22 @@ export const cs: Translation = {
     'wmux je terminálový multiplexer pro souběžné spouštění AI agentů, kteří píší kód. Tato krátká prohlídka vám ukáže to nejdůležitější.',
   'tutorial.step.workspaces.title': 'Pracovní prostory',
   'tutorial.step.workspaces.body':
-    'Postranní panel vlevo zobrazuje vaše pracovní prostory. Každý pracovní prostor je samostatná relace s vlastním rozvržením terminálů. Nové vytvoříte pomocí Ctrl+N. Dvojitým kliknutím na název pracovního prostoru jej přejmenujete.',
+    'Postranní panel vlevo zobrazuje vaše pracovní prostory. Každý pracovní prostor je samostatná relace s vlastním rozvržením terminálů. Dvojitým kliknutím na název pracovního prostoru jej přejmenujete.',
   'tutorial.step.splitPanes.title': 'Rozdělené panely',
   'tutorial.step.splitPanes.body':
-    'Terminály můžete rozdělit vodorovně nebo svisle. Každý panel spouští vlastní shell. Přetažením oddělovačů měníte velikost. Kterýkoli panel zvětšíte na celou obrazovku pomocí Ctrl+Shift+Enter.',
+    'Terminály můžete rozdělit vodorovně nebo svisle. Každý panel spouští vlastní shell. Přetažením oddělovačů měníte velikost. Kterýkoli panel můžete také zvětšit na celou obrazovku.',
   'tutorial.step.surfaceTabs.title': 'Karty ploch',
   'tutorial.step.surfaceTabs.body':
-    'Každý panel může mít více karet — terminály, panely prohlížeče nebo náhledy Markdown. Přetahováním karet mezi panely je můžete přeorganizovat. Nové karty vytvoříte pomocí Ctrl+T.',
+    'Každý panel může mít více karet — terminály, panely prohlížeče nebo náhledy Markdown. Přetahováním karet mezi panely je můžete přeorganizovat.',
   'tutorial.step.browserPanel.title': 'Panel prohlížeče',
   'tutorial.step.browserPanel.body':
-    'Panel prohlížeče vpravo umožňuje sledovat, co vaši agenti vytvářejí. Přepínáte jej pomocí Ctrl+Shift+I. Přejděte na localhost nebo jakoukoli adresu URL. Prohlížeč lze ovládat přes socket API.',
+    'Panel prohlížeče umožňuje sledovat, co vaši agenti vytvářejí. Přejděte na localhost nebo jakoukoli adresu URL. Prohlížeč lze ovládat přes socket API.',
   'tutorial.step.notifications.title': 'Oznámení',
   'tutorial.step.notifications.body':
-    'Když agent potřebuje vaši pozornost, jeho panel dostane modrý prstenec a počítadlo pracovního prostoru se zvýší. Zazní také oznámení systému Windows. Na poslední nepřečtené přejdete pomocí Ctrl+Shift+U.',
+    'Když agent potřebuje vaši pozornost, jeho panel dostane modrý prstenec a počítadlo pracovního prostoru se zvýší. Zobrazí se také systémové oznámení. Můžete přejít na poslední nepřečtené oznámení.',
   'tutorial.step.allSet.title': 'Vše je připraveno',
   'tutorial.step.allSet.body':
-    'Tohoto průvodce můžete kdykoli znovu otevřít tlačítkem nápovědy (?) na horní liště. Úplný seznam klávesových zkratek najdete v Nastavení (Ctrl+,) nebo v paletě příkazů (Ctrl+Shift+P).',
+    'Tohoto průvodce můžete kdykoli znovu otevřít v Nastavení → Nápověda. Úplný seznam klávesových zkratek najdete v Nastavení nebo v paletě příkazů.',
   // Postranní panel — řádek pracovního prostoru: štítky aktivity podle nástroje
   'workspaceRow.tool.bash': 'Spouštění příkazu...',
   'workspaceRow.tool.read': 'Čtení souboru...',
@@ -932,14 +932,14 @@ export const cs: Translation = {
   'settings.workspacePanel.explorerOpenByDefaultHint':
     'Otevírá průzkumník souborů napravo v každém pracovním prostoru s aktuálními počty přidaných a odstraněných řádků u souborů a přehledem souborů upravovaných agentem. Funguje v libovolné složce: repozitář Git se porovnává s posledním commitem, ostatní složky se stavem při otevření panelu. Když průzkumník v pracovním prostoru zavřete, zůstane v něm zavřený. Vypnutím této volby ho skryjete všude. Pokud terminály pracovního prostoru ještě neoznámily adresář, průzkumník se neotevře.',
   'settings.workspacePanel.defaultCwd': 'Výchozí adresář',
-  'settings.workspacePanel.defaultCwdPlaceholder': 'Aktuální adresář (např. ~\\projects)',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Aktuální adresář (např. {example})',
   'settings.workspacePanel.browse': 'Procházet…',
   'settings.workspacePanel.defaultCwdHint':
     'Adresář nového terminálu, pokud není určen jinak. Rozdělené panely, „Open in wmux“, --cwd a obnovené relace si ponechávají vlastní adresář. ~ a %VARIABLES% se rozbalí; prázdná hodnota zachová dosavadní chování.',
   // Pracovní prostor — rozložení a uložené předvolby
   'settings.workspacePanel.newWorkspaceSection': 'Nový pracovní prostor',
   'settings.workspacePanel.newWorkspaceHint':
-    'Určuje, co se otevře v novém pracovním prostoru — používá ho tlačítko „+“ v postranním panelu, Ctrl+N, první spuštění i wmux new-workspace. Přednost má uložené rozložení označené níže jako Výchozí.',
+    'Určuje, co se otevře v novém pracovním prostoru — používá ho tlačítko „+“ v postranním panelu, první spuštění i wmux new-workspace. Přednost má uložené rozložení označené níže jako Výchozí.',
   'settings.workspacePanel.panes': 'Terminálové panely',
   'settings.workspacePanel.layout': 'Uspořádání',
   'settings.workspacePanel.layoutGrid': 'Mřížka (vyvážené řádky)',
@@ -1015,7 +1015,7 @@ export const cs: Translation = {
   'agentNavigator.fromScreen': 'přečteno z obrazovky',
   'settings.workspacePanel.detectAgentScreens': 'Odhadovat stav agentů podle obsahu obrazovky',
   'settings.workspacePanel.detectAgentScreensHint':
-    'U agentů, kteří sami nehlásí stav (Codex, Gemini, Aider…), porovnává obsah jejich obrazovky s přiloženými pravidly a rozlišuje čekání na vás od probíhající práce. Vše probíhá pouze na tomto počítači a nikdy nepřepisuje stav oznámený agentem — pouze upřesňuje nečinnost, pokud na obrazovce zůstala otázka. Panely, jejichž agent hlásí práci nebo čekání na vás, se vůbec nečtou. Pravidla můžete upravit v %APPDATA%\\wmux\\agent-detection; příkaz „wmux detect explain“ ukáže, které pravidlo se použilo.',
+    'U agentů, kteří sami nehlásí stav (Codex, Gemini, Aider…), porovnává obsah jejich obrazovky s přiloženými pravidly a rozlišuje čekání na vás od probíhající práce. Vše probíhá pouze na tomto počítači a nikdy nepřepisuje stav oznámený agentem — pouze upřesňuje nečinnost, pokud na obrazovce zůstala otázka. Panely, jejichž agent hlásí práci nebo čekání na vás, se vůbec nečtou. Pravidla můžete upravit ve složce agent-detection v adresáři dat aplikace wmux; příkaz „wmux detect explain“ ukáže, které pravidlo se použilo.',
   'agentNavigator.silentProbed': 'rozpoznán — nehlásí stav',
   'agentNavigator.hint': '↑↓ pohyb · enter přejít · a/b/q/w/i/u filtr · esc zavřít',
   'agentNavigator.workspacesWithAgents': 'pracovní prostory',

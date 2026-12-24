@@ -5,6 +5,8 @@
  * reply — see `reply` in `start()` for why that close is a `destroy()`.
  */
 import net from 'net';
+import fs from 'fs';
+import path from 'path';
 import { EventEmitter } from 'events';
 import { tokensMatch } from '../shared/instance';
 
@@ -62,19 +64,61 @@ function parseV1Args(command: string, argsRaw: string): string[] {
   }
 }
 
+export interface PipeServerStartOptions {
+  allowStaleCleanup?: boolean;
+  staleSocketDir?: string;
+}
+
+export type SocketProbeResult = 'live' | 'refused' | 'missing' | 'ambiguous';
+
+export function classifySocketProbeError(err: NodeJS.ErrnoException): SocketProbeResult {
+  if (err.code === 'ECONNREFUSED') return 'refused';
+  if (err.code === 'ENOENT') return 'missing';
+  return 'ambiguous';
+}
+
+function probeUnixSocket(socketPath: string): Promise<SocketProbeResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const socket = net.connect({ path: socketPath });
+    const done = (result: SocketProbeResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(result);
+    };
+    const timer = setTimeout(() => done('ambiguous'), 250);
+    socket.once('connect', () => done('live'));
+    socket.once('error', (err: NodeJS.ErrnoException) => done(classifySocketProbeError(err)));
+  });
+}
+
 export class PipeServer extends EventEmitter {
   private server: net.Server | null = null;
   private pipePath: string;
   private authToken: string;
+  private stopped = false;
 
-  constructor(pipePath = '\\\\.\\pipe\\wmux', authToken = '') {
+  constructor(
+    pipePath = '\\\\.\\pipe\\wmux',
+    authToken = '',
+    private readonly probeSocket: (socketPath: string) => Promise<SocketProbeResult> = probeUnixSocket,
+  ) {
     super();
     this.pipePath = pipePath;
     this.authToken = authToken;
   }
 
-  start(): void {
-    this.server = net.createServer((socket) => {
+  start(options: PipeServerStartOptions = {}): void {
+    if (this.server) return;
+    this.stopped = false;
+    this.listen(options, 1);
+  }
+
+  private listen(options: PipeServerStartOptions, attempt: number): void {
+    if (this.stopped) return;
+    const server = net.createServer((socket) => {
       let buffer = '';
       // Requests read off this connection that have not been answered yet.
       // Every wmux client is one request per connection, so this is 1 for the
@@ -142,25 +186,79 @@ export class PipeServer extends EventEmitter {
         // Client disconnected, ignore
       });
     });
+    this.server = server;
 
-    this.server.listen(this.pipePath, () => {
+    server.once('listening', () => {
       console.log(`wmux pipe server listening on ${this.pipePath}`);
+      this.emit('listening');
     });
-
-    this.server.on('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'EADDRINUSE') {
-        // Pipe already exists, try to clean up and retry
-        net.connect({ path: this.pipePath }, () => {}).on('error', () => {
-          // No one is listening, safe to unlink and retry
-          this.server?.close();
-          // On Windows, just retry after a short delay
-          setTimeout(() => this.start(), 500);
-        });
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (this.server === server) this.server = null;
+      if (err.code === 'EADDRINUSE' && process.platform !== 'win32') {
+        void this.handleUnixCollision(options, attempt).catch((error: Error) => this.failStartup(error));
+        return;
       }
+      if (err.code === 'EADDRINUSE') {
+        net.connect({ path: this.pipePath }, () => {}).on('error', () => {
+          if (!this.stopped) setTimeout(() => this.listen(options, attempt), 500);
+        });
+        return;
+      }
+      this.failStartup(err);
     });
+    server.listen(this.pipePath);
+  }
+
+  private async handleUnixCollision(options: PipeServerStartOptions, attempt: number): Promise<void> {
+    const before = fs.lstatSync(this.pipePath, { throwIfNoEntry: false });
+    const probe = await this.probeSocket(this.pipePath);
+    if (this.stopped) return;
+    if (probe === 'live') {
+      this.failStartup(new Error(`wmux socket is already in use: ${this.pipePath}`));
+      return;
+    }
+    if (probe === 'ambiguous') {
+      this.failStartup(new Error(`Could not confirm whether the wmux socket is stale: ${this.pipePath}`));
+      return;
+    }
+    if (attempt >= 2) throw new Error(`Could not bind wmux socket after bounded retry: ${this.pipePath}`);
+    if (probe === 'refused') {
+      if (!options.allowStaleCleanup || !options.staleSocketDir) {
+        throw new Error(`Refusing to remove stale socket without the instance lock: ${this.pipePath}`);
+      }
+      if (!before?.isSocket() || before.uid !== process.getuid?.()) {
+        throw new Error(`Refusing to remove unexpected socket-path entry: ${this.pipePath}`);
+      }
+      this.removeOwnedStaleSocket(options.staleSocketDir, before);
+    }
+    this.listen(options, attempt + 1);
+  }
+
+  private removeOwnedStaleSocket(allowedDir: string, before: fs.Stats): void {
+    const socketDir = path.dirname(path.resolve(this.pipePath));
+    if (!path.isAbsolute(this.pipePath) || socketDir !== path.resolve(allowedDir)) {
+      throw new Error(`Refusing to remove socket outside the private wmux directory: ${this.pipePath}`);
+    }
+    const dirStat = fs.lstatSync(socketDir);
+    if (!dirStat.isDirectory() || dirStat.uid !== process.getuid?.() || (dirStat.mode & 0o077) !== 0) {
+      throw new Error(`Refusing to use unsafe wmux socket directory: ${socketDir}`);
+    }
+    // A refused connection says nothing about a replacement installed while we awaited it.
+    const after = fs.lstatSync(this.pipePath, { throwIfNoEntry: false });
+    if (!after) return;
+    if (!after.isSocket() || before.dev !== after.dev || before.ino !== after.ino || before.uid !== after.uid) {
+      throw new Error(`Socket path changed during stale cleanup: ${this.pipePath}`);
+    }
+    fs.unlinkSync(this.pipePath);
+  }
+
+  private failStartup(err: Error): void {
+    console.error(`[wmux] Pipe server failed: ${err.message}`);
+    this.emit('startupError', err);
   }
 
   stop(): void {
+    this.stopped = true;
     this.server?.close();
     this.server = null;
   }

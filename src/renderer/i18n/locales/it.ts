@@ -52,7 +52,7 @@ export const it: Translation = {
   'palette.current': 'corrente',
   'titlebar.help': 'Aiuto / Tutorial',
   'titlebar.devtools': 'Mostra/nascondi gli strumenti di sviluppo',
-  'titlebar.settings': 'Impostazioni (Ctrl+,)',
+  'titlebar.settings': 'Impostazioni',
   'titlebar.updateAvailable': 'Aggiornamento disponibile',
   'titlebar.updateDownload': 'Clicca per scaricare da GitHub',
   'titlebar.updateInstall': 'Clicca per scaricare e installare',
@@ -174,22 +174,27 @@ export const it: Translation = {
     'wmux è un terminal multiplexer per eseguire agenti AI in parallelo. Questo breve tour ti mostrerà l’essenziale.',
   'tutorial.step.workspaces.title': 'Aree di lavoro',
   'tutorial.step.workspaces.body':
-    'La barra laterale a sinistra mostra le tue aree di lavoro. Ogni area di lavoro è una sessione indipendente con il proprio layout di terminali. Creane di nuove con Ctrl+N. Doppio clic sul titolo per rinominarla.',
+    'La barra laterale a sinistra mostra le tue aree di lavoro. Ogni area di lavoro è una sessione indipendente con il proprio layout di terminali. Doppio clic sul titolo per rinominarla.',
   'tutorial.step.splitPanes.title': 'Riquadri divisi',
   'tutorial.step.splitPanes.body':
-    'Dividi i terminali orizzontalmente o verticalmente. Ogni riquadro esegue la propria shell. Trascina i divisori per ridimensionare. Ingrandisci un riquadro a schermo intero con Ctrl+Shift+Invio.',
+    'Dividi i terminali orizzontalmente o verticalmente. Ogni riquadro esegue la propria shell. Trascina i divisori per ridimensionare. Puoi anche ingrandire un riquadro a schermo intero.',
   'tutorial.step.surfaceTabs.title': 'Schede',
   'tutorial.step.surfaceTabs.body':
-    'Ogni riquadro può avere più schede — terminali, pannelli browser o viste markdown. Trascina le schede tra i riquadri per riorganizzarle. Crea nuove schede con Ctrl+T.',
+    'Ogni riquadro può avere più schede — terminali, pannelli browser o viste markdown. Trascina le schede tra i riquadri per riorganizzarle.',
   'tutorial.step.browserPanel.title': 'Pannello browser',
   'tutorial.step.browserPanel.body':
-    'Il pannello browser a destra ti permette di vedere in anteprima cosa costruiscono i tuoi agenti. Attivalo con Ctrl+Shift+I. Naviga verso localhost o qualsiasi URL. Il browser è scriptabile tramite l’API socket.',
+    'Il pannello browser ti permette di vedere in anteprima cosa costruiscono i tuoi agenti. Naviga verso localhost o qualsiasi URL. Il browser è scriptabile tramite l’API socket.',
   'tutorial.step.notifications.title': 'Notifiche',
   'tutorial.step.notifications.body':
-    'Quando un agente richiede la tua attenzione, il suo riquadro si illumina di un anello blu e il badge dell’area di lavoro si incrementa. Parte anche una notifica toast di Windows. Vai all’ultimo non letto con Ctrl+Shift+U.',
+    'Quando un agente richiede la tua attenzione, il suo riquadro si illumina di un anello blu e il badge dell’area di lavoro si incrementa. Compare anche una notifica di sistema. Puoi passare alla notifica non letta più recente.',
   'tutorial.step.allSet.title': 'Tutto pronto',
   'tutorial.step.allSet.body':
-    'Puoi sempre riaprire questa guida dal pulsante di aiuto (?) nella barra del titolo. Per tutte le scorciatoie da tastiera, apri Impostazioni con Ctrl+, oppure il Command Palette con Ctrl+Shift+P.',
+    'Puoi sempre riaprire questa guida da Impostazioni → Aiuto. Per tutte le scorciatoie da tastiera, apri Impostazioni oppure la tavolozza dei comandi.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Cartella attuale (es. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Cosa si apre in una nuova area di lavoro: il «+» della barra laterale, il primo avvio e wmux new-workspace usano questa impostazione. Un layout salvato contrassegnato come predefinito qui sotto ha la precedenza.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'Per gli agenti che non comunicano il proprio stato (Codex, Gemini, Aider…), confronta la loro interfaccia a schermo con le regole incluse per distinguere l’attesa di una risposta dal lavoro in corso. Tutto avviene su questo computer e non sostituisce mai lo stato dichiarato da un agente: precisa solo uno stato inattivo quando è ancora visibile una domanda. I riquadri degli agenti che dichiarano di lavorare o di essere bloccati non vengono letti. Puoi personalizzare le regole nella cartella agent-detection della directory dei dati dell’applicazione wmux e usare `wmux detect explain` per vedere quale regola è stata applicata.',
   // Sidebar — riga workspace: etichette di attività per strumento
   'workspaceRow.tool.bash': 'Esecuzione comando...',
   'workspaceRow.tool.read': 'Lettura file...',

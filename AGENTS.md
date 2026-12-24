@@ -1,6 +1,6 @@
 # wmux — Development Guide
 
-Electron-based Windows terminal multiplexer for AI agents. TypeScript, React 19, Zustand, xterm.js, node-pty.
+Electron-based Windows and macOS terminal multiplexer for AI agents (WSL runs through the Windows host). TypeScript, React 19, Zustand, xterm.js, node-pty.
 
 **Owner**: amirlehmam (GitHub) — speaks French, prefers fast pragmatic solutions, tests live.
 **Repo**: github.com/amirlehmam/wmux | **Site**: wmux.org (Netlify, static from `site/`)
@@ -12,6 +12,7 @@ npm run dev            # Vite (port 5199) + Electron hot-reload
 npm run build:main     # tsc main/preload/cli only (fast iteration)
 npm run build:renderer # Vite production build: BOTH entries (desktop index.html + remote/index.html), writes dist/renderer/remote-manifest.json (the console server refuses to serve without it)
 npm run build          # Full: tsc + vite + electron-builder
+npm run build:mac      # Local ad-hoc-signed arm64 .app directory; no publishing
 npm test               # Vitest unit tests
 npm run test:watch     # Vitest watch mode
 npx vitest run tests/unit/pty-manager.test.ts  # Single file
@@ -33,9 +34,9 @@ src/
   main/           Electron main process
   renderer/       React UI (Vite)
   preload/        contextBridge (window.wmux)
-  cli/            CLI → named pipe (\\.\pipe\wmux)
+  cli/            CLI → Windows named pipe or macOS Unix socket
   shared/         Shared types (IPC channels, branded IDs)
-  shell-integration/  Shell hooks (bash/zsh/PowerShell/cmd)
+  shell-integration/  Shell hooks (bash/zsh/fish/PowerShell/cmd)
 
 resources/        Runtime assets (icons, themes, sounds, shell-integration, CLI)
   wmux-orchestrator/  Claude Code plugin — DEPRECATED, no longer installed (#239)
@@ -51,7 +52,7 @@ By area: the rules code in other files must follow. `ls src/main` lists the modu
 - **App**: `index.ts` is the entry point, auto-save and the V2 pipe handlers; `ipc-handlers.ts` holds every IPC handler. `awake-manager.ts` owns Keep Windows awake, and renderers read it via `awake.getState`, never a copy. `gpu-watchdog.ts`: main decides, the renderer only reports a stall. `renderer-recovery.ts` offers a reload, never automatically. wmux's own files go in `getAppDataDir()`, never `app.getPath('userData')` (`chromium-profile.ts`).
 - **Closing and quitting**: quits, relaunches and programmatic closes never prompt (`close-guard.ts`). `quit-sequence.ts` drains ConPTY exit callbacks before `app.exit()`. `session-flush.ts` holds the last close or the quit for each window's `session:save`, up to 1 s. `exit-watchdog.ts` is never a .cmd or PowerShell helper.
 - **Terminals**: `pty-crash-guard.ts` must be installed at module load, before the first `pty.spawn`. `PtyManager` delivers startup commands (`startup-commands.ts`), and no caller may type them itself. `pty-keys.ts` is the one named-key table, shared by every writer. `powershell-shim.ts`: the `wmux.ps1` dir goes on PATH only after a probe has run in every installed PowerShell host. With `WMUX_NODE_ELECTRON` set, `WMUX_NODE` must run under `ELECTRON_RUN_AS_NODE=1` (`node-runtime.ts`).
-- **Pipe**: `pipe-server.ts` serves V1 text (shell hooks) and V2 JSON-RPC (CLI and agents) on `\\.\pipe\wmux`: one request per connection, closed with `destroy()`, never `end()`.
+- **Pipe**: `pipe-server.ts` serves V1 text (shell hooks) and V2 JSON-RPC (CLI and agents): one request per connection, closed with `destroy()`, never `end()`. `cli/instance-paths.ts` owns platform and instance paths: Windows uses `\\.\pipe\wmux`, macOS a socket in private `/tmp/wmux-macos-<uid>/` and app data under `~/Library/Application Support/wmux-macos` (instance suffixes are hashed on macOS). Main never binds to an inherited client `WMUX_PIPE` override.
 - **Browser**: `cdp-proxy.ts` impersonates Chrome, so its routes accept what real Chrome accepts. Hidden panes must use `visibility`, never `display: none` (`browser-keep-rendering.ts`). Every browser `<webview>` gets its hardened prefs from the HOST window's `will-attach-webview` (`webview-prefs.ts`).
 - **Agent browser** (`agent-browser-*.ts`): run the binary with `spawn` resolved on exit, never `execFile` or a `.cmd` shim. `agent-browser-runtime.ts` holds the single `SessionRegistry` and `DashboardDaemon`: never construct another, and take dashboard refs only there. Only `isWmuxSessionName` decides what wmux may close, and a dashboard it adopted is never stopped.
 - **Agents**: `agent-integration.ts` is the consent gate for every write outside `%APPDATA%\wmux` (#132), and the `*-context.ts` writers are called only through it. Before changing `*-context.ts`, `*-resume.ts` or `codex-launcher.ts`, load the `wmux-agent-integration` skill (`.agents/skills/wmux-agent-integration/SKILL.md`). `agent-state.ts` is declared run state (#128): answering never clears `blocked`, and a PTY exit keeps session handles. `agent-spawn-target.ts`: a named pane is authoritative, and pane and surface lookups ask every window.
@@ -95,7 +96,7 @@ As above: the rules other files must follow, with the design notes in each modul
 
 ### No MCP — CLI Only
 Do NOT build MCP servers. Use the wmux CLI (`wmux <command>`) via Bash instead.
-The CLI talks to the named pipe, which is simpler and more reliable.
+The CLI talks to the Windows named pipe or macOS Unix socket.
 For new Claude Code integrations, add CLI commands in `src/cli/wmux.ts`.
 
 ### Branded ID Types
@@ -127,7 +128,7 @@ The design notes are in `utils/prompt-marks.ts` (the tint and its content check)
 
 ## Release Process
 
-CI builds and publishes every release when a `v<version>` tag is pushed (`.github/workflows/release.yml`): the NSIS installer, the portable zip and `latest.yml`. Never build or upload one by hand, and never dispatch the workflow to test: every run publishes. For anything else about a release, load the `wmux-release` skill (`.agents/skills/wmux-release/SKILL.md`).
+CI builds and publishes Windows releases when a `v<version>` tag is pushed (`.github/workflows/release.yml`): the NSIS installer, the portable zip and `latest.yml`. The macOS arm64 directory build is local and ad-hoc signed, not a CI release or notarized installer. Never build or upload one by hand, and never dispatch the workflow to test: every run publishes. For anything else about a release, load the `wmux-release` skill (`.agents/skills/wmux-release/SKILL.md`).
 
 ## Named Pipe V2 Handlers
 

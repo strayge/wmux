@@ -52,7 +52,7 @@ export const nl: Translation = {
   'palette.current': 'huidig',
   'titlebar.help': 'Help / Rondleiding',
   'titlebar.devtools': 'Ontwikkelaarstools in-/uitschakelen',
-  'titlebar.settings': 'Instellingen (Ctrl+,)',
+  'titlebar.settings': 'Instellingen',
   'titlebar.updateAvailable': 'Update beschikbaar',
   'titlebar.updateDownload': 'Klik om te downloaden van GitHub',
   'titlebar.updateInstall': 'Klik om te downloaden en installeren',
@@ -174,22 +174,27 @@ export const nl: Translation = {
     'wmux is een terminal-multiplexer voor het parallel uitvoeren van AI-codeeragenten. Deze korte rondleiding laat de basis zien.',
   'tutorial.step.workspaces.title': 'Werkruimtes',
   'tutorial.step.workspaces.body':
-    'De zijbalk links toont je werkruimtes. Elke werkruimte is een onafhankelijke sessie met een eigen terminalindeling. Maak nieuwe aan met Ctrl+N. Dubbelklik op een werkruimtetitel om deze te hernoemen.',
+    'De zijbalk links toont je werkruimtes. Elke werkruimte is een onafhankelijke sessie met een eigen terminalindeling. Dubbelklik op een werkruimtetitel om deze te hernoemen.',
   'tutorial.step.splitPanes.title': 'Gesplitste panelen',
   'tutorial.step.splitPanes.body':
-    'Splits je terminals horizontaal of verticaal. Elk paneel voert een eigen shell uit. Sleep scheidingslijnen om de grootte aan te passen. Vergroot elk paneel naar volledig scherm met Ctrl+Shift+Enter.',
+    'Splits je terminals horizontaal of verticaal. Elk paneel voert een eigen shell uit. Sleep scheidingslijnen om de grootte aan te passen. Je kunt elk paneel ook naar volledig scherm vergroten.',
   'tutorial.step.surfaceTabs.title': 'Tabbladen',
   'tutorial.step.surfaceTabs.body':
-    'Elk paneel kan meerdere tabbladen hebben — terminals, browserpanelen of markdown-weergaven. Sleep tabbladen tussen panelen om ze te reorganiseren. Maak nieuwe tabbladen met Ctrl+T.',
+    'Elk paneel kan meerdere tabbladen hebben — terminals, browserpanelen of markdown-weergaven. Sleep tabbladen tussen panelen om ze te reorganiseren.',
   'tutorial.step.browserPanel.title': 'Browserpaneel',
   'tutorial.step.browserPanel.body':
-    'Het browserpaneel rechts laat je zien wat je agenten bouwen. Schakel het in of uit met Ctrl+Shift+I. Navigeer naar localhost of elke andere URL. De browser is scriptbaar via de socket-API.',
+    'Het browserpaneel laat je zien wat je agenten bouwen. Navigeer naar localhost of elke andere URL. De browser is scriptbaar via de socket-API.',
   'tutorial.step.notifications.title': 'Meldingen',
   'tutorial.step.notifications.body':
-    'Wanneer een agent je aandacht nodig heeft, krijgt zijn paneel een blauwe ring en loopt de badge van de werkruimte op. Er verschijnt ook een Windows-toastmelding. Spring naar de nieuwste ongelezen melding met Ctrl+Shift+U.',
+    'Wanneer een agent je aandacht nodig heeft, krijgt zijn paneel een blauwe ring en loopt de badge van de werkruimte op. Er verschijnt ook een systeemmelding. Je kunt naar de nieuwste ongelezen melding springen.',
   'tutorial.step.allSet.title': 'Helemaal klaar',
   'tutorial.step.allSet.body':
-    'Je kunt deze gids altijd opnieuw openen via de helpknop (?) in de titelbalk. Voor alle sneltoetsen: open Instellingen met Ctrl+, of het Opdrachtenpalet met Ctrl+Shift+P.',
+    'Je kunt deze gids altijd opnieuw openen via Instellingen → Help. Voor alle sneltoetsen: open Instellingen of het Opdrachtenpalet.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Huidige map (bijv. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Wat een nieuwe werkruimte opent: de «+» in de zijbalk, de eerste start en wmux new-workspace gebruiken deze instelling. Een hieronder als standaard gemarkeerde opgeslagen indeling heeft voorrang.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'Bij agenten die zelf geen status melden (Codex, Gemini, Aider…) wordt de interface op het scherm vergeleken met meegeleverde regels om wachten op invoer te onderscheiden van werken. Alles draait op deze computer en overschrijft nooit een door de agent gemelde status: alleen een gemelde inactieve status wordt verduidelijkt als er nog een vraag op het scherm staat. Panelen van agenten die melden dat ze werken of geblokkeerd zijn, worden helemaal niet gelezen. Pas de regels aan in de map agent-detection in de applicatiegegevensmap van wmux en gebruik `wmux detect explain` om te zien welke regel werd toegepast.',
   // Zijbalk — werkruimterij: activiteitslabels per tool
   'workspaceRow.tool.bash': 'Opdracht wordt uitgevoerd...',
   'workspaceRow.tool.read': 'Bestand wordt gelezen...',

@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useT } from '../../i18n';
 import type { TranslationKey } from '../../i18n';
+import { useStore } from '../../store';
+import type { ShortcutAction, ShortcutBinding } from '../../store/settings-slice';
+import { formatBinding } from '../Settings/KeyboardSettings';
 import '../../styles/tutorial.css';
 
 interface TutorialProps {
@@ -13,7 +16,10 @@ interface Step {
   shortcuts: string[];
 }
 
-function buildSteps(t: (key: TranslationKey, fallback?: string) => string): Step[] {
+function buildSteps(
+  t: (key: TranslationKey, fallback?: string) => string,
+  shortcuts: Record<ShortcutAction, ShortcutBinding>,
+): Step[] {
   return [
     {
       title: t('tutorial.step.welcome.title', 'Welcome to wmux'),
@@ -27,58 +33,59 @@ function buildSteps(t: (key: TranslationKey, fallback?: string) => string): Step
       title: t('tutorial.step.workspaces.title', 'Workspaces'),
       body: t(
         'tutorial.step.workspaces.body',
-        'The sidebar on the left shows your workspaces. Each workspace is an independent session with its own terminal layout. Create new ones with Ctrl+N. Double-click a workspace title to rename it.',
+        'The sidebar on the left shows your workspaces. Each workspace is an independent session with its own terminal layout. Double-click a workspace title to rename it.',
       ),
-      shortcuts: ['Ctrl+N', 'Ctrl+B'],
+      shortcuts: [shortcuts.newWorkspace, shortcuts.toggleSidebar].map(formatBinding).filter(Boolean),
     },
     {
       title: t('tutorial.step.splitPanes.title', 'Split Panes'),
       body: t(
         'tutorial.step.splitPanes.body',
-        'Split your terminals horizontally or vertically. Each pane runs its own shell. Drag dividers to resize. Zoom any pane to full size with Ctrl+Shift+Enter.',
+        'Split your terminals horizontally or vertically. Each pane runs its own shell. Drag dividers to resize. You can also zoom a pane to full size.',
       ),
-      shortcuts: ['Ctrl+D', 'Ctrl+Shift+D'],
+      shortcuts: [shortcuts.splitRight, shortcuts.splitDown, shortcuts.toggleZoom].map(formatBinding).filter(Boolean),
     },
     {
       title: t('tutorial.step.surfaceTabs.title', 'Surface Tabs'),
       body: t(
         'tutorial.step.surfaceTabs.body',
-        'Each pane can have multiple tabs — terminals, browser panels, or markdown views. Drag tabs between panes to reorganize. Create new tabs with Ctrl+T.',
+        'Each pane can have multiple tabs — terminals, browser panels, or markdown views. Drag tabs between panes to reorganize.',
       ),
-      shortcuts: ['Ctrl+T', 'Ctrl+W'],
+      shortcuts: [shortcuts.newSurface, shortcuts.closeSurfaceOrPane].map(formatBinding).filter(Boolean),
     },
     {
       title: t('tutorial.step.browserPanel.title', 'Browser Panel'),
       body: t(
         'tutorial.step.browserPanel.body',
-        'The browser panel on the right lets you preview what your agents build. Toggle it with Ctrl+Shift+I. Navigate to localhost or any URL. The browser is scriptable via the socket API.',
+        'The browser panel lets you preview what your agents build. Navigate to localhost or any URL. The browser is scriptable via the socket API.',
       ),
-      shortcuts: ['Ctrl+Shift+I'],
+      shortcuts: [shortcuts.openBrowser].map(formatBinding).filter(Boolean),
     },
     {
       title: t('tutorial.step.notifications.title', 'Notifications'),
       body: t(
         'tutorial.step.notifications.body',
-        'When an agent needs your attention, its pane gets a blue ring and the workspace badge increments. A Windows toast notification fires too. Jump to the latest unread with Ctrl+Shift+U.',
+        'When an agent needs your attention, its pane gets a blue ring and the workspace badge increments. A desktop notification fires too. You can jump to the latest unread notification.',
       ),
-      shortcuts: ['Ctrl+Shift+U'],
+      shortcuts: [shortcuts.jumpToUnread].map(formatBinding).filter(Boolean),
     },
     {
       title: t('tutorial.step.allSet.title', "You're all set"),
       body: t(
         'tutorial.step.allSet.body',
-        "You can always reopen this guide from the help button (?) in the title bar. For the full keyboard shortcuts, open Settings with Ctrl+, or the Command Palette with Ctrl+Shift+P.",
+        'You can always reopen this guide from Settings → Help. For the full keyboard shortcuts, open Settings or the Command Palette.',
       ),
-      shortcuts: [],
+      shortcuts: [shortcuts.openSettings, shortcuts.commandPalette].map(formatBinding).filter(Boolean),
     },
   ];
 }
 
 export default function Tutorial({ onClose }: TutorialProps) {
   const t = useT();
+  const shortcuts = useStore((s) => s.shortcuts);
   const [currentStep, setCurrentStep] = useState(0);
 
-  const STEPS = buildSteps(t);
+  const STEPS = buildSteps(t, shortcuts);
   const step = STEPS[currentStep];
   const isFirst = currentStep === 0;
   const isLast = currentStep === STEPS.length - 1;

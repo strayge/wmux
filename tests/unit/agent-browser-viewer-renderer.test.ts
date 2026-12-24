@@ -6,6 +6,7 @@ import AgentBrowserViewer, { viewerCoordinates, type AgentViewerHandle } from '.
 import type { AgentViewerBridge, AgentViewerEvent } from '../../src/shared/types';
 import { useStore } from '../../src/renderer/store';
 import * as i18n from '../../src/renderer/i18n';
+import { defaultShortcutsForPlatform } from '../../src/renderer/store/settings-slice';
 
 let container: HTMLDivElement, root: Root;
 let api: AgentViewerBridge;
@@ -239,6 +240,37 @@ describe('renderer stream/input bridge', () => {
       expect(bubbled).toHaveBeenCalledOnce();
       expect(api.input).not.toHaveBeenCalled();
     } finally { document.removeEventListener('keydown', bubbled); }
+  });
+
+  it('leaves Mac app chords and native Quit to the host without forwarding duplicates', async () => {
+    const saved = useStore.getState().shortcuts;
+    useStore.setState({ shortcuts: defaultShortcutsForPlatform('darwin') });
+    window.wmux = { agentViewer: api, system: { platform: 'darwin' } };
+    const bubbled = vi.fn();
+    document.addEventListener('keydown', bubbled);
+    try {
+      await render();
+      await event({ type: 'status', connected: true, width: 900, height: 640 });
+      await present();
+      for (const key of ['d', 'w', 'q']) {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key, metaKey: true });
+        await act(async () => textarea().dispatchEvent(event));
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(bubbled).toHaveBeenCalledTimes(3);
+      expect(api.input).not.toHaveBeenCalled();
+      expect(api.action).not.toHaveBeenCalled();
+      for (const key of ['c', 'v']) {
+        await act(async () => textarea().dispatchEvent(new KeyboardEvent('keydown', {
+          bubbles: true, cancelable: true, key, metaKey: true,
+        })));
+      }
+      expect(vi.mocked(api.action).mock.calls.map((call) => call[3])).toEqual([{ type: 'copy' }, { type: 'paste' }]);
+      expect(bubbled).toHaveBeenCalledTimes(3);
+    } finally {
+      document.removeEventListener('keydown', bubbled);
+      useStore.setState({ shortcuts: saved });
+    }
   });
 
   it('blocks key/text/pointer/clipboard until the current revision is actually drawn, including return from hiding', async () => {

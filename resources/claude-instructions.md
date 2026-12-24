@@ -2,38 +2,32 @@
 
 # wmux
 
-wmux is a terminal multiplexer with a browser panel on the right that the user
-watches in real time. It installs this guidance **globally** (an agent-context
-file or a skill), so it reaches every session on this machine — including sessions that are
-not running inside wmux at all (a desktop app, a plain terminal, CI, an SSH
-session, a scheduled run). Whether it applies to you is a fact about *your*
-session, so check it rather than assume it:
+wmux is a local macOS/Windows terminal multiplexer. Guidance may be installed
+globally, so check access from this session:
 
 ```bash
 wmux ping     # "pong" → wmux is here
 ```
 
-**If `wmux ping` answers `pong`**, everything below is available and preferred.
+**If `wmux ping` answers `pong`**, the instance is reachable, not proof of pane
+ownership. `WMUX_SURFACE_ID` supplies caller context; otherwise choose targets explicitly.
 
 **If it answers anything else — command not found, an error, no output — do not
-conclude yet.** wmux puts `wmux` on PATH only for terminals it starts itself, so
-any session it did not spawn — a desktop app, a plain terminal, an SSH session, a
-scheduled run, anything already open before wmux started — will not find it there
-even while wmux is running normally. And a different program also called `wmux`
-may be on PATH (another app by that name puts its own `wmux` command there), so a
-bare `wmux` can be the wrong one. Ask this install directly:
+conclude yet.** PATH may omit wmux or point to a different program also called `wmux`.
+Probe this install directly (macOS Bash or Windows Git Bash):
 
 ```bash
 "{{WMUX_CLI_BIN}}/wmux" ping
 ```
 
-If that answers `pong`, wmux is running: use that absolute path in place of bare
-`wmux` for every command below. If it too does not answer `pong`, wmux is not
-running for this session. Ignore the whole section and use your normal tools.
+If that answers `pong`, use that path for all commands. If it too does not answer `pong`, wmux is not
+running for this session; use your normal tools.
 Nothing here is a restriction on what you may otherwise do.
 
-One check per session is enough; `wmux ping` needs no arguments and no auth, and
-fails immediately when nothing is listening.
+PowerShell: `& "<cli-bin>/wmux.cmd" ping`, using that same absolute directory.
+WSL uses its injected CLI/runtime and transport; a host path is not a Linux executable.
+Do not start a bridge or copy credentials to make an SSH/remote session connect.
+Check once per session; ping needs no auth, browser/reporting commands do.
 
 ## Browser
 
@@ -67,17 +61,17 @@ Refs (`e1`, `e2`...) expire after page changes — always re-snapshot.
 
 ## Markdown
 
-To let the user review a markdown document — your plan-mode plan, a spec, a design doc, a README — open it in a read-only markdown view (like the diff view) instead of dumping it into the terminal:
+Open documents for user review in a read-only markdown view, not a terminal dump:
 
 ```bash
 wmux markdown <file>             # open a .md/.markdown/.mdx/.txt/.rst file in a new markdown view
-wmux markdown set <id> --content "# Title\n..."   # set content of an existing markdown surface
-wmux markdown set <id> --file <path>              # load a file into an existing markdown surface
-wmux markdown set <id> --content "..." --title T # label the tab (pushed content stays pathless)
-wmux markdown get <id>                           # read a surface's buffer back out
+wmux markdown set <id> --content "# Title"       # replace the buffer
+wmux markdown set <id> --file <path>              # load a file
+wmux markdown set <id> --content "..." --title T # label pathless content
+wmux markdown get <id>                           # read the buffer
 ```
 
-Relative paths resolve against your current working directory. Only text/markdown files up to 5 MB are accepted. Prefer this over pasting long markdown into the terminal so the user can read it comfortably in a pane.
+Relative paths resolve against your cwd; text/markdown files must be at most 5 MB.
 
 ## Asking the user something
 

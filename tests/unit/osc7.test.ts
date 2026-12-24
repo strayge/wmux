@@ -64,9 +64,21 @@ describe('parseOsc7Cwd (#378)', () => {
     expect(parseOsc7Cwd('file:///C:/a/%2E%2E/b', HOST)).toBeNull();
   });
 
-  it('rejects a POSIX path: without wslpath there is no Windows path to map it to', () => {
-    expect(parseOsc7Cwd('file://localhost/home/u', HOST)).toBeNull();
-    expect(parseOsc7Cwd('file:///mnt/c/Users', HOST)).toBeNull();
+  it('rejects a POSIX path on Windows: without wslpath there is no Windows path to map it to', () => {
+    expect(parseOsc7Cwd('file://localhost/home/u', HOST, 'win32')).toBeNull();
+    expect(parseOsc7Cwd('file:///mnt/c/Users', HOST, 'win32')).toBeNull();
+  });
+
+  it('accepts a decoded native POSIX path on Mac and preserves case', () => {
+    expect(parseOsc7Cwd('file:///Users/dev/My%20Project/Caf%C3%A9', HOST, 'darwin'))
+      .toBe('/Users/dev/My Project/Café');
+    expect(parseOsc7Cwd('file:///Users/dev/Case', HOST, 'darwin'))
+      .not.toBe(parseOsc7Cwd('file:///Users/dev/case', HOST, 'darwin'));
+  });
+
+  it('still rejects traversal and remote hosts on Mac', () => {
+    expect(parseOsc7Cwd('file:///Users/dev/%2E%2E/secret', HOST, 'darwin')).toBeNull();
+    expect(parseOsc7Cwd('file://build-box/Users/dev', HOST, 'darwin')).toBeNull();
   });
 
   it('rejects anything that is not a file: URL', () => {

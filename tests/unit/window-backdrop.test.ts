@@ -76,7 +76,32 @@ beforeEach(() => {
   mocks.settings = {};
 });
 
+describe('native Mac window', () => {
+  const platform = process.platform;
+  beforeAll(() => Object.defineProperty(process, 'platform', { value: 'darwin' }));
+  afterAll(() => Object.defineProperty(process, 'platform', { value: platform }));
+
+  it('uses native traffic lights without Windows overlays or materials', () => {
+    mocks.settings = { 'wmux-appearance-prefs': { windowTransparency: true, windowMaterial: 'clear' } };
+    const manager = new WindowManager();
+    manager.createWindow();
+    const win = mocks.windows[0];
+    expect(win.options.titleBarStyle).toBe('hidden');
+    expect(win.options.trafficLightPosition).toEqual({ x: 12, y: 12 });
+    expect(win.options.titleBarOverlay).toBeUndefined();
+    expect(win.options.frame).not.toBe(false);
+    expect(win.options.transparent).toBeUndefined();
+    expect(win.options.backgroundMaterial).toBeUndefined();
+    expect(manager.setBackdrop(true, 'mica')).toEqual({ needsRestart: false });
+    expect(win.setBackgroundColor).not.toHaveBeenCalled();
+    expect(win.setBackgroundMaterial).not.toHaveBeenCalled();
+  });
+});
+
 describe('startup backdrop reassertion', () => {
+  const platform = process.platform;
+  beforeAll(() => Object.defineProperty(process, 'platform', { value: 'win32' }));
+  afterAll(() => Object.defineProperty(process, 'platform', { value: platform }));
   it('never resets an already-opaque window when the renderer mounts', () => {
     const manager = new WindowManager();
     manager.createWindow();
@@ -116,7 +141,7 @@ describe('startup backdrop reassertion', () => {
     expect(win.setBackgroundColor).toHaveBeenCalledTimes(4);
   });
 
-  it.skipIf(process.platform !== 'win32')('remembers a material applied at window creation', () => {
+  it('remembers a material applied at window creation', () => {
     mocks.settings = { 'wmux-appearance-prefs': { windowTransparency: true, windowMaterial: 'mica' } };
     const manager = new WindowManager();
     manager.createWindow();
@@ -162,7 +187,7 @@ describe('startup backdrop reassertion', () => {
     expect(win.setBackgroundColor).toHaveBeenCalledTimes(2);
   });
 
-  it.skipIf(process.platform !== 'win32')('reapplies the old state after a partially failed change', () => {
+  it('reapplies the old state after a partially failed change', () => {
     const manager = new WindowManager();
     manager.createWindow();
     const win = mocks.windows[0];

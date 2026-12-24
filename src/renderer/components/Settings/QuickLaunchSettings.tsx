@@ -15,6 +15,7 @@ export default function QuickLaunchSettings() {
   const profiles = useStore((s) => s.quickLaunchProfiles);
   const setProfiles = useStore((s) => s.setQuickLaunchProfiles);
   const [importNote, setImportNote] = useState<string>('');
+  const isWindows = window.wmux?.system?.platform === 'win32';
 
   const update = (id: string, patch: Partial<QuickLaunchProfile>) => {
     setProfiles(profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)));
@@ -50,10 +51,12 @@ export default function QuickLaunchSettings() {
         <code> .wmux.json</code>{t('settings.quickLaunch.hintPart4', ' at a workspace root.')}
       </p>
 
-      <div className="settings-row">
-        <button className="settings-button" onClick={importFromWT}>{t('settings.quickLaunch.importFromWT', 'Import from Windows Terminal')}</button>
-        {importNote && <span className="settings-hint">{importNote}</span>}
-      </div>
+      {isWindows && (
+        <div className="settings-row">
+          <button className="settings-button" onClick={importFromWT}>{t('settings.quickLaunch.importFromWT', 'Import from Windows Terminal')}</button>
+          {importNote && <span className="settings-hint">{importNote}</span>}
+        </div>
+      )}
 
       <div className="settings-divider" />
 

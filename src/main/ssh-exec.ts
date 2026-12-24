@@ -51,9 +51,8 @@ const UNSAFE_FOR_TRANSFER = new Set([
  *
  * Prefers the sibling of the ssh the pane actually connected with, because the
  * two builds on a typical Windows box do not share an agent (see opensshPath).
- * Falls back to Windows OpenSSH when the session did not name a path (a bare
- * `ssh`, so PATH decided and we cannot know what it chose) or when the sibling
- * is missing.
+ * A bare `ssh` uses Windows OpenSSH. Never switch installations when an
+ * explicitly configured client's sibling is missing.
  */
 export function toolForSession(
   session: DetectedSsh,
@@ -62,7 +61,7 @@ export function toolForSession(
 ): string {
   const configured = session.sshExecutable?.trim();
   if (configured) {
-    const sibling = path.join(path.dirname(configured), `${tool}${path.extname(configured) || '.exe'}`);
+    const sibling = path.win32.join(path.win32.dirname(configured), `${tool}${path.win32.extname(configured) || '.exe'}`);
     if (exists(sibling)) return sibling;
     throw new Error(`matching ${tool} executable not found beside ${configured}`);
   }

@@ -29,6 +29,8 @@ export interface AgentBrowserControlDeps {
   fingerprint?: (binary: string, timeoutMs: number) => Promise<NativeBinaryFingerprint>;
   probeBrowser?: (cdpUrl: string, timeoutMs: number) => Promise<boolean>;
   readPort?: (file: string, timeoutMs: number) => Promise<number>;
+  readSocket?: (file: string, timeoutMs: number) => Promise<string>;
+  platform?: NodeJS.Platform;
   onPause?: (message: string, keepStream: boolean) => void;
 }
 
@@ -40,7 +42,7 @@ interface DaemonIdentity {
   pid: number;
   version: string;
 }
-interface Ports { port: number; streamPort: number }
+interface Ports { port?: number; streamPort: number }
 interface Scope { epoch: number; deadline: number; active: boolean; closing: boolean; nativeInFlight: boolean; owner?: Scope }
 interface Job {
   scope: Scope;
@@ -82,6 +84,13 @@ async function readPort(file: string): Promise<number> {
     if (bytesRead > 64 || !/^\d{1,5}$/.test(value) || !portNumber(Number(value))) throw new Error('Invalid native port metadata');
     return Number(value);
   } finally { await handle.close(); }
+}
+
+/** Unix daemons expose a socket, not Windows' numeric .port metadata. */
+async function readSocket(file: string): Promise<string> {
+  const stat = await fs.lstat(file);
+  if (!stat.isSocket() || stat.uid !== process.getuid?.()) throw new Error('Native endpoint is not a same-user socket');
+  return JSON.stringify([stat.dev, stat.ino]);
 }
 
 function probeBrowser(cdpUrl: string, timeoutMs: number): Promise<boolean> {
@@ -187,6 +196,7 @@ export class AgentBrowserControl {
   private binaryBaseline?: NativeBinaryFingerprint;
   private daemon?: DaemonIdentity;
   private ports?: Ports;
+  private socketIdentity?: string;
   private cdpUrl?: string;
   private initialized = false;
   private initialization?: Promise<void>;
@@ -197,7 +207,8 @@ export class AgentBrowserControl {
   constructor(private readonly session: AgentSession, private readonly binary: string, deps: AgentBrowserControlDeps = {}) {
     if (!isWmuxSessionName(session.sessionName)) throw new Error('Invalid wmux browser session');
     this.deps = { run: deps.run ?? runAgentBrowser, fingerprint: deps.fingerprint ?? fingerprint,
-      probeBrowser: deps.probeBrowser ?? probeBrowser, readPort: deps.readPort ?? readPort, onPause: deps.onPause };
+      probeBrowser: deps.probeBrowser ?? probeBrowser, readPort: deps.readPort ?? readPort,
+      readSocket: deps.readSocket ?? readSocket, platform: deps.platform ?? process.platform, onPause: deps.onPause };
   }
 
   get pauseMessage(): string | undefined { return this.message; }
@@ -337,10 +348,18 @@ export class AgentBrowserControl {
       pid: data.pid as number, version: parsedVersion }, browserLaunched: runtime.browserLaunched };
   }
 
+  private socket(scope: Scope, daemon: DaemonIdentity): Promise<string> {
+    const file = path.join(daemon.socketDir, `${this.session.sessionName}.sock`);
+    return this.bounded(scope, () => this.deps.readSocket(file, this.remaining(scope)));
+  }
+
   private async metadata(scope: Scope, daemon: DaemonIdentity): Promise<Ports> {
-    const port = await this.bounded(scope, () => this.deps.readPort(path.join(daemon.socketDir, `${this.session.sessionName}.port`), this.remaining(scope)));
-    const streamPort = await this.bounded(scope, () => this.deps.readPort(path.join(daemon.socketDir, `${this.session.sessionName}.stream`), this.remaining(scope)));
-    if (!portNumber(port) || !portNumber(streamPort) || streamPort !== this.session.streamPort) throw new Error('Native session ports changed or are invalid');
+    const read = (suffix: string) => this.bounded(scope, () => this.deps.readPort(
+      path.join(daemon.socketDir, `${this.session.sessionName}.${suffix}`), this.remaining(scope)));
+    const port = this.deps.platform === 'win32' ? await read('port') : undefined;
+    const streamPort = await read('stream');
+    if ((this.deps.platform === 'win32' && !portNumber(port)) || !portNumber(streamPort)
+      || streamPort !== this.session.streamPort) throw new Error('Native session endpoint or stream port is invalid');
     return { port, streamPort };
   }
 
@@ -362,6 +381,10 @@ export class AgentBrowserControl {
       throw new Error('Original daemon is unavailable; refusing to launch a replacement');
     }
     this.sameDaemon(info.identity);
+    if (this.deps.platform !== 'win32') {
+      if (!this.socketIdentity || (!closing && !this.ports)) throw new Error('Native session endpoint baseline is unavailable');
+      if (await this.socket(scope, info.identity) !== this.socketIdentity) throw new Error('Native session endpoint changed');
+    }
     if (this.ports) {
       const ports = await this.metadata(scope, info.identity);
       if (ports.port !== this.ports.port || ports.streamPort !== this.ports.streamPort) throw new Error('Native session ports changed');
@@ -401,6 +424,7 @@ export class AgentBrowserControl {
       if (!info) throw new Error('Started daemon is unavailable');
       // Retain coherent daemon ownership even if subsequent Chrome capture fails.
       this.daemon = info.identity;
+      if (this.deps.platform !== 'win32') this.socketIdentity = await this.socket(scope, info.identity);
       if (!localVersion || localVersion !== info.identity.version) throw new Error('Native executable and daemon versions differ');
       this.ports = await this.metadata(scope, info.identity);
       if (!info.browserLaunched) throw new Error('Started browser is unavailable');

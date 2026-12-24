@@ -71,7 +71,8 @@ export async function resolveTerminalFileLink(
   if (NETWORK_OR_DEVICE.test(text)) return OUTSIDE_ROOT;
   if (!realRoot && !path.isAbsolute(text)) return OUTSIDE_ROOT;
 
-  const target = realRoot ? path.resolve(realRoot, text) : path.resolve(text);
+  const localText = path.isAbsolute(text) ? text : text.replace(/[\\/]+/g, path.sep);
+  const target = realRoot ? path.resolve(realRoot, localText) : path.resolve(localText);
   if (NETWORK_OR_DEVICE.test(target)) return OUTSIDE_ROOT;
 
   const jailed = realRoot ? await resolveJailed(realRoot, target) : null;

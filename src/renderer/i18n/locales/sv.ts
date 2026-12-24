@@ -52,7 +52,7 @@ export const sv: Translation = {
   'palette.current': 'aktuell',
   'titlebar.help': 'Hjälp / genomgång',
   'titlebar.devtools': 'Växla utvecklarverktyg',
-  'titlebar.settings': 'Inställningar (Ctrl+,)',
+  'titlebar.settings': 'Inställningar',
   'titlebar.updateAvailable': 'Uppdatering tillgänglig',
   'titlebar.updateDownload': 'Klicka för att hämta från GitHub',
   'titlebar.updateInstall': 'Klicka för att hämta och installera',
@@ -174,22 +174,27 @@ export const sv: Translation = {
     'wmux är en terminalmultiplexer för att köra AI-kodningsagenter parallellt. Den här korta rundturen visar det viktigaste.',
   'tutorial.step.workspaces.title': 'Arbetsytor',
   'tutorial.step.workspaces.body':
-    'Sidopanelen till vänster visar dina arbetsytor. Varje arbetsyta är en oberoende session med sin egen terminallayout. Skapa nya med Ctrl+N. Dubbelklicka på en arbetsytas titel för att byta namn.',
+    'Sidopanelen till vänster visar dina arbetsytor. Varje arbetsyta är en oberoende session med sin egen terminallayout. Dubbelklicka på en arbetsytas titel för att byta namn.',
   'tutorial.step.splitPanes.title': 'Delade rutor',
   'tutorial.step.splitPanes.body':
-    'Dela dina terminaler horisontellt eller vertikalt. Varje ruta kör sitt eget skal. Dra i avdelarna för att ändra storlek. Zooma valfri ruta till fullskärm med Ctrl+Skift+Enter.',
+    'Dela dina terminaler horisontellt eller vertikalt. Varje ruta kör sitt eget skal. Dra i avdelarna för att ändra storlek. Du kan också zooma valfri ruta till fullskärm.',
   'tutorial.step.surfaceTabs.title': 'Flikar',
   'tutorial.step.surfaceTabs.body':
-    'Varje ruta kan ha flera flikar — terminaler, webbläsarpaneler eller markdown-vyer. Dra flikar mellan rutor för att organisera om dem. Skapa nya flikar med Ctrl+T.',
+    'Varje ruta kan ha flera flikar — terminaler, webbläsarpaneler eller markdown-vyer. Dra flikar mellan rutor för att organisera om dem.',
   'tutorial.step.browserPanel.title': 'Webbläsarpanel',
   'tutorial.step.browserPanel.body':
-    'Webbläsarpanelen till höger låter dig förhandsgranska det dina agenter bygger. Växla den med Ctrl+Skift+I. Navigera till localhost eller vilken URL som helst. Webbläsaren kan styras via socket-API:et.',
+    'Webbläsarpanelen låter dig förhandsgranska det dina agenter bygger. Navigera till localhost eller vilken URL som helst. Webbläsaren kan styras via socket-API:et.',
   'tutorial.step.notifications.title': 'Aviseringar',
   'tutorial.step.notifications.body':
-    'När en agent behöver din uppmärksamhet får dess ruta en blå ring och arbetsytans räknare ökar. En Windows-avisering visas också. Hoppa till senaste olästa med Ctrl+Skift+U.',
+    'När en agent behöver din uppmärksamhet får dess ruta en blå ring och arbetsytans räknare ökar. En systemavisering visas också. Du kan hoppa till den senaste olästa aviseringen.',
   'tutorial.step.allSet.title': 'Du är redo',
   'tutorial.step.allSet.body':
-    'Du kan alltid öppna den här guiden igen via hjälpknappen (?) i namnlisten. För alla kortkommandon, öppna Inställningar med Ctrl+, eller kommandopaletten med Ctrl+Skift+P.',
+    'Du kan alltid öppna den här guiden igen via Inställningar → Hjälp. För alla kortkommandon, öppna Inställningar eller kommandopaletten.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Aktuell katalog (t.ex. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Vad en ny arbetsyta öppnas med — sidopanelens «+», första starten och wmux new-workspace använder den här inställningen. En sparad layout som är markerad som standard nedan har företräde.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'För agenter som inte rapporterar sin status (Codex, Gemini, Aider…) jämförs gränssnittet på skärmen med medföljande regler för att skilja väntan på svar från pågående arbete. Allt körs på den här datorn och skriver aldrig över en status som agenten har angett: endast en rapporterad inaktiv status förtydligas om en fråga fortfarande visas. Rutor vars agent rapporterar arbete eller blockering läses inte alls. Anpassa reglerna i mappen agent-detection i katalogen för wmux programdata och använd `wmux detect explain` för att se vilken regel som tillämpades.',
   // Sidopanel — arbetsyterad: aktivitetsetiketter per verktyg
   'workspaceRow.tool.bash': 'Kör kommando...',
   'workspaceRow.tool.read': 'Läser fil...',

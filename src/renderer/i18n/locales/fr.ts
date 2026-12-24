@@ -102,7 +102,7 @@ export const fr: Translation = {
   'palette.current': 'actuel',
   'titlebar.help': 'Aide / Tutoriel',
   'titlebar.devtools': 'Afficher/Masquer les outils de développement',
-  'titlebar.settings': 'Paramètres (Ctrl+,)',
+  'titlebar.settings': 'Paramètres',
   'titlebar.gitView': 'Afficher/masquer la vue Git',
   'titlebar.gitViewTab': 'en onglet',
   'titlebar.focusMode': 'Mode focus : assombrir tous les panes sauf celui qui a le focus',
@@ -237,22 +237,22 @@ export const fr: Translation = {
     "wmux est un multiplexeur de terminal pour exécuter des agents IA en parallèle. Cette visite rapide vous montre l'essentiel.",
   'tutorial.step.workspaces.title': 'Espaces de travail',
   'tutorial.step.workspaces.body':
-    "La barre latérale à gauche affiche vos espaces de travail. Chaque espace est une session indépendante avec sa propre disposition de terminaux. Créez-en un nouveau avec Ctrl+N. Double-cliquez sur un titre pour le renommer.",
+    "La barre latérale à gauche affiche vos espaces de travail. Chaque espace est une session indépendante avec sa propre disposition de terminaux. Double-cliquez sur un titre pour le renommer.",
   'tutorial.step.splitPanes.title': 'Panneaux divisés',
   'tutorial.step.splitPanes.body':
-    'Divisez vos terminaux horizontalement ou verticalement. Chaque panneau exécute son propre shell. Faites glisser les séparateurs pour redimensionner. Agrandissez un panneau en plein écran avec Ctrl+Maj+Entrée.',
+    'Divisez vos terminaux horizontalement ou verticalement. Chaque panneau exécute son propre shell. Faites glisser les séparateurs pour redimensionner. Vous pouvez aussi agrandir un panneau en plein écran.',
   'tutorial.step.surfaceTabs.title': 'Onglets',
   'tutorial.step.surfaceTabs.body':
-    'Chaque panneau peut avoir plusieurs onglets — terminaux, panneaux navigateur ou vues markdown. Faites glisser les onglets entre panneaux pour les réorganiser. Créez de nouveaux onglets avec Ctrl+T.',
+    'Chaque panneau peut avoir plusieurs onglets — terminaux, panneaux navigateur ou vues markdown. Faites glisser les onglets entre panneaux pour les réorganiser.',
   'tutorial.step.browserPanel.title': 'Panneau navigateur',
   'tutorial.step.browserPanel.body':
-    "Le panneau navigateur à droite permet de prévisualiser ce que construisent vos agents. Activez-le avec Ctrl+Maj+I. Accédez à localhost ou à n'importe quelle URL. Le navigateur est scriptable via l'API socket.",
+    "Le panneau navigateur permet de prévisualiser ce que construisent vos agents. Accédez à localhost ou à n'importe quelle URL. Le navigateur est scriptable via l'API socket.",
   'tutorial.step.notifications.title': 'Notifications',
   'tutorial.step.notifications.body':
-    "Quand un agent a besoin de votre attention, son panneau s'entoure d'un anneau bleu et le badge de l'espace de travail s'incrémente. Une notification toast Windows se déclenche aussi. Accédez au dernier non lu avec Ctrl+Maj+U.",
+    "Quand un agent a besoin de votre attention, son panneau s'entoure d'un anneau bleu et le badge de l'espace de travail s'incrémente. Une notification système se déclenche aussi. Vous pouvez accéder à la dernière notification non lue.",
   'tutorial.step.allSet.title': 'Vous êtes prêt',
   'tutorial.step.allSet.body':
-    "Vous pouvez toujours rouvrir ce guide depuis le bouton d'aide (?) dans la barre de titre. Pour tous les raccourcis clavier, ouvrez les Paramètres avec Ctrl+, ou la palette de commandes avec Ctrl+Maj+P.",
+    "Vous pouvez toujours rouvrir ce guide depuis Paramètres → Aide. Pour tous les raccourcis clavier, ouvrez les Paramètres ou la palette de commandes.",
   // Sidebar — ligne d'espace de travail : libellés d'activité par outil
   'workspaceRow.tool.bash': 'Exécution de la commande...',
   'workspaceRow.tool.read': 'Lecture du fichier...',
@@ -613,7 +613,9 @@ export const fr: Translation = {
   'settings.workspacePanel.defaultShell': 'Shell par défaut',
   'settings.workspacePanel.shell.systemDefault': 'Par défaut du système',
   'settings.workspacePanel.defaultCwd': 'Répertoire de démarrage',
-  'settings.workspacePanel.defaultCwdPlaceholder': 'Répertoire courant (ex. ~\\projets)',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Répertoire courant (ex. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Ce qui s’ouvre dans un nouvel espace de travail — le « + » de la barre latérale, le premier lancement et wmux new-workspace utilisent tous ce réglage. Une disposition enregistrée marquée Par défaut ci-dessous est prioritaire.',
   'settings.workspacePanel.browse': 'Parcourir…',
   'settings.workspacePanel.defaultCwdHint':
     'Où s\'ouvre un nouveau terminal quand rien d\'autre ne le décide. Les divisions, « Ouvrir dans wmux », --cwd et les sessions restaurées gardent leur propre répertoire. ~ et %VARIABLES% sont développés ; laissez vide pour conserver le comportement précédent.',
@@ -856,7 +858,7 @@ export const fr: Translation = {
   'agentNavigator.silent': 'ne déclare aucun état',
   'agentNavigator.fromScreen': 'lu à l’écran',
   'settings.workspacePanel.detectAgentScreens': 'Lire l’écran des agents pour déduire leur état',
-  'settings.workspacePanel.detectAgentScreensHint': 'Pour les agents qui ne déclarent pas leur état (Codex, Gemini, Aider…), compare leur interface à l’écran à des règles fournies pour distinguer bloqué de en cours. Tourne entièrement sur cette machine et n’écrase jamais ce qu’un agent déclare — il précise seulement un inactif déclaré en question encore affichée, et les panes dont l’agent déclare être en cours ou bloqué ne sont pas lus du tout. Règles surchargeables dans %APPDATA%\\wmux\\agent-detection ; `wmux detect explain` indique quelle règle a décidé.',
+  'settings.workspacePanel.detectAgentScreensHint': 'Pour les agents qui ne déclarent pas leur état (Codex, Gemini, Aider…), l’interface affichée est comparée aux règles fournies pour distinguer un agent bloqué d’un agent au travail. Tout s’exécute sur cette machine, sans jamais remplacer l’état déclaré par un agent : seul un état déclaré inactif est précisé lorsqu’une question reste affichée. Les panneaux dont l’agent se déclare au travail ou bloqué ne sont pas lus. Les règles peuvent être remplacées dans le dossier agent-detection du répertoire des données de l’application wmux ; `wmux detect explain` indique la règle appliquée.',
   'agentNavigator.silentProbed': 'détecté — ne déclare aucun état',
   'agentNavigator.hint': '↑↓ naviguer · entrée aller · a/b/q/w/i/u filtrer · échap fermer',
   'agentNavigator.workspacesWithAgents': 'espaces',

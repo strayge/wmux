@@ -53,13 +53,14 @@ import { clearSshTarget, parseSshTarget, resetSshTargets, setSshTarget, type Ssh
 import { onPlatform } from '../helpers/platform';
 import { hasPosixTools } from '../helpers/posix-tools';
 import { makeTmpDir } from '../helpers/git-repo';
+import { posixShellQuote } from '../../src/main/shell-quote';
 
 interface LogEntry { kind: 'worker' | 'spawn' | 'nonce' | 'go'; pid: number; argv: string[]; value?: string }
 
 // The real timer, taken before a test installs fake ones: waiting for a process must not depend on the fake clock.
 const realSetTimeout = globalThis.setTimeout;
 
-describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the persistent ssh worker, over a local sh', () => {
+describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed', 'awk']))('the persistent ssh worker, over a local sh', () => {
   let tmp: string;
   let logFile: string;
   let controlFile: string;
@@ -142,6 +143,7 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
     resetExecWorkersForTests();
     delete process.env.WMUX_SSH_WORKER;
     configureExecWorker();
+    vi.unstubAllEnvs();
   });
 
   // ─── The bootstrap and the recognised argv ────────────────────────────────
@@ -237,7 +239,7 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
       return out;
     }
 
-    it('lists, reads, saves, creates, renames and deletes hostile names with identical results', async () => {
+    it.skipIf(!hasPosixTools(['gnu-find', 'stat-c']))('lists, reads, saves, creates, renames and deletes hostile names with identical results', async () => {
       const viaSpawn = await session(fixtureDir('eq-spawn'), true);
       expect(starts().workers).toHaveLength(0);
       fs.writeFileSync(logFile, '');
@@ -280,7 +282,15 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
       expect(await remoteBranchStatus(ctx.target, undefined, undefined)).toEqual({ branch: 'main', dirty: true });
     });
 
-    it('round-trips every byte value, 1.5 MB each way', async () => {
+    it('round-trips every byte value, 1.5 MB each way, even when base64 does not wrap', async () => {
+      const base64 = execFileSync('sh', ['-c', 'command -v base64'], { encoding: 'utf8' }).trim();
+      const bin = path.join(tmp, 'unwrapped-base64');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'base64'), `#!/bin/sh
+if [ "$1" = -d ]; then exec ${posixShellQuote(base64)} "$@"; fi
+${posixShellQuote(base64)} "$@" | tr -d '\\n'
+`, { mode: 0o755 });
+      vi.stubEnv('PATH', `${bin}${path.delimiter}${process.env.PATH}`);
       const block = Buffer.alloc(256);
       for (let i = 0; i < 256; i++) block[i] = i;
       const payload = Buffer.concat(Array.from({ length: 6144 }, () => block));
@@ -292,6 +302,14 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
       // Binary output on stderr is kept apart from stdout.
       const both = await call('printf OUT; printf ERR >&2; exit 7', [], { idempotent: true });
       expect([both.status, both.stdout, both.stderr]).toEqual([7, 'OUT', 'ERR']);
+    });
+
+    it('keeps stdout and stderr byte counts when the temporary directory contains spaces', async () => {
+      const dir = path.join(tmp, 'temporary files');
+      fs.mkdirSync(dir);
+      vi.stubEnv('TMPDIR', dir);
+      const ran = await call('printf abc; printf de >&2', [], { idempotent: true });
+      expect([ran.via, ran.stdout, ran.stderr]).toEqual(['worker', 'abc', 'de']);
     });
 
     it('passes the remote exit status and stderr through, including 255', async () => {
@@ -408,7 +426,7 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
       expect(runs()).toBe(1);
     });
 
-    it('the explorer reports a write the worker lost as ssh-unreachable and never repeats it', async () => {
+    it.skipIf(!hasPosixTools(['gnu-find', 'stat-c']))('the explorer reports a write the worker lost as ssh-unreachable and never repeats it', async () => {
       const dir = path.join(tmp, `lost-${seq++}`);
       fs.mkdirSync(dir);
       fs.writeFileSync(path.join(dir, 'f.txt'), 'old\n');
@@ -936,7 +954,7 @@ describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the p
   // ─── Trace and the execFile shape ─────────────────────────────────────────
 
   describe('trace', () => {
-    it('names the way a call travelled, and still carries no path, host or content', async () => {
+    it.skipIf(!hasPosixTools(['gnu-find']))('names the way a call travelled, and still carries no path, host or content', async () => {
       const lines: string[] = [];
       configureExecTrace(true, (line) => lines.push(line));
       const dir = path.join(tmp, 'trace dir');

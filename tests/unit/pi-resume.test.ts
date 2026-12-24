@@ -54,7 +54,7 @@ const shutdown = (surfaceId: SurfaceId, reason: string | undefined, file: string
 const saved = (surfaceId: SurfaceId) =>
   stampAgentSessionIds(leaf([terminal(surfaceId)])).surfaces[0].piSessionFile;
 
-function restore(surface: SurfaceRef, opts: { enabled?: boolean; shell?: string; base?: string[] } = {}) {
+function restore(surface: SurfaceRef, opts: { enabled?: boolean; shell?: string; base?: string[]; platform?: string } = {}) {
   return withClaudeResume({
     base: opts.base,
     surfaceId: surface.id,
@@ -65,17 +65,21 @@ function restore(surface: SurfaceRef, opts: { enabled?: boolean; shell?: string;
     piSessionFile: surface.piSessionFile,
     piEnabled: opts.enabled ?? true,
     shell: opts.shell,
+    platform: opts.platform,
   });
 }
 
 const savedEnv = process.env.PI_CODING_AGENT_DIR;
+const HOST_PLATFORM = process.platform;
 beforeEach(() => {
+  Object.defineProperty(process, 'platform', { value: 'win32' });
   process.env.PI_CODING_AGENT_DIR = AGENT_DIR;
   resetAgentState();
   resetResumedSurfaces();
   piSessionSeqs.clear();
 });
 afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: HOST_PLATFORM });
   if (savedEnv === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = savedEnv;
 });
@@ -306,6 +310,7 @@ describe('#382 wmux quitting', () => {
 describe('#382 pruning at startup', () => {
   let dir: string;
   beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: HOST_PLATFORM });
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-resume-prune-'));
     process.env.PI_CODING_AGENT_DIR = dir;
   });
@@ -334,6 +339,108 @@ describe('#382 pruning at startup', () => {
     const sub = path.join(dir, 'sessions', 'x.jsonl');
     fs.mkdirSync(sub, { recursive: true });
     expect(pruneDeadPiSessions(leaf([terminal('surf-a', { piSessionFile: sub })])).dropped).toBe(1);
+  });
+});
+
+describe.skipIf(HOST_PLATFORM === 'win32')('native POSIX Pi sessions', () => {
+  let dir: string;
+  let sessions: string;
+  let file: string;
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-resume-native-'));
+    process.env.PI_CODING_AGENT_DIR = dir;
+    sessions = path.join(dir, 'sessions');
+    fs.mkdirSync(sessions);
+    file = path.join(sessions, "it's $HOME.jsonl");
+    fs.writeFileSync(file, '{"type":"session","id":"one"}\n');
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('reports, stamps, prunes and restores two exact files independently and only once', () => {
+    const other = path.join(sessions, 'other.jsonl');
+    fs.writeFileSync(other, '{"type":"session","id":"two"}\n');
+    expect(piSessionsDir()).toBe(sessions);
+    report(SA, file);
+    report(SB, other);
+    const tree = stampAgentSessionIds(leaf([terminal(SA), terminal(SB)]));
+    expect(tree.surfaces.map(s => s.piSessionFile)).toEqual([file, other]);
+    expect(pruneDeadPiSessions(tree)).toEqual({ tree, dropped: 0 });
+    expect(restore(tree.surfaces[0], { enabled: false, platform: 'darwin' })).toBeUndefined();
+    expect(restore(tree.surfaces[0], { platform: 'darwin' })).toEqual([`pi --session '${file.replace(/'/g, "'\\''")}'`]);
+    expect(restore(tree.surfaces[1], { platform: 'darwin', shell: '/bin/zsh' })).toEqual([`pi --session '${other}'`]);
+    expect(restore(tree.surfaces[0], { platform: 'darwin' })).toBeUndefined();
+  });
+
+  it('checks a native file only once while pruning, without opening and reading it again', () => {
+    const realpath = vi.spyOn(fs, 'realpathSync');
+    const access = vi.spyOn(fs, 'accessSync');
+    const stat = vi.spyOn(fs, 'statSync');
+    const sizeOf = vi.fn(() => { throw new Error('Already validated'); });
+    try {
+      expect(pruneDeadPiSessions(leaf([terminal(SA, { piSessionFile: file })]), sizeOf).dropped).toBe(0);
+      expect(realpath).toHaveBeenCalledTimes(2);
+      expect(access).toHaveBeenCalledExactlyOnceWith(realpath.mock.results[0].value, fs.constants.R_OK);
+      expect(stat).toHaveBeenCalledTimes(1);
+      expect(sizeOf).not.toHaveBeenCalled();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('refuses outside roots, case changes, missing, empty, unreadable and non-regular files', () => {
+    const outside = path.join(dir, 'outside.jsonl');
+    const empty = path.join(sessions, 'empty.jsonl');
+    const directory = path.join(sessions, 'directory.jsonl');
+    const unreadable = path.join(sessions, 'unreadable.jsonl');
+    fs.writeFileSync(outside, '{}\n');
+    fs.writeFileSync(empty, '');
+    fs.mkdirSync(directory);
+    fs.writeFileSync(unreadable, '{}\n', { mode: 0o000 });
+    const rejected = [outside, empty, directory, unreadable, path.join(sessions, 'gone.jsonl'),
+      file.replace('/sessions/', '/Sessions/'), `${sessions}-evil/file.jsonl`, 'C:\\pi\\sessions\\file.jsonl'];
+    for (const candidate of rejected) {
+      expect(isValidPiSessionFile(candidate)).toBe(false);
+      report(SA, candidate);
+      expect(saved(SA)).toBeUndefined();
+    }
+    const tree = leaf(rejected.map((candidate, i) => terminal(`surf-${i}`, { piSessionFile: candidate })));
+    expect(pruneDeadPiSessions(tree).dropped).toBe(rejected.length);
+  });
+
+  it('refuses file and directory symlink escapes but permits a configured symlink root', () => {
+    const outside = path.join(dir, 'outside.jsonl');
+    fs.writeFileSync(outside, '{}\n');
+    const linkedFile = path.join(sessions, 'linked.jsonl');
+    const linkedDir = path.join(sessions, 'linked-dir');
+    fs.symlinkSync(outside, linkedFile);
+    fs.symlinkSync(dir, linkedDir);
+    expect(isValidPiSessionFile(linkedFile)).toBe(false);
+    expect(isValidPiSessionFile(path.join(linkedDir, 'outside.jsonl'))).toBe(false);
+    const alias = path.join(dir, 'alias');
+    fs.symlinkSync(sessions, alias);
+    expect(isValidPiSessionFile(path.join(alias, path.basename(file)), alias)).toBe(true);
+    const tree = leaf([terminal(SA, { piSessionFile: file })]);
+    fs.unlinkSync(file);
+    fs.symlinkSync(outside, file);
+    expect(pruneDeadPiSessions(tree).dropped).toBe(1);
+  });
+
+  it.each(['/bin/zsh', '/opt/homebrew/bin/fish', undefined])('quotes the exact local handle for %s and keeps launcher arguments', (shell) => {
+    const quoted = `'${file.replace(/'/g, "'\\''")}'`;
+    expect(restore(terminal(SA, { piSessionFile: file }), { platform: 'darwin', shell,
+      base: ['echo setup', 'pi --model m --continue'] })).toEqual(['echo setup', `pi --model m --session ${quoted}`]);
+    resetResumedSurfaces();
+    expect(restore(terminal(SA, { piSessionFile: file }), { platform: 'darwin', shell })).toEqual([`pi --session ${quoted}`]);
+  });
+
+  it('refuses unsafe renderer handles and Windows shells without spending the resume', () => {
+    for (const candidate of ['relative.jsonl', `${sessions}/../escape.jsonl`, `${sessions}/bad\n.jsonl`,
+      `${sessions}/bad".jsonl`, `${sessions}/bad\\.jsonl`, '//server/file.jsonl', 'C:\\pi\\sessions\\file.jsonl']) {
+      expect(restore(terminal(SA, { piSessionFile: candidate }), { platform: 'darwin' })).toBeUndefined();
+    }
+    for (const shell of ['pwsh.exe', 'cmd.exe', 'wsl.exe']) {
+      expect(restore(terminal(SA, { piSessionFile: file }), { platform: 'darwin', shell })).toBeUndefined();
+    }
+    expect(restore(terminal(SA, { piSessionFile: file }), { platform: 'darwin' })).toHaveLength(1);
   });
 });
 

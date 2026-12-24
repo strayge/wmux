@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { guestShortcutAction } from '../../src/renderer/hooks/useKeyboardShortcuts';
-import { DEFAULT_SHORTCUTS } from '../../src/renderer/store/settings-slice';
+import { DEFAULT_SHORTCUTS, defaultShortcutsForPlatform } from '../../src/renderer/store/settings-slice';
 import type { GuestKey } from '../../src/shared/guest-key';
 
 // A key pressed inside a browser pane's page reaches the desktop through main
@@ -24,6 +24,17 @@ const ctrlW = key({ key: 'w', code: 'KeyW', ctrlKey: true });
 const ctrlB = key({ key: 'b', code: 'KeyB', ctrlKey: true });
 
 describe('guestShortcutAction', () => {
+  it('handles Mac split and close chords once, leaving clipboard and native quit alone', () => {
+    const mac = defaultShortcutsForPlatform('darwin');
+    const command = (k: string, extra: Partial<GuestKey> = {}) => key({ key: k, metaKey: true, ...extra });
+    expect(guestShortcutAction(command('d'), mac, 'darwin')).toBe('splitRight');
+    expect(guestShortcutAction(command('D', { shiftKey: true }), mac, 'darwin')).toBe('splitDown');
+    expect(guestShortcutAction(command('w'), mac, 'darwin')).toBe('closeSurfaceOrPane');
+    expect(guestShortcutAction(command('w', { repeat: true }), mac, 'darwin')).toBeNull();
+    for (const k of ['c', 'v', 'q', 'f']) expect(guestShortcutAction(command(k), mac, 'darwin')).toBeNull();
+    expect(guestShortcutAction(ctrlW, mac, 'darwin')).toBeNull();
+  });
+
   it('closes the tab on Ctrl+W from a page', () => {
     expect(guestShortcutAction(ctrlW, DEFAULT_SHORTCUTS)).toBe('closeSurfaceOrPane');
   });

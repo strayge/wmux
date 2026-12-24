@@ -37,13 +37,14 @@ const REFERENCE_MARKER = '<!-- wmux-pi-reference — AUTO-MANAGED BY wmux. -->';
  */
 export function getPiAgentDir(): string {
   const override = process.env.PI_CODING_AGENT_DIR?.trim();
+  const paths = process.platform === 'win32' ? path.win32 : path.posix;
   if (override) {
     // pi expands a leading `~` itself; do the same so the two agree on the path.
     if (override === '~') return os.homedir();
     if (override.startsWith('~/') || override.startsWith('~\\')) {
-      return path.join(os.homedir(), override.slice(2));
+      return paths.join(os.homedir(), override.slice(2));
     }
-    return path.resolve(override);
+    return paths.resolve(override);
   }
   return path.join(os.homedir(), '.pi', 'agent');
 }

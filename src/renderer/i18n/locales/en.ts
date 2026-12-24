@@ -146,7 +146,7 @@ export const en = {
   // Titlebar
   'titlebar.help': 'Help / Tutorial',
   'titlebar.devtools': 'Toggle Developer Tools',
-  'titlebar.settings': 'Settings (Ctrl+,)',
+  'titlebar.settings': 'Settings',
   'titlebar.browserPanel': 'Toggle browser panel',
   'titlebar.gitView': 'Toggle Git view',
   'titlebar.gitViewTab': 'as a tab',
@@ -299,22 +299,22 @@ export const en = {
     'wmux is a terminal multiplexer for running AI coding agents in parallel. This quick tour will show you the essentials.',
   'tutorial.step.workspaces.title': 'Workspaces',
   'tutorial.step.workspaces.body':
-    'The sidebar on the left shows your workspaces. Each workspace is an independent session with its own terminal layout. Create new ones with Ctrl+N. Double-click a workspace title to rename it.',
+    'The sidebar on the left shows your workspaces. Each workspace is an independent session with its own terminal layout. Double-click a workspace title to rename it.',
   'tutorial.step.splitPanes.title': 'Split Panes',
   'tutorial.step.splitPanes.body':
-    'Split your terminals horizontally or vertically. Each pane runs its own shell. Drag dividers to resize. Zoom any pane to full size with Ctrl+Shift+Enter.',
+    'Split your terminals horizontally or vertically. Each pane runs its own shell. Drag dividers to resize. You can also zoom a pane to full size.',
   'tutorial.step.surfaceTabs.title': 'Surface Tabs',
   'tutorial.step.surfaceTabs.body':
-    'Each pane can have multiple tabs — terminals, browser panels, or markdown views. Drag tabs between panes to reorganize. Create new tabs with Ctrl+T.',
+    'Each pane can have multiple tabs — terminals, browser panels, or markdown views. Drag tabs between panes to reorganize.',
   'tutorial.step.browserPanel.title': 'Browser Panel',
   'tutorial.step.browserPanel.body':
-    'The browser panel on the right lets you preview what your agents build. Toggle it with Ctrl+Shift+I. Navigate to localhost or any URL. The browser is scriptable via the socket API.',
+    'The browser panel lets you preview what your agents build. Navigate to localhost or any URL. The browser is scriptable via the socket API.',
   'tutorial.step.notifications.title': 'Notifications',
   'tutorial.step.notifications.body':
-    'When an agent needs your attention, its pane gets a blue ring and the workspace badge increments. A Windows toast notification fires too. Jump to the latest unread with Ctrl+Shift+U.',
+    'When an agent needs your attention, its pane gets a blue ring and the workspace badge increments. A desktop notification fires too. You can jump to the latest unread notification.',
   'tutorial.step.allSet.title': "You're all set",
   'tutorial.step.allSet.body':
-    'You can always reopen this guide from the help button (?) in the title bar. For the full keyboard shortcuts, open Settings with Ctrl+, or the Command Palette with Ctrl+Shift+P.',
+    'You can always reopen this guide from Settings → Help. For the full keyboard shortcuts, open Settings or the Command Palette.',
   // Sidebar — workspace row: per-tool activity labels
   'workspaceRow.tool.bash': 'Running command...',
   'workspaceRow.tool.read': 'Reading file...',
@@ -784,14 +784,14 @@ export const en = {
   'settings.workspacePanel.defaultShell': 'Default shell',
   'settings.workspacePanel.shell.systemDefault': 'System default',
   'settings.workspacePanel.defaultCwd': 'Starting directory',
-  'settings.workspacePanel.defaultCwdPlaceholder': 'Current directory (e.g. ~\\projects)',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Current directory (e.g. {example})',
   'settings.workspacePanel.browse': 'Browse…',
   'settings.workspacePanel.defaultCwdHint':
     'Where a new terminal opens when nothing else decides. Splits, "Open in wmux", --cwd and restored sessions keep their own directory. ~ and %VARIABLES% are expanded; leave empty to keep the old behaviour.',
   // New-workspace shape (issue #212)
   'settings.workspacePanel.newWorkspaceSection': 'New Workspace',
   'settings.workspacePanel.newWorkspaceHint':
-    'What a new workspace opens with — the sidebar "+", Ctrl+N, first launch and wmux new-workspace all use this. A saved layout marked Default below wins over it.',
+    'What a new workspace opens with — the sidebar "+", first launch and wmux new-workspace all use this. A saved layout marked Default below wins over it.',
   'settings.workspacePanel.panes': 'Terminal panes',
   'settings.workspacePanel.layout': 'Arrangement',
   'settings.workspacePanel.layoutGrid': 'Grid (balanced rows)',
@@ -1091,7 +1091,7 @@ export const en = {
   'agentNavigator.silent': 'reports no state',
   'agentNavigator.fromScreen': 'read from the screen',
   'settings.workspacePanel.detectAgentScreens': 'Read agent screens to infer state',
-  'settings.workspacePanel.detectAgentScreensHint': 'For agents that do not report state themselves (Codex, Gemini, Aider…), match their on-screen UI against bundled rules to tell blocked from working. Runs entirely on this machine and never overrides what an agent declares — it only refines a declared idle into a question still on screen, and panes whose agent reports working or blocked are not read at all. Override the rules in %APPDATA%\\wmux\\agent-detection, and use `wmux detect explain` to see which rule fired.',
+  'settings.workspacePanel.detectAgentScreensHint': 'For agents that do not report state themselves (Codex, Gemini, Aider…), match their on-screen UI against bundled rules to tell blocked from working. Runs entirely on this machine and never overrides what an agent declares — it only refines a declared idle into a question still on screen, and panes whose agent reports working or blocked are not read at all. Override the rules in the agent-detection folder in wmux’s application data directory, and use `wmux detect explain` to see which rule fired.',
   'agentNavigator.silentProbed': 'detected — reports no state',
   'agentNavigator.hint': '↑↓ move · enter jump · a/b/q/w/i/u filter · esc close',
   'agentNavigator.workspacesWithAgents': 'workspaces',

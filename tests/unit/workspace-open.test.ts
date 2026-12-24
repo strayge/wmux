@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -6,6 +6,7 @@ import { openManifest, _resetOpenedWorkspaces, type OpenDeps, type TrustAnswer }
 import { runPlan, type SchedulerIo } from '../../src/main/workspace-scheduler';
 import { buildPlan, parseManifest, type WaitFor } from '../../src/main/workspace-manifest';
 import { getTrustEntry } from '../../src/main/workspace-trust';
+import { getAppDataDir } from '../../src/shared/instance';
 
 /**
  * #284 — opening a manifest end to end, against fake windows and PTYs. The
@@ -14,18 +15,18 @@ import { getTrustEntry } from '../../src/main/workspace-trust';
 
 let tmp: string;
 let repo: string;
-let savedAppData: string | undefined;
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-open-'));
   repo = path.join(tmp, 'repo');
   fs.mkdirSync(path.join(repo, 'apps', 'api'), { recursive: true });
-  savedAppData = process.env.APPDATA;
-  process.env.APPDATA = path.join(tmp, 'appdata');
+  vi.stubEnv('APPDATA', path.join(tmp, 'appdata'));
+  vi.stubEnv('HOME', tmp);
+  vi.stubEnv('WMUX_INSTANCE', undefined);
   _resetOpenedWorkspaces();
 });
 afterEach(() => {
-  process.env.APPDATA = savedAppData;
+  vi.unstubAllEnvs();
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -154,7 +155,8 @@ describe('trust (#284)', () => {
     writeManifest(BASIC);
     const f = fake('run');
     await openManifest({ path: repo }, f.deps);
-    expect(fs.existsSync(path.join(tmp, 'appdata', 'wmux', 'workspace-trust.json'))).toBe(true);
+    expect(getAppDataDir().startsWith(tmp + path.sep)).toBe(true);
+    expect(fs.existsSync(path.join(getAppDataDir(), 'workspace-trust.json'))).toBe(true);
     expect(fs.readdirSync(repo).sort()).toEqual(['apps', 'wmux.workspace.json']);
   });
 });

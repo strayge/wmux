@@ -1,6 +1,6 @@
 ---
 name: wmux-shell-integration
-description: Rules for editing wmux's shell integration scripts (bash/zsh, PowerShell, cmd) in src/shell-integration/ and their resources/shell-integration/ mirror. Use when changing prompt hooks, OSC 133 prompt marks, or the cwd, git branch, shell-state or port reports those scripts send.
+description: Rules for editing wmux's shell integration scripts (bash/zsh, fish, PowerShell, cmd) in src/shell-integration/ and their resources/shell-integration/ mirror. Use when changing prompt hooks, OSC 133 prompt marks, or the cwd, git branch, shell-state or port reports those scripts send.
 ---
 
 # wmux shell integration
@@ -11,6 +11,8 @@ Scripts in `src/shell-integration/` (deployed to `resources/shell-integration/`)
 |--------|---------|
 | `wmux-powershell-integration.ps1` | cwd, git branch/dirty, shell state, PR polling (45s), OSC 133 A/B/C/D |
 | `wmux-bash-integration.sh` | cwd, git branch/dirty, shell state, ports, OSC 133 A/B/C/D (bash + zsh) |
+| `wmux-fish-integration.fish` | cwd, git branch/dirty, shell state, OSC 133 A/B/C/D (macOS fish) |
+| `zsh/.zshenv`, `.zprofile`, `.zshrc` | macOS startup wrappers: preserve the user's startup files/ZDOTDIR, then load bash/zsh integration |
 | `wmux-cmd-integration.cmd` | Basic OSC 9 escape sequences, OSC 133 A/B (no C/D — cmd has no preexec seam, so they are not representable and are deliberately not faked) |
 
 **Who loads the bash script.** Git Bash gets it from `pty-manager.ts` as `--init-file`
@@ -19,8 +21,18 @@ only get `WMUX_BASH_SCRIPT` for a line in the distro's `~/.bashrc` (#428): wsl.e
 starts the distro's own shell. Native reports go through Windows node running
 `wmux raw-v1` (bash cannot open the pipe; the old `/mnt/c/.../Temp/wmux/messages`
 drop was never read by anything), so in WSL they depend on `WSL_ENV_PASSTHROUGH`
-carrying `WMUX_PIPE` and the token back out. Git Bash reports its cwd as a Windows
+carrying `WMUX_PIPE` and the token back out. If that runtime is Electron, set
+`ELECTRON_RUN_AS_NODE=1` in the reporting subprocess and propagate it through WSLENV;
+never export it into the interactive shell. Git Bash reports its cwd as a Windows
 path (`pwd -W`): `/c/...` reads as POSIX to `isPosixPath` and is never restored.
+
+**macOS loads without home writes.** Native zsh starts as a login shell with a bundled
+`ZDOTDIR` wrapper; keep user startup declarations at top level and restore their real
+ZDOTDIR and history path. Fish sources its script with `--init-command` after user config;
+macOS bash has no automatic integration injection. Reassert `WMUX_CLI_BIN` on PATH after user startup
+files. Native reports use `wmux raw-v1` over the owner-only Unix socket, not Windows interop.
+The hidden zsh wrapper files must ship in `extraResources` (`**/.*`); a normal glob alone
+omits them.
 
 **WSL's explorer cwd is OSC 7.** A WSL shell reports its cwd in-band with OSC 7 (#378): the
 user adds a `PROMPT_COMMAND`/`precmd` one-liner (`docs/wsl-explorer.md`) that prints

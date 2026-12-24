@@ -6,59 +6,18 @@ import { rollupAgents } from '../store/agent-rollup';
 import { focusAgentTarget } from '../store/focus-agent';
 import { PaneId, SplitNode } from '../../shared/types';
 import { trimTrailingWhitespace } from '../utils/copy-text';
-import { GLOBAL_IN_EDITOR, GLOBAL_IN_PAGE, IGNORES_KEY_REPEAT, isEditableTarget } from './shortcut-target';
+import { IGNORES_KEY_REPEAT } from './shortcut-target';
 import { paneOfGuest } from '../utils/guest-pane';
 import type { GuestKey } from '../../shared/guest-key';
 import { matchIndexShortcut, resolveIndexTarget } from '../utils/index-shortcuts';
-import { isSafeToIntercept } from '../utils/shortcut-binding';
+import { claimsKeyEvent, matchesBinding, shortcutPlatform, type ShortcutKeyEvent } from '../utils/shortcut-binding';
 import { followOutputFor, togglePinnedPromptFor, togglePromptOutlineFor } from '../store/prompt-actions';
 import { openGitView } from '../components/Git/open-git';
 import { v4 as uuid } from 'uuid';
 import { useT } from '../i18n';
 import { lockAppNow } from '../utils/app-lock';
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-/**
- * Unshifted character for each punctuation key, by physical code.
- *
- * Only consulted when the direct e.key comparison already failed AND Shift is
- * held, so a non-US layout is unaffected: there the recorder stored whatever
- * e.key produced, and that matches directly. This exists to rescue the
- * US-layout surface-cycling defaults shipped through 2.13.x (`Ctrl+Shift+[` /
- * `Ctrl+Shift+]`, replaced by Ctrl+Tab in #249 but still held by anyone who
- * chose them), which are written as the unshifted character but can only ever
- * arrive as the shifted one.
- */
-const UNSHIFTED_BY_CODE: Readonly<Record<string, string>> = {
-  BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'",
-  Comma: ',', Period: '.', Slash: '/', Backquote: '`',
-  Minus: '-', Equal: '=', Backslash: '\\',
-};
-
-export function matchesBinding(
-  e: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'shiftKey' | 'altKey'>,
-  binding: ShortcutBinding,
-): boolean {
-  if (!binding.key) return false;
-  // Case-insensitive compare for single-letter keys: Shift uppercases e.key on Windows,
-  // but bindings are stored lowercase. Without toLowerCase, Ctrl+Shift+letter combos
-  // never match (e.g. Ctrl+Shift+N fires with e.key='N' vs binding.key='n').
-  const eventKey = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  const bindingKey = binding.key.length === 1 ? binding.key.toLowerCase() : binding.key;
-  // toLowerCase covers Shift on a LETTER ('N' -> 'n'). It does nothing for
-  // punctuation, where Shift produces a different character entirely: Ctrl+
-  // Shift+] arrives as e.key '}' while DEFAULT_SHORTCUTS stores ']', so
-  // nextSurface/prevSurface could never fire. Fall back to the physical key,
-  // the same way isLetterKey does in ./terminal-keys — e.code is stable under
-  // Shift, so BracketRight identifies ']' whether it produced ']' or '}'.
-  const keyMatch = eventKey === bindingKey
-    || (e.shiftKey && bindingKey.length === 1 && UNSHIFTED_BY_CODE[e.code] === bindingKey);
-  const ctrlMatch = !!binding.ctrl === e.ctrlKey;
-  const shiftMatch = !!binding.shift === e.shiftKey;
-  const altMatch = !!binding.alt === e.altKey;
-  return keyMatch && ctrlMatch && shiftMatch && altMatch;
-}
+export { matchesBinding } from '../utils/shortcut-binding';
 
 /**
  * The action a key forwarded from a browser pane's page should run, or null.
@@ -72,11 +31,14 @@ export function matchesBinding(
 export function guestShortcutAction(
   key: GuestKey,
   shortcuts: Readonly<Record<ShortcutAction, ShortcutBinding>>,
+  platform = shortcutPlatform(),
 ): ShortcutAction | null {
-  if (key.repeat) return null;
+  if (key.repeat || !claimsKeyEvent(key, shortcuts, {
+    workspaceIndexModifiers: 'off', surfaceIndexModifiers: 'off',
+  }, { terminal: false, inPage: true, platform })) return null;
   for (const [action, binding] of Object.entries(shortcuts) as [ShortcutAction, ShortcutBinding][]) {
     if (!matchesBinding(key, binding)) continue;
-    return GLOBAL_IN_PAGE.has(action) ? action : null;
+    return action;
   }
   return null;
 }
@@ -509,25 +471,20 @@ export function useKeyboardShortcuts(
     };
 
     function handleKeyDown(e: KeyboardEvent): void {
-      // isSafeToIntercept protects shell muscle-memory keys (Ctrl+R, Ctrl+A...)
-      // from being stolen — a concern that only exists while a terminal has
-      // focus, matching xterm's own claimsKeyEvent check in useTerminal.ts.
-      // Applied unconditionally here it also blocked non-whitelisted bare-Ctrl
-      // bindings (openFolder's default Ctrl+O) from firing ANYWHERE, including
-      // the sidebar and Settings, where there is no shell to protect.
-      const overTerminal = !!(e.target as { closest?: (s: string) => unknown } | null)?.closest?.('.xterm');
-      if (overTerminal && !isSafeToIntercept(e)) return;
-
-      const inEditor = isEditableTarget(e.target as HTMLElement | null);
+      const overTerminal = !!(e.target as HTMLElement | null)?.closest?.('.xterm');
       const inPage = !!(e.target as HTMLElement | null)?.closest?.('.agent-browser-viewer');
+      if (e.defaultPrevented || !claimsKeyEvent(e, shortcuts, keyboardPrefs, {
+        terminal: overTerminal, target: e.target as HTMLElement | null, inPage,
+      })) return;
+      // Numeric families have priority, even when their target is empty.
+      if (runIndexKey(e)) {
+        e.preventDefault();
+        return;
+      }
       const shortcutEntries = Object.entries(shortcuts) as [ShortcutAction, ShortcutBinding][];
 
       for (const [action, binding] of shortcutEntries) {
         if (!matchesBinding(e, binding)) continue;
-
-        // Typing in a text field wins over all but a few global actions, and we
-        // must return *without* preventDefault so the field still gets the key.
-        if (inPage ? !GLOBAL_IN_PAGE.has(action) : inEditor && !GLOBAL_IN_EDITOR.has(action)) return;
 
         // find and copyMode are handled at PaneWrapper level — don't block them
         if (action === 'find' || action === 'copyMode') return;
@@ -538,7 +495,8 @@ export function useKeyboardShortcuts(
         // Found a matching action — prevent default and handle it. A repeat of
         // a run-once action is still claimed, so the held chord reaches nothing.
         e.preventDefault();
-        if (e.repeat && (inPage || IGNORES_KEY_REPEAT.has(action))) return;
+        if (e.repeat && (inPage || (shortcutPlatform() === 'darwin' && action === 'closeSurfaceOrPane')
+          || IGNORES_KEY_REPEAT.has(action))) return;
         handler();
         return;
       }
@@ -551,7 +509,7 @@ export function useKeyboardShortcuts(
     // sidebar.
     function handleGuestKey(webContentsId: number, key: GuestKey): void {
       // A held Ctrl+W must close one tab, not one per auto-repeat.
-      if (key.repeat) return;
+      if (key.repeat || !claimsKeyEvent(key, shortcuts, keyboardPrefs, { terminal: false, inPage: true })) return;
       const paneId = paneOfGuest(webContentsId) as PaneId | null;
       if (!paneId) return;
       // Clicking into the page focuses its pane (#388), but focus can reach a
@@ -567,7 +525,25 @@ export function useKeyboardShortcuts(
       runGuestKey(key);
     }
 
+    function runIndexKey(key: ShortcutKeyEvent): boolean {
+      const workspaceDigit = matchIndexShortcut(key, keyboardPrefs.workspaceIndexModifiers);
+      if (workspaceDigit !== null) {
+        const idx = resolveIndexTarget(workspaceDigit, workspaces.length);
+        if (idx !== null) selectWorkspace(workspaces[idx].id);
+        return true;
+      }
+      const surfaceDigit = matchIndexShortcut(key, keyboardPrefs.surfaceIndexModifiers);
+      if (surfaceDigit === null) return false;
+      const state = useStore.getState();
+      const ws = state.workspaces.find((w) => w.id === activeWorkspaceId);
+      const leaf = ws && focusedPaneId ? findLeaf(ws.splitTree, focusedPaneId) : undefined;
+      const idx = resolveIndexTarget(surfaceDigit, leaf?.surfaces.length ?? 0);
+      if (idx !== null && activeWorkspaceId && focusedPaneId) state.selectSurface(activeWorkspaceId, focusedPaneId, idx);
+      return true;
+    }
+
     function runGuestKey(key: GuestKey): void {
+      if (runIndexKey(key)) return;
       const action = guestShortcutAction(key, shortcuts);
       if (action) handlers[action]?.();
     }
@@ -589,6 +565,7 @@ export function useKeyboardShortcuts(
     };
   }, [
     shortcuts,
+    keyboardPrefs,
     workspaces,
     activeWorkspaceId,
     focusedPaneId,
@@ -610,50 +587,4 @@ export function useKeyboardShortcuts(
     onPaneZoom,
     t,
   ]);
-
-  // ── Numeric index shortcuts — select workspace N / tab N (issue #202) ───────
-  // One listener for both families, not two. They compete for the same digit
-  // row, and `reconcileIndexModifiers` guarantees they never hold the same
-  // modifiers — but only a single handler can *also* guarantee that a matched
-  // digit is consumed once, whichever family claimed it.
-  //
-  // Which modifiers each family answers to now comes from `keyboardPrefs`, so
-  // both are rebindable, swappable and switchable off in Settings. The defaults
-  // are the old hardcoded Ctrl+1–9 / Ctrl+Alt+1–9.
-  useEffect(() => {
-    const selectWorkspaceByIndex = (digit: number): void => {
-      const idx = resolveIndexTarget(digit, workspaces.length);
-      if (idx !== null) selectWorkspace(workspaces[idx].id);
-    };
-
-    const selectSurfaceByIndex = (digit: number): void => {
-      if (!activeWorkspaceId || !focusedPaneId) return;
-      const state = useStore.getState();
-      const ws = state.workspaces.find((w) => w.id === activeWorkspaceId);
-      const leaf = ws ? findLeaf(ws.splitTree, focusedPaneId) : undefined;
-      // Tab count is read live rather than from a dep — a pane's surfaces
-      // change far more often than the pane itself, and re-registering the
-      // listener on every tab open would be pure churn.
-      const idx = resolveIndexTarget(digit, leaf?.surfaces.length ?? 0);
-      if (idx !== null) state.selectSurface(activeWorkspaceId, focusedPaneId, idx);
-    };
-
-    function handleIndexKey(e: KeyboardEvent): void {
-      const wsDigit = matchIndexShortcut(e, keyboardPrefs.workspaceIndexModifiers);
-      const surfDigit = wsDigit === null ? matchIndexShortcut(e, keyboardPrefs.surfaceIndexModifiers) : null;
-      if (wsDigit === null && surfDigit === null) return;
-
-      // preventDefault unconditionally once a family claims the combo: the
-      // digit must not also reach the terminal just because the target index
-      // happens to be empty right now. Only 'off' lets a digit through.
-      e.preventDefault();
-      if (wsDigit !== null) selectWorkspaceByIndex(wsDigit);
-      else if (surfDigit !== null) selectSurfaceByIndex(surfDigit);
-    }
-
-    document.addEventListener('keydown', handleIndexKey);
-    return () => {
-      document.removeEventListener('keydown', handleIndexKey);
-    };
-  }, [workspaces, selectWorkspace, activeWorkspaceId, focusedPaneId, keyboardPrefs]);
 }

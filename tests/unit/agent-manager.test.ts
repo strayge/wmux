@@ -13,7 +13,7 @@ function fakePtyManager(consumed = false) {
   return {
     exitCallbacks,
     dataCallbacks,
-    create: vi.fn(() => ({ id: `surf-${++nextId}`, shell: 'pwsh.exe', startupCommandsConsumed: consumed, reused: false })),
+    create: vi.fn(() => ({ id: `surf-${++nextId}`, shell: 'pwsh.exe', startupCommandsConsumed: consumed, reused: false, cwdFallback: false })),
     onData: vi.fn((id: string, cb: (data: string) => void) => { dataCallbacks.set(id, cb); return () => { dataCallbacks.delete(id); }; }),
     onExit: vi.fn((id: string, cb: (code: number) => void) => { exitCallbacks.set(id, cb); }),
     getPid: vi.fn(() => 1234),
@@ -34,6 +34,42 @@ function spawnOne(pty: ReturnType<typeof fakePtyManager>, cmd = 'echo hi') {
 }
 
 describe('Agent Manager', () => {
+  describe('spawn: working directory', () => {
+    const hostPlatform = process.platform;
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: hostPlatform });
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      ['darwin', undefined, ''],
+      ['darwin', 'C:\\Users\\worker', ''],
+      ['win32', 'C:\\Users\\worker', 'C:\\Users\\worker'],
+      ['win32', undefined, 'C:\\'],
+    ])('uses the native default on %s with USERPROFILE=%s', (platform, profile, expected) => {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.stubEnv('USERPROFILE', profile);
+      const pty = fakePtyManager();
+      spawnOne(pty);
+      expect(pty.create).toHaveBeenCalledWith(expect.objectContaining({ cwd: expected, startupCommands: ['echo hi'] }));
+    });
+
+    it('kills a fallback PTY without registering a running agent', () => {
+      const pty = fakePtyManager();
+      pty.create.mockReturnValueOnce({
+        id: 'surf-unused', shell: 'zsh', startupCommandsConsumed: true, reused: false, cwdFallback: true,
+      });
+      const manager = new AgentManager(pty as any);
+      expect(() => manager.spawn({
+        cmd: 'echo hi', cwd: '/missing-project', label: 'worker-1',
+        paneId: 'pane-1' as any, workspaceId: 'ws-1' as any,
+      })).toThrow(/missing-project.*--cwd/);
+      expect(pty.create).toHaveBeenCalledWith(expect.objectContaining({ cwd: '/missing-project' }));
+      expect(pty.kill).toHaveBeenCalledExactlyOnceWith('surf-unused');
+      expect(manager.list()).toEqual([]);
+    });
+  });
+
   describe('spawn: command delivery', () => {
     afterEach(() => { vi.useRealTimers(); });
 

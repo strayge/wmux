@@ -6,8 +6,9 @@ import {
   bindingFromEvent,
   isSafeToIntercept,
   claimsKeyEvent,
+  matchesBinding,
 } from '../../src/renderer/utils/shortcut-binding';
-import { DEFAULT_SHORTCUTS, DEFAULT_KEYBOARD_PREFS } from '../../src/renderer/store/settings-slice';
+import { DEFAULT_SHORTCUTS, DEFAULT_KEYBOARD_PREFS, defaultShortcutsForPlatform } from '../../src/renderer/store/settings-slice';
 
 // bindingsEqual is what both the recorder's conflict detection and the
 // Settings shortcut-filter capture rely on to agree with what actually fires
@@ -15,6 +16,79 @@ import { DEFAULT_SHORTCUTS, DEFAULT_KEYBOARD_PREFS } from '../../src/renderer/st
 // exact regression a naive comparator would miss: Shift uppercases e.key on
 // Windows, so a recorded Ctrl+Shift+N combo persists `key: 'N'` while
 // DEFAULT_SHORTCUTS' newWindow is `key: 'n'` — they must still compare equal.
+
+describe('Command is a distinct modifier', () => {
+  const mac = defaultShortcutsForPlatform('darwin');
+  const prefs = { workspaceIndexModifiers: 'meta', surfaceIndexModifiers: 'meta-alt' } as const;
+  const command = (key: string, extra = {}) => ({ key, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, ...extra });
+
+  it('records, compares and matches Command without conflating saved Control bindings', () => {
+    expect(bindingFromEvent(command('d'))).toEqual({ key: 'd', meta: true });
+    expect(matchesBinding(command('d'), mac.splitRight)).toBe(true);
+    expect(matchesBinding(command('d', { ctrlKey: true }), mac.splitRight)).toBe(false);
+    expect(bindingsEqual(mac.splitRight, DEFAULT_SHORTCUTS.splitRight)).toBe(false);
+    expect(matchesBinding(command('D', { shiftKey: true }), mac.splitDown)).toBe(true);
+    expect(claimsKeyEvent(command('D', { shiftKey: true }), mac, prefs, { platform: 'darwin' })).toBe(true);
+  });
+
+  it('leaves Mac shell controls untouched even with a saved Windows or custom binding', () => {
+    for (const key of ['c', 'd', 'a', 'e', 'r', 'b', 'n', 't', 'w']) {
+      const event = command(key, { metaKey: false, ctrlKey: true });
+      expect(claimsKeyEvent(event, { splitRight: { key, ctrl: true } }, prefs, { platform: 'darwin' })).toBe(false);
+    }
+    expect(claimsKeyEvent(command('d', { metaKey: false, ctrlKey: true }), DEFAULT_SHORTCUTS,
+      DEFAULT_KEYBOARD_PREFS, { platform: 'win32' })).toBe(true);
+  });
+
+  it('reserves native clipboard and quit even if another app action is rebound there', () => {
+    for (const key of ['c', 'v', 'q']) {
+      const shortcuts = { splitRight: { key, meta: true } };
+      expect(claimsKeyEvent(command(key), shortcuts, prefs, { platform: 'darwin' })).toBe(false);
+      expect(claimsKeyEvent(command(key), shortcuts, prefs, { platform: 'darwin', terminal: false, inPage: true })).toBe(false);
+    }
+  });
+
+  it('gives dedicated listeners the same first owner and index precedence', () => {
+    const shared = { ...mac, commandPalette: mac.splitRight, find: mac.splitRight };
+    expect(claimsKeyEvent(command('d'), shared, prefs, { platform: 'darwin', action: 'splitRight' })).toBe(true);
+    expect(claimsKeyEvent(command('d'), shared, prefs, { platform: 'darwin', action: 'commandPalette' })).toBe(false);
+    expect(claimsKeyEvent(command('d'), shared, prefs, { platform: 'darwin', action: 'find' })).toBe(false);
+    expect(claimsKeyEvent(command('1'), { find: { key: '1', meta: true } }, prefs,
+      { platform: 'darwin', action: 'find' })).toBe(false);
+  });
+
+  it('uses the same claim for terminals, editable fields and guest pages', () => {
+    for (const key of ['d', 'w', 't', 'n']) {
+      for (const context of [{}, { terminal: false, target: { tagName: 'INPUT' } }, { terminal: false, inPage: true }]) {
+        expect(claimsKeyEvent(command(key), mac, prefs, { ...context, platform: 'darwin' })).toBe(true);
+      }
+    }
+    expect(claimsKeyEvent(command('W', { shiftKey: true }), mac, prefs,
+      { terminal: false, target: { tagName: 'INPUT' }, platform: 'darwin' })).toBe(true);
+    for (const key of ['a', 'c', 'v', 'f']) {
+      expect(claimsKeyEvent(command(key), mac, prefs,
+        { terminal: false, target: { tagName: 'INPUT' }, platform: 'darwin' })).toBe(false);
+    }
+    expect(claimsKeyEvent(command('b'), mac, prefs, { terminal: false, inPage: true, platform: 'darwin' })).toBe(false);
+    expect(claimsKeyEvent(command('f'), mac, prefs, { terminal: false, target: { tagName: 'TEXTAREA' }, platform: 'darwin' })).toBe(false);
+    expect(claimsKeyEvent(command('f'), mac, prefs, { platform: 'darwin' })).toBe(true);
+    expect(claimsKeyEvent(command('1'), mac, prefs, { platform: 'darwin' })).toBe(true);
+  });
+});
+
+describe('Find in its own search field', () => {
+  it.each(['win32', 'darwin'])('can close its own find bar on %s without claiming other editable fields', (platform) => {
+    const shortcuts = defaultShortcutsForPlatform(platform);
+    const event = { key: 'f', ctrlKey: platform === 'win32', metaKey: platform === 'darwin', altKey: false, shiftKey: false };
+    const context = { platform, terminal: false, action: 'find' as const };
+    const target = { tagName: 'INPUT', closest: (selector: string) => selector === '.find-bar__input' ? {} : null };
+    expect(claimsKeyEvent(event, shortcuts, DEFAULT_KEYBOARD_PREFS, { ...context, target })).toBe(true);
+    expect(claimsKeyEvent(event, shortcuts, DEFAULT_KEYBOARD_PREFS,
+      { ...context, target: { tagName: 'INPUT' } })).toBe(false);
+    expect(claimsKeyEvent(event, shortcuts, DEFAULT_KEYBOARD_PREFS,
+      { ...context, target: { tagName: 'TEXTAREA', closest: (selector) => selector === '.find-bar' ? {} : null } })).toBe(false);
+  });
+});
 
 describe('normalizeKey', () => {
   it('lowercases single-character keys', () => {

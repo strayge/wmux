@@ -19,6 +19,7 @@
 import fs from 'fs';
 import net from 'net';
 import path from 'path';
+import { checkLocalEndpoint, cliPipePath } from './instance-paths';
 import { DEFAULT_V2_TIMEOUT_MS, transportDeadline } from './transport-deadline';
 
 const argv = process.argv.slice(2);
@@ -59,10 +60,7 @@ const isWslHost = hostIndex !== -1 && argv[hostIndex + 1] === 'wsl';
  */
 const firedAt = Date.now();
 
-// The fallback tracks WMUX_INSTANCE the way shared/instance.ts's getPipePath()
-// does — restated rather than imported, because the CLI ships file by file.
-const instance = process.env.WMUX_INSTANCE?.trim() ?? '';
-const pipePath = process.env.WMUX_PIPE || '\\\\.\\pipe\\wmux' + (instance ? '-' + instance : '');
+const pipePath = cliPipePath(process.env);
 const surfaceId = process.env.WMUX_SURFACE_ID || '';
 
 /**
@@ -651,6 +649,9 @@ function sendHook(): void {
   if (!tool && fields.toolName) tool = fields.toolName;
   const params = hookParams(fields);
 
+  if (!remote) {
+    try { checkLocalEndpoint(pipePath); } catch { process.exit(0); }
+  }
   const client = net.connect(remote ? { host: remote.host, port: remote.port } : { path: pipePath }, () => {
     const msg = JSON.stringify({ method: 'hook.event', params, id: 1, token });
     client.write(msg + '\n');

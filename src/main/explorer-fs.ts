@@ -187,7 +187,11 @@ export async function resolveInRoot(
   if (invalid) return fail('Invalid path', invalid);
 
   const rootAbs = path.resolve(root);
-  const abs = path.resolve(rootAbs, relPath);
+  // The renderer wire accepts either separator, even when main is on POSIX.
+  // Normalize before containment so `..\\outside` cannot become a literal
+  // backslash-named child on Mac and bypass the same rule as `../outside`.
+  const normalizedRel = relPath.replace(/[\\/]+/g, path.sep);
+  const abs = path.resolve(rootAbs, normalizedRel);
   const rel = path.relative(rootAbs, abs);
 
   // The root itself is a directory by construction, so asking for a file at

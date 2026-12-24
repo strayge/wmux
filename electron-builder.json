@@ -23,6 +23,16 @@
   "asarUnpack": [
     "node_modules/node-pty/prebuilds/**"
   ],
+  "mac": {
+    "appId": "local.wmux.macos",
+    "identity": "-",
+    "notarize": false,
+    "hardenedRuntime": false,
+    "icon": "resources/icon.png",
+    "target": [
+      { "target": "dir", "arch": ["arm64"] }
+    ]
+  },
   "win": {
     "icon": "resources/icons/icon.ico",
     "target": [
@@ -47,13 +57,14 @@
     { "from": "resources/themes", "to": "themes" },
     { "from": "resources/sounds", "to": "sounds" },
     { "from": "resources/claude-instructions.md", "to": "claude-instructions/claude-instructions.md" },
-    { "from": "src/shell-integration", "to": "shell-integration" },
+    { "from": "src/shell-integration", "to": "shell-integration", "filter": ["**/*", "**/.*"] },
     { "from": "dist/cli/wmux.js", "to": "cli/wmux.js" },
     { "from": "dist/cli/wmux-hook.js", "to": "cli/wmux-hook.js" },
     { "from": "dist/cli/wmux-codex.js", "to": "cli/wmux-codex.js" },
     { "from": "dist/cli/codex-relay.js", "to": "cli/codex-relay.js" },
     { "from": "dist/cli/codex-session-tracker.js", "to": "cli/codex-session-tracker.js" },
     { "from": "node_modules/ws", "to": "cli/node_modules/ws" },
+    { "from": "resources/cli/instance-paths.js", "to": "cli/instance-paths.js" },
     { "from": "dist/cli/transport-deadline.js", "to": "cli/transport-deadline.js" },
     { "from": "dist/cli/transport-retry.js", "to": "cli/transport-retry.js" },
     { "from": "dist/cli/wsl-network.js", "to": "cli/wsl-network.js" },

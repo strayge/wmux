@@ -24,6 +24,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const fs_1 = __importDefault(require("fs"));
 const net_1 = __importDefault(require("net"));
 const path_1 = __importDefault(require("path"));
+const instance_paths_1 = require("./instance-paths");
 const transport_deadline_1 = require("./transport-deadline");
 const argv = process.argv.slice(2);
 let tool = '';
@@ -60,10 +61,7 @@ const isWslHost = hostIndex !== -1 && argv[hostIndex + 1] === 'wsl';
  * orders reports by this stamp instead of by arrival.
  */
 const firedAt = Date.now();
-// The fallback tracks WMUX_INSTANCE the way shared/instance.ts's getPipePath()
-// does — restated rather than imported, because the CLI ships file by file.
-const instance = process.env.WMUX_INSTANCE?.trim() ?? '';
-const pipePath = process.env.WMUX_PIPE || '\\\\.\\pipe\\wmux' + (instance ? '-' + instance : '');
+const pipePath = (0, instance_paths_1.cliPipePath)(process.env);
 const surfaceId = process.env.WMUX_SURFACE_ID || '';
 /**
  * Whether this hook fired in a pane of ANOTHER terminal multiplexer (#282).
@@ -610,6 +608,14 @@ function sendHook() {
     if (!tool && fields.toolName)
         tool = fields.toolName;
     const params = hookParams(fields);
+    if (!remote) {
+        try {
+            (0, instance_paths_1.checkLocalEndpoint)(pipePath);
+        }
+        catch {
+            process.exit(0);
+        }
+    }
     const client = net_1.default.connect(remote ? { host: remote.host, port: remote.port } : { path: pipePath }, () => {
         const msg = JSON.stringify({ method: 'hook.event', params, id: 1, token });
         client.write(msg + '\n');

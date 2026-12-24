@@ -76,8 +76,8 @@ contextBridge.exposeInMainWorld('wmux', {
   } satisfies DictationBridge,
   terminalHistory,
   pty: {
-    create: (options: { shell: string; cwd: string; env: Record<string, string>; surfaceId?: string; startupCommands?: string[]; cols?: number; rows?: number; conptyInheritCursor?: boolean }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.PTY_CREATE, options) as Promise<{ id: string; shell: string; launchShell: string; startupCommandsConsumed?: boolean; reused: boolean; shellFallbackFrom?: string }>,
+    create: (options: { shell: string; cwd: string; env: Record<string, string>; surfaceId?: string; startupCommands?: string[]; piSessionFile?: string; cols?: number; rows?: number; conptyInheritCursor?: boolean }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PTY_CREATE, options) as Promise<{ id: string; shell: string; launchShell: string; startupCommandsConsumed?: boolean; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean }>,
     write: (id: string, data: string) =>
       ipcRenderer.send(IPC_CHANNELS.PTY_WRITE, id, data),
     resize: (id: string, cols: number, rows: number) =>
@@ -97,7 +97,7 @@ contextBridge.exposeInMainWorld('wmux', {
     ack: (id: string, chars: number) => ipcRenderer.send(IPC_CHANNELS.PTY_ACK, id, chars),
   },
   system: {
-    platform: 'win32' as const,
+    platform: process.platform,
     // Home directory, read once at preload time. Exposed as a plain string
     // rather than an IPC round-trip because the markdown path chip (issue #116)
     // needs it during render to shorten `C:\Users\me\notes.md` → `~\notes.md`.

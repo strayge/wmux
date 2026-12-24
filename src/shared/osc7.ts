@@ -26,7 +26,11 @@ const DRIVE = /^[A-Za-z]:(?:\\|$)/;
  * wmux may act on. `localHostname` is the machine's own name: a URL naming
  * any other host describes a directory on another machine (an ssh session).
  */
-export function parseOsc7Cwd(data: string, localHostname: string): string | null {
+export function parseOsc7Cwd(
+  data: string,
+  localHostname: string,
+  platform: NodeJS.Platform = 'win32',
+): string | null {
   if (typeof data !== 'string' || data.length === 0 || data.length > MAX_OSC7_LENGTH) return null;
   const m = /^file:\/\/([^/]*)(\/.*)$/i.exec(data);
   if (!m) return null;
@@ -35,7 +39,9 @@ export function parseOsc7Cwd(data: string, localHostname: string): string | null
   if (host && host !== 'localhost' && host !== localHostname.toLowerCase()) return null;
 
   const decoded = decodePath(m[2]);
-  return decoded === null ? null : allowedWindowsPath(decoded);
+  if (decoded === null) return null;
+  if (platform !== 'win32') return allowedPosixPath(decoded);
+  return allowedWindowsPath(decoded);
 }
 
 /** Percent-decoded, or null when malformed or carrying a control character. */
@@ -51,6 +57,14 @@ function decodePath(raw: string): string | null {
     if (c < 0x20 || c === 0x7f) return null;
   }
   return p;
+}
+
+function allowedPosixPath(urlPath: string): string | null {
+  if (!urlPath.startsWith('/') || urlPath.startsWith('//')) return null;
+  const segments = urlPath.split('/');
+  if (segments.some((segment) => segment === '..')) return null;
+  while (urlPath.length > 1 && urlPath.endsWith('/')) urlPath = urlPath.slice(0, -1);
+  return urlPath;
 }
 
 /** The URL path as a Windows path, if it is one the allow-list admits. */

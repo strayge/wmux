@@ -19,6 +19,7 @@ import { useStore } from '../../store';
 import { shouldRememberUrl } from '../../utils/browser-start-page';
 import { activeHistoryUrl } from '../../../shared/browser-history';
 import { keyDismissesAttention } from './attention-dismiss';
+import { claimsKeyEvent } from '../../utils/shortcut-binding';
 import type { SurfaceDragCommitOptions, SurfaceDragPayload, SurfaceDragPreviewTarget } from './drag-preview-types';
 import {
   getSurfaceDragDropDecision,
@@ -172,38 +173,25 @@ export default function PaneWrapper({
     if (!isFocused) return;
 
     function handleKeyDown(e: KeyboardEvent) {
-      const findBinding = shortcuts.find;
-      const copyModeBinding = shortcuts.copyMode;
-
-      // Match find shortcut (default: Ctrl+F)
-      const matchesFind =
-        !!findBinding.key && e.key === findBinding.key &&
-        !!findBinding.ctrl === e.ctrlKey &&
-        !!findBinding.shift === e.shiftKey &&
-        !!findBinding.alt === e.altKey;
-
-      if (matchesFind) {
+      if (e.key === 'Escape' && copyModeActive) {
+        setCopyModeActive(false);
+        return;
+      }
+      const { keyboardPrefs } = useStore.getState();
+      const context = {
+        terminal: !!(e.target as HTMLElement | null)?.closest?.('.xterm'),
+        target: e.target as HTMLElement | null,
+        inPage: !!(e.target as HTMLElement | null)?.closest?.('.agent-browser-viewer'),
+      };
+      if (claimsKeyEvent(e, shortcuts, keyboardPrefs, { ...context, action: 'find' })) {
         e.preventDefault();
         setFindBarVisible((v) => !v);
         return;
       }
 
-      // Match copy mode shortcut (default: Ctrl+Alt+[)
-      const matchesCopyMode =
-        !!copyModeBinding.key && e.key === copyModeBinding.key &&
-        !!copyModeBinding.ctrl === e.ctrlKey &&
-        !!copyModeBinding.shift === e.shiftKey &&
-        !!copyModeBinding.alt === e.altKey;
-
-      if (matchesCopyMode) {
+      if (claimsKeyEvent(e, shortcuts, keyboardPrefs, { ...context, action: 'copyMode' })) {
         e.preventDefault();
         setCopyModeActive((v) => !v);
-        return;
-      }
-
-      // Escape exits copy mode
-      if (e.key === 'Escape' && copyModeActive) {
-        setCopyModeActive(false);
       }
     }
 
@@ -279,7 +267,7 @@ export default function PaneWrapper({
               surfaceId={surface.id}
               onActivate={onActivate}
               shell={surface.shell || workspace?.shell}
-              cwd={surface.cwd || workspaceFallbackCwd(surface.shell || workspace?.shell || defaultShell, workspace)}
+              cwd={surface.cwd || workspaceFallbackCwd(surface.shell || workspace?.shell || defaultShell, workspace, window.wmux?.system?.platform)}
               colorScheme={surface.colorScheme}
               startupCommands={surface.startupCommands}
               env={surface.env}
@@ -483,13 +471,14 @@ export default function PaneWrapper({
       const isAbsolute = /^[a-zA-Z]:[\\/]/.test(cwd) || cwd.startsWith('\\\\') || cwd.startsWith('/');
       const base = workspace?.cwd;
       if (isAbsolute || !base) return cwd;
-      const rel = cwd.replace(/^[.][\\/]/, '').replace(/\//g, '\\');
+      const separator = base.startsWith('/') ? '/' : '\\';
+      const rel = cwd.replace(/^[.][\\/]/, '').replace(/[\\/]/g, separator);
       // Strip trailing separators without a regex (avoids ReDoS-class patterns).
       let trimmedBase = base;
       while (trimmedBase.length > 0 && (trimmedBase.endsWith('\\') || trimmedBase.endsWith('/'))) {
         trimmedBase = trimmedBase.slice(0, -1);
       }
-      return trimmedBase + '\\' + rel;
+      return trimmedBase + separator + rel;
     };
     addSurface(activeWorkspaceId, paneId, profile.type, {
       // The profile's name is the tab's DEFAULT, not a rename (#291): a program

@@ -7,6 +7,8 @@
 import * as pty from 'node-pty';
 import * as path from 'path';
 import * as fs from 'fs';
+import * as os from 'os';
+import { isUnixExecutable, macShells } from './shell-detector';
 import { execFileSync, spawn } from 'child_process';
 import { v4 as uuidv4 } from 'uuid';
 import { SurfaceId } from '../shared/types';
@@ -24,6 +26,7 @@ import { bashAlias, gitBashCandidates, isWslBashLauncher, isGitBashLauncher, git
 import { ctrlUDiscardsLine, deliverStartupCommandsWhenReady } from './startup-commands';
 import { browserEnvFor, WSL_ENV_PASSTHROUGH } from './pane-browser-env';
 import { noteWslPaneOpened } from './wsl-claude-hooks';
+import { isValidPiSessionFile } from './pi-resume';
 
 // Applied once, at load, before any PTY can exist, so no pane can exit before
 // the guard is in place (issue #150). node-pty 1.1.0 looks the exit callback up
@@ -88,7 +91,7 @@ export function appExecAliasTarget(p: string, io: AliasIo = aliasIo): string | u
     const target = io.readlink(p);
     // An AppExecLink target is always absolute. A relative one is an ordinary
     // symlink, which existsSync already followed — nothing to add here.
-    if (!path.isAbsolute(target)) return undefined;
+    if (!path.win32.isAbsolute(target)) return undefined;
     return io.exists(target) ? target : undefined;
   } catch {
     return undefined;
@@ -97,6 +100,7 @@ export function appExecAliasTarget(p: string, io: AliasIo = aliasIo): string | u
 
 /** `p` if it is a real file, the exe behind it if it is an App Execution Alias. */
 function spawnablePath(p: string): string | undefined {
+  if (process.platform === 'darwin') return isUnixExecutable(p) ? p : undefined;
   return fs.existsSync(p) ? p : appExecAliasTarget(p);
 }
 
@@ -223,7 +227,7 @@ export function resolveExistingShellPath(shell: string): string | undefined {
   if (shellPathCache.has(shell)) {
     const cached = shellPathCache.get(shell);
     // A negative is returned as-is; a positive only if it is still on disk.
-    if (cached === undefined || fs.existsSync(cached)) return cached;
+    if (cached === undefined || spawnablePath(cached)) return cached;
     shellPathCache.delete(shell);
   }
 
@@ -334,8 +338,12 @@ function resolveBashAlias(shell: string, alias: 'bash' | 'git-bash'): string | u
  */
 function getDefaultShell(): string {
   if (cachedDefaultShell) {
-    if (!path.isAbsolute(cachedDefaultShell) || fs.existsSync(cachedDefaultShell)) return cachedDefaultShell;
+    if (!path.isAbsolute(cachedDefaultShell) || spawnablePath(cachedDefaultShell)) return cachedDefaultShell;
     cachedDefaultShell = null;
+  }
+  if (process.platform === 'darwin') {
+    cachedDefaultShell = macShells()[0]?.command ?? '/bin/zsh';
+    return cachedDefaultShell;
   }
   const candidates = process.platform === 'win32'
     ? ['pwsh.exe', 'powershell.exe', 'cmd.exe']
@@ -406,7 +414,7 @@ function getCliPath(): string {
 }
 
 
-function getShellType(shell: string): 'powershell' | 'cmd' | 'wsl' | 'unknown' {
+function getShellType(shell: string): 'powershell' | 'cmd' | 'wsl' | 'zsh' | 'fish' | 'unknown' {
   // The basename, not the whole path. resolveShell used to hand back the bare
   // name it was given; since #172 it returns the resolved absolute path, so any
   // directory on the way to the exe would otherwise vote — and real ones do:
@@ -416,6 +424,8 @@ function getShellType(shell: string): 'powershell' | 'cmd' | 'wsl' | 'unknown' {
   if (lower.includes('pwsh') || lower.includes('powershell')) return 'powershell';
   if (lower.includes('cmd')) return 'cmd';
   if (lower.includes('wsl')) return 'wsl';
+  if (lower === 'zsh') return 'zsh';
+  if (lower === 'fish') return 'fish';
   return 'unknown';
 }
 
@@ -484,13 +494,18 @@ export function resolveShellForCwd(shell: string, cwd: string | undefined): stri
 // buildShellArgs above still see the raw string, which is what keeps `~` on a
 // wsl.exe pane meaning "the distro's home" (`--cd ~`) rather than expanding it
 // to the Windows user's home.
-export function resolveSpawnCwd(raw: string | undefined): string {
-  const cwd = expandPathVars(raw ?? '', process.env);
-  const fallback = process.env.USERPROFILE || 'C:\\';
+export function resolveSpawnCwd(
+  raw: string | undefined,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const cwd = expandPathVars(raw ?? '', env);
+  const fallback = platform === 'win32' ? (env.USERPROFILE || 'C:\\') : (env.HOME || os.homedir());
   if (!cwd) return fallback;
 
-  // POSIX/WSL cwd: not a valid Win32 working dir at all (issue #60).
-  if (isPosixPath(cwd)) return fallback;
+  // A leading slash is a native local path on Unix, but a WSL path on Windows.
+  if (platform === 'win32' && isPosixPath(cwd)) return fallback;
+  if (platform !== 'win32' && !path.posix.isAbsolute(cwd)) return fallback;
 
   // Win32 cwd that no longer exists (deleted git worktree) or does not exist
   // yet (spawn ordered before `git worktree add` finished). Also rejects a path
@@ -525,6 +540,25 @@ export function buildShellArgs(
   }
   if (shellType === 'cmd') {
     return ['/K', path.join(integrationDir, 'wmux-cmd-integration.cmd')];
+  }
+  if (shellType === 'zsh' && process.platform === 'darwin') {
+    const script = path.join(integrationDir, 'wmux-bash-integration.sh');
+    const wrapper = path.join(integrationDir, 'zsh', '.zshenv');
+    if (fs.existsSync(script) && fs.existsSync(wrapper)) {
+      if (env.ZDOTDIR !== undefined) env.WMUX_USER_ZDOTDIR = env.ZDOTDIR;
+      else delete env.WMUX_USER_ZDOTDIR;
+      env.ZDOTDIR = path.dirname(wrapper);
+    } else console.warn(`[wmux] zsh integration files are incomplete under: ${integrationDir} — starting zsh without integration`);
+    return ['-l'];
+  }
+  if (shellType === 'fish' && process.platform === 'darwin') {
+    const script = path.join(integrationDir, 'wmux-fish-integration.fish');
+    if (fs.existsSync(script)) {
+      env.WMUX_FISH_SCRIPT = script;
+      return ['--init-command', 'source "$WMUX_FISH_SCRIPT"'];
+    }
+    console.warn(`[wmux] shell-integration not found at: ${script} — starting fish without integration`);
+    return [];
   }
   if (shellType === 'wsl') {
     env.WMUX_INTEGRATION = '1';
@@ -664,6 +698,7 @@ interface PtyEntry {
   shell: string;
   launchShell: string;
   startupConsumed: boolean;
+  cwdFallback?: boolean;
 }
 
 export interface CreateOptions {
@@ -678,12 +713,16 @@ export interface CreateOptions {
    *  This keeps Surface IDs and PTY IDs in sync for reliable re-attachment. */
   surfaceId?: SurfaceId;
   /** Quick-launch profile commands (issue #32), agent commands, restore's
-   *  `claude --resume`. PtyManager delivers them itself, always — baked into
-   *  PowerShell's integration, or typed once the shell is ready (#251) — so
-   *  `startupCommandsConsumed` is true whenever any were given and a caller
-   *  must never type them a second time. */
+   *  `claude --resume`. PtyManager owns them — delivering them once the shell
+   *  is ready, or suppressing them when macOS had to abandon their requested
+   *  cwd — so a caller must never type them a second time. */
   startupCommands?: string[];
+  /** Mac restore intent, including handles the renderer could not safely merge. */
+  piSessionFile?: string;
 }
+
+const PI_RESUME_FAILURE = 'Cannot restore the saved Pi session. Check its file and native shell, or disable Pi session restore; no startup commands were run.';
+const POSIX_RESUME_SHELL = /^(?:bash|zsh|fish|sh|dash|ash)$/;
 
 /** What `create()` hands back. */
 export interface CreateResult {
@@ -701,6 +740,8 @@ export interface CreateResult {
    * exactly like a Settings choice that was ignored.
    */
   shellFallbackFrom?: string;
+  /** The requested macOS directory was unavailable; project commands are refused. */
+  cwdFallback?: boolean;
 }
 
 // Primary Device Attributes (DA1). oh-my-posh / PSReadLine probe the terminal
@@ -751,7 +792,14 @@ export class PtyManager {
   private reuseLive(surfaceId: SurfaceId | undefined): CreateResult | null {
     const existing = surfaceId ? this.ptys.get(surfaceId) : undefined;
     if (!surfaceId || !existing?.alive) return null;
-    return { id: surfaceId, shell: existing.shell, launchShell: existing.launchShell, startupCommandsConsumed: existing.startupConsumed, reused: true };
+    return {
+      id: surfaceId,
+      shell: existing.shell,
+      launchShell: existing.launchShell,
+      startupCommandsConsumed: existing.startupConsumed,
+      reused: true,
+      ...(existing.cwdFallback ? { cwdFallback: true } : {}),
+    };
   }
 
   create(options: CreateOptions): CreateResult {
@@ -770,6 +818,18 @@ export class PtyManager {
     // Extra args only apply when the REQUESTED executable resolved — if we fell
     // back to the default shell, its command line must not inherit ssh's args.
     const spec = parseShellSpec(options.shell);
+    const nativePiResume = process.platform === 'darwin' && options.piSessionFile !== undefined;
+    if (nativePiResume) {
+      const file = options.piSessionFile;
+      if (!isValidPiSessionFile(file)) throw new Error(PI_RESUME_FAILURE);
+      const suffix = ` --session '${file.replace(/'/g, "'\\''")}'`;
+      // Rejected or spent renderer resumes suppress base commands. A valid
+      // file alone must not authorize an empty or unrelated launch.
+      if ((spec.command && !POSIX_RESUME_SHELL.test(path.basename(spec.command)))
+        || !options.startupCommands?.some(command => typeof command === 'string' && command.endsWith(suffix))) {
+        throw new Error(PI_RESUME_FAILURE);
+      }
+    }
     // A POSIX cwd forces wsl.exe — pwsh/cmd cannot open that directory at all
     // and would silently start in %USERPROFILE% instead of the project.
     //
@@ -786,6 +846,9 @@ export class PtyManager {
     // No spec at all stays empty: the resolved path is versioned for a Store
     // PowerShell (#334), so inheriting it would pin tabs to a folder an update deletes.
     const launchShell = launchShellFor(options.shell, requested, shell);
+    if (nativePiResume && !POSIX_RESUME_SHELL.test(path.basename(shell))) {
+      throw new Error(PI_RESUME_FAILURE);
+    }
     const shellExtraArgs = extraArgsForSpec(spec, requested);
     const shellType = getShellType(shell);
     const integrationDir = getShellIntegrationPath();
@@ -831,9 +894,15 @@ export class PtyManager {
     // than risk a `wmux` that errors instead of merely mis-quoting. Order does
     // not matter to any other shell: bash and cmd.exe ignore .ps1 files.
     const cliBinDir = getCliBinPath();
-    const shimDirs = [powerShellShimDir(), cliBinDir].filter((d): d is string => d !== null);
+    if (process.platform === 'darwin') env.WMUX_CLI_BIN = cliBinDir;
+    const finderDirs = process.platform === 'darwin'
+      ? ['/opt/homebrew/bin', '/usr/local/bin'].filter((d) => fs.existsSync(d))
+      : [];
+    const shimDirs = [powerShellShimDir(), cliBinDir, ...finderDirs].filter((d): d is string => d !== null);
     shimDirs.unshift(...codexShimDirsForPane(shellType, nodeRuntime, cliBinDir, cliPath, env));
-    const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH';
+    const pathKey = process.platform === 'win32'
+      ? (Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'Path')
+      : 'PATH';
     const prefix = shimDirs.join(path.delimiter);
     env[pathKey] = env[pathKey] ? `${prefix}${path.delimiter}${env[pathKey]}` : prefix;
 
@@ -862,13 +931,20 @@ export class PtyManager {
     // that triggers the leaky query — happens afterward, exactly as it does for a
     // plain terminal that shows no junk.
     const requestedStartupCommands = nonBlankCommands(options.startupCommands);
-    const startupCommands = lostRequestedWsl(spec.command, requested, shellType) ? [] : requestedStartupCommands;
+    const spawnCwd = resolveSpawnCwd(options.cwd);
+    const expandedRequestedCwd = process.platform === 'darwin' && expandPathVars(options.cwd ?? '', process.env);
+    const cwdFallback = !!expandedRequestedCwd && spawnCwd !== expandedRequestedCwd;
+    if (cwdFallback) console.warn('[wmux] requested cwd is unavailable; project commands will not run in the fallback directory');
+    const startupCommands = lostRequestedWsl(spec.command, requested, shellType) || cwdFallback
+      ? []
+      : requestedStartupCommands;
     //
     // Every other shell (cmd, bash, WSL, PowerShell without the integration)
     // has no such seam and gets them TYPED — but by this class, gated on the
     // shell actually being ready, not by each caller on its own timer (#251,
     // see startup-commands.ts). Either way PtyManager has taken them, so
-    // `startupCommandsConsumed` is simply "were there any".
+    // `startupCommandsConsumed` is simply "were there any", including commands
+    // deliberately suppressed because their macOS project directory vanished.
     const bakeIntoInit = startupCommands.length > 0 && shellType === 'powershell' && !!env.WMUX_PS1_SCRIPT;
     if (bakeIntoInit) {
       // Newlines survive the env block; the integration script trims each line
@@ -888,26 +964,20 @@ export class PtyManager {
     //    an agent spawned into a git worktree that was removed after its wave, or
     //    ordered before `git worktree add` finished. The cwd comes from session
     //    state / CLI args, so it must not be trusted to still exist at spawn time.
-    const spawnCwd = resolveSpawnCwd(options.cwd);
-
+    const cols = options.cols ?? 80;
+    const rows = options.rows ?? 24;
+    const inheritCursor = process.platform === 'win32' && options.conptyInheritCursor === true;
     const spawnOptions: pty.IWindowsPtyForkOptions = {
-      name: 'xterm-256color',
-      cols: options.cols ?? 80,
-      rows: options.rows ?? 24,
-      cwd: spawnCwd,
-      env,
-      useConpty: true,
-      conptyInheritCursor: options.conptyInheritCursor === true,
-      // The OS-inbox ConPTY garbles fast TUI repaints (stray inverse cells at
-      // the app's cursor position — issues #23/#30). Use node-pty's bundled
-      // modern conpty.dll instead; it resolves relative to the loaded
-      // conpty.node, so prebuilds/win32-x64/conpty/ must ship in the package.
-      useConptyDll: true,
+      name: 'xterm-256color', cols, rows, cwd: spawnCwd, env,
+      ...(process.platform === 'win32' ? {
+        useConpty: true, conptyInheritCursor: inheritCursor, useConptyDll: true,
+      } : {}),
     };
     let ptyProcess: pty.IPty;
     try {
       ptyProcess = pty.spawn(shell, args, spawnOptions);
     } catch (err) {
+      if (process.platform !== 'win32') throw err;
       console.warn('[wmux] spawn with bundled conpty.dll failed, retrying with inbox ConPTY:', err);
       ptyProcess = pty.spawn(shell, args, { ...spawnOptions, useConptyDll: false });
     }
@@ -928,14 +998,15 @@ export class PtyManager {
       writeChain: Promise.resolve(),
       pendingChunks: 0,
       alive: true,
-      awaitingInheritedCursor: spawnOptions.conptyInheritCursor === true,
+      awaitingInheritedCursor: inheritCursor,
       deferredDA1: false,
       da1Replied: false,
-      cols: spawnOptions.cols ?? 80,
-      rows: spawnOptions.rows ?? 24,
+      cols,
+      rows,
       shell,
       launchShell,
       startupConsumed: startupCommandsConsumed,
+      cwdFallback,
     };
 
     ptyProcess.onData((data) => {
@@ -973,7 +1044,15 @@ export class PtyManager {
     // any output can arrive — node-pty delivers data asynchronously.
     if (startupCommands.length > 0 && !bakeIntoInit) this.typeStartupCommands(id, entry, startupCommands);
     const fellBack = spec.command !== '' && requested === undefined;
-    return { id, shell, launchShell, startupCommandsConsumed, reused: false, ...(fellBack ? { shellFallbackFrom: spec.command } : {}) };
+    return {
+      id,
+      shell,
+      launchShell,
+      startupCommandsConsumed,
+      reused: false,
+      ...(fellBack ? { shellFallbackFrom: spec.command } : {}),
+      ...(cwdFallback ? { cwdFallback: true } : {}),
+    };
   }
 
   /**
@@ -984,7 +1063,7 @@ export class PtyManager {
    */
   deliverCommands(id: SurfaceId, commands: string[]): boolean {
     const entry = this.ptys.get(id);
-    if (!entry?.alive) return false;
+    if (!entry?.alive || entry.cwdFallback) return false;
     const cmds = commands.filter((cmd) => typeof cmd === 'string' && cmd.trim().length > 0);
     if (cmds.length > 0) this.typeStartupCommands(id, entry, cmds);
     return true;

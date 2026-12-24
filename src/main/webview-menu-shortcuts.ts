@@ -15,10 +15,19 @@
  * Ctrl+R reloaded the entire wmux UI rather than the page.
  *
  * Ignoring menu shortcuts on the guest only touches keys pressed while a page
- * has focus. The page still receives every key, and the desktop's menu
- * behaviour is unchanged.
+ * has focus. Mac Quit is handled explicitly: enabling the menu for that key
+ * during before-input-event does not reliably dispatch its accelerator.
  */
-export function ignoreMenuShortcutsInGuest(contents: Electron.WebContents): void {
+export function ignoreMenuShortcutsInGuest(
+  contents: Electron.WebContents, quit: () => void, platform = process.platform,
+): void {
   if (contents.getType() !== 'webview') return;
   contents.setIgnoreMenuShortcuts(true);
+  if (platform !== 'darwin') return;
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat || !input.meta
+      || input.control || input.shift || input.alt || input.key.toLowerCase() !== 'q') return;
+    event.preventDefault();
+    quit();
+  });
 }

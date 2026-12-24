@@ -43,7 +43,7 @@ Rules every provider follows:
 - **The handle gets typed into a shell, so validate it strictly** where it is reported and again in the renderer. Reject what isn't this pane's main session: a Qwen subagent's id, an OpenCode shared-server session.
 - **Keep or release.** A PTY exit or crash keeps the handle, since the conversation still exists. A deliberate exit releases it. A release that arrives while wmux quits is refused, so add the method to that check in `routeSpecialV2`.
 - **Late reports.** Reports from a previous session can land after a release. If your agent can do this, gate on a sequence number as `PiSeqGate` does.
-- **Prune what can't be reopened.** `pi --session` on a missing or empty file silently starts a new session, so `pruneDead<Agent>Sessions` drops those handles at startup.
+- **Never substitute a new conversation for a missing one.** Check each provider's pruning rules. On macOS `pruneRestoredPiSessions` retains Terminal Pi's requested session through PTY creation so a missing or empty file causes an explicit refusal, not an unintended new session.
 - **Respect the user's launcher.** A launcher already in the pane's startup commands keeps its args, and one that means something else (`--no-session`) is left alone. See `mergePiResume`.
 
 ## Tests

@@ -15,9 +15,16 @@
  */
 import type { PaneId, SplitNode, SurfaceId, WorkspaceId, WorkspaceInfo } from '../../../shared/types';
 
-export function pathKey(p: string | undefined | null): string {
+export function pathKey(
+  p: string | undefined | null,
+  platform = typeof window === 'undefined' ? 'win32' : window.wmux?.system?.platform ?? 'win32',
+): string {
   if (!p) return '';
   let s = p.trim();
+  if (platform === 'darwin') {
+    while (s.length > 1 && s.endsWith('/')) s = s.slice(0, -1);
+    return s;
+  }
   const drive = /^\/(?:mnt\/)?([a-zA-Z])(\/.*)?$/.exec(s);
   if (drive) s = `${drive[1]}:${drive[2] ?? '/'}`;
   s = s.replace(/\//g, '\\').toLowerCase();
@@ -28,17 +35,18 @@ export function pathKey(p: string | undefined | null): string {
 function isWithin(root: string, candidate: string): boolean {
   if (!root || !candidate) return false;
   if (candidate === root) return true;
-  const prefix = root.endsWith('\\') ? root : `${root}\\`;
+  const separator = root.startsWith('/') ? '/' : '\\';
+  const prefix = root.endsWith(separator) ? root : `${root}${separator}`;
   return candidate.startsWith(prefix);
 }
 
 /** The deepest of `worktreePaths` containing `cwd`, or null. */
-export function worktreeForCwd(worktreePaths: readonly string[], cwd: string | undefined | null): string | null {
-  const key = pathKey(cwd);
+export function worktreeForCwd(worktreePaths: readonly string[], cwd: string | undefined | null, platform?: string): string | null {
+  const key = pathKey(cwd, platform);
   let best: string | null = null;
   let bestLen = -1;
   for (const wt of worktreePaths) {
-    const wtKey = pathKey(wt);
+    const wtKey = pathKey(wt, platform);
     if (isWithin(wtKey, key) && wtKey.length > bestLen) { best = wt; bestLen = wtKey.length; }
   }
   return best;
@@ -67,12 +75,13 @@ function collectTerminals(node: SplitNode, workspaceId: WorkspaceId, out: Termin
 export function terminalsByWorktree(
   workspaces: readonly WorkspaceInfo[],
   worktreePaths: readonly string[],
+  platform?: string,
 ): Map<string, TerminalLocation[]> {
   const result = new Map<string, TerminalLocation[]>();
   const all: TerminalLocation[] = [];
   for (const ws of workspaces) collectTerminals(ws.splitTree, ws.id, all);
   for (const term of all) {
-    const wt = worktreeForCwd(worktreePaths, term.cwd);
+    const wt = worktreeForCwd(worktreePaths, term.cwd, platform);
     if (!wt) continue;
     const list = result.get(wt) ?? [];
     list.push(term);

@@ -47,7 +47,7 @@ import { PipeServer } from './pipe-server';
 import { PortScanner } from './port-scanner';
 import { CDPProxy } from './cdp-proxy';
 import { IPC_CHANNELS, SurfaceId, BrowserEngine, PaneId, WorkspaceId } from '../shared/types';
-import { getPipePath, getAppDataDir, ensurePipeToken, getAppUserModelId } from '../shared/instance';
+import { getPipePath, getPipeSocketDir, ensurePrivateDirectory, getAppDataDir, ensurePipeToken, getAppUserModelId } from '../shared/instance';
 import { isFileEditTool } from '../shared/agent-tools';
 import { resolveUserDataDir } from './chromium-profile';
 import { WORKSPACE_MANIFEST_METHODS, handleWorkspaceManifestV2, pickAndOpenManifest, type ManifestHostDeps } from './workspace-manifest-v2';
@@ -549,12 +549,6 @@ function handleWindowV2(
       return false;
   }
 }
-// Per-instance secret that authenticates privileged (V2) pipe requests.
-// Generated/persisted once per APPDATA dir and injected into spawned shells
-// as WMUX_PIPE_TOKEN so the CLI and hooks can authenticate.
-const pipeToken = ensurePipeToken();
-process.env.WMUX_PIPE_TOKEN = pipeToken;
-const pipeServer = new PipeServer(getPipePath(), pipeToken);
 const portScanner = new PortScanner();
 const cdpProxy = new CDPProxy();
 
@@ -1020,7 +1014,7 @@ function startRemoteConsole(): void {
 // Set Windows AppUserModelId so taskbar pinning uses the correct icon & identity.
 // Suffixed per instance: a WMUX_INSTANCE build must not seize the installed
 // app's taskbar identity out from under it (see getAppUserModelId).
-app.setAppUserModelId(getAppUserModelId());
+if (process.platform === 'win32') app.setAppUserModelId(getAppUserModelId());
 
 // Auto-strip MOTW on startup so users never see security warnings or pinning failures
 stripMotw();
@@ -1038,13 +1032,20 @@ stripMotw();
 // prod still coexist), carried over once; see chromium-profile.ts. Must run
 // before anything opens the profile, which is why it is here, at module load.
 {
-  const { dir, result } = resolveUserDataDir(getAppDataDir());
+  const dataDir = getAppDataDir();
+  if (process.platform === 'darwin') ensurePrivateDirectory(dataDir);
+  const { dir, result } = resolveUserDataDir(dataDir);
   app.setPath('userData', dir);
   // logDiagnostic only needs getAppDataDir(), so it works this early.
   if (result.status === 'migrated') logDiagnostic('profile-migrated', { to: dir, copied: result.copied.join('|') });
   if (result.status === 'failed') logDiagnostic('profile-migration-failed', { kept: dir, error: result.error });
 }
 const gotInstanceLock = app.requestSingleInstanceLock();
+// Only the winning launch may initialize the token for a new profile.
+const pipeServer = new PipeServer(getPipePath(), gotInstanceLock ? ensurePipeToken() : '');
+pipeServer.on('startupError', (err: Error) => {
+  logDiagnostic('pipe-startup-failed', { message: err.message });
+});
 
 /**
  * Open a folder as a new workspace, for the Explorer context-menu verb
@@ -1085,8 +1086,10 @@ if (!gotInstanceLock) {
       if (win.isMinimized()) win.restore();
       win.focus();
     }
-    const dir = directoryFromArgv(argv, isDirectory);
-    if (dir) void openDirectoryAsWorkspace(dir);
+    if (process.platform === 'win32') {
+      const dir = directoryFromArgv(argv, isDirectory);
+      if (dir) void openDirectoryAsWorkspace(dir);
+    }
   });
 }
 
@@ -1110,7 +1113,7 @@ function hardenWebContents(): void {
       // Electron's default menu would otherwise take keys the page leaves
       // unhandled: Ctrl+W ran Window → Close and quit wmux. See
       // webview-menu-shortcuts.ts.
-      ignoreMenuShortcutsInGuest(contents);
+      ignoreMenuShortcutsInGuest(contents, () => app.quit());
       // ...and the desktop's tab-level shortcuts get them instead (Ctrl+W closes
       // the browser tab). See webview-guest-keys.ts.
       forwardGuestKeys(contents);
@@ -1529,6 +1532,12 @@ function pruneRestoredOmpSessions(windows: SavedWindow[]): void {
  * silently opens a new empty session in its place, so both are dropped.
  */
 function pruneRestoredPiSessions(windows: SavedWindow[]): void {
+  // Keep failed Mac restore intent until PTY creation can report it, rather
+  // than exposing an ordinary `pi --continue` startup command after pruning.
+  if (process.platform === 'darwin') {
+    const prefs = loadSettings()['wmux-workspace-prefs'] as { restorePiSessions?: boolean } | undefined;
+    if (prefs?.restorePiSessions === true) return;
+  }
   let dropped = 0;
   for (const state of windows) {
     for (const ws of state.workspaces ?? []) {
@@ -1649,7 +1658,7 @@ app.whenReady().then(async () => {
   // for its first PTY (issue #154). Unawaited on purpose: the answer only
   // decides one PATH entry, and a pane that wins the race just gets the old
   // wmux.cmd behaviour rather than a slower startup for everyone.
-  ensurePowerShellShim().catch(() => {});
+  if (process.platform === 'win32') ensurePowerShellShim().catch(() => {});
 
   // IPC: renderer pushes session state (auto-save response or explicit save).
   // Every window answers the same broadcast, each with a one-entry `windows`
@@ -1744,7 +1753,7 @@ app.whenReady().then(async () => {
   // Runs before the restore for tidiness only: the orphans are unrelated to the
   // PTYs about to be created, and the reap itself is async and unawaited so
   // startup never blocks on it.
-  reapOrphanedPtys();
+  if (process.platform === 'win32') reapOrphanedPtys();
 
   // The agent-browser half of the same problem. A crashed wmux leaves its
   // sessions' Chromes resident for exactly the reason its PTY subtrees survive
@@ -1772,10 +1781,12 @@ app.whenReady().then(async () => {
   // Did this update change the app icon? If so the taskbar may still draw the
   // old one (issues #137/#226) — the renderer asks for this once and turns it
   // into a bell notification pointing at Settings → General.
-  noteIconRevision({
-    iconPath: appIconCandidates().find((p) => p.toLowerCase().endsWith('.ico')),
-    upgraded: previousVersion !== '' && previousVersion !== app.getVersion(),
-  });
+  if (process.platform === 'win32') {
+    noteIconRevision({
+      iconPath: appIconCandidates().find((p) => p.toLowerCase().endsWith('.ico')),
+      upgraded: previousVersion !== '' && previousVersion !== app.getVersion(),
+    });
+  }
 
   // Reopen every window the last session had, not just the first (issue #118).
   // Each gets its own slot in the registry so its renderer restores its own
@@ -1810,7 +1821,7 @@ app.whenReady().then(async () => {
   // second-instance event — the folder is in our own argv. Wait for the renderer
   // to finish loading, otherwise the __wmux_* bridge is not defined yet and the
   // folder is silently dropped.
-  const launchDir = directoryFromArgv(process.argv, isDirectory);
+  const launchDir = process.platform === 'win32' ? directoryFromArgv(process.argv, isDirectory) : null;
   if (launchDir) {
     const win = BrowserWindow.getAllWindows()[0];
     if (win && !win.isDestroyed()) {
@@ -1821,7 +1832,7 @@ app.whenReady().then(async () => {
   }
 
   // Initialize auto-updater only when packaged (avoids errors in dev)
-  if (app.isPackaged) {
+  if (app.isPackaged && process.platform === 'win32') {
     initAutoUpdater();
     initUpdateChecker();
 
@@ -1873,8 +1884,10 @@ app.whenReady().then(async () => {
     getChangelog({ refresh: !!opts?.refresh }));
   // Badge click — download + install in place; the renderer falls back to the
   // release page when this says it can't (issue #125).
-  ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () => requestUpdateNow());
-  ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, () => getUpdateState());
+  ipcMain.handle(IPC_CHANNELS.UPDATE_INSTALL, () =>
+    process.platform === 'win32' ? requestUpdateNow() : { handled: false, reason: 'not_supported' });
+  ipcMain.handle(IPC_CHANNELS.UPDATE_GET_STATE, () =>
+    process.platform === 'win32' ? getUpdateState() : { phase: 'idle', version: null, percent: 0 });
   ipcMain.on(IPC_CHANNELS.UPDATE_OPEN_RELEASE, (_event, url: string) => {
     // Whitelist GitHub release URLs so a hostile renderer can't pivot this
     // channel into an arbitrary openExternal sink.
@@ -1886,8 +1899,11 @@ app.whenReady().then(async () => {
   // Kick off the first auto-save cycle after the window is ready
   scheduleAutoSave();
 
-  // Start named pipe server
-  pipeServer.start();
+  // Start the authenticated local IPC server. A Unix socket may be removed as
+  // stale only here, after this process has won Electron's instance lock.
+  const staleSocketDir = process.platform === 'darwin' ? getPipeSocketDir() : undefined;
+  if (staleSocketDir) ensurePrivateDirectory(staleSocketDir);
+  pipeServer.start({ allowStaleCleanup: gotInstanceLock, staleSocketDir });
   cdpProxy.start().catch(() => {}); // CDP proxy is optional — don't crash if ports are busy
 
   // Remote Console (#254). After the pipe, so `remote.status` never answers for
@@ -1947,7 +1963,7 @@ app.whenReady().then(async () => {
       sshDetector.reportCommand(surfaceId, raw);
       // A pane may have just become remote, so make sure the probe is awake to
       // back the report up (and to notice when that ssh exits).
-      sshDetector.start();
+      if (process.platform === 'win32') sshDetector.start();
 
       const { sequence, rest } = splitSequencedReport(raw);
       agentIdentity.reportCommand(surfaceId, rest, sequenceFrom(sequence));
@@ -2039,7 +2055,7 @@ app.whenReady().then(async () => {
 
     switch (request.method) {
       case 'system.identify':
-        respond({ name: 'wmux', version: app.getVersion(), platform: 'win32' });
+        respond({ name: 'wmux', version: app.getVersion(), platform: process.platform });
         break;
       case 'system.capabilities':
         respond({ protocols: ['v1', 'v2'], features: ['workspaces', 'splits', 'notifications'] });
@@ -2647,7 +2663,7 @@ windowManager.closeGuard = {
   enabled: () => workspacePrefOn('confirmAppClose'),
   bypass: () => isQuitting || sessionEndHandled,
   ptyCount: () => ptyManager.count(),
-  toTray: () => workspacePrefOn('closeToTray'),
+  toTray: () => process.platform === 'win32' && workspacePrefOn('closeToTray'),
   ensureTray: () => appTray.ensure(),
 };
 

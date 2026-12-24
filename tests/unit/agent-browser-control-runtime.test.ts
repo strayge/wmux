@@ -43,7 +43,7 @@ async function harness(name: string) {
     binary: () => binary, ensureSession: (id) => sessionRegistry.ensure(id), getSession: (id) => sessionRegistry.get(id),
     captureArgs: () => [], run,
     initializeControl: (session, executable) => initializeAgentBrowserControl(session, executable, {
-      run, fingerprint: async () => ({ path: binary, identity: 'same-file' }),
+      platform: 'win32', run, fingerprint: async () => ({ path: binary, identity: 'same-file' }),
       readPort: async (file) => file.endsWith('.stream') ? session.streamPort : 41235,
       probeBrowser: async (url) => url === cdpUrl,
     }),

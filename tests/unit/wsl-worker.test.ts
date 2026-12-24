@@ -51,7 +51,7 @@ import { git, makeTmpDir } from '../helpers/git-repo';
 
 interface LogEntry { kind: 'worker' | 'spawn' | 'nonce'; pid: number; argv: string[]; value?: string }
 
-describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed']))('the persistent worker of a WSL distro, over a local sh', () => {
+describe.skipIf(!hasPosixTools(['git', 'base64', 'mktemp', 'wc', 'sed', 'awk']))('the persistent worker of a WSL distro, over a local sh', () => {
   let tmp: string;
   let repo: string;
   let logFile: string;

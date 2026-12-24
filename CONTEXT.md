@@ -1,6 +1,6 @@
 # wmux
 
-wmux is a Windows terminal multiplexer organized around workspaces, split panes, and draggable surfaces. This glossary keeps product language precise when discussing layout and terminal interaction behavior.
+wmux is a terminal multiplexer for Windows (including WSL terminals) and local macOS Apple Silicon builds, organized around workspaces, split panes, and draggable surfaces. This glossary keeps product language precise when discussing layout and terminal interaction behavior.
 
 ## Language
 

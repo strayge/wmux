@@ -122,7 +122,7 @@ export function directoryFromArgv(
     // Skip the packed app entry and dev script path.
     if (/\.(js|asar)$/i.test(raw) || raw === '.') continue;
     const candidate = raw.replace(/^"|"$/g, '');
-    if (!path.isAbsolute(candidate)) continue;
+    if (!path.win32.isAbsolute(candidate)) continue;
     try {
       if (isDirectory(candidate)) return candidate;
     } catch {

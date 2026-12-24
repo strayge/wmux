@@ -14,11 +14,14 @@ describe('shell-detector', () => {
     }
   });
 
-  it('always includes cmd.exe', async () => {
+  it('offers host-native shells', async () => {
     const shells = await detectShells();
-    const cmd = shells.find((s) => s.name === 'Command Prompt');
-    expect(cmd).toBeDefined();
-    expect(cmd?.command).toBe('cmd.exe');
+    if (process.platform === 'win32') {
+      expect(shells.find((s) => s.name === 'Command Prompt')?.command).toBe('cmd.exe');
+    } else {
+      expect(shells.some((s) => s.command === process.env.SHELL || s.command === '/bin/zsh')).toBe(true);
+      expect(shells.every((s) => !s.command.toLowerCase().includes('cmd.exe'))).toBe(true);
+    }
   });
 
   it('getDefaultShell returns a shell that is in the detected list', async () => {

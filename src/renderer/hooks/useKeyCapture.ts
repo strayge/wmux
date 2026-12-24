@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ShortcutBinding } from '../store/settings-slice';
-import { bindingFromEvent } from '../utils/shortcut-binding';
+import { bindingFromEvent, shortcutPlatform } from '../utils/shortcut-binding';
 
 // ─── Single-capture coordinator ──────────────────────────────────────────────
 // At most ONE control may be listening for a raw key combo at a time. Both a
@@ -68,6 +68,9 @@ export function useKeyCapture({ onCapture, onCancel }: KeyCaptureOptions): KeyCa
     if (!capturing) return;
 
     function handleKeyDown(e: KeyboardEvent): void {
+      // Recording a shortcut must not disable the native Quit accelerator.
+      if (shortcutPlatform() === 'darwin' && e.metaKey && !e.ctrlKey && !e.altKey
+        && !e.shiftKey && e.key.toLowerCase() === 'q') return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') { setCapturing(false); cbs.current.onCancel?.(); return; }

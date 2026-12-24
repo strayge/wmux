@@ -6,7 +6,7 @@ On restore, each tab runs `codex resume <conversation-id>` in its saved director
 
 ## Compatibility
 
-Verified with native Windows Codex CLI 0.159.2, PowerShell 5.1, and wmux 2.16.0. Node.js must be installed and the native `codex.exe` must be on PATH. If wmux cannot resolve a native Node runtime, it leaves Codex unchanged. This first implementation covers PowerShell and Command Prompt terminals; WSL, Git Bash, remote Codex servers, and npm installations exposing only `codex.cmd` are not automatically integrated. Full executable paths and user aliases can bypass the wmux shim.
+Verified with native Windows Codex CLI 0.159.2, PowerShell 5.1, and wmux 2.16.0. Node.js must be installed and the native `codex.exe` must be on PATH. If wmux cannot resolve a native Node runtime, it leaves Codex unchanged. Automatic recording covers native Windows PowerShell and Command Prompt terminals only; macOS, WSL, Git Bash, remote Codex servers, and npm installations exposing only `codex.cmd` are not automatically integrated. The visible Codex resume switch does not enable recording on those platforms. Full executable paths and user aliases can bypass the wmux shim.
 
 Noninteractive commands (`exec`, `login`, `app-server`, etc.), help/version, explicit `--remote`, and invocations using profiles, managed worktrees or local model providers pass through to the native CLI. These invocations do not record a restore handle. Older CLIs without `--remote-auth-token-env` also run normally and show a notice that automatic recording is unavailable. Deleted or archived conversations remain subject to Codex's normal resume behavior.
 

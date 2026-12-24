@@ -89,7 +89,7 @@ export const pt: Translation = {
   'palette.current': 'atual',
   'titlebar.help': 'Ajuda / Tutorial',
   'titlebar.devtools': 'Alternar ferramentas de desenvolvedor',
-  'titlebar.settings': 'Configurações (Ctrl+,)',
+  'titlebar.settings': 'Configurações',
   'titlebar.updateAvailable': 'Atualização disponível',
   'titlebar.updateDownload': 'Clique para baixar do GitHub',
   'titlebar.updateInstall': 'Clique para baixar e instalar',
@@ -211,22 +211,27 @@ export const pt: Translation = {
     'wmux é um multiplexador de terminal para executar agentes de IA em paralelo. Este tour rápido mostra o essencial.',
   'tutorial.step.workspaces.title': 'Espaços de trabalho',
   'tutorial.step.workspaces.body':
-    'A barra lateral à esquerda mostra seus espaços de trabalho. Cada espaço é uma sessão independente com seu próprio layout de terminais. Crie novos com Ctrl+N. Clique duas vezes no título de um espaço para renomeá-lo.',
+    'A barra lateral à esquerda mostra seus espaços de trabalho. Cada espaço é uma sessão independente com seu próprio layout de terminais. Clique duas vezes no título de um espaço para renomeá-lo.',
   'tutorial.step.splitPanes.title': 'Painéis divididos',
   'tutorial.step.splitPanes.body':
-    'Divida seus terminais na horizontal ou na vertical. Cada painel executa seu próprio shell. Arraste os divisores para redimensionar. Amplie qualquer painel para tela cheia com Ctrl+Shift+Enter.',
+    'Divida seus terminais na horizontal ou na vertical. Cada painel executa seu próprio shell. Arraste os divisores para redimensionar. Você também pode ampliar qualquer painel para tela cheia.',
   'tutorial.step.surfaceTabs.title': 'Abas',
   'tutorial.step.surfaceTabs.body':
-    'Cada painel pode ter várias abas — terminais, painéis de navegador ou visualizações markdown. Arraste abas entre painéis para reorganizá-las. Crie novas abas com Ctrl+T.',
+    'Cada painel pode ter várias abas — terminais, painéis de navegador ou visualizações markdown. Arraste abas entre painéis para reorganizá-las.',
   'tutorial.step.browserPanel.title': 'Painel do navegador',
   'tutorial.step.browserPanel.body':
-    'O painel do navegador à direita permite ver o que seus agentes estão construindo. Alterne-o com Ctrl+Shift+I. Navegue para localhost ou qualquer URL. O navegador é scriptável via API de socket.',
+    'O painel do navegador permite ver o que seus agentes estão construindo. Navegue para localhost ou qualquer URL. O navegador é scriptável via API de socket.',
   'tutorial.step.notifications.title': 'Notificações',
   'tutorial.step.notifications.body':
-    'Quando um agente precisa da sua atenção, seu painel ganha um anel azul e o contador do espaço de trabalho aumenta. Uma notificação toast do Windows também é disparada. Vá direto à mais recente não lida com Ctrl+Shift+U.',
+    'Quando um agente precisa da sua atenção, seu painel ganha um anel azul e o contador do espaço de trabalho aumenta. Uma notificação do sistema também é exibida. Você pode ir direto à notificação não lida mais recente.',
   'tutorial.step.allSet.title': 'Tudo pronto',
   'tutorial.step.allSet.body':
-    'Você sempre pode reabrir este guia pelo botão de ajuda (?) na barra de título. Para todos os atalhos de teclado, abra as Configurações com Ctrl+, ou a Paleta de Comandos com Ctrl+Shift+P.',
+    'Você sempre pode reabrir este guia em Configurações → Ajuda. Para todos os atalhos de teclado, abra as Configurações ou a Paleta de Comandos.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Diretório atual (ex.: {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'O que se abre em um novo espaço de trabalho: o «+» da barra lateral, a primeira inicialização e wmux new-workspace usam esta configuração. Um layout salvo marcado como padrão abaixo tem prioridade.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'Para agentes que não informam o próprio estado (Codex, Gemini, Aider…), compara a interface na tela com as regras incluídas para distinguir a espera por uma resposta do trabalho em andamento. Tudo é executado neste computador e nunca substitui o estado declarado por um agente: apenas refina um estado ocioso quando ainda há uma pergunta na tela. Painéis de agentes que declaram estar trabalhando ou bloqueados não são lidos. Personalize as regras na pasta agent-detection do diretório de dados do aplicativo wmux e use `wmux detect explain` para ver qual regra foi aplicada.',
   // Sidebar — linha do espaço de trabalho: rótulos de atividade por ferramenta
   'workspaceRow.tool.bash': 'Executando comando...',
   'workspaceRow.tool.read': 'Lendo arquivo...',

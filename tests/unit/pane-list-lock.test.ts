@@ -127,6 +127,15 @@ describe('new-surface placement (AC25, AC26)', () => {
     expect(bridge().__wmux_createSurface()?.paneId).toBe('pane-a');
   });
 
+  it('inherits the target terminal live cwd for a new terminal tab on macOS', () => {
+    (globalThis.window as any).wmux = { system: { platform: 'darwin' } };
+    const target = leaf('pane-a') as SplitNode & { type: 'leaf' };
+    target.surfaces[0].currentCwd = '/Users/dev/Project/Nested';
+    load(target);
+    bridge().__wmux_createSurface();
+    expect((tree() as SplitNode & { type: 'leaf' }).surfaces[1].cwd).toBe('/Users/dev/Project/Nested');
+  });
+
   it('answers an error and creates nothing when every pane is locked', () => {
     load(split(leaf('pane-a', true), leaf('pane-b', true)));
     const before = tree();

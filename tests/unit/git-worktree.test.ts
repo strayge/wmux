@@ -58,6 +58,16 @@ describe('git-worktree pure functions', () => {
       expect(slug1).not.toBe(slug2);
     });
 
+    it('keeps Windows roots case-insensitive and Mac roots case-sensitive', () => {
+      const upper = worktreeSlug('C:\\Repo', 'main', 'win32');
+      const lower = worktreeSlug('c:\\repo', 'main', 'win32');
+      expect(upper.split('/')[0]).toBe('Repo');
+      expect(lower.split('/')[0]).toBe('repo');
+      expect(upper.split('/')[1]).toBe(lower.split('/')[1]);
+      expect(worktreeSlug('/Users/dev/Repo', 'main', 'darwin'))
+        .not.toBe(worktreeSlug('/Users/dev/repo', 'main', 'darwin'));
+    });
+
     it('same (repoRoot, branch) twice produces identical slug (deterministic)', () => {
       const repo = '/repos/my-project';
       const branch = 'feature/abc';

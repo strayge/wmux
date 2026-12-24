@@ -115,8 +115,8 @@ describe('traceSpawn', () => {
   it('goes to the console and the diagnostics log by default', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-trace-'));
-    const saved = process.env.APPDATA;
-    process.env.APPDATA = home;
+    vi.stubEnv('APPDATA', home);
+    vi.stubEnv('HOME', home);
     try {
       configureExecTrace(true);
       traceSpawn('read')?.(0, 5);
@@ -124,8 +124,7 @@ describe('traceSpawn', () => {
       const written = fs.readFileSync(getDiagnosticsPath(), 'utf8');
       expect(written).toMatch(/ssh-trace op=read loc=ssh prio=fg wait=0 ms=\d+ exit=0 out=5\n$/);
     } finally {
-      if (saved === undefined) delete process.env.APPDATA;
-      else process.env.APPDATA = saved;
+      vi.unstubAllEnvs();
       log.mockRestore();
       fs.rmSync(home, { recursive: true, force: true });
     }

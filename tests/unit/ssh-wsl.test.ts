@@ -268,7 +268,7 @@ describe.skipIf(!hasPosixTools(['base64']))('the remote command, executed by a l
     }
   });
 
-  it('the explorer scripts run through it: list, read and write with stdin content', async () => {
+  it.skipIf(!hasPosixTools(['gnu-find', 'stat-c', 'awk', 'mktemp']))('the explorer scripts run through it: list, read and write with stdin content', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-wsl-root-'));
     try {
       fs.writeFileSync(path.join(root, 'a b.txt'), 'hello');

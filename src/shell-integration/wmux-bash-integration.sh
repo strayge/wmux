@@ -346,8 +346,16 @@ _wmux_precmd() {
     _wmux_mark_command_end "$exit_code"
     # Back at a prompt: re-arm the once-per-cycle command report.
     _wmux_command_reported=""
+    # .zlogin runs after .zshrc. Repair its PATH once, not after every user edit.
+    if [[ -n "${ZSH_VERSION-}" && -n "${WMUX_CLI_BIN-}" && $_wmux_ssh_event_seq == 0 ]]; then
+        path=("$WMUX_CLI_BIN" ${path:#"$WMUX_CLI_BIN"})
+    fi
     _wmux_report_cwd
-    _wmux_report_git
+    if [[ -n "${ZSH_VERSION-}" && "${OSTYPE-}" == darwin* ]]; then
+        ( _wmux_report_git </dev/null >/dev/null 2>&1 & )
+    else
+        _wmux_report_git
+    fi
     # 130 = SIGINT (Ctrl+C), 137 = SIGKILL, 143 = SIGTERM
     _wmux_next_ssh_event_seq
     if [ $exit_code -eq 130 ] || [ $exit_code -eq 137 ] || [ $exit_code -eq 143 ]; then
@@ -355,7 +363,7 @@ _wmux_precmd() {
     else
         _wmux_report "report_shell_state ${WMUX_SURFACE_ID} seq=${_wmux_ssh_event_seq} idle"
     fi
-    _wmux_report "ports_kick ${WMUX_SURFACE_ID}"
+    [[ "${OSTYPE-}" == darwin* ]] || _wmux_report "ports_kick ${WMUX_SURFACE_ID}"
 }
 
 # Report the command line itself, so wmux can tell that this pane just ssh'd

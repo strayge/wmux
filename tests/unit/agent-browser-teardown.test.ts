@@ -26,7 +26,7 @@
  * Everything is dependency-injected, so none of it spawns agent-browser, opens
  * a Chrome or (except where the point IS the socket) touches a port.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import * as net from 'net';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -55,6 +55,7 @@ import {
 } from '../../src/main/agent-browser-session';
 import type { RunResult } from '../../src/main/agent-browser-cli';
 import type { SurfaceId } from '../../src/shared/types';
+import { instanceSuffix } from '../../src/cli/instance-paths';
 
 const surf = (n: string): SurfaceId => `surf-${n}` as SurfaceId;
 const A = surf('aaaaaaaa-1111-2222-3333-444444444444');
@@ -755,7 +756,11 @@ describe('surface close wiring', () => {
 // browsers on startup. Another wmux is exactly as much "not us" as a human's
 // hand-made session is.
 
-describe('sessionPrefix', () => {
+describe('sessionPrefix (Windows policy)', () => {
+  const hostPlatform = process.platform;
+  beforeEach(() => Object.defineProperty(process, 'platform', { value: 'win32' }));
+  afterEach(() => Object.defineProperty(process, 'platform', { value: hostPlatform }));
+
   it('leaves the default instance exactly as it was', () => {
     expect(sessionPrefix({})).toBe('wmux-');
     expect(sessionPrefix({ WMUX_INSTANCE: '  ' })).toBe('wmux-');
@@ -787,5 +792,33 @@ describe('sessionPrefix', () => {
     expect(isWmuxSessionName(`wmux-${A}`, dev)).toBe(false);
     expect(isWmuxSessionName(`wmux-dev-${A}`, dev)).toBe(true);
     expect(surfaceIdFromSessionName(`wmux-dev-${A}`, dev)).toBe(A);
+  });
+});
+
+describe('sessionPrefix (macOS)', () => {
+  const hostPlatform = process.platform;
+  beforeEach(() => Object.defineProperty(process, 'platform', { value: 'darwin' }));
+  afterEach(() => Object.defineProperty(process, 'platform', { value: hostPlatform }));
+
+  it('preserves the empty default namespace and roundtrips its surface', () => {
+    expect(sessionPrefix({})).toBe('wmux-');
+    expect(sessionPrefix({ WMUX_INSTANCE: '  ' })).toBe('wmux-');
+    expect(sessionNameFor(A, {})).toBe(`wmux-${A}`);
+    expect(isWmuxSessionName(`wmux-${A}`, {})).toBe(true);
+    expect(surfaceIdFromSessionName(`wmux-${A}`, {})).toBe(A);
+  });
+
+  it.each([
+    ['spike.1', 'spike1'],
+    ['x'.repeat(32) + 'a', 'x'.repeat(32) + 'b'],
+    ['/\\.', ''],
+  ])('keeps distinct instance identities isolated: %s vs %s', (left, right) => {
+    const owner = { WMUX_INSTANCE: left };
+    const peer = { WMUX_INSTANCE: right };
+    const name = sessionNameFor(A, owner);
+    expect(name).toBe(`wmux${instanceSuffix(owner, 'darwin')}-${A}`);
+    expect(surfaceIdFromSessionName(name, owner)).toBe(A);
+    expect(isWmuxSessionName(name, peer)).toBe(false);
+    expect(isWmuxSessionName(sessionNameFor(A, peer), owner)).toBe(false);
   });
 });

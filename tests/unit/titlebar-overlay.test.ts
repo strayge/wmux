@@ -29,9 +29,9 @@ describe('caption overlay under page zoom (#465)', () => {
   it('resizes the overlay from the window zoom, or the one it is given', () => {
     const setTitleBarOverlay = vi.fn();
     const win = { isDestroyed: () => false, setTitleBarOverlay, webContents: { getZoomFactor: () => 0.7 } };
-    syncTitleBarOverlay(win as any);
+    syncTitleBarOverlay(win as any, undefined, 'win32');
     expect(setTitleBarOverlay).toHaveBeenLastCalledWith({ height: 27 });
-    syncTitleBarOverlay(win as any, 1.5);
+    syncTitleBarOverlay(win as any, 1.5, 'win32');
     expect(setTitleBarOverlay).toHaveBeenLastCalledWith({ height: 57 });
   });
 
@@ -69,7 +69,7 @@ describe('caption overlay follows the UI theme', () => {
 
   it('repaints the overlay with the colours it is given', () => {
     const setTitleBarOverlay = vi.fn();
-    applyTitleBarColors({ isDestroyed: () => false, setTitleBarOverlay } as any, { color: '#e8edf4', symbolColor: '#46556b' });
+    applyTitleBarColors({ isDestroyed: () => false, setTitleBarOverlay } as any, { color: '#e8edf4', symbolColor: '#46556b' }, 'win32');
     expect(setTitleBarOverlay).toHaveBeenCalledWith({ color: '#e8edf4', symbolColor: '#46556b' });
   });
 
@@ -79,6 +79,13 @@ describe('caption overlay follows the UI theme', () => {
     const setTitleBarOverlay = vi.fn();
     applyTitleBarColors({ isDestroyed: () => true, setTitleBarOverlay } as any, { color: '#e8edf4', symbolColor: '#46556b' });
     expect(setTitleBarOverlay).not.toHaveBeenCalled();
+  });
+
+  it('never applies the Windows overlay to native Mac traffic lights', () => {
+    const win = { isDestroyed: () => false, setTitleBarOverlay: vi.fn() };
+    syncTitleBarOverlay(win as any, 1, 'darwin');
+    applyTitleBarColors(win as any, { color: '#e8edf4', symbolColor: '#46556b' }, 'darwin');
+    expect(win.setTitleBarOverlay).not.toHaveBeenCalled();
   });
 
   it('reads computed colours as opaque hex only', () => {

@@ -12,6 +12,7 @@ import { useT } from '../../i18n';
 import { baseName, formatDate, shortHash, useGitQuery } from './git-api';
 import { GitCommitView, GitCompareView } from './GitCommitView';
 import { layoutGraph, type GraphRow } from './git-graph-layout';
+import { pathKey } from './worktree-terminals';
 
 const ROW_H = 24;
 const LANE_W = 14;
@@ -100,7 +101,7 @@ export default function GitGraphView({ cwd, worktree, worktrees, refs, scope, he
     for (const wt of worktrees) if (wt.head) m.set(wt.head, [...(m.get(wt.head) ?? []), wt]);
     return m;
   }, [worktrees]);
-  const selectedKey = worktree.replace(/\\/g, '/').toLowerCase();
+  const selectedKey = pathKey(worktree);
 
   const pick = (hash: string, additive: boolean) => {
     if (additive && selected && selected !== hash) { setCompareTo(hash); return; }
@@ -149,7 +150,7 @@ export default function GitGraphView({ cwd, worktree, worktrees, refs, scope, he
                 <GraphCell row={layout.rows[i]} width={layout.maxWidth} isMerge={c.parents.length > 1} highlight={isOwnHead} />
                 <span className="git-graph__refs">
                   {wts.map((wt) => {
-                    const own = wt.path.replace(/\\/g, '/').toLowerCase() === selectedKey;
+                    const own = pathKey(wt.path) === selectedKey;
                     return (
                       <span key={wt.path} className={`git-ref git-ref--${own ? 'worktree-selected' : 'worktree'}`} title={wt.path}>
                         ⌂ {baseName(wt.path)}

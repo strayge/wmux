@@ -69,8 +69,12 @@ describe('isWslShell', () => {
 });
 
 describe('cwdReportPatch', () => {
-  it('records a POSIX report in both fields', () => {
-    expect(cwdReportPatch('/home/u/proj')).toEqual({ cwd: '/home/u/proj', posixCwd: '/home/u/proj' });
+  it('records a Windows-hosted POSIX report in both fields', () => {
+    expect(cwdReportPatch('/home/u/proj', 'win32')).toEqual({ cwd: '/home/u/proj', posixCwd: '/home/u/proj' });
+  });
+
+  it('keeps a native Mac report in cwd without marking it as WSL metadata', () => {
+    expect(cwdReportPatch('/Users/u/proj', 'darwin')).toEqual({ cwd: '/Users/u/proj' });
   });
 
   it('omits posixCwd entirely for a Win32 report', () => {
@@ -133,6 +137,11 @@ describe('workspaceFallbackCwd', () => {
 
   it.each(['pwsh.exe', 'cmd.exe', undefined])('does not give a POSIX workspace cwd to %s', (shell) => {
     expect(workspaceFallbackCwd(shell, { cwd: '/home/u/project' })).toBeUndefined();
+  });
+
+  it('uses a native POSIX workspace cwd on Mac without selecting WSL', () => {
+    expect(workspaceFallbackCwd('/bin/zsh', { cwd: '/Users/u/project' }, 'darwin')).toBe('/Users/u/project');
+    expect(workspaceFallbackCwd('/opt/homebrew/bin/fish', { cwd: '/Users/u/project' }, 'darwin')).toBe('/Users/u/project');
   });
 
   it('returns undefined for a surface with no workspace', () => {

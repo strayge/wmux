@@ -79,16 +79,26 @@ describe('worktree terminals', () => {
   it('folds every shell spelling of one folder together', () => {
     const want = 'c:\\users\\me\\repo';
     for (const p of ['C:/Users/me/repo', 'C:\\Users\\me\\repo\\', '/c/Users/me/repo', '/mnt/c/Users/me/repo']) {
-      expect(pathKey(p)).toBe(want);
+      expect(pathKey(p, 'win32')).toBe(want);
     }
+  });
+
+  it('does not interpret native Mac paths as MSYS, and normalizes Windows forward-slash UNC', () => {
+    expect(pathKey('/a/Repo', 'darwin')).toBe('/a/Repo');
+    expect(pathKey('/a/repo', 'darwin')).toBe('/a/repo');
+    expect(pathKey('//wsl.localhost/Ubuntu/home/me', 'win32')).toBe(pathKey('\\\\wsl.localhost\\Ubuntu\\home\\me', 'win32'));
+    expect(worktreeForCwd(['/a/Repo'], '/a/Repo/src', 'darwin')).toBe('/a/Repo');
+    expect(worktreeForCwd(['/a/Repo'], '/a/repo/src', 'darwin')).toBeNull();
   });
 
   it('assigns a cwd to the DEEPEST worktree containing it', () => {
     const wts = ['C:/repo', 'C:/repo/.worktrees/agent'];
-    expect(worktreeForCwd(wts, 'C:\\repo\\src')).toBe('C:/repo');
-    expect(worktreeForCwd(wts, 'C:\\repo\\.worktrees\\agent\\src')).toBe('C:/repo/.worktrees/agent');
-    expect(worktreeForCwd(wts, 'C:\\repository')).toBeNull(); // a prefix is not containment
+    expect(worktreeForCwd(wts, 'C:\\repo\\src', 'win32')).toBe('C:/repo');
+    expect(worktreeForCwd(wts, 'C:\\repo\\.worktrees\\agent\\src', 'win32')).toBe('C:/repo/.worktrees/agent');
+    expect(worktreeForCwd(wts, 'C:\\repository', 'win32')).toBeNull(); // a prefix is not containment
     expect(worktreeForCwd(wts, undefined)).toBeNull();
+    expect(worktreeForCwd(['/Users/dev/Repo'], '/Users/dev/Repo/src', 'darwin')).toBe('/Users/dev/Repo');
+    expect(worktreeForCwd(['/Users/dev/Repo'], '/Users/dev/repo/src', 'darwin')).toBeNull();
   });
 
   it('maps terminals across workspaces, ignoring non-terminal tabs', () => {
@@ -99,7 +109,7 @@ describe('worktree terminals', () => {
         leaf('pane-b', [{ id: 'surf-2', type: 'terminal', cwd: 'C:\\repo' }, { id: 'surf-3', type: 'git', cwd: 'C:\\repo' }]),
       ] } },
     ] as unknown as WorkspaceInfo[];
-    const map = terminalsByWorktree(workspaces, ['C:/repo', 'C:/repo/.worktrees/agent']);
+    const map = terminalsByWorktree(workspaces, ['C:/repo', 'C:/repo/.worktrees/agent'], 'win32');
     expect(map.get('C:/repo/.worktrees/agent')?.map((t) => t.surfaceId)).toEqual(['surf-1']);
     expect(map.get('C:/repo')?.map((t) => t.surfaceId)).toEqual(['surf-2']);
   });

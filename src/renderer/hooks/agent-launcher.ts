@@ -27,7 +27,7 @@ export function detectShellFamily(shell?: string, samplePath?: string): ShellFam
   const lower = shell.toLowerCase();
   if (/\b(pwsh|powershell)\b/.test(lower)) return 'powershell';
   if (/\b(cmd|command)\b/.test(lower)) return 'cmd';
-  if (/\b(bash|zsh|sh|wsl|dash|ash)\b/.test(lower)) return 'posix';
+  if (/\b(bash|zsh|fish|sh|wsl|dash|ash)\b/.test(lower)) return 'posix';
   return samplePath?.startsWith('/') ? 'posix' : 'powershell';
 }
 
@@ -313,6 +313,14 @@ function forbidsPiResume(raw: string): boolean {
   return ['--no-session', '--fork', '--session-id'].some(flag => raw === flag || raw.startsWith(`${flag}=`));
 }
 
+/** Explicit alternative launch intent must not become a failed Pi restore. */
+export function piResumeRequested(base: readonly string[] | undefined): boolean {
+  const commands = base ?? [];
+  const launcher = lastAgentLauncher(commands);
+  return !launcher || (launcher.agent === 'pi'
+    && !scanCommandSpans(commands[launcher.index]).some(span => forbidsPiResume(span.raw)));
+}
+
 /**
  * pi's other session selectors, removed so `--session <path>` is the only one.
  * Unlike omp's, pi's `--continue`/`-c` and `--resume`/`-r` take NO value
@@ -357,12 +365,16 @@ export function mergeResume(
   agent: ResumableAgent,
   id: string,
   shell?: string,
+  platform = 'win32',
 ): string[] | null {
-  // A Linux session path must not be reinterpreted by a Windows shell.
+  // A leading slash is local on macOS, but only WSL may use it on Windows.
   if (agent === 'pi' && id.startsWith('/')) {
     const executable = tokensOf(shell ?? '')[0]?.replace(/^["']|["']$/g, '').replace(/\\/g, '/').split('/').pop();
-    if (!/^wsl(?:\.exe)?$/i.test(executable ?? '')) return null;
+    if (platform === 'win32') {
+      if (!/^wsl(?:\.exe)?$/i.test(executable ?? '')) return null;
+    } else if (shell && !/^(?:bash|zsh|fish|sh|dash|ash)$/.test(executable ?? '')) return null;
   }
+  if (agent === 'pi' && platform !== 'win32' && !id.startsWith('/')) return null;
   const commands = base ?? [];
   const launcher = lastAgentLauncher(commands);
   if (!launcher) {

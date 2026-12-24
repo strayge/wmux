@@ -4,6 +4,7 @@ import net from 'net';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { checkLocalEndpoint, cliPipePath, getAppDataDir } from './instance-paths';
 import { spawn, spawnSync } from 'child_process';
 import { Duplex } from 'stream';
 import {
@@ -67,18 +68,7 @@ function readWslNetworkingMode(): string | null {
   }
 }
 
-// Respect WMUX_PIPE when set (e.g. by a parent wmux running with WMUX_INSTANCE),
-// so the CLI talks to the same instance that spawned the shell. Without it, the
-// fallback follows WMUX_INSTANCE the way shared/instance.ts's getPipePath()
-// does — restated rather than imported, because the CLI ships file by file (see
-// wmux-hook.ts). It used to be the installed pipe whatever the instance, while
-// readPipeToken() below already read that instance's token: a CLI run outside a
-// pane against a side-by-side build sent the dev token to the installed wmux.
-export function cliPipePath(env: NodeJS.ProcessEnv): string {
-  if (env.WMUX_PIPE) return env.WMUX_PIPE;
-  const instance = env.WMUX_INSTANCE?.trim() ?? '';
-  return '\\\\.\\pipe\\wmux' + (instance ? '-' + instance : '');
-}
+export { cliPipePath };
 const PIPE_PATH = cliPipePath(process.env);
 
 // ─── Remote transport (issue #78: remote wmux management) ────────────────────
@@ -148,6 +138,7 @@ function parseRemoteTarget(spec: string): { host: string; port: number } {
 // ─────────────────────────────────────────────────────────────────────────────
 function connectTransport(onConnect: () => void): net.Socket | Duplex {
   if (remoteTarget) return net.connect({ host: remoteTarget.host, port: remoteTarget.port }, onConnect);
+  checkLocalEndpoint(PIPE_PATH);
   if (PIPE_PATH.startsWith('/')) return net.connect({ path: PIPE_PATH }, onConnect);
   if (isWslHost(process.env)) return connectViaNpiperelay(PIPE_PATH, onConnect);
   return net.connect({ path: PIPE_PATH }, onConnect);
@@ -260,14 +251,12 @@ function connectViaNpiperelay(pipePath: string, onConnect: () => void): Duplex {
 
 // Auth token for privileged (V2) pipe requests. wmux injects WMUX_PIPE_TOKEN
 // into the shells it spawns; for CLIs launched elsewhere, fall back to the
-// token file in the instance's APPDATA dir (readable only by this user).
+// token file in the instance's private application-data directory.
 function readPipeToken(): string {
   const fromEnv = process.env.WMUX_PIPE_TOKEN?.trim();
   if (fromEnv) return fromEnv;
   try {
-    const suffix = process.env.WMUX_INSTANCE?.trim() ? `-${process.env.WMUX_INSTANCE.trim()}` : '';
-    const base = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return fs.readFileSync(path.join(base, `wmux${suffix}`, 'pipe-token'), 'utf-8').trim();
+    return fs.readFileSync(path.join(getAppDataDir(), 'pipe-token'), 'utf-8').trim();
   } catch {
     return '';
   }
@@ -2074,9 +2063,7 @@ function readCrashEvents(limit: number): CrashEventFields[] {
 /** Last N lines of the diagnostics log wmux writes to its own data directory. */
 function readDiagnosticsTail(lines: number): string[] {
   try {
-    const base = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    const suffix = process.env.WMUX_INSTANCE?.trim() ? `-${process.env.WMUX_INSTANCE.trim()}` : '';
-    const file = path.join(base, `wmux${suffix}`, 'logs', 'main.log');
+    const file = path.join(getAppDataDir(), 'logs', 'main.log');
     return fs.readFileSync(file, 'utf-8').split(/\r?\n/).filter(Boolean).slice(-lines);
   } catch {
     return [];
@@ -2206,6 +2193,9 @@ export function formatCrashReport(input: {
 }
 
 async function cmdCrashReport(args: string[]): Promise<void> {
+  if (process.platform !== 'win32') {
+    fail('crash-report', COMMAND_SPECS['crash-report'], 'wmux crash-report is only supported on Windows.');
+  }
   const events = Math.max(1, parseInt(getFlag(args, '--events') || '5', 10) || 5);
   const logLines = Math.max(1, parseInt(getFlag(args, '--log-lines') || '40', 10) || 40);
   console.log(formatCrashReport({
@@ -3073,7 +3063,7 @@ async function main() {
 }
 
 function printUsage() {
-  console.log(`wmux CLI — Windows terminal multiplexer
+  console.log(`wmux CLI — terminal multiplexer for Windows and macOS
 
 Usage: wmux <command> [options]
 
@@ -3114,8 +3104,8 @@ Sidebar:    set-status, set-progress, log, sidebar-state
 Hook:       hook --event <type> --tool <name> [--agent <id>] [--prompt <text>]
 OpenCode:   opencode-tui [--remove]   # the CLI-side half, for remote/shared OpenCode v2 servers
 Crash:      crash-report [--events N] [--log-lines N]
-            (Event Log fingerprint + wmux's own log. No memory, so no secrets —
-             paste this instead of a crash dump. See docs/crash-reports.md.)
+            (Windows Event Log fingerprint and wmux's lifecycle log.
+             Review before sharing. Never attach a memory dump. See docs/crash-reports.md.)
 Lock:       lock [--status]   # lock wmux now (password set in Settings > General)
 Perf:       perf [--runs N] [--skip <text>] [--no-run] [--json]
             (times the Claude Code hooks that block every tool call, and names

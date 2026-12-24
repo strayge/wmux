@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   DEFAULT_SHORTCUTS,
+  defaultShortcutsForPlatform,
   PRE_249_SURFACE_CYCLE,
   SHORTCUT_DEFAULT_REV,
 } from '../../src/renderer/store/settings-slice';
@@ -19,11 +20,12 @@ const OLD_PREV = PRE_249_SURFACE_CYCLE.prevSurface!;
 
 // The settings file is read ONCE at module load, so stored state can only be
 // injected by stubbing window before a fresh import of the slice.
-async function loadWith(stored: Record<string, unknown> = {}) {
+async function loadWith(stored: Record<string, unknown> = {}, platform = 'win32') {
   const writes: Record<string, unknown> = {};
   vi.resetModules();
   vi.stubGlobal('window', {
     wmux: {
+      system: { platform },
       settings: {
         getAllSync: () => stored,
         set: (key: string, value: unknown) => { writes[key] = value; },
@@ -42,6 +44,39 @@ function legacyTable(overrides: Record<string, unknown> = {}) {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();
+});
+
+describe('Mac shortcut defaults', () => {
+  it('uses Command for app actions, not a global Control translation', () => {
+    const mac = defaultShortcutsForPlatform('darwin');
+    expect(mac.splitRight).toEqual({ key: 'd', meta: true });
+    expect(mac.splitDown).toEqual({ key: 'd', meta: true, shift: true });
+    expect(mac.closeSurfaceOrPane).toEqual({ key: 'w', meta: true });
+    expect(mac.copy).toEqual({ key: 'c', meta: true });
+    expect(mac.paste).toEqual({ key: 'v', meta: true });
+    expect(mac.nextSurface).toEqual({ key: 'Tab', ctrl: true });
+    expect(defaultShortcutsForPlatform('win32')).toEqual(DEFAULT_SHORTCUTS);
+    expect(new Set(Object.values(mac).filter((b) => b.key).map((b) =>
+      JSON.stringify([b.key, !!b.ctrl, !!b.meta, !!b.shift, !!b.alt]))).size)
+      .toBe(Object.values(mac).filter((b) => b.key).length);
+  });
+
+  it('loads Mac defaults and index families only for missing settings', async () => {
+    const { shortcuts } = await loadWith({}, 'darwin');
+    expect(shortcuts.splitRight).toEqual({ key: 'd', meta: true });
+    const mod = await import('../../src/renderer/store/settings-slice');
+    expect(mod.loadKeyboardPrefs()).toEqual({ workspaceIndexModifiers: 'meta', surfaceIndexModifiers: 'meta-alt' });
+  });
+
+  it('preserves saved Windows shortcuts and index modes without writing a migration', async () => {
+    const saved = legacyTable({ splitRight: { key: 'y', ctrl: true }, paste: { key: '' } });
+    const keyboard = { workspaceIndexModifiers: 'ctrl', surfaceIndexModifiers: 'ctrl-alt' };
+    const { shortcuts, writes } = await loadWith({ [SHORTCUTS_KEY]: saved, 'wmux-keyboard-prefs': keyboard }, 'darwin');
+    expect(shortcuts).toEqual(saved);
+    expect(writes).toEqual({});
+    const mod = await import('../../src/renderer/store/settings-slice');
+    expect(mod.loadKeyboardPrefs()).toEqual(keyboard);
+  });
 });
 
 describe('shortcut default promotion (#249)', () => {

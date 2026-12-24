@@ -182,7 +182,7 @@ Legacy TRACE tool labels and odometers remain small technical metadata. Their ex
 
 ## Layout
 
-The desktop fills the window. A fixed titlebar (38px) sits above a resizable sidebar and the persistent split workspace. It preserves a window-control region (140px) and separate drag/no-drag areas for the native window behavior. There is no centered page container or marketing grid.
+The desktop fills the window. A fixed titlebar (38px) sits above a resizable sidebar and the persistent split workspace. On Windows, it reserves the native caption-overlay width (140px fallback); on macOS, an 80px left inset clears the native traffic lights and the right caption region is hidden. Separate drag/no-drag areas preserve native window behavior. There is no centered page container or marketing grid.
 
 Workspace perimeter and split dividers share the workspace spacing token. Pane headers are fixed (32px); tabs are inset within them. The tab strip uses a small gap (2px), leaves controls reachable, scrolls horizontally with wheel input, and reveals the selected tab without scrolling the workspace. Labels ellipsize rather than increasing the header height.
 

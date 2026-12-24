@@ -243,6 +243,7 @@ describe('main-owned terminal output setting', () => {
   });
 
   it('keeps terminal imports working with partial preload fixtures without changing consent', async () => {
+    window.wmux.system = { platform: 'win32' };
     window.wmux.config = { importWindowsTerminal: vi.fn(async () => ({ name: 'Imported fixture',
       background: '#000000', foreground: '#ffffff', cursor: '#ffffff' })) };
     await mount();

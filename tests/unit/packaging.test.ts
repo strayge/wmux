@@ -55,6 +55,24 @@ describe('electron-builder packaging', () => {
     return found;
   }
 
+  it('keeps the local Mac bundle distinct from the Windows app', () => {
+    expect(config.appId).toBe('com.wmux.app');
+    expect(config.mac).toMatchObject({
+      appId: 'local.wmux.macos',
+      identity: '-',
+      notarize: false,
+      hardenedRuntime: false,
+      icon: 'resources/icon.png',
+      target: [{ target: 'dir', arch: ['arm64'] }],
+    });
+    expect(fs.existsSync(path.join(repoRoot, config.mac.icon))).toBe(true);
+  });
+
+  it('keeps the local Mac build out of publishing', () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+    expect(scripts['build:mac']).toContain('--publish never');
+  });
+
   it('packages every resource the main process resolves at runtime', () => {
     const missing = [...referencedResources()]
       .filter(([name]) => !packaged.has(name))
@@ -116,13 +134,21 @@ describe('electron-builder packaging', () => {
     return [...seen];
   }
 
+  // electron-builder excludes extraResources sources from app.asar. Main also
+  // imports this module, so only its verified mirror can supply the standalone CLI.
+  it('keeps instance paths available inside app.asar as well as beside the CLI', () => {
+    expect(extraResources).toContainEqual({ from: 'resources/cli/instance-paths.js', to: 'cli/instance-paths.js' });
+    expect(extraResources.some((e) => e.from === 'dist/cli/instance-paths.js')).toBe(false);
+  });
+
+  const cliEntries = extraResources
+    .filter((e) => /^cli\/[^/]+\.js$/.test(e.to))
+    .map((e) => path.basename(e.to, '.js'));
+
   it('packages every sibling module the shipped CLI files require', () => {
-    const entries = extraResources
-      .filter((e) => e.from.startsWith('dist/cli/'))
-      .map((e) => path.basename(e.from, '.js'));
-    const shipped = new Set(entries);
+    const shipped = new Set(cliEntries);
     const missing: string[] = [];
-    for (const entry of entries) {
+    for (const entry of cliEntries) {
       for (const dep of siblingImports(entry)) {
         if (!shipped.has(dep)) missing.push(`dist/cli/${dep}.js (required by ${entry}.js)`);
       }
@@ -152,9 +178,7 @@ describe('electron-builder packaging', () => {
   }
 
   it('packages every npm package the shipped CLI files import', () => {
-    const missing = extraResources
-      .filter((e) => e.from.startsWith('dist/cli/'))
-      .map((e) => path.basename(e.from, '.js'))
+    const missing = cliEntries
       .flatMap((entry) => packageImports(entry).map((pkg) => ({ entry, pkg })))
       .filter(({ pkg }) => !extraResources.some((e) => e.from === `node_modules/${pkg}` && e.to === `cli/node_modules/${pkg}`))
       .map(({ entry, pkg }) => `${pkg} (imported by ${entry}.ts)`);

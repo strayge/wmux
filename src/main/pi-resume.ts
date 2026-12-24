@@ -44,8 +44,8 @@ import { mapSurfaces } from './claude-resume';
 import { getPiAgentDir } from './pi-context';
 
 /** Where pi keeps every session file: `<agentDir>/sessions/<cwd-slug>/<file>.jsonl`. */
-export function piSessionsDir(agentDir = getPiAgentDir()): string {
-  return path.win32.join(agentDir, 'sessions');
+export function piSessionsDir(agentDir = getPiAgentDir(), platform: string = process.platform): string {
+  return (platform === 'win32' ? path.win32 : path.posix).join(agentDir, 'sessions');
 }
 
 /**
@@ -59,33 +59,38 @@ export function piSessionsDir(agentDir = getPiAgentDir()): string {
 const UNSAFE_PATH_CHARS = /[\u0000-\u001f\u007f"]/;
 
 /**
- * A Pi session handle is an absolute `.jsonl` path. Windows paths must stay
- * inside Pi's sessions directory; Linux paths are resolved by Pi inside WSL.
+ * A Pi session handle is an absolute `.jsonl` path. Local paths must stay
+ * inside Pi's sessions directory; only Windows leaves Linux paths to Pi in WSL.
+ * Native POSIX handles must already be readable, non-empty regular files,
+ * since Pi otherwise silently creates a new session.
  *
  * This is a security boundary, not tidiness. The value arrives over the named
  * pipe and round-trips through session.json, a file the user can edit, and it
  * ends up on a restored pane's command line — so it is checked at the door
  * (`reportAgentSession`), again when the restored tree is pruned, and its shape
  * once more in the renderer (claude-resume-command.ts) before the command is
- * built. Windows containment prevents a reported handle from naming an
- * unrelated host file. Linux paths are not opened by main; only the WSL
- * launcher may use them, under the distro user's filesystem permissions.
+ * built. Local containment prevents a reported handle from naming an
+ * unrelated host file. On Windows, Linux paths are not opened by main; only
+ * the WSL launcher may use them under the distro user's filesystem permissions.
  *
  * Windows cannot resolve a Linux path against its own Pi directory or check
  * that file on disk. Such handles are retained for Pi to resolve inside WSL.
  * UNC paths and Windows files outside the configured sessions root stay refused.
  */
-export function isValidPiSessionFile(file: unknown, sessionsDir = piSessionsDir()): file is string {
+export function isValidPiSessionFile(file: unknown, sessionsDir = piSessionsDir(), platform: string = process.platform): file is string {
   if (typeof file !== 'string' || file.length === 0 || file.length > 4096) return false;
   if (UNSAFE_PATH_CHARS.test(file)) return false;
   if (!file.toLowerCase().endsWith('.jsonl')) return false;
   if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(file)) return false;
   // A Linux path is typed into a WSL shell inside single quotes, and fish honours
   // \' and \\ there: a backslash could end the quoting. Pi never writes one.
-  if (file.startsWith('/')) return !file.startsWith('//') && !file.includes('\\');
-  if (!/^[a-zA-Z]:[\\/]/.test(file)) return false;
-  const rel = path.win32.relative(sessionsDir.toLowerCase(), path.win32.normalize(file).toLowerCase());
-  return rel !== '' && !rel.startsWith('..') && !path.win32.isAbsolute(rel);
+  if (file.startsWith('/')) {
+    if (file.startsWith('//') || file.includes('\\')) return false;
+    if (platform === 'win32') return true;
+    return contained(file, sessionsDir, path.posix) && (fileSize(file, sessionsDir, platform) ?? 0) > 0;
+  }
+  if (platform !== 'win32' || !/^[a-zA-Z]:[\\/]/.test(file)) return false;
+  return contained(file, sessionsDir, path.win32);
 }
 
 /**
@@ -107,10 +112,21 @@ export function stampPiSessionFiles<T>(tree: T, lookup: (id: SurfaceId) => strin
   });
 }
 
-/** Size of a file, or null when it is not a readable regular file. */
-function fileSize(file: string): number | null {
+/** A separator-aware, host-case-aware boundary, not a string prefix. */
+function contained(file: string, root: string, paths: typeof path.posix): boolean {
+  if (!paths.isAbsolute(root)) return false;
+  const rel = paths.relative(root, file);
+  return rel !== '' && rel !== '..' && !rel.startsWith(`..${paths.sep}`) && !paths.isAbsolute(rel);
+}
+
+/** Resolve both ends so a symlink cannot turn a local handle into an escape. */
+function fileSize(file: string, sessionsDir: string, platform: string): number | null {
   try {
-    const stat = fs.statSync(file);
+    const paths = platform === 'win32' ? path.win32 : path.posix;
+    const real = fs.realpathSync(file);
+    if (!contained(real, fs.realpathSync(sessionsDir), paths)) return null;
+    fs.accessSync(real, fs.constants.R_OK);
+    const stat = fs.statSync(real);
     return stat.isFile() ? stat.size : null;
   } catch {
     return null;
@@ -120,19 +136,21 @@ function fileSize(file: string): number | null {
 /**
  * Drop saved pi handles that would resume nothing, before restore types them:
  * invalid (session.json is editable), gone, or empty — the two cases
- * `pi --session` silently turns into a brand-new session. Linux files are kept
- * without host-side existence checks, as with omp; Pi handles them inside WSL.
+ * `pi --session` silently turns into a brand-new session. Only Windows keeps
+ * Linux files without a host-side probe; Pi handles those inside WSL.
  */
 export function pruneDeadPiSessions<T>(
   tree: T,
-  sizeOf: (file: string) => number | null = fileSize,
+  sizeOf: (file: string) => number | null = file => fileSize(file, sessionsDir, platform),
   sessionsDir = piSessionsDir(),
+  platform: string = process.platform,
 ): { tree: T; dropped: number } {
   let dropped = 0;
   const pruned = mapSurfaces(tree, surface => {
     if (surface.type !== 'terminal' || surface.piSessionFile === undefined) return surface;
     const file = surface.piSessionFile;
-    if (isValidPiSessionFile(file, sessionsDir) && (file.startsWith('/') || (sizeOf(file) ?? 0) > 0)) return surface;
+    if (isValidPiSessionFile(file, sessionsDir, platform)
+      && (platform !== 'win32' || file.startsWith('/') || (sizeOf(file) ?? 0) > 0)) return surface;
     dropped++;
     const rest = { ...surface };
     delete rest.piSessionFile;

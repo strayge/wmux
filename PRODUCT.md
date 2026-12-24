@@ -6,7 +6,7 @@
 
 web
 
-Electron desktop application for Windows. The desktop renderer uses React and CSS; this record concerns the desktop workspace, not the marketing site or phone Remote Console.
+Electron desktop application for Windows (including WSL terminals), with local-only macOS Apple Silicon builds. The desktop renderer uses React and CSS; this record concerns the desktop workspace, not the marketing site or phone Remote Console.
 
 ## Users
 
@@ -25,7 +25,7 @@ Long working sessions with multiple projects, split panes and tabs, live termina
 - Preserve terminal content, keyboard input, split resizing, tab dragging, keep-alive terminals, and session persistence.
 - Preserve user terminal color schemes, transparency preferences, independent UI themes, and status color meanings.
 - Retain almost all existing information density; the owner confirmed this tradeoff and delegated remaining design decisions.
-- Keep the Windows window controls and drag regions functional.
+- Keep platform-native window controls and drag regions functional, including Windows caption buttons and macOS traffic lights.
 - The renderer uses React 19, Zustand and xterm.js. Browser surfaces use Electron webviews.
 - The requested work changes desktop workspace chrome; the Remote Console and website remain separate surfaces.
 

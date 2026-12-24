@@ -60,6 +60,15 @@ export function isBareCtrlLetter(event: TerminalKeyEvent, letter: string, code: 
     && isLetterKey(event, letter, code);
 }
 
+/** Mac clipboard chords never consume the shell's Control keys. */
+export function isTerminalClipboardKey(
+  event: TerminalKeyEvent, letter: string, code: string, platform: string,
+): boolean {
+  if (platform !== 'darwin') return isBareCtrlLetter(event, letter, code);
+  return event.type === 'keydown' && event.metaKey && !event.ctrlKey
+    && !event.shiftKey && !event.altKey && isLetterKey(event, letter, code);
+}
+
 /**
  * Shift+Enter must insert a newline instead of submitting: xterm sends a plain
  * \r for both Enter and Shift+Enter, so a TUI can't tell them apart.

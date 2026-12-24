@@ -129,6 +129,12 @@ describe('CLI worktree flags and parameter validation', () => {
       expect(shellOf(named.workspaceId)).toBe('pwsh.exe');
       expect(shellOf(win.workspaceId)).toBe('');
     });
+
+    it('keeps a native Mac POSIX workspace on the selected local shell', async () => {
+      (window as any).wmux.system = { platform: 'darwin' };
+      const created = await (window as any).__wmux_createWorkspace({ cwd: '/Users/u/proj' });
+      expect(useStore.getState().workspaces.find((w) => w.id === created.workspaceId)?.shell).toBe('');
+    });
   });
 
   describe('base ref validation', () => {

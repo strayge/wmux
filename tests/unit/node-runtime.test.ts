@@ -35,7 +35,7 @@ describe('findNodeRuntime', () => {
   it('prefers PATH over the well-known install dirs', () => {
     const onPath = 'C:\\nvm\\v22\\node.exe';
     const found = findNodeRuntime(
-      { Path: 'C:\\nvm\\v22', ProgramFiles: 'C:\\Program Files' },
+      { Path: 'C:\\Windows;C:\\nvm\\v22', ProgramFiles: 'C:\\Program Files' },
       'C:\\x\\opencode.exe',
       'win32',
       only(onPath, 'C:\\Program Files\\nodejs\\node.exe'),
@@ -44,7 +44,7 @@ describe('findNodeRuntime', () => {
   });
 
   it('finds node installed but absent from PATH — the reported machine', () => {
-    const installed = path.join('C:\\Users\\stefan\\AppData\\Local', 'Programs', 'nodejs', 'node.exe');
+    const installed = path.win32.join('C:\\Users\\stefan\\AppData\\Local', 'Programs', 'nodejs', 'node.exe');
     const found = findNodeRuntime(
       { Path: 'C:\\Windows\\System32', LOCALAPPDATA: 'C:\\Users\\stefan\\AppData\\Local' },
       'C:\\x\\opencode.exe',
@@ -55,16 +55,14 @@ describe('findNodeRuntime', () => {
   });
 
   it('accepts bun, which is a JS runtime even though it is not node', () => {
-    const bun = path.join('/home/x/.bun/bin', 'bun');
+    const bun = path.posix.join('/home/x/.bun/bin', 'bun');
     const found = findNodeRuntime({ HOME: '/home/x' }, '/opt/opencode', 'linux', only(bun));
     expect(found?.path).toBe(bun);
   });
 
   it('reads PATH under any casing — Windows spells it `Path`', () => {
-    // path.join, not a literal: the separator is the HOST's, and wmux runs on
-    // Windows even when the case under test describes a posix layout.
-    const nodePath = path.join('/usr/bin', 'node');
-    const found = findNodeRuntime({ Path: '/usr/bin' }, '/opt/opencode', 'linux', only(nodePath));
+    const nodePath = '/custom/bin/node';
+    const found = findNodeRuntime({ Path: '/bin:/custom/bin' }, '/opt/opencode', 'linux', only(nodePath));
     expect(found?.path).toBe(nodePath);
   });
 

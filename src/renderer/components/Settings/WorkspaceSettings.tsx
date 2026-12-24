@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useStore } from '../../store';
 import { useT } from '../../i18n';
 import { getAllPaneIds, findLeaf, patchLeafPrimarySurface, MAX_WORKSPACE_PANES } from '../../store/split-utils';
-import type { PaneId, WorkspaceLayout, KeepAwakeMode } from '../../../shared/types';
+import type { PaneId, WorkspaceLayout, KeepAwakeMode, ShellInfo } from '../../../shared/types';
 import { useKeepAwake } from '../../hooks/useKeepAwake';
 
 /**
@@ -90,6 +90,13 @@ function PaneCommandGroup({
 
 export default function WorkspaceSettings() {
   const t = useT();
+  const isWindows = window.wmux?.system?.platform === 'win32';
+  const [shells, setShells] = useState<ShellInfo[]>([]);
+  useEffect(() => {
+    if (window.wmux?.system?.platform === 'darwin') {
+      void window.wmux.system.getShells().then(setShells);
+    }
+  }, []);
   const {
     workspacePrefs, setWorkspacePrefs,
     savedLayouts, setSavedLayouts, requestLayoutSave, updateLayoutFromCurrent,
@@ -247,21 +254,25 @@ export default function WorkspaceSettings() {
         )}
       </p>
 
-      <div className="settings-row">
-        <label className="settings-label">{t('settings.workspacePanel.closeToTray', 'Close to tray')}</label>
-        <input
-          type="checkbox"
-          className="settings-toggle"
-          checked={workspacePrefs.closeToTray}
-          onChange={(e) => setWorkspacePrefs({ closeToTray: e.target.checked })}
-        />
-      </div>
-      <p className="settings-hint">
-        {t(
-          'settings.workspacePanel.closeToTrayHint',
-          "The window's × button or Alt+F4 hides the last wmux window to the system tray instead of quitting, so terminal sessions and agents keep running. Click the tray icon to bring it back; Quit wmux in its menu quits for real. Takes priority over the confirmation above.",
-        )}
-      </p>
+      {isWindows && (
+        <>
+          <div className="settings-row">
+            <label className="settings-label">{t('settings.workspacePanel.closeToTray', 'Close to tray')}</label>
+            <input
+              type="checkbox"
+              className="settings-toggle"
+              checked={workspacePrefs.closeToTray}
+              onChange={(e) => setWorkspacePrefs({ closeToTray: e.target.checked })}
+            />
+          </div>
+          <p className="settings-hint">
+            {t(
+              'settings.workspacePanel.closeToTrayHint',
+              "The window's × button or Alt+F4 hides the last wmux window to the system tray instead of quitting, so terminal sessions and agents keep running. Click the tray icon to bring it back; Quit wmux in its menu quits for real. Takes priority over the confirmation above.",
+            )}
+          </p>
+        </>
+      )}
 
       <div className="settings-row">
         <label className="settings-label" htmlFor="session-snapshot-minutes">
@@ -394,7 +405,7 @@ export default function WorkspaceSettings() {
       <p className="settings-hint">
         {t(
           'settings.workspacePanel.detectAgentScreensHint',
-          'For agents that do not report state themselves (Codex, Gemini, Aider…), match their on-screen UI against bundled rules to tell blocked from working. Runs entirely on this machine and never overrides what an agent declares — it only refines a declared idle into a question still on screen, and panes whose agent reports working or blocked are not read at all. Override the rules in %APPDATA%\\wmux\\agent-detection, and use `wmux detect explain` to see which rule fired.',
+          'For agents that do not report state themselves (Codex, Gemini, Aider…), match their on-screen UI against bundled rules to tell blocked from working. Runs entirely on this machine and never overrides what an agent declares — it only refines a declared idle into a question still on screen, and panes whose agent reports working or blocked are not read at all. Override the rules in the agent-detection folder in wmux’s application data directory, and use `wmux detect explain` to see which rule fired.',
         )}
       </p>
 
@@ -476,11 +487,15 @@ export default function WorkspaceSettings() {
           onChange={(e) => setWorkspacePrefs({ defaultShell: e.target.value })}
         >
           <option value="">{t('settings.workspacePanel.shell.systemDefault', 'System default')}</option>
-          <option value="powershell.exe">PowerShell</option>
-          <option value="pwsh.exe">PowerShell Core</option>
-          <option value="cmd.exe">Command Prompt</option>
-          <option value="bash.exe">Git Bash</option>
-          <option value="wsl.exe">WSL</option>
+          {window.wmux?.system?.platform === 'darwin' ? shells.map((shell) => (
+            <option key={shell.command} value={shell.command}>{shell.name}</option>
+          )) : <>
+            <option value="powershell.exe">PowerShell</option>
+            <option value="pwsh.exe">PowerShell Core</option>
+            <option value="cmd.exe">Command Prompt</option>
+            <option value="bash.exe">Git Bash</option>
+            <option value="wsl.exe">WSL</option>
+          </>}
         </select>
       </div>
 
@@ -491,7 +506,8 @@ export default function WorkspaceSettings() {
           className="settings-input"
           value={workspacePrefs.defaultCwd}
           onChange={(e) => setWorkspacePrefs({ defaultCwd: e.target.value })}
-          placeholder={t('settings.workspacePanel.defaultCwdPlaceholder', 'Current directory (e.g. ~\\projects)')}
+          placeholder={t('settings.workspacePanel.defaultCwdPlaceholder', 'Current directory (e.g. {example})')
+            .replace('{example}', isWindows ? '~\\projects' : '~/projects')}
           spellCheck={false}
         />
         <button className="settings-button" onClick={pickDefaultCwd}>
@@ -510,7 +526,7 @@ export default function WorkspaceSettings() {
       <p className="settings-hint settings-hint--lead">
         {t(
           'settings.workspacePanel.newWorkspaceHint',
-          'What a new workspace opens with — the sidebar "+", Ctrl+N, first launch and wmux new-workspace all use this. A saved layout marked Default below wins over it.',
+          'What a new workspace opens with — the sidebar "+", first launch and wmux new-workspace all use this. A saved layout marked Default below wins over it.',
         )}
       </p>
       <div className="settings-row">

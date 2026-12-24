@@ -1,5 +1,7 @@
 # Reporting a wmux crash
 
+This guide and `wmux crash-report` cover Windows crashes, not macOS crash reports.
+
 **Short version: run `wmux crash-report`, paste the output, and do not send a
 crash dump unless someone asks for one by name.**
 

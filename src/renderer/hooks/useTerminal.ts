@@ -59,9 +59,9 @@ import { bellAction, normalizeBellStyle } from '../utils/terminal-bell';
 import { playBellSound } from '../notification-sound';
 import { normalizeRightClickMode, rightClickAction } from '../utils/terminal-right-click';
 import { shouldCopyOnSelect } from '../utils/terminal-copy-on-select';
-import { handleShiftEnter, isBareCtrlLetter, isShiftEnter } from './terminal-keys';
+import { handleShiftEnter, isTerminalClipboardKey, isShiftEnter } from './terminal-keys';
 import { applyKeyRemap } from '../key-remaps';
-import { claimsKeyEvent } from '../utils/shortcut-binding';
+import { claimsKeyEvent, shortcutPlatform } from '../utils/shortcut-binding';
 import { installXtermCompositionClauses } from '../utils/ime-composition';
 import { isConEmuSubcommand, osc9CwdToOsc7 } from './osc9';
 import { applyOsc7Cwd } from '../utils/osc7-cwd';
@@ -1050,11 +1050,12 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         const next = fitAddonRef.current.proposeDimensions();
         // Before attach there is no ConPTY viewport to match; history keeps
         // ordinary xterm reflow rather than orphaning its wrapped rows.
-        const reflows = !!ptyIdRef.current && !!term && !!next && next.cols !== term.cols;
-        const top = reflows ? captureViewportTop(term) : undefined;
+        const conptyReflow = window.wmux?.system?.platform === 'win32'
+          && !!ptyIdRef.current && !!term && !!next && next.cols !== term.cols;
+        const top = conptyReflow ? captureViewportTop(term) : undefined;
         // After captureViewportTop: a tail it orphans is where ConPTY's copy of
         // the cursor's line starts (#273, see captureCursorLine).
-        const cursorLine = reflows ? captureCursorLine(term) : undefined;
+        const cursorLine = conptyReflow ? captureCursorLine(term) : undefined;
         const colsBefore = term?.cols;
         try {
           fitAddonRef.current.fit();
@@ -1064,8 +1065,10 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           // for the life of the terminal. The cursor goes back first, because
           // the anchor decides how far to scroll from the cursor's row.
           if (term) {
-            restoreCursorLine(term, cursorLine);
-            anchorViewportLikeConpty(term, top);
+            if (conptyReflow) {
+              restoreCursorLine(term, cursorLine);
+              anchorViewportLikeConpty(term, top);
+            }
             if (colsBefore !== undefined) widthRebuildRef.current?.noteFit(colsBefore, term.cols);
           }
         }
@@ -1115,12 +1118,14 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       // window resized) leaves xterm and ConPTY disagreeing about which row the
       // cursor is on, and the prompt strands itself in the middle of old output.
       // See utils/windows-pty.ts for the mechanism.
-      windowsPty: windowsPtyCompat(window.wmux?.system?.osRelease ?? ''),
+      windowsPty: window.wmux?.system?.platform === 'win32'
+        ? windowsPtyCompat(window.wmux?.system?.osRelease ?? '')
+        : undefined,
       // ConPTY reflows the cursor's line on a column change and sends nothing
       // after it; xterm's default leaves that line at the width it was drawn
       // at, so a prompt first drawn in a narrower pane stayed broken there
       // (#273). Cursor placement: fit() → captureCursorLine.
-      reflowCursorLine: true,
+      reflowCursorLine: window.wmux?.system?.platform === 'win32',
     });
 
     xtermRef.current = terminal;
@@ -1771,14 +1776,16 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       if (isCurrent()) fit();
     });
 
-    // Attach custom key handler for Ctrl+C and Ctrl+V (image paste)
+    // Clipboard insertion stays with the terminal so bracketed paste is kept.
     terminal.attachCustomKeyEventHandler((event: KeyboardEvent) => {
+      const platform = shortcutPlatform();
       // User key remaps from `~/.wmux/config.toml` win over everything,
       // including wmux's own shortcuts — that is the point of remapping
       // (issue #146). Routed through terminal.input (→ onData) rather than
       // pty.write so broadcast-input fans a remapped key out like any other.
       if (applyKeyRemap(event, (data) => terminal.input(data, true))) return false;
-      if (isBareCtrlLetter(event, 'c', 'KeyC')) {
+      if (isTerminalClipboardKey(event, 'c', 'KeyC', platform)) {
+        if (platform === 'darwin') event.preventDefault();
         // ConPTY pads lines to full width with real spaces — trim them or
         // pasted blocks carry ragged trailing whitespace (issue #102).
         const selection = trimTrailingWhitespace(terminal.getSelection());
@@ -1787,12 +1794,11 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           terminal.clearSelection();
           return false;
         }
+        if (platform === 'darwin') return false;
       }
-      // Ctrl+V: main reads the clipboard and tells us what to type. Bare Ctrl
-      // only, read off the modifier flags rather than the letter's case: with
-      // Caps Lock on, a case test let Ctrl+V through to the PTY as a raw ^V
-      // and claimed Ctrl+Shift+V, which the `paste` shortcut pasted again (#453).
-      if (isBareCtrlLetter(event, 'v', 'KeyV')) {
+      // Main resolves text, images and files. Only the exact clipboard chord
+      // belongs here; modified paste shortcuts must not insert a second time.
+      if (isTerminalClipboardKey(event, 'v', 'KeyV', platform)) {
         // Prevent the browser 'paste' event — without this, xterm's built-in
         // paste handler ALSO writes the clipboard content through onData,
         // causing the text to appear twice in the terminal.
@@ -1834,7 +1840,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       // declined there.
       if (event.type === 'keydown') {
         const { shortcuts, keyboardPrefs } = useStore.getState();
-        if (claimsKeyEvent(event, shortcuts, keyboardPrefs)) return false;
+        if (claimsKeyEvent(event, shortcuts, keyboardPrefs, { platform })) return false;
       }
       return true;
     });
@@ -1947,8 +1953,9 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     };
 
     // Startup commands (quick-launch profiles, restore's `claude --resume`)
-    // are delivered by the MAIN process for every shell — baked into
-    // PowerShell's integration, or typed once the shell has drawn a prompt
+    // are owned by the MAIN process for every shell — baked into PowerShell's
+    // integration, typed once the shell has drawn a prompt, or safely suppressed
+    // when macOS had to fall back from a vanished project directory
     // (src/main/startup-commands.ts). This used to type them itself on a
     // blind 600 ms timer for any shell main had not consumed them for, which
     // is exactly the "pty created = shell listening" assumption #251 is about:
@@ -1961,6 +1968,11 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     const noteShellFallback = (created: { shell: string; shellFallbackFrom?: string }) => {
       if (!created.shellFallbackFrom) return;
       terminal.writeln(`\x1b[33m[wmux] shell "${created.shellFallbackFrom}" was not found; started ${created.shell} instead.\x1b[0m`);
+    };
+
+    const noteCwdFallback = (created: { cwdFallback?: boolean }) => {
+      if (!created.cwdFallback) return;
+      terminal.writeln('\x1b[33m[wmux] requested directory is unavailable; opened home without startup or resume commands.\x1b[0m');
     };
 
     // Resolve effective shell: explicit (workspace) > user default preference > main-process fallback.
@@ -1985,6 +1997,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         // Cursor inheritance needs the geometry replay actually finished at,
         // including hidden panes where dimensions cannot currently be measured.
         const { cols, rows } = inheritCursor ? terminal : proposeInitialDims(fitAddon);
+        let attemptedPiSessionFile: string | undefined;
         const spawnCommands = surfaceId && window.wmux.pty.has ? withClaudeResume({
           base: startupCommandsRef.current,
           surfaceId,
@@ -2003,11 +2016,15 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           piSessionFile: piSessionFileRef.current,
           piEnabled: useStore.getState().workspacePrefs.restorePiSessions,
           shell: effectiveShell,
+          platform: window.wmux.system.platform,
+          onPiResumeAttempt: file => { attemptedPiSessionFile = file; },
         }) : startupCommandsRef.current;
         return window.wmux.pty.create({ shell: effectiveShell, cwd: effectiveCwd,
-          env: envRef.current ?? {}, surfaceId, startupCommands: spawnCommands, cols, rows,
-          conptyInheritCursor: inheritCursor }) as
-          Promise<{ id: string; shell: string; launchShell: string; reused: boolean; shellFallbackFrom?: string }>;
+          env: envRef.current ?? {}, surfaceId,
+          startupCommands: attemptedPiSessionFile !== undefined && spawnCommands === startupCommandsRef.current ? undefined : spawnCommands,
+          piSessionFile: attemptedPiSessionFile, cols, rows,
+          conptyInheritCursor: window.wmux?.system?.platform === 'win32' && inheritCursor }) as
+          Promise<{ id: string; shell: string; launchShell: string; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean }>;
       },
       captureCompleted: () => ({ text: serializeRemountSnapshot(serializeAddon), cols: terminal.cols, rows: terminal.rows }),
       restoreLive: restoreSurfaceState,
@@ -2015,6 +2032,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         if (created) {
           setResolvedShellForSurface(surfaceId, created.shell, created.launchShell);
           noteShellFallback(created);
+          noteCwdFallback(created);
         }
         attachToPty(id, retained);
       },

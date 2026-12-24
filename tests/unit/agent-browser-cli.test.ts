@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import {
   resolveAgentBrowserBinary,
   AGENT_BROWSER_NAMES,
@@ -107,6 +110,18 @@ describe('resolveAgentBrowserBinary', () => {
       exists: existsIn([bin]),
     });
     expect(norm(found)).toBe(bin);
+  });
+
+  it.each([
+    '/opt/homebrew/lib/node_modules/agent-browser/bin/agent-browser-darwin-arm64',
+    '/opt/homebrew/bin/agent-browser',
+  ])('finds %s without a shell-provided PATH', (binary) => {
+    expect(resolveAgentBrowserBinary({ env: {}, platform: 'darwin', arch: 'arm64', exists: existsIn([binary]) })).toBe(binary);
+  });
+
+  it('refuses relative configured paths on Darwin without falling back to Homebrew', () => {
+    expect(resolveAgentBrowserBinary({ configured: './agent-browser', env: {}, platform: 'darwin',
+      arch: 'arm64', exists: () => true })).toBeNull();
   });
 
   describe('a custom npm global prefix (#293)', () => {
@@ -327,6 +342,25 @@ describe('agentBrowserPath (memoisation)', () => {
     resetAgentBrowserCache();
     const found = agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 + 1 });
     expect(norm(found)).toBe('C:/tools/agent-browser.cmd');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('configured native executable permissions', () => {
+  it('requires an executable regular file without launching it or falling back', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-ab-perms-'));
+    const file = path.join(dir, 'agent-browser');
+    const deps = { env: { HOME: dir }, platform: 'darwin', arch: 'arm64' };
+    try {
+      fs.writeFileSync(file, 'fixture', { mode: 0o600 });
+      expect(agentBrowserPath(file, true, deps)).toBeNull();
+      fs.chmodSync(file, 0o700);
+      expect(agentBrowserPath(file, true, deps)).toBe(file);
+      expect(agentBrowserPath(dir, true, deps)).toBeNull();
+      expect(agentBrowserPath(path.join(dir, 'missing'), true, deps)).toBeNull();
+    } finally {
+      resetAgentBrowserCache();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

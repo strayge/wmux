@@ -335,7 +335,7 @@ describe('useTerminal wiring', () => {
     expect(body).toMatch(/next\.cols !== term\.cols/);
   });
 
-  it('reflows the cursor line, as ConPTY does (#273)', () => {
-    expect(src).toMatch(/reflowCursorLine: true/);
+  it('reflows the cursor line only for ConPTY (#273)', () => {
+    expect(src).toMatch(/reflowCursorLine: window\.wmux\?\.system\?\.platform === 'win32'/);
   });
 });

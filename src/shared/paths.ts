@@ -79,8 +79,11 @@ export function isWslShell(shell: string | undefined): boolean {
  * (rather than writing undefined) is the whole point: updateWorkspaceMetadata
  * spreads the patch, so a present-but-undefined key would clear it.
  */
-export function cwdReportPatch(pwd: string | undefined): { cwd?: string; posixCwd?: string } {
-  return { cwd: pwd, ...(pwd && isPosixPath(pwd) ? { posixCwd: pwd } : {}) };
+export function cwdReportPatch(
+  pwd: string | undefined,
+  platform: NodeJS.Platform = 'win32',
+): { cwd?: string; posixCwd?: string } {
+  return { cwd: pwd, ...(platform === 'win32' && pwd && isPosixPath(pwd) ? { posixCwd: pwd } : {}) };
 }
 
 /**
@@ -97,8 +100,10 @@ export function cwdReportPatch(pwd: string | undefined): { cwd?: string; posixCw
 export function workspaceFallbackCwd(
   shell: string | undefined,
   workspace: { cwd?: string; posixCwd?: string } | null | undefined,
+  platform: NodeJS.Platform = 'win32',
 ): string | undefined {
   if (!workspace) return undefined;
+  if (platform !== 'win32') return workspace.cwd;
   if (!isWslShell(shell)) return workspace.cwd && !isPosixPath(workspace.cwd) ? workspace.cwd : undefined;
   if (workspace.posixCwd) return workspace.posixCwd;
   return workspace.cwd && isPosixPath(workspace.cwd) ? workspace.cwd : undefined;

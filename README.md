@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Six agents. Which one needs you?</strong><br />
-  A Windows terminal for running several coding agents at once.
+  Run coding agents side by side on Windows, WSL and Apple Silicon Macs.
 </p>
 
 <p align="center">
@@ -36,7 +36,9 @@ wmux runs the command-line tools you already have, with the accounts you already
 
 ## Install
 
-Download the latest **Windows x64** release:
+This `universal` branch is a personal fork. For its changes, [build from this checkout](#build-and-contribute). On Apple Silicon, follow the [local macOS instructions](#local-macos-build-apple-silicon-experimental). The website, release badges and Windows downloads below refer to upstream wmux, not this fork.
+
+Upstream **Windows x64** releases:
 
 | Format | How to use it |
 | --- | --- |
@@ -51,7 +53,7 @@ scoop install wmux/wmux
 
 Installer and ZIP installs update through **Settings → Help → Check for updates**; Scoop installs use `scoop update wmux`. Settings and saved sessions live in `%APPDATA%\wmux`, including for the ZIP.
 
-Releases are not signed with a publicly trusted certificate yet, so Windows may show a SmartScreen warning. Only download wmux from this repository's releases.
+Windows may show a SmartScreen warning for unsigned releases. Use the upstream release links above.
 
 <details>
 <summary>Update controls</summary>
@@ -62,7 +64,9 @@ Set `WMUX_DISABLE_UPDATER=1` to disable the updater. For unattended installer do
 
 ## Your first five minutes
 
-1. Open wmux and pick a shell: PowerShell, Command Prompt, Git Bash or WSL.
+The shortcuts below use Windows notation. On macOS, use **Cmd** for **Ctrl** and **Option** for **Alt** in these examples.
+
+1. Open wmux and pick a shell: PowerShell, Command Prompt, Git Bash or WSL on Windows; zsh or fish on macOS.
 2. Open your project with **Ctrl+O** and start your agent as usual.
 3. Split right with **Ctrl+D** or down with **Ctrl+Shift+D**. Put tests, a dev server or a second agent beside the first.
 4. Press **Ctrl+Shift+A** for the agent navigator, or **Ctrl+Shift+B** to jump to the agent waiting for you.
@@ -124,7 +128,7 @@ Turn it on in **Settings → Remote**, reach it through Tailscale or an SSH tunn
 | Agent | What wmux adds |
 | --- | --- |
 | Claude Code | Hooks for state and notifications, session resume, hooks inside running WSL distros |
-| Codex | Opt-in conversation restore through a launcher, without hooks |
+| Codex | Opt-in conversation restore in native Windows PowerShell or Command Prompt, without hooks |
 | OpenCode | A plugin and an `AGENTS.md` block, plus session resume ([details](docs/opencode-plugin.md)) |
 | Qwen Code | Hooks, instructions and session resume |
 | Kiro | A wmux steering file in your Kiro folder |
@@ -157,11 +161,11 @@ Any other command-line tool runs in a pane as usual.
 | Settings | **Ctrl+,** |
 | Shortcut reference | **Ctrl+F1** |
 
-Rebind any of them in **Settings → Keyboard**, where the workspace and tab number-row shortcuts can also be changed or turned off.
+Rebind shortcuts in **Settings → Shortcuts**, including the workspace and tab number-row shortcuts.
 
 ## CLI
 
-`wmux` is available inside the terminals it opens and talks to the running app over a named pipe.
+`wmux` is available inside the terminals it opens. The local CLI uses an authenticated named pipe on Windows or a Unix socket on macOS.
 
 ```powershell
 wmux ping
@@ -208,13 +212,9 @@ Looking for a recent change? Read the [release notes](https://github.com/amirleh
 
 ## Build and contribute
 
-wmux is built with Electron, React, TypeScript, Zustand, xterm.js and node-pty/ConPTY.
-
-On Windows, with Git and a current Node.js LTS:
+wmux uses Electron, React, TypeScript, Zustand, xterm.js and node-pty. Run these commands from the `universal` checkout. On Windows, use Git and a current Node.js LTS:
 
 ```powershell
-git clone https://github.com/amirlehmam/wmux.git
-cd wmux
 npm ci
 npm run build:main
 npm run dev
@@ -231,10 +231,26 @@ npm run build:renderer
 
 The main process lives in `src/main`, the UI in `src/renderer` and the CLI in `src/cli`. [AGENTS.md](AGENTS.md) describes the module boundaries and conventions. Release builds run in GitHub Actions when a version tag is pushed.
 
-[Open an issue](https://github.com/amirlehmam/wmux/issues) for a bug or a feature request, or start a [discussion](https://github.com/amirlehmam/wmux/discussions). For a bug, include the wmux version, the shell, the steps to reproduce and what you expected. For a crash, start with `wmux crash-report`, and never attach a memory dump: it can contain credentials.
+### Local macOS build (Apple Silicon, experimental)
+
+Use Git, Node.js 22.12 or newer, npm and Xcode Command Line Tools. macOS includes zsh. Install fish and any agent CLIs separately. Pi runs in a terminal, not an RPC pane. Only **Agent** browser mode needs `agent-browser` and its browser dependencies.
+
+```sh
+npm ci
+npm test
+npm run typecheck
+npm run build:mac
+codesign --verify --deep --strict release/mac-arm64/wmux.app
+```
+
+Copy `release/mac-arm64/wmux.app` to a local folder and open it in Finder. This build is ad-hoc signed for local use only, without notarization or automatic updates. Settings and saved sessions live in `~/Library/Application Support/wmux-macos` by default. Back up your sessions before switching. Closing the last window or pressing Cmd+Q saves the layout and ends live processes.
+
+For development, run `npm run build:main` before `npm run dev`.
+
+Use [upstream issues](https://github.com/amirlehmam/wmux/issues) for bugs you can reproduce on upstream wmux. Include the version, OS, shell, reproduction steps and expected behavior. On Windows, start with `wmux crash-report` for crashes. Never attach a memory dump: it can contain credentials.
 
 ## Credits and license
 
-wmux is an independent Windows implementation inspired by [cmux](https://github.com/manaflow-ai/cmux), and reuses none of its code. The agent visibility model was also influenced by [herdr](https://github.com/herdrdev/herdr).
+wmux started as an independent Windows implementation inspired by [cmux](https://github.com/manaflow-ai/cmux), and reuses none of its code. The agent visibility model was also influenced by [herdr](https://github.com/herdrdev/herdr).
 
 Licensed under [MIT](LICENSE).

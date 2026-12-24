@@ -192,7 +192,7 @@ describe('queryProcesses (live Win32_Process probe)', () => {
   // machine fails the test as a timeout rather than reporting what went wrong.
   const LIVE_PROBE_BUDGET = PROBE_TIMEOUT_MS + 15_000;
 
-  it('reports this process with a real image name and creation time', async () => {
+  it.skipIf(process.platform !== 'win32')('reports this process with a real image name and creation time', async () => {
     const found = await queryProcesses([process.pid]);
 
     expect(found).toHaveLength(1);
@@ -202,7 +202,7 @@ describe('queryProcesses (live Win32_Process probe)', () => {
     expect(found[0].startedAt).toBeGreaterThan(Date.now() - 24 * 60 * 60 * 1000);
   }, LIVE_PROBE_BUDGET);
 
-  it('would not select this process from a ledger entry naming a different image', async () => {
+  it.skipIf(process.platform !== 'win32')('would not select this process from a ledger entry naming a different image', async () => {
     const found = await queryProcesses([process.pid]);
     expect(found).toHaveLength(1); // assert before destructuring, for a clear failure
     const [self] = found;

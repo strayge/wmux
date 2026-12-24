@@ -60,7 +60,7 @@ export const ja: Translation = {
   // タイトルバー
   'titlebar.help': 'ヘルプ / チュートリアル',
   'titlebar.devtools': '開発者ツールの切り替え',
-  'titlebar.settings': '設定 (Ctrl+,)',
+  'titlebar.settings': '設定',
   // タイトルバー — 更新バッジ (issue #88; アプリ内インストール、issue #125)
   'titlebar.updateAvailable': '更新があります',
   'titlebar.updateDownload': 'クリックして GitHub からダウンロード',
@@ -185,22 +185,27 @@ export const ja: Translation = {
     'wmux は、AI コーディングエージェントを並列実行するためのターミナルマルチプレクサーです。この短いツアーで基本を説明します。',
   'tutorial.step.workspaces.title': 'ワークスペース',
   'tutorial.step.workspaces.body':
-    '左側のサイドバーにワークスペースが表示されます。各ワークスペースは、独自のターミナルレイアウトを持つ独立したセッションです。Ctrl+N で新しく作成できます。ワークスペースのタイトルをダブルクリックすると名前を変更できます。',
+    '左側のサイドバーにワークスペースが表示されます。各ワークスペースは、独自のターミナルレイアウトを持つ独立したセッションです。ワークスペースのタイトルをダブルクリックすると名前を変更できます。',
   'tutorial.step.splitPanes.title': 'ペインの分割',
   'tutorial.step.splitPanes.body':
-    'ターミナルを水平または垂直に分割できます。各ペインは独自のシェルを実行します。仕切りをドラッグしてサイズを変更します。Ctrl+Shift+Enter で任意のペインを全画面にズームできます。',
+    'ターミナルを水平または垂直に分割できます。各ペインは独自のシェルを実行します。仕切りをドラッグしてサイズを変更します。任意のペインを全画面にズームすることもできます。',
   'tutorial.step.surfaceTabs.title': 'タブ',
   'tutorial.step.surfaceTabs.body':
-    '各ペインには複数のタブを置けます — ターミナル、ブラウザーパネル、markdown ビューなど。タブをペイン間でドラッグして整理できます。Ctrl+T で新しいタブを作成できます。',
+    '各ペインには複数のタブを置けます — ターミナル、ブラウザーパネル、markdown ビューなど。タブをペイン間でドラッグして整理できます。',
   'tutorial.step.browserPanel.title': 'ブラウザーパネル',
   'tutorial.step.browserPanel.body':
-    '右側のブラウザーパネルで、エージェントが構築したものをプレビューできます。Ctrl+Shift+I で切り替えます。localhost や任意の URL に移動できます。ブラウザーはソケット API でスクリプト操作できます。',
+    'ブラウザーパネルで、エージェントが構築したものをプレビューできます。localhost や任意の URL に移動できます。ブラウザーはソケット API でスクリプト操作できます。',
   'tutorial.step.notifications.title': '通知',
   'tutorial.step.notifications.body':
-    'エージェントがあなたの対応を必要とすると、そのペインに青いリングが表示され、ワークスペースのバッジが増えます。Windows のトースト通知も発行されます。Ctrl+Shift+U で最新の未読に移動します。',
+    'エージェントがあなたの対応を必要とすると、そのペインに青いリングが表示され、ワークスペースのバッジが増えます。デスクトップ通知も表示されます。最新の未読通知に移動できます。',
   'tutorial.step.allSet.title': '設定完了です',
   'tutorial.step.allSet.body':
-    'このガイドは、タイトルバーのヘルプボタン (?) からいつでも開き直せます。すべてのキーボードショートカットを見るには、Ctrl+, で設定を開くか、Ctrl+Shift+P でコマンドパレットを開きます。',
+    'このガイドは、設定 → ヘルプからいつでも開き直せます。すべてのキーボードショートカットを見るには、設定またはコマンドパレットを開きます。',
+  'settings.workspacePanel.defaultCwdPlaceholder': '現在のディレクトリ（例: {example}）',
+  'settings.workspacePanel.newWorkspaceHint':
+    '新しいワークスペースで開く内容です。サイドバーの「+」、初回起動、wmux new-workspace がこの設定を使います。下でデフォルトに指定した保存済みレイアウトが優先されます。',
+  'settings.workspacePanel.detectAgentScreensHint':
+    '状態を自分で報告しないエージェント（Codex、Gemini、Aider など）の画面を同梱ルールと照合し、応答待ちと作業中を区別します。処理はすべてこのコンピューター上で行われ、エージェントが報告した状態を上書きしません。待機中と報告されていて画面に質問が残っている場合だけ状態を補足し、作業中やブロック中と報告するエージェントのペインは読み取りません。ルールは wmux のアプリケーションデータディレクトリ内の agent-detection フォルダーでカスタマイズでき、`wmux detect explain` で適用されたルールを確認できます。',
   // サイドバー — ワークスペース行: ツール別のアクティビティラベル
   'workspaceRow.tool.bash': 'コマンドを実行中...',
   'workspaceRow.tool.read': 'ファイルを読み取り中...',

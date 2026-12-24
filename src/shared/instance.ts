@@ -10,19 +10,17 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { getAppDataDir, instanceSuffix } from '../cli/instance-paths';
 
-function suffix(): string {
-  const name = process.env.WMUX_INSTANCE?.trim();
-  return name ? `-${name}` : '';
-}
+export { getAppDataDir, getPipePath, getPipeSocketDir } from '../cli/instance-paths';
 
-export function getPipePath(): string {
-  return `\\\\.\\pipe\\wmux${suffix()}`;
-}
-
-export function getAppDataDir(): string {
-  const base = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-  return path.join(base, `wmux${suffix()}`);
+export function ensurePrivateDirectory(dir: string): void {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.()) {
+    throw new Error(`Unsafe wmux private directory: ${dir}`);
+  }
+  fs.chmodSync(dir, 0o700);
 }
 
 /**
@@ -33,9 +31,14 @@ export function getAppDataDir(): string {
  * keep their own worktree root and their own record of what they created, so
  * neither ever treats the other's checkouts as its own.
  */
-export function getLocalAppDataDir(): string {
-  const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  return path.join(base, `wmux${suffix()}`);
+export function getLocalAppDataDir(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  homeDir = os.homedir(),
+): string {
+  if (platform === 'darwin') return `${getAppDataDir(env, platform, homeDir)}-local`;
+  const base = env.LOCALAPPDATA || path.join(homeDir, 'AppData', 'Local');
+  return path.join(base, `wmux${instanceSuffix(env, platform)}`);
 }
 
 /**
@@ -54,7 +57,7 @@ export function getLocalAppDataDir(): string {
  * "run the dev build side by side" quietly destructive to a real install.
  */
 export function getAppUserModelId(): string {
-  return `com.wmux.app${suffix()}`;
+  return `com.wmux.app${instanceSuffix(process.env, 'win32')}`;
 }
 
 /**
@@ -87,24 +90,43 @@ export function readPipeToken(): string {
 /**
  * Loads the existing instance token or generates+persists a new one. Called by
  * the main process at startup. The file is written with 0600 so other users
- * on the machine cannot read it.
+ * on the machine cannot read it, and replaces any inherited token before
+ * child environments are created.
  */
 export function ensurePipeToken(): string {
   const tokenPath = getPipeTokenPath();
-  try {
-    const existing = fs.readFileSync(tokenPath, 'utf-8').trim();
-    if (existing) return existing;
-  } catch {
-    // No token yet — fall through and create one.
+  let token = '';
+  if (process.platform === 'darwin') {
+    ensurePrivateDirectory(path.dirname(tokenPath));
+    try {
+      const stat = fs.lstatSync(tokenPath);
+      if (!stat.isFile() || stat.uid !== process.getuid?.()) {
+        throw new Error(`Unsafe wmux pipe token: ${tokenPath}`);
+      }
+      token = fs.readFileSync(tokenPath, 'utf-8').trim();
+      if (token) fs.chmodSync(tokenPath, 0o600);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  } else {
+    try {
+      token = fs.readFileSync(tokenPath, 'utf-8').trim();
+    } catch {
+      // No token yet — fall through and create one.
+    }
   }
-  const token = crypto.randomBytes(32).toString('hex');
-  try {
-    fs.mkdirSync(path.dirname(tokenPath), { recursive: true });
-    fs.writeFileSync(tokenPath, token, { encoding: 'utf-8', mode: 0o600 });
-    try { fs.chmodSync(tokenPath, 0o600); } catch { /* best-effort on Windows */ }
-  } catch (err) {
-    console.warn('[wmux] Failed to persist pipe token:', err);
+  if (!token) {
+    token = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.mkdirSync(path.dirname(tokenPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tokenPath, token, { encoding: 'utf-8', mode: 0o600 });
+      fs.chmodSync(tokenPath, 0o600);
+    } catch (err) {
+      if (process.platform === 'darwin') throw err;
+      console.warn('[wmux] Failed to persist pipe token:', err);
+    }
   }
+  process.env.WMUX_PIPE_TOKEN = token;
   return token;
 }
 

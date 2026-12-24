@@ -53,6 +53,7 @@ export default function GeneralSettings() {
   const openHubBinding = useStore((s) => s.shortcuts.openHub);
   const setAppearancePrefs = useStore((s) => s.setAppearancePrefs);
   const t = useT();
+  const isWindows = window.wmux?.system?.platform === 'win32';
 
   // The Explorer verb's state lives in the registry, NOT in wmux's prefs — the
   // user can remove the keys with regedit or another tool, and a persisted
@@ -76,12 +77,13 @@ export default function GeneralSettings() {
   };
 
   useEffect(() => {
+    if (!isWindows) return;
     let cancelled = false;
     window.wmux?.system?.getContextMenu?.()
       .then((on: boolean) => { if (!cancelled) setContextMenu(!!on); })
       .catch(() => { /* registry unreadable — leave the toggle showing off */ });
     return () => { cancelled = true; };
-  }, []);
+  }, [isWindows]);
 
   const applyContextMenu = async (next: boolean) => {
     setContextMenuBusy(true);
@@ -213,34 +215,38 @@ export default function GeneralSettings() {
 
       <p className="settings-hint">{t('settings.general.focusedPaneBorderHint')}</p>
 
-      <h3 className="settings-section-title">{t('settings.general.shellSection')}</h3>
+      {isWindows && (
+        <>
+          <h3 className="settings-section-title">{t('settings.general.shellSection')}</h3>
 
-      <div className="settings-row">
-        <label className="settings-label">{t('settings.general.contextMenu')}</label>
-        <input
-          type="checkbox"
-          className="settings-toggle"
-          checked={contextMenu}
-          disabled={contextMenuBusy}
-          onChange={(e) => { applyContextMenu(e.target.checked); }}
-        />
-      </div>
+          <div className="settings-row">
+            <label className="settings-label">{t('settings.general.contextMenu')}</label>
+            <input
+              type="checkbox"
+              className="settings-toggle"
+              checked={contextMenu}
+              disabled={contextMenuBusy}
+              onChange={(e) => { applyContextMenu(e.target.checked); }}
+            />
+          </div>
 
-      <p className="settings-hint">
-        {contextMenuError ? t('settings.general.contextMenuFailed') : t('settings.general.contextMenuHint')}
-      </p>
+          <p className="settings-hint">
+            {contextMenuError ? t('settings.general.contextMenuFailed') : t('settings.general.contextMenuHint')}
+          </p>
 
-      <div className="settings-row">
-        <label className="settings-label">{t('settings.general.iconCache')}</label>
-        <button
-          className="settings-button"
-          disabled={iconCacheBusy}
-          onClick={() => { void refreshIconCache(); }}
-        >
-          {iconCacheBusy ? t('settings.general.iconCacheStarted') : t('settings.general.iconCacheButton')}
-        </button>
-      </div>
-      <p className="settings-hint">{t('settings.general.iconCacheHint')}</p>
+          <div className="settings-row">
+            <label className="settings-label">{t('settings.general.iconCache')}</label>
+            <button
+              className="settings-button"
+              disabled={iconCacheBusy}
+              onClick={() => { void refreshIconCache(); }}
+            >
+              {iconCacheBusy ? t('settings.general.iconCacheStarted') : t('settings.general.iconCacheButton')}
+            </button>
+          </div>
+          <p className="settings-hint">{t('settings.general.iconCacheHint')}</p>
+        </>
+      )}
 
       <h3 className="settings-section-title">{t('settings.general.customBgSection')}</h3>
 

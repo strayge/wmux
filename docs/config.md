@@ -5,6 +5,12 @@ The file is optional — if it isn't present, built-in defaults apply.
 
 Edit it, then run `wmux reload-config` (or restart wmux) to pick up changes.
 
+Windows and WSL remain supported; macOS builds target Apple Silicon and local workflows only.
+New-workspace shortcuts below use Ctrl+N on Windows and Cmd+N on macOS. Most macOS
+app shortcuts use Command instead of Control; tab cycling remains Ctrl+Tab / Ctrl+Shift+Tab.
+Saved custom bindings are preserved. See **Settings → Shortcuts** for the live bindings.
+Terminal key remaps in `[keys]` are literal, not converted between platforms.
+
 ## Full example
 
 ```toml
@@ -86,7 +92,7 @@ accent = "#58a6ff"
 wrap-titles = true
 
 [workspace]
-# What a NEW workspace opens with — the sidebar "+", Ctrl+N, first launch and
+# What a NEW workspace opens with — the sidebar "+", Ctrl+N (Mac: Cmd+N), first launch and
 # `wmux new-workspace` all use this.
 panes  = 3         # 1-8 terminal panes
 layout = "grid"    # grid | columns | rows | left | down | single
@@ -94,7 +100,7 @@ layout = "grid"    # grid | columns | rows | left | down | single
 snapshot-minutes = 5
 
 [workspace.keep-awake]
-# Keep Windows from sleeping (see "Keep awake" below).
+# Keep the computer from sleeping (see "Keep awake" below).
 mode = "smart"                  # smart | always | off
 prevent-display-sleep = false   # also keep the screen on
 
@@ -124,7 +130,7 @@ downscale-images = true
 ## New workspace shape
 
 `[workspace]` decides what a fresh workspace opens with. Every entry point reads
-it — the sidebar `+`, Ctrl+N, first launch, and `wmux new-workspace`:
+it — the sidebar `+`, Ctrl+N (macOS: Cmd+N), first launch, and `wmux new-workspace`:
 
 ```toml
 [workspace]
@@ -150,7 +156,7 @@ script that depends on it.
 ## Keep awake
 
 `[workspace.keep-awake]` (Settings → Workspace → *Keep computer awake*, or the
-coffee cup in the titlebar) stops Windows from sleeping while wmux has work to
+coffee cup in the titlebar) stops the computer from sleeping while wmux has work to
 do (issue #363).
 
 ```toml
@@ -235,8 +241,8 @@ search engine, which decides where a typed non-URL goes.
 
 ## Remote file upload
 
-The optional `[remote]` section controls local files pasted or dropped into a
-pane connected directly over SSH:
+On Windows, the optional `[remote]` section controls local files pasted or dropped into a
+pane connected directly over SSH. This integration is not part of local-only macOS support:
 
 ```toml
 [remote]
@@ -267,8 +273,8 @@ Run `wmux reload-config` after changing either value.
 ## Pasted images
 
 A pasted image (a screenshot, or anything else copied as an image) is written to
-`%TEMP%\wmux\screenshot-<time>.png` and its path is typed into the pane, or
-uploaded first in an SSH pane (see above).
+the system temp directory (`%TEMP%\wmux\screenshot-<time>.png` on Windows). Its path
+is typed into the pane, or uploaded first in a Windows-hosted SSH pane (see above).
 
 ```toml
 [paste]
@@ -296,7 +302,9 @@ the terminal. Each entry is `"chord" = "sequence"`.
 ```
 
 **Chords** are written `ctrl+shift+alt+key` (any subset, any order), or in the
-vim style `<C-k>` / `<C-S-Tab>`. `alt` and `meta` both mean Alt.
+vim style `<C-k>` / `<C-S-Tab>`. `alt`, `option` and `meta` mean Alt/Option here,
+not macOS Command. `[keys]` does not match Command-modified events; configure app
+actions in Settings → Shortcuts instead.
 
 **Sequences** are sent as typed, with `<...>` naming a key:
 

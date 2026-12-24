@@ -61,6 +61,16 @@ describe('withoutZoomItems', () => {
     expect(menu.items[2].submenu!.items[0].click).toBeTypeOf('function');
   });
 
+  it('keeps native Quit but removes the competing Mac window-close accelerator', () => {
+    const source = defaultMenu();
+    source.items[1].submenu!.append(item({ role: 'quit', accelerator: 'Command+Q' }));
+    const mac = withoutZoomItems(source as any, 'darwin') as unknown as FakeMenu;
+    expect(roles(mac.items[1].submenu)).toEqual(['minimize', 'quit']);
+    expect(mac.items[1].submenu!.items[1].accelerator).toBe('Command+Q');
+    const windows = withoutZoomItems(source as any, 'win32') as unknown as FakeMenu;
+    expect(roles(windows.items[1].submenu)).toContain('close');
+  });
+
   it('never keeps a submenu role, which would regenerate the default zoom items', () => {
     const menu = withoutZoomItems(defaultMenu() as any) as unknown as FakeMenu;
     for (const top of menu.items) expect(top.role).toBeUndefined();

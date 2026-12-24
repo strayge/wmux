@@ -17,20 +17,23 @@
  * `'off'` disables that family entirely — the third option the issue asked for,
  * and the only value that lets the digits reach the terminal untouched.
  */
-export type IndexModifiers = 'ctrl' | 'alt' | 'ctrl-alt' | 'ctrl-shift' | 'alt-shift' | 'off';
+export type IndexModifiers = 'ctrl' | 'alt' | 'ctrl-alt' | 'ctrl-shift' | 'alt-shift' | 'meta' | 'meta-alt' | 'meta-shift' | 'off';
 
 /** Every selectable value, in the order the Settings dropdown lists them. */
 export const INDEX_MODIFIER_CHOICES: readonly IndexModifiers[] = [
-  'ctrl', 'alt', 'ctrl-alt', 'ctrl-shift', 'alt-shift', 'off',
+  'ctrl', 'alt', 'ctrl-alt', 'ctrl-shift', 'alt-shift', 'meta', 'meta-alt', 'meta-shift', 'off',
 ] as const;
 
 /** The exact modifier triple each mode requires. `off` never matches. */
-const MODIFIER_TRIPLE: Record<Exclude<IndexModifiers, 'off'>, { ctrl: boolean; alt: boolean; shift: boolean }> = {
+const MODIFIER_TRIPLE: Record<Exclude<IndexModifiers, 'off'>, { ctrl: boolean; alt: boolean; shift: boolean; meta?: boolean }> = {
   'ctrl':       { ctrl: true,  alt: false, shift: false },
   'alt':        { ctrl: false, alt: true,  shift: false },
   'ctrl-alt':   { ctrl: true,  alt: true,  shift: false },
   'ctrl-shift': { ctrl: true,  alt: false, shift: true  },
   'alt-shift':  { ctrl: false, alt: true,  shift: true  },
+  'meta':       { ctrl: false, alt: false, shift: false, meta: true },
+  'meta-alt':   { ctrl: false, alt: true,  shift: false, meta: true },
+  'meta-shift': { ctrl: false, alt: false, shift: true,  meta: true },
 };
 
 /** The subset of a keydown this module reads; keeps callers/tests DOM-free. */
@@ -40,6 +43,7 @@ export interface IndexKeyEventLike {
   ctrlKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
+  metaKey?: boolean;
 }
 
 /** Display string for a mode, e.g. `"Ctrl+Alt+1…9"`. `off` renders as `null`. */
@@ -55,6 +59,7 @@ export function formatIndexShortcut(mods: IndexModifiers): string | null {
   const triple = MODIFIER_TRIPLE[mods];
   if (!triple) return null;
   const parts: string[] = [];
+  if (triple.meta) parts.push('Cmd');
   if (triple.ctrl) parts.push('Ctrl');
   if (triple.alt) parts.push('Alt');
   if (triple.shift) parts.push('Shift');
@@ -97,7 +102,8 @@ export function matchIndexShortcut(e: IndexKeyEventLike, mods: IndexModifiers): 
   // than only when the cheat sheet is opened.
   const triple = MODIFIER_TRIPLE[mods];
   if (!triple) return null;
-  if (e.ctrlKey !== triple.ctrl || e.altKey !== triple.alt || e.shiftKey !== triple.shift) return null;
+  if (e.ctrlKey !== triple.ctrl || e.altKey !== triple.alt || e.shiftKey !== triple.shift
+    || !!e.metaKey !== !!triple.meta) return null;
   return indexDigitFromEvent(e);
 }
 

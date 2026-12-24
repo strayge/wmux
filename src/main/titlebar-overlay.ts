@@ -22,8 +22,8 @@ export function overlayHeightForZoom(zoom: number): number {
 }
 
 /** Resize `win`'s caption overlay for its page zoom. `zoom` defaults to the current one. */
-export function syncTitleBarOverlay(win: BrowserWindow, zoom?: number): void {
-  if (win.isDestroyed()) return;
+export function syncTitleBarOverlay(win: BrowserWindow, zoom?: number, platform = process.platform): void {
+  if (platform !== 'win32' || win.isDestroyed()) return;
   try {
     win.setTitleBarOverlay({ height: overlayHeightForZoom(zoom ?? win.webContents.getZoomFactor()) });
   } catch {
@@ -56,8 +56,8 @@ export function parseTitleBarColors(raw: unknown): TitleBarColors | null {
 }
 
 /** Repaint `win`'s caption buttons. A frameless or destroyed window is left alone. */
-export function applyTitleBarColors(win: BrowserWindow, colors: TitleBarColors): void {
-  if (win.isDestroyed()) return;
+export function applyTitleBarColors(win: BrowserWindow, colors: TitleBarColors, platform = process.platform): void {
+  if (platform !== 'win32' || win.isDestroyed()) return;
   try {
     win.setTitleBarOverlay({ color: colors.color, symbolColor: colors.symbolColor });
   } catch {

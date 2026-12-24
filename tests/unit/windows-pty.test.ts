@@ -49,8 +49,8 @@ describe('windowsPtyCompat', () => {
 });
 
 describe('useTerminal wiring', () => {
-  it('constructs every terminal with the ConPTY compatibility block', () => {
-    expect(USE_TERMINAL).toMatch(/windowsPty:\s*windowsPtyCompat\(/);
+  it('constructs Windows terminals with the ConPTY compatibility block and omits it elsewhere', () => {
+    expect(USE_TERMINAL).toMatch(/windowsPty:\s*window\.wmux\?\.system\?\.platform === 'win32'[\s\S]*?windowsPtyCompat\(/);
   });
 
   it('fits the buffer to the pane before anything is written into it', () => {

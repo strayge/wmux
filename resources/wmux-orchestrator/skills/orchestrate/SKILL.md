@@ -249,15 +249,18 @@ echo $ORCH_ID
 
 ### 6b. Create orchestration directory and state file
 
-**Windows/Git Bash: align `TMPDIR` with the wmux sidebar first.** The wmux sidebar cockpit watches
-Node's `os.tmpdir()` (`C:\Users\<you>\AppData\Local\Temp`), but in Git Bash `TMPDIR` is often unset,
-so scripts fall back to `/tmp` — and the cockpit never sees the run. Export it before creating the
-directory:
+**Local macOS/Windows: align `TMPDIR` with wmux's host temp directory.** The
+sidebar watches Node's `os.tmpdir()`; Git Bash's `/tmp` may differ. Use a host
+Node with the same temp environment as wmux, converting only for Git Bash:
 
 ```bash
-# Windows Git Bash only — point TMPDIR at the same temp dir the wmux app watches
-export TMPDIR="$(cygpath "$LOCALAPPDATA")/Temp"
+HOST_TMP=$(node -p 'require("os").tmpdir()')
+if command -v cygpath >/dev/null 2>&1; then HOST_TMP=$(cygpath "$HOST_TMP"); fi
+export TMPDIR="$HOST_TMP"
 ```
+
+A WSL/SSH temp directory is not the Windows host's temp directory. If transport
+and shared paths are not already established, use degraded mode.
 
 Create the directory:
 ```bash
@@ -495,10 +498,9 @@ over many rapid updates.)
    `could not close surface …`: an agent whose tab did not close is left unstamped so the next run
    retries it. Never close the coordinator's own pane by hand; the script already refuses to, and
    it never closes the surface it is run from either.
-   ⚠ `agent kill` tree-kills the agent's shell on Windows, so dev servers and watchers still in that
-   process tree die with it. Only processes that left the tree survive (`start`, `Start-Process`,
-   daemons that re-parent) — if agents launched those, sweep the project's ports for orphaned
-   listeners before starting new ones.
+   `agent kill` tree-kills the agent's shell on Windows, including its dev servers
+   and watchers. Detached processes may survive on any host; inspect ownership
+   and stop only processes created by this run, never unrelated port listeners.
 4. If there are more waves:
    a. Generate prompt files for Wave N+1 (inject previous wave results into the "Previous Wave Results" section)
    b. Spawn Wave N+1 agents: `bash "$PLUGIN_ROOT/scripts/spawn-agents.sh" "[orch-dir]" [N+1]`

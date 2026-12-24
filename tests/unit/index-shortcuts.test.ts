@@ -57,6 +57,16 @@ describe('matchIndexShortcut', () => {
     expect(matchIndexShortcut(ev({ altKey: true, shiftKey: true }), 'alt-shift')).toBe(1);
   });
 
+  it('matches Command separately from Control, including mixed or extra modifiers', () => {
+    expect(matchIndexShortcut(ev({ metaKey: true }), 'meta')).toBe(1);
+    expect(matchIndexShortcut(ev({ metaKey: true, altKey: true }), 'meta-alt')).toBe(1);
+    expect(matchIndexShortcut(ev({ metaKey: true, shiftKey: true }), 'meta-shift')).toBe(1);
+    expect(matchIndexShortcut(ev({ metaKey: true, ctrlKey: true }), 'ctrl')).toBeNull();
+    expect(matchIndexShortcut(ev({ metaKey: true, ctrlKey: true }), 'meta')).toBeNull();
+    expect(matchIndexShortcut(ev({ ctrlKey: true }), 'meta')).toBeNull();
+    expect(formatIndexShortcut('meta-alt')).toBe('Cmd+Alt+1…9');
+  });
+
   it('requires an EXACT triple, so the two families never swallow each other', () => {
     // Ctrl+Alt+1 must not read as a Ctrl+1 with an extra modifier — otherwise
     // the workspace family would eat every tab combo.

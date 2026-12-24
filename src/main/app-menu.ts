@@ -25,17 +25,20 @@ export function isZoomRole(role: string | undefined | null): boolean {
 }
 
 /** A copy of `menu` without its zoom items, or null when there is no menu. */
-export function withoutZoomItems(menu: Electron.Menu | null): Electron.Menu | null {
+export function withoutZoomItems(menu: Electron.Menu | null, platform = 'win32'): Electron.Menu | null {
   if (!menu) return null;
   const copy = new Menu();
   for (const item of menu.items) {
     if (isZoomRole(item.role)) continue;
+    // Cmd+W has one owner: the renderer closes the active surface, never the
+    // native window as a fallback (including when a field or guest has focus).
+    if (platform === 'darwin' && item.role?.toLowerCase() === 'close') continue;
     if (item.submenu) {
       copy.append(new MenuItem({
         label: item.label,
         // Never the original role: a role menu such as `viewMenu` regenerates
         // its default submenu, zoom items included.
-        submenu: withoutZoomItems(item.submenu) ?? undefined,
+        submenu: withoutZoomItems(item.submenu, platform) ?? undefined,
         visible: item.visible,
         enabled: item.enabled,
       }));
@@ -61,6 +64,6 @@ export function withoutZoomItems(menu: Electron.Menu | null): Electron.Menu | nu
 
 /** Call once, after `ready`, when Electron has set its default menu. */
 export function installAppMenu(): void {
-  const menu = withoutZoomItems(Menu.getApplicationMenu());
+  const menu = withoutZoomItems(Menu.getApplicationMenu(), process.platform);
   if (menu) Menu.setApplicationMenu(menu);
 }

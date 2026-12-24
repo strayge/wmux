@@ -60,7 +60,7 @@ export const pl: Translation = {
   // Pasek tytułu
   'titlebar.help': 'Pomoc / Samouczek',
   'titlebar.devtools': 'Przełącz narzędzia deweloperskie',
-  'titlebar.settings': 'Ustawienia (Ctrl+,)',
+  'titlebar.settings': 'Ustawienia',
   // Pasek tytułu — plakietka aktualizacji (issue #88; instalacja w aplikacji, issue #125)
   'titlebar.updateAvailable': 'Dostępna aktualizacja',
   'titlebar.updateDownload': 'Kliknij, aby pobrać z GitHuba',
@@ -185,22 +185,27 @@ export const pl: Translation = {
     'wmux to multiplekser terminali do równoległego uruchamiania agentów AI piszących kod. Ta krótka wycieczka pokaże Ci najważniejsze rzeczy.',
   'tutorial.step.workspaces.title': 'Obszary robocze',
   'tutorial.step.workspaces.body':
-    'Panel boczny po lewej pokazuje Twoje obszary robocze. Każdy z nich to niezależna sesja z własnym układem terminali. Nowe tworzysz skrótem Ctrl+N. Kliknij dwukrotnie tytuł obszaru, aby go zmienić.',
+    'Panel boczny po lewej pokazuje Twoje obszary robocze. Każdy z nich to niezależna sesja z własnym układem terminali. Kliknij dwukrotnie tytuł obszaru, aby go zmienić.',
   'tutorial.step.splitPanes.title': 'Podział paneli',
   'tutorial.step.splitPanes.body':
-    'Dziel terminale poziomo lub pionowo. Każdy panel uruchamia własną powłokę. Przeciągaj rozdzielacze, aby zmienić rozmiar. Powiększ dowolny panel do pełnego ekranu skrótem Ctrl+Shift+Enter.',
+    'Dziel terminale poziomo lub pionowo. Każdy panel uruchamia własną powłokę. Przeciągaj rozdzielacze, aby zmienić rozmiar. Możesz też powiększyć dowolny panel do pełnego ekranu.',
   'tutorial.step.surfaceTabs.title': 'Karty powierzchni',
   'tutorial.step.surfaceTabs.body':
-    'Każdy panel może mieć wiele kart — terminale, panele przeglądarki lub widoki Markdown. Przeciągaj karty między panelami, aby je przegrupować. Nowe karty tworzysz skrótem Ctrl+T.',
+    'Każdy panel może mieć wiele kart — terminale, panele przeglądarki lub widoki Markdown. Przeciągaj karty między panelami, aby je przegrupować.',
   'tutorial.step.browserPanel.title': 'Panel przeglądarki',
   'tutorial.step.browserPanel.body':
-    'Panel przeglądarki po prawej pozwala podglądać to, co budują Twoi agenci. Przełączasz go skrótem Ctrl+Shift+I. Przechodź do localhost lub dowolnego adresu URL. Przeglądarką można sterować przez API gniazda.',
+    'Panel przeglądarki pozwala podglądać to, co budują Twoi agenci. Przechodź do localhost lub dowolnego adresu URL. Przeglądarką można sterować przez API gniazda.',
   'tutorial.step.notifications.title': 'Powiadomienia',
   'tutorial.step.notifications.body':
-    'Gdy agent potrzebuje Twojej uwagi, jego panel dostaje niebieski pierścień, a licznik obszaru roboczego rośnie. Pojawia się też powiadomienie systemu Windows. Skok do ostatniej nieprzeczytanej wiadomości: Ctrl+Shift+U.',
+    'Gdy agent potrzebuje Twojej uwagi, jego panel dostaje niebieski pierścień, a licznik obszaru roboczego rośnie. Pojawia się też powiadomienie systemowe. Możesz przejść do najnowszego nieprzeczytanego powiadomienia.',
   'tutorial.step.allSet.title': 'Jesteś gotowy',
   'tutorial.step.allSet.body':
-    'Ten przewodnik zawsze możesz otworzyć ponownie przyciskiem pomocy (?) na pasku tytułu. Pełną listę skrótów znajdziesz w Ustawieniach (Ctrl+,) lub w palecie poleceń (Ctrl+Shift+P).',
+    'Ten przewodnik zawsze możesz otworzyć ponownie w sekcji Ustawienia → Pomoc. Pełną listę skrótów znajdziesz w Ustawieniach lub w palecie poleceń.',
+  'settings.workspacePanel.defaultCwdPlaceholder': 'Bieżący katalog (np. {example})',
+  'settings.workspacePanel.newWorkspaceHint':
+    'Co otwiera się w nowym obszarze roboczym — przycisk «+» na panelu bocznym, pierwsze uruchomienie i wmux new-workspace korzystają z tego ustawienia. Zapisany układ oznaczony poniżej jako domyślny ma pierwszeństwo.',
+  'settings.workspacePanel.detectAgentScreensHint':
+    'Dla agentów, którzy nie zgłaszają stanu (Codex, Gemini, Aider…), porównuje interfejs na ekranie z dołączonymi regułami, aby odróżnić oczekiwanie na odpowiedź od pracy. Wszystko działa lokalnie i nigdy nie nadpisuje stanu zgłoszonego przez agenta: jedynie doprecyzowuje zgłoszoną bezczynność, jeśli na ekranie nadal jest pytanie. Panele agentów zgłaszających pracę lub blokadę nie są w ogóle odczytywane. Reguły można dostosować w folderze agent-detection w katalogu danych aplikacji wmux; `wmux detect explain` pokaże, która reguła zadziałała.',
   // Panel boczny — wiersz obszaru roboczego: etykiety aktywności per narzędzie
   'workspaceRow.tool.bash': 'Wykonywanie polecenia...',
   'workspaceRow.tool.read': 'Czytanie pliku...',

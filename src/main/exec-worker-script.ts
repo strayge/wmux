@@ -16,10 +16,15 @@ import { isWslDistroName } from '../shared/wsl-distro';
  * What the worker runs: a constant. Nothing a request carries is ever part of
  * it. It reads request lines from stdin, one request at a time, and answers as
  * described in exec-worker.ts's header. Exits (and cleans its temp dir) when stdin closes.
+ * BSD base64 can emit one unbounded line. Split on a multiple of four so
+ * each tagged fragment is independently decodable, even without a final newline.
  */
 export const LOOP_SCRIPT = `tmp=$(mktemp -d "\${TMPDIR:-/tmp}/wmux-w.XXXXXX") || exit 97
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 0' HUP INT TERM
+emit() {
+  base64 | LC_ALL=C awk -v tag="$1" '{ for (i = 1; i <= length($0); i += 4096) print tag, substr($0, i, 4096) }'
+}
 nonce=
 while IFS=' ' read -r tag arg; do
   case $tag in
@@ -32,10 +37,10 @@ while IFS=' ' read -r tag arg; do
       base64 -d <"$tmp/i" >"$tmp/in" 2>/dev/null || : >"$tmp/in"
       ( set -f; eval "$cmd" ) <"$tmp/in" >"$tmp/o" 2>"$tmp/e"
       st=$?
-      set -- $(wc -c "$tmp/o" "$tmp/e")
+      set -- $(CDPATH= cd "$tmp" && wc -c o e)
       printf '%s BEGIN\\n' "$nonce"
-      base64 <"$tmp/o" | sed 's/^/O /'
-      base64 <"$tmp/e" | sed 's/^/E /'
+      emit O <"$tmp/o"
+      emit E <"$tmp/e"
       printf 'S %s %s %s\\n%s END\\n' "$st" "$1" "$3" "$nonce"
       nonce=;;
     *) exit 99;;

@@ -81,29 +81,25 @@ describe('session-persistence', () => {
   });
 });
 
-// Issue #35: a version update must NOT delete explicitly-named saved sessions
-// (they are layout-only snapshots the user chose to keep). Only the volatile
-// auto session.json is reset. The module computes its storage paths from
-// %APPDATA% at import time, so we override APPDATA and re-import per test.
+let mod: typeof import('../../src/main/session-persistence');
+
+/** Session paths are captured at import, so isolate both host profiles before loading the module. */
+async function isolatedSessions() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-session-'));
+  vi.stubEnv('APPDATA', home);
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('WMUX_INSTANCE', undefined);
+  vi.resetModules();
+  mod = await import('../../src/main/session-persistence');
+  mod.ensureDirectories();
+  return () => {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  };
+}
+
 describe('handleVersionChange (issue #35)', () => {
-  const APPDATA_OVERRIDE = path.join(os.tmpdir(), 'wmux-vc-test-' + process.pid);
-  let mod: typeof import('../../src/main/session-persistence');
-  let savedAppData: string | undefined;
-
-  beforeEach(async () => {
-    savedAppData = process.env.APPDATA;
-    process.env.APPDATA = APPDATA_OVERRIDE;
-    delete process.env.WMUX_INSTANCE;
-    vi.resetModules();
-    mod = await import('../../src/main/session-persistence');
-    mod.ensureDirectories();
-  });
-
-  afterEach(() => {
-    if (savedAppData === undefined) delete process.env.APPDATA;
-    else process.env.APPDATA = savedAppData;
-    fs.rmSync(APPDATA_OVERRIDE, { recursive: true, force: true });
-  });
+  beforeEach(isolatedSessions);
 
   it('preserves named saved sessions across a version change', () => {
     mod.handleVersionChange('0.9.0'); // establish the version marker
@@ -293,9 +289,7 @@ describe('handleVersionChange (issue #35)', () => {
 // customTitle".
 // ─────────────────────────────────────────────────────────────────────────────
 describe('saveSession never leaves the session file missing', () => {
-  const APPDATA_OVERRIDE = path.join(os.tmpdir(), 'wmux-atomic-test-' + process.pid);
-  let mod: typeof import('../../src/main/session-persistence');
-  let savedAppData: string | undefined;
+  beforeEach(isolatedSessions);
   const leaf = { type: 'leaf', paneId: 'pane-1', surfaces: [], activeSurfaceIndex: 0 };
 
   function sessionOf(title: string): any {
@@ -310,21 +304,7 @@ describe('saveSession never leaves the session file missing', () => {
     };
   }
 
-  beforeEach(async () => {
-    savedAppData = process.env.APPDATA;
-    process.env.APPDATA = APPDATA_OVERRIDE;
-    delete process.env.WMUX_INSTANCE;
-    vi.resetModules();
-    mod = await import('../../src/main/session-persistence');
-    mod.ensureDirectories();
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    if (savedAppData === undefined) delete process.env.APPDATA;
-    else process.env.APPDATA = savedAppData;
-    fs.rmSync(APPDATA_OVERRIDE, { recursive: true, force: true });
-  });
+  afterEach(() => { vi.restoreAllMocks(); });
 
   it('overwrites in a single rename, never unlinking the live file first', () => {
     mod.saveSession(sessionOf('first'));
@@ -417,25 +397,8 @@ describe('saveSession never leaves the session file missing', () => {
 });
 
 describe('explorer panel state persistence', () => {
-  const APPDATA_OVERRIDE = path.join(os.tmpdir(), 'wmux-explorer-test-' + process.pid);
-  let mod: typeof import('../../src/main/session-persistence');
-  let savedAppData: string | undefined;
+  beforeEach(isolatedSessions);
   const leaf = { type: 'leaf', paneId: 'pane-1', surfaces: [], activeSurfaceIndex: 0 };
-
-  beforeEach(async () => {
-    savedAppData = process.env.APPDATA;
-    process.env.APPDATA = APPDATA_OVERRIDE;
-    delete process.env.WMUX_INSTANCE;
-    vi.resetModules();
-    mod = await import('../../src/main/session-persistence');
-    mod.ensureDirectories();
-  });
-
-  afterEach(() => {
-    if (savedAppData === undefined) delete process.env.APPDATA;
-    else process.env.APPDATA = savedAppData;
-    fs.rmSync(APPDATA_OVERRIDE, { recursive: true, force: true });
-  });
 
   it('round-trips explorerOpen, explorerWidth, explorerExpanded and explorerShowHidden', () => {
     const data: any = {
@@ -508,9 +471,7 @@ describe('explorer panel state persistence', () => {
 });
 
 describe('worktree metadata persistence (#366)', () => {
-  const APPDATA_OVERRIDE = path.join(os.tmpdir(), 'wmux-worktree-session-test-' + process.pid);
-  let mod: typeof import('../../src/main/session-persistence');
-  let savedAppData: string | undefined;
+  beforeEach(isolatedSessions);
   const leaf = { type: 'leaf', paneId: 'pane-1', surfaces: [], activeSurfaceIndex: 0 };
 
   const sampleWorktree: WorktreeMetadata = {
@@ -520,21 +481,6 @@ describe('worktree metadata persistence (#366)', () => {
     baseSha: '0123456789abcdef0123456789abcdef01234567',
     worktreePath: 'C:\\Users\\user\\.wmux\\wt\\my-repo\\feat-test-worktree-abc123',
   };
-
-  beforeEach(async () => {
-    savedAppData = process.env.APPDATA;
-    process.env.APPDATA = APPDATA_OVERRIDE;
-    delete process.env.WMUX_INSTANCE;
-    vi.resetModules();
-    mod = await import('../../src/main/session-persistence');
-    mod.ensureDirectories();
-  });
-
-  afterEach(() => {
-    if (savedAppData === undefined) delete process.env.APPDATA;
-    else process.env.APPDATA = savedAppData;
-    fs.rmSync(APPDATA_OVERRIDE, { recursive: true, force: true });
-  });
 
   it('round-trips worktree metadata in saveSession / loadSession', () => {
     const data: SessionData = {

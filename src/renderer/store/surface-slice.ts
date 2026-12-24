@@ -1,7 +1,7 @@
 import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import { WorkspaceId, PaneId, SurfaceId, SurfaceRef, SurfaceType } from '../../shared/types';
-import { findLeaf, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
+import { findLeaf, inheritedTerminalCwd, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
 import { setLeafLocked, setLeafSizeLocked } from './pane-lock';
 import { killSurfacePty } from './pty-teardown';
 import { forceResumeOnSpawn } from '../hooks/claude-resume-command';
@@ -433,6 +433,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
     // dismissal exists to break.
     if (type === 'diff' && !options?.auto) diffTabDismissed.delete(workspaceId);
 
+    const cwd = inheritedTerminalCwd(leaf, type, options?.cwd);
     const newSurface: SurfaceRef = {
       id: surfaceId,
       type,
@@ -440,7 +441,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
       ...(options?.customTitle ? { customTitle: options.customTitle } : {}),
       ...(options?.defaultTitle ? { defaultTitle: options.defaultTitle } : {}),
       ...(options?.shell ? { shell: options.shell } : {}),
-      ...(options?.cwd ? { cwd: options.cwd } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(options?.startupCommands?.length ? { startupCommands: options.startupCommands } : {}),
       ...(options?.url ? { url: options.url } : {}),
       ...(options?.ephemeral ? { ephemeral: true } : {}),

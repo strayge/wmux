@@ -20,7 +20,7 @@ interface HelpSettingsProps {
 export default function HelpSettings({ onOpenTutorial }: HelpSettingsProps = {}) {
   const t = useT();
   const [version, setVersion] = useState('');
-  const { update, state, upToDate, trigger } = useUpdate();
+  const { supported: updatesSupported, update, state, upToDate, trigger } = useUpdate();
 
   useEffect(() => {
     let cancelled = false;
@@ -74,14 +74,16 @@ export default function HelpSettings({ onOpenTutorial }: HelpSettingsProps = {})
         <label className="settings-label">{t('settings.help.version')}</label>
         <div className="settings-help-version">
           <span>wmux{version ? ` v${version}` : ''}</span>
-          <button
-            className={`settings-btn ${updateKind === 'accent' ? 'settings-btn--accent' : 'settings-btn--secondary'}`}
-            onClick={() => { void trigger(); }}
-            disabled={busy}
-            title={updateTitle}
-          >
-            {updateLabel}
-          </button>
+          {updatesSupported && (
+            <button
+              className={`settings-btn ${updateKind === 'accent' ? 'settings-btn--accent' : 'settings-btn--secondary'}`}
+              onClick={() => { void trigger(); }}
+              disabled={busy}
+              title={updateTitle}
+            >
+              {updateLabel}
+            </button>
+          )}
         </div>
       </div>
 

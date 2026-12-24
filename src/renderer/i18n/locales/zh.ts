@@ -49,7 +49,7 @@ export const zh: Translation = {
   'palette.current': '当前',
   'titlebar.help': '帮助 / 教程',
   'titlebar.devtools': '切换开发者工具',
-  'titlebar.settings': '设置 (Ctrl+,)',
+  'titlebar.settings': '设置',
   'titlebar.updateAvailable': '有可用更新',
   'titlebar.updateDownload': '点击前往 GitHub 下载',
   'titlebar.updateInstall': '点击下载并安装',
@@ -170,22 +170,27 @@ export const zh: Translation = {
   'tutorial.step.welcome.body': 'wmux 是一款用于并行运行 AI 编程代理的终端复用器。这段快速导览将展示核心功能。',
   'tutorial.step.workspaces.title': '工作区',
   'tutorial.step.workspaces.body':
-    '左侧边栏显示你的工作区。每个工作区都是拥有独立终端布局的独立会话。按 Ctrl+N 新建工作区，双击标题可重命名。',
+    '左侧边栏显示你的工作区。每个工作区都是拥有独立终端布局的独立会话。双击标题可重命名。',
   'tutorial.step.splitPanes.title': '拆分窗格',
   'tutorial.step.splitPanes.body':
-    '可以水平或垂直拆分终端，每个窗格运行独立的 shell。拖动分隔线可调整大小，按 Ctrl+Shift+Enter 可将窗格放大至全屏。',
+    '可以水平或垂直拆分终端，每个窗格运行独立的 shell。拖动分隔线可调整大小，也可将窗格放大至全屏。',
   'tutorial.step.surfaceTabs.title': '标签页',
   'tutorial.step.surfaceTabs.body':
-    '每个窗格可包含多个标签页——终端、浏览器面板或 Markdown 视图。可在窗格间拖动标签页重新排列，按 Ctrl+T 新建标签页。',
+    '每个窗格可包含多个标签页——终端、浏览器面板或 Markdown 视图。可在窗格间拖动标签页重新排列。',
   'tutorial.step.browserPanel.title': '浏览器面板',
   'tutorial.step.browserPanel.body':
-    '右侧的浏览器面板可预览代理构建的内容。按 Ctrl+Shift+I 切换显示，可导航至 localhost 或任意网址，浏览器还可通过 socket API 编程控制。',
+    '浏览器面板可预览代理构建的内容。可导航至 localhost 或任意网址，浏览器还可通过 socket API 编程控制。',
   'tutorial.step.notifications.title': '通知',
   'tutorial.step.notifications.body':
-    '当代理需要你处理时，其窗格会出现蓝色光环，工作区角标也会增加，同时会触发 Windows 系统通知。按 Ctrl+Shift+U 跳转到最新未读项。',
+    '当代理需要你处理时，其窗格会出现蓝色光环，工作区角标也会增加，同时会触发系统通知。你可以跳转到最新未读通知。',
   'tutorial.step.allSet.title': '一切就绪',
   'tutorial.step.allSet.body':
-    '你随时可以通过标题栏中的帮助按钮（?）重新打开本指南。要查看完整快捷键列表，请按 Ctrl+, 打开设置，或按 Ctrl+Shift+P 打开命令面板。',
+    '你随时可以通过设置 → 帮助重新打开本指南。要查看完整快捷键列表，请打开设置或命令面板。',
+  'settings.workspacePanel.defaultCwdPlaceholder': '当前目录（例如 {example}）',
+  'settings.workspacePanel.newWorkspaceHint':
+    '新工作区打开时的内容——侧边栏的“+”、首次启动和 wmux new-workspace 都使用此设置。下方标记为默认的已保存布局优先于此设置。',
+  'settings.workspacePanel.detectAgentScreensHint':
+    '对于不自行报告状态的代理（Codex、Gemini、Aider 等），将其屏幕界面与内置规则匹配，以区分等待响应和正在工作。完全在本机运行，绝不覆盖代理声明的状态：只在声明为空闲且屏幕上仍有问题时细化该状态。声明为工作中或阻塞的代理所在窗格完全不会被读取。可在 wmux 应用数据目录中的 agent-detection 文件夹覆盖规则，并用 `wmux detect explain` 查看触发了哪条规则。',
   // 侧边栏 — 工作区行：按工具区分的活动标签
   'workspaceRow.tool.bash': '正在运行命令...',
   'workspaceRow.tool.read': '正在读取文件...',

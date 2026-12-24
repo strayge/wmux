@@ -132,6 +132,24 @@ function fromFileUrl(src: string): string {
   return local.replace(/\//g, '\\');
 }
 
+function resolvePosixImagePath(doc: string | null, raw: string): ResolvedImage {
+  if (doc && (!path.posix.isAbsolute(doc) || isUnc(doc) || !isAllowedMarkdownPath(doc))) {
+    return fail('unsupported_path', 'The document path is not a markdown file');
+  }
+  if (/^file:/i.test(raw)) {
+    const url = /^file:(?:\/\/([^/]*))?(\/.*)$/i.exec(raw);
+    if (!url) return fail('unsupported_path', 'Unsupported image path');
+    if (url[1] && url[1].toLowerCase() !== 'localhost') return fail('unc_refused', 'Network images are refused');
+    raw = url[2];
+  } else if (SCHEME.test(raw)) return fail('unsupported_path', 'Unsupported image path');
+
+  const src = decode(stripSuffix(raw));
+  if (isUnc(src)) return fail('unc_refused', 'Network images are refused');
+  if (path.posix.isAbsolute(src)) return { path: path.posix.normalize(src) };
+  if (!doc) return fail('unsupported_path', 'A relative image needs a document saved to disk');
+  return { path: path.posix.resolve(path.posix.dirname(doc), src) };
+}
+
 /** The src as a Windows path, before the UNC rule — or why it has none. */
 function candidatePath(raw: string, doc: string | null): string | MarkdownImageError {
   if (/^file:/i.test(raw)) return fromFileUrl(raw);
@@ -168,9 +186,14 @@ function refuseRemote(candidate: string, doc: string | null): MarkdownImageError
  * pipe has no backing file, and can still show an absolute path; only a
  * relative src needs a base.
  */
-export function resolveImagePath(documentPath: string | null | undefined, src: string): ResolvedImage {
+export function resolveImagePath(
+  documentPath: string | null | undefined,
+  src: string,
+  platform: NodeJS.Platform = process.platform,
+): ResolvedImage {
   const raw = (src ?? '').trim();
   if (!raw) return fail('no_path', 'No image path');
+  if (platform !== 'win32') return resolvePosixImagePath(documentPath || null, raw);
 
   const doc = documentPath ? win.normalize(documentPath) : null;
   if (doc && (!isAllowedMarkdownPath(doc) || !(DRIVE_ABSOLUTE.test(doc) || uncShare(doc)))) {
@@ -233,7 +256,7 @@ export async function readMarkdownImage(
   if ('error' in resolved) return resolved;
   const filePath = resolved.path;
 
-  const ext = win.extname(filePath).toLowerCase();
+  const ext = path.extname(filePath).toLowerCase();
   if (!(ext in IMAGE_TYPES)) return fail('unsupported_type', `Unsupported image type: ${ext || '(none)'}`);
 
   let stat: fs.Stats;

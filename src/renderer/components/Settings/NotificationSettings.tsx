@@ -7,6 +7,7 @@ export default function NotificationSettings() {
   const t = useT();
   const { notificationPrefs, setNotificationPrefs } = useStore();
   const [soundError, setSoundError] = useState<string | null>(null);
+  const isWindows = window.wmux?.system?.platform === 'win32';
 
   const chooseCustomSound = async () => {
     setSoundError(null);
@@ -43,15 +44,17 @@ export default function NotificationSettings() {
         />
       </div>
 
-      <div className="settings-row">
-        <label className="settings-label">{t('settings.notifications.taskbarFlash', 'Taskbar flash')}</label>
-        <input
-          type="checkbox"
-          className="settings-toggle"
-          checked={notificationPrefs.taskbarFlash}
-          onChange={(e) => setNotificationPrefs({ taskbarFlash: e.target.checked })}
-        />
-      </div>
+      {isWindows && (
+        <div className="settings-row">
+          <label className="settings-label">{t('settings.notifications.taskbarFlash', 'Taskbar flash')}</label>
+          <input
+            type="checkbox"
+            className="settings-toggle"
+            checked={notificationPrefs.taskbarFlash}
+            onChange={(e) => setNotificationPrefs({ taskbarFlash: e.target.checked })}
+          />
+        </div>
+      )}
 
       <div className="settings-row">
         <label className="settings-label">{t('settings.notifications.paneRing', 'Pane ring')}</label>

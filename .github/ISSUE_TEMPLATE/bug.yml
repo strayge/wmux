@@ -36,10 +36,10 @@ body:
       required: true
 
   - type: input
-    id: windows
+    id: os
     attributes:
-      label: Windows version
-      placeholder: "winver, e.g. Windows 11 Pro 26200"
+      label: Operating system and version
+      placeholder: "Windows version and WSL distro if relevant, or macOS version on Apple Silicon"
     validations:
       required: false
 

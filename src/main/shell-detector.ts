@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import { basename, isAbsolute } from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { ShellInfo } from '../shared/types';
@@ -22,7 +24,28 @@ async function resolveCommand(cmd: string): Promise<string> {
   }
 }
 
+export function isUnixExecutable(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function macShells(): ShellInfo[] {
+  const commands = new Set([process.env.SHELL, '/opt/homebrew/bin/fish', '/bin/zsh']);
+  const shells: ShellInfo[] = [];
+  for (const command of commands) {
+    if (!command || !isAbsolute(command) || !isUnixExecutable(command)) continue;
+    shells.push({ name: basename(command), command, args: [], available: true });
+  }
+  return shells;
+}
+
 export async function detectShells(): Promise<ShellInfo[]> {
+  if (process.platform === 'darwin') return macShells();
+
   const shells: ShellInfo[] = [];
 
   // Run all checks in parallel instead of sequentially
@@ -66,6 +89,9 @@ export async function detectShells(): Promise<ShellInfo[]> {
 
 export async function getDefaultShell(): Promise<ShellInfo> {
   const shells = await detectShells();
+  if (process.platform === 'darwin') {
+    return shells[0];
+  }
 
   // Preference order: pwsh > powershell > cmd
   const preferred = ['PowerShell 7', 'Windows PowerShell', 'Command Prompt'];

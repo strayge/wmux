@@ -5,7 +5,7 @@ description: How to add or change a wmux V2 pipe method or CLI verb - where the 
 
 # wmux pipe methods and CLI verbs
 
-A verb runs from `src/cli/wmux.ts` over the named pipe to `pipeServer.on('v2')` in `src/main/index.ts`. The split tree lives only in the renderer's store, so most methods then ask a window through `executeJavaScript('window.__wmux_*(...)')`, which `src/renderer/pipe-bridge.ts` exposes.
+A verb runs from `src/cli/wmux.ts` over a Windows named pipe or macOS Unix socket to `pipeServer.on('v2')` in `src/main/index.ts`. The split tree lives only in the renderer's store, so most methods then ask a window through `executeJavaScript('window.__wmux_*(...)')`, which `src/renderer/pipe-bridge.ts` exposes.
 
 ## Where a method goes
 
@@ -23,7 +23,9 @@ A verb runs from `src/cli/wmux.ts` over the named pipe to `pipeServer.on('v2')` 
 
 ## Auth
 
-Every method needs the pipe token unless it is in `PUBLIC_V2_METHODS` (`pipe-server.ts`). That list is an allowlist of strictly read-only methods. Telemetry-style writes can spoof agent state, so they stay out of it (#72).
+Every method needs the pipe token unless it is in `PUBLIC_V2_METHODS` (`pipe-server.ts`): currently only `system.identify` and `system.capabilities`, not general read-only queries. Telemetry-style writes can spoof agent state, so they stay out of it (#72).
+
+`cli/instance-paths.ts` is the shared source for endpoint and app-data paths, including `WMUX_INSTANCE`. `WMUX_PIPE` overrides a client's endpoint, never main's bind address. On macOS keep the socket directory owner-only, validate endpoint ownership before sending a token, and only remove a stale owned socket after a refused probe, never a live or ambiguous endpoint.
 
 ## Errors
 

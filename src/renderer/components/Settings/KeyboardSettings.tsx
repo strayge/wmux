@@ -94,6 +94,7 @@ export function formatBinding(binding: ShortcutBinding | undefined): string {
   // otherwise throw here and take out both this screen and the F1 cheat sheet.
   if (!binding?.key) return '';
   const parts: string[] = [];
+  if (binding.meta) parts.push('Cmd');
   if (binding.ctrl) parts.push('Ctrl');
   if (binding.alt) parts.push('Alt');
   if (binding.shift) parts.push('Shift');
@@ -151,7 +152,7 @@ type ShortcutRow = {
 };
 
 /** Translation key for each modifier mode's dropdown entry. */
-const INDEX_MODIFIER_LABEL_KEY: Record<IndexModifiers, TranslationKey> = {
+const INDEX_MODIFIER_LABEL_KEY: Partial<Record<IndexModifiers, TranslationKey>> = {
   'ctrl': 'settings.keyboard.indexMods.ctrl',
   'alt': 'settings.keyboard.indexMods.alt',
   'ctrl-alt': 'settings.keyboard.indexMods.ctrlAlt',
@@ -184,7 +185,9 @@ function IndexShortcutRow({ labelKey, labelFallback, value, onChange }: {
       >
         {INDEX_MODIFIER_CHOICES.map((mode) => (
           <option key={mode} value={mode}>
-            {t(INDEX_MODIFIER_LABEL_KEY[mode], formatIndexShortcut(mode) ?? 'Disabled')}
+            {INDEX_MODIFIER_LABEL_KEY[mode]
+              ? t(INDEX_MODIFIER_LABEL_KEY[mode]!, formatIndexShortcut(mode) ?? 'Disabled')
+              : formatIndexShortcut(mode)}
           </option>
         ))}
       </select>

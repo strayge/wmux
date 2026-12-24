@@ -3,6 +3,7 @@ import {
   SHIFT_ENTER_SEQUENCE,
   handleShiftEnter,
   isBareCtrlLetter,
+  isTerminalClipboardKey,
   isLetterKey,
   isShiftEnter,
   type TerminalKeyEvent,
@@ -21,6 +22,21 @@ function keyEvent(over: Partial<TerminalKeyEvent> = {}): TerminalKeyEvent & { pr
     ...over,
   } as any;
 }
+
+describe('Mac terminal clipboard ownership', () => {
+  it('uses Command for copy and paste but preserves Windows Control behavior', () => {
+    for (const [letter, code] of [['c', 'KeyC'], ['v', 'KeyV']]) {
+      const command = keyEvent({ key: letter, code, shiftKey: false, metaKey: true });
+      const control = keyEvent({ key: letter, code, shiftKey: false, ctrlKey: true });
+      expect(isTerminalClipboardKey(command, letter, code, 'darwin')).toBe(true);
+      expect(isTerminalClipboardKey(control, letter, code, 'darwin')).toBe(false);
+      expect(isTerminalClipboardKey(control, letter, code, 'win32')).toBe(true);
+      expect(isTerminalClipboardKey(command, letter, code, 'win32')).toBe(false);
+      expect(isTerminalClipboardKey({ ...command, shiftKey: true }, letter, code, 'darwin')).toBe(false);
+      expect(isTerminalClipboardKey({ ...command, type: 'keyup' }, letter, code, 'darwin')).toBe(false);
+    }
+  });
+});
 
 describe('Shift+Enter (issue #119)', () => {
   it('matches a plain Shift+Enter keydown', () => {

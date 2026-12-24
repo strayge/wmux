@@ -238,7 +238,7 @@ export interface ResolveOptions {
  */
 export function resolveAgentBrowserBinary(opts: ResolveOptions): string | null {
   const { configured, env, platform, arch, exists, readFile } = opts;
-  if (configured) return exists(configured) ? configured : null;
+  if (configured) return (platform === 'win32' || path.posix.isAbsolute(configured)) && exists(configured) ? configured : null;
 
   const nativeName = platformBinaryName(platform, arch);
   for (const prefix of npmGlobalPrefixes(env, platform, readFile)) {
@@ -265,9 +265,11 @@ function readTextFile(p: string): string | null {
 }
 
 /** Real-filesystem probe used by every caller except tests. */
-function statExists(p: string): boolean {
+function statExists(p: string, platform: string): boolean {
   try {
-    return fs.statSync(p).isFile();
+    if (!fs.statSync(p).isFile()) return false;
+    if (platform !== 'win32') fs.accessSync(p, fs.constants.X_OK);
+    return true;
   } catch {
     return false;
   }
@@ -350,7 +352,7 @@ export function agentBrowserPath(configured?: string, force = false, deps: Agent
     env: deps.env ?? process.env,
     platform: deps.platform ?? process.platform,
     arch: deps.arch ?? process.arch,
-    exists: deps.exists ?? statExists,
+    exists: deps.exists ?? ((p) => statExists(p, deps.platform ?? process.platform)),
     readFile: deps.readFile ?? (deps.exists ? undefined : readTextFile),
   });
   cachedAt = now;

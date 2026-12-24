@@ -4,7 +4,7 @@
 // a DOM and a PTY bridge. Everything here is pure except the module-level
 // guard, which is the one piece that genuinely has to be process-wide.
 
-import { mergeResume, type ResumableAgent } from './agent-launcher';
+import { mergeResume, piResumeRequested, type ResumableAgent } from './agent-launcher';
 
 /** Mirrors CLAUDE_SESSION_ID_RE in src/main/claude-resume.ts. */
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
@@ -22,16 +22,17 @@ function isValidOmpHandle(id: unknown): id is string {
 
 /**
  * Mirrors the shape checks in isValidPiSessionFile (main/pi-resume.ts): an
- * absolute Windows or Linux `.jsonl` path with no traversal or control
- * characters. Main checks Windows containment; Linux paths are left to Pi
- * inside WSL, not checked against the Windows filesystem.
+ * absolute `.jsonl` path with no traversal or control characters. Main checks
+ * local containment and readability; only Windows leaves Linux paths to Pi
+ * inside WSL without a host filesystem check.
  */
-function isValidPiHandle(id: unknown): id is string {
+function isValidPiHandle(id: unknown, platform = 'win32'): id is string {
   if (typeof id !== 'string' || id.length === 0 || id.length > 4096) return false;
   // eslint-disable-next-line no-control-regex -- matching control characters is the point
   if (/[\u0000-\u001f\u007f"]/.test(id)) return false;
   if (!id.toLowerCase().endsWith('.jsonl')) return false;
-  if (!/^[a-zA-Z]:[\\/]/.test(id) && !(id.startsWith('/') && !id.startsWith('//') && !id.includes('\\'))) return false;
+  if (!(platform === 'win32' && /^[a-zA-Z]:[\\/]/.test(id))
+    && !(id.startsWith('/') && !id.startsWith('//') && !id.includes('\\'))) return false;
   return !/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(id);
 }
 
@@ -88,9 +89,10 @@ function applyResume(
   agent: ResumableAgent,
   id: string,
   shell?: string,
+  platform = 'win32',
 ): string[] | undefined {
   if (resumedSurfaces.has(surfaceId)) return base;
-  const next = mergeResume(base, agent, id, shell);
+  const next = mergeResume(base, agent, id, shell, platform);
   if (!next) return base;
   resumedSurfaces.add(surfaceId);
   return next;
@@ -133,6 +135,8 @@ export function withClaudeResume(opts: {
   piSessionFile?: string;
   piEnabled?: boolean;
   shell?: string;
+  platform?: string;
+  onPiResumeAttempt?: (file: string) => void;
 }): string[] | undefined {
   if (opts.surfaceId && forcedResumeSurfaces.delete(opts.surfaceId)) {
     opts = {
@@ -142,7 +146,7 @@ export function withClaudeResume(opts: {
   }
   const { base, surfaceId, claudeSessionId, enabled } = opts;
   if (!surfaceId) return base;
-  if (opts.piSessionFile) return withPiResume(base, surfaceId, opts);
+  if (opts.piSessionFile || (opts.platform === 'darwin' && opts.piSessionFile !== undefined)) return withPiResume(base, surfaceId, opts);
   if (opts.qwenSessionId) return withQwenResume(base, surfaceId, opts);
   if (opts.agySessionId) return withAgyResume(base, surfaceId, opts);
   if (opts.opencodeSessionId) return withOpencodeResume(base, surfaceId, opts);
@@ -207,14 +211,19 @@ function withPiResume(
   base: string[] | undefined,
   surfaceId: string,
   opts: {
-    piSessionFile?: string; piEnabled?: boolean; shell?: string; claudeSessionId?: string; codexSessionId?: string;
+    piSessionFile?: string; piEnabled?: boolean; shell?: string; platform?: string; claudeSessionId?: string; codexSessionId?: string;
     opencodeSessionId?: string; agySessionId?: string; qwenSessionId?: string; ompSessionId?: string;
+    onPiResumeAttempt?: (file: string) => void;
   },
 ): string[] | undefined {
   const file = opts.piSessionFile;
-  if (!opts.piEnabled || !isValidPiHandle(file)) return base;
+  if (!opts.piEnabled || file === undefined || !piResumeRequested(base)) return base;
   if (opts.claudeSessionId || opts.codexSessionId || opts.opencodeSessionId || opts.agySessionId || opts.qwenSessionId || opts.ompSessionId) return base;
-  return applyResume(base, surfaceId, 'pi', file, opts.shell);
+  // Retain failed intent too: main must refuse base `pi --continue`, not let
+  // a rejected handle silently pick another conversation.
+  if (opts.platform === 'darwin') opts.onPiResumeAttempt?.(file);
+  if (!isValidPiHandle(file, opts.platform)) return base;
+  return applyResume(base, surfaceId, 'pi', file, opts.shell, opts.platform);
 }
 
 /**

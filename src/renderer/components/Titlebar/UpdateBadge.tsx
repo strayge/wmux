@@ -15,8 +15,10 @@ import { useUpdate } from '../../hooks/useUpdate';
  * published without a usable artifact.
  */
 export default function UpdateBadge() {
-  const { update, state, trigger } = useUpdate();
+  const { supported, update, state, trigger } = useUpdate();
   const t = useT();
+
+  if (!supported) return null;
 
   // A download in flight is worth showing even before the poller has named a
   // version; otherwise the badge only exists once there's something to install.

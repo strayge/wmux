@@ -753,7 +753,7 @@ export function ExplorerPanel({ onClose, focusedPaneId, workspaceId, rootSurface
               {t('explorer.reveal', 'Reveal in File Explorer')}
             </div>
           )}
-          {!rootRemote && (
+          {!rootRemote && window.wmux?.system?.platform !== 'darwin' && (
             <div
               className="ctx-menu__item"
               role="menuitem"

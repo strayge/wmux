@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as path from 'path';
-import { AgentBrowserControl, uncertainNativeOutcome, type NativeCommandRunner } from '../../src/main/agent-browser-control';
+import { promises as fs } from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+import { AgentBrowserControl, uncertainNativeOutcome, type AgentBrowserControlDeps, type NativeCommandRunner } from '../../src/main/agent-browser-control';
 import type { RunResult } from '../../src/main/agent-browser-cli';
 import { sessionNameFor, type AgentSession } from '../../src/main/agent-browser-session';
 import type { SurfaceId } from '../../src/shared/types';
@@ -16,7 +19,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-function harness(id = 'surf-one') {
+function harness(id = 'surf-one', deps: AgentBrowserControlDeps = {}) {
   const surfaceId = id as SurfaceId;
   const session: AgentSession = { surfaceId, sessionName: sessionNameFor(surfaceId), streamPort: 9300, dashboardUrl: '' };
   const state = {
@@ -50,7 +53,9 @@ function harness(id = 'surf-one') {
   const readPort = vi.fn(async (file: string) => file.endsWith('.stream') ? state.streamPort : state.port);
   const probeBrowser = vi.fn(async (url: string) => state.live && url === state.cdpUrl);
   const onPause = vi.fn();
-  const control = new AgentBrowserControl(session, state.fingerprint.path, { run, fingerprint, readPort, probeBrowser, onPause });
+  const control = new AgentBrowserControl(session, state.fingerprint.path, {
+    platform: 'win32', run, fingerprint, readPort, probeBrowser, onPause, ...deps,
+  });
   const actions = () => calls.filter((argv) => argv[0] !== '--version' && argv.join(' ') !== 'session info' && argv.join(' ') !== 'get cdp-url');
   return { control, state, session, run, calls, actions, fingerprint, readPort, probeBrowser, onPause,
     setHook: (next: typeof hook) => { hook = next; } };
@@ -64,7 +69,104 @@ async function paused(h: ReturnType<typeof harness>): Promise<void> {
   expect(h.control.pauseMessage).toBeDefined();
 }
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+describe.skipIf(process.platform === 'win32')('AgentBrowserControl native Unix endpoint', () => {
+  let dir: string;
+  const servers: net.Server[] = [];
+  async function listen(file: string): Promise<void> {
+    const server = net.createServer();
+    servers.push(server);
+    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(file, resolve); });
+  }
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))));
+    if (dir) await fs.rm(dir, { recursive: true, force: true });
+  });
+  async function fixture(socket = true) {
+    dir = await fs.mkdtemp(path.join(process.platform === 'darwin' ? '/private/tmp' : os.tmpdir(), 'wmux-ab-'));
+    const h = harness('surf-one', { platform: 'darwin' });
+    h.state.socketDir = dir;
+    const file = path.join(dir, `${h.session.sessionName}.sock`);
+    if (socket) await listen(file);
+    return { ...h, file };
+  }
+
+  it('uses the same-user socket identity and .stream, never a .port fallback', async () => {
+    const h = await fixture();
+    await h.control.initialize();
+    await h.control.enqueue(run => run(['snapshot']));
+    expect(h.readPort.mock.calls.every(([file]) => file.endsWith('.stream'))).toBe(true);
+    expect(h.actions()).toEqual([['snapshot']]);
+    expect((await h.control.close(1000)).ok).toBe(true);
+  });
+
+  it.each(['missing', 'file', 'symlink', 'foreign'] as const)('refuses a %s endpoint even with valid port metadata', async kind => {
+    const h = await fixture(kind === 'foreign');
+    if (kind === 'file') await fs.writeFile(h.file, '41234');
+    if (kind === 'symlink') {
+      await listen(`${h.file}.target`);
+      await fs.symlink(`${h.file}.target`, h.file);
+    }
+    if (kind === 'foreign') {
+      const stat = await fs.lstat(h.file);
+      vi.spyOn(fs, 'lstat').mockResolvedValue({ ...stat, uid: stat.uid + 1, isSocket: () => true } as typeof stat);
+    }
+    await expect(h.control.initialize()).rejects.toThrow();
+    await expect(h.control.close(1000)).rejects.toThrow(/baseline/);
+    expect(h.actions()).toEqual([]);
+    expect(h.readPort.mock.calls.some(([file]) => file.endsWith('.port'))).toBe(false);
+    expect(h.calls.some(argv => argv.join(' ') === 'get cdp-url')).toBe(false);
+  });
+
+  it.each(['socket', 'file', 'symlink', 'missing', 'device'] as const)('fences a %s replacement before dispatch, recovery or close', async kind => {
+    const h = await fixture();
+    await h.control.initialize();
+    await fs.rename(h.file, `${h.file}.original`);
+    if (kind === 'socket') await listen(h.file);
+    if (kind === 'file') await fs.writeFile(h.file, '41234');
+    if (kind === 'symlink') await fs.symlink(`${h.file}.original`, h.file);
+    if (kind === 'device') {
+      const stat = await fs.lstat(`${h.file}.original`);
+      vi.spyOn(fs, 'lstat').mockResolvedValue({ ...stat, dev: stat.dev + 1, isSocket: () => true } as typeof stat);
+    }
+    await expect(h.control.enqueue(run => run(['click', '@e1']))).rejects.toThrow();
+    await expect(h.control.resume()).rejects.toThrow();
+    await expect(h.control.close(1000)).rejects.toThrow();
+    expect(h.actions()).toEqual([]);
+    expect(h.calls.filter(argv => argv.join(' ') === 'get cdp-url')).toHaveLength(1);
+  });
+
+  it.each([
+    ['stream', false], ['stream', true],
+    ['mismatch', false], ['mismatch', true],
+    ['unparseable', false], ['unparseable', true],
+  ] as const)('closes after %s initialization failure only when its proven socket is unchanged (replaced=%s)', async (failure, replaced) => {
+    const h = await fixture();
+    if (failure === 'stream') h.readPort.mockRejectedValue(new Error('Missing stream metadata'));
+    else h.state.localVersion = failure === 'mismatch' ? '0.42.0' : 'unparseable';
+    await expect(h.control.initialize()).rejects.toThrow(failure === 'stream' ? /Missing stream/ : /versions differ/);
+    if (replaced) {
+      await fs.rename(h.file, `${h.file}.original`);
+      await listen(h.file);
+      await expect(h.control.close(1000)).rejects.toThrow(/endpoint changed/);
+      expect(h.actions()).toEqual([]);
+    } else {
+      expect((await h.control.close(1000)).ok).toBe(true);
+      expect(h.actions()).toEqual([['close']]);
+    }
+    expect(h.readPort).toHaveBeenCalledTimes(failure === 'stream' ? 1 : 0);
+    expect(h.calls.some(argv => argv.join(' ') === 'get cdp-url')).toBe(false);
+  });
+
+  it('retains the stream-port guard on Darwin', async () => {
+    const h = await fixture();
+    await h.control.initialize();
+    h.state.streamPort++;
+    await expect(h.control.enqueue(run => run(['click', '@e1']))).rejects.toThrow(/stream port/);
+    expect(h.actions()).toEqual([]);
+  });
+});
 
 describe('AgentBrowserControl', () => {
   it('captures executable/version, coherent daemon, separate port files and exact browser endpoint after startup', async () => {

@@ -1,5 +1,7 @@
 # Remote workspace views: ssh targets and WSL folders
 
+This guide covers Windows-hosted remote and WSL views; macOS Apple Silicon builds are local-only.
+
 Two kinds of workspace pay a `wsl.exe` start for every call a view makes, and share one layer that
 keeps that cost down:
 

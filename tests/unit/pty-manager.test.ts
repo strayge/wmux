@@ -9,13 +9,13 @@ import { PtyManager, parseShellSpec, resolveSpawnCwd, resolveShell, resolveShell
 import { workspaceFallbackCwd } from '../../src/shared/paths';
 import type { SurfaceId } from '../../src/shared/types';
 
-const TEST_SHELL = 'cmd.exe';
+const TEST_SHELL = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
 const TEST_ENV = Object.fromEntries(
   Object.entries(process.env).filter(([, v]) => v !== undefined)
 ) as Record<string, string>;
 
 /**
- * These spawn REAL ConPTY processes, which is the point — the bugs this suite
+ * These spawn real PTYs (ConPTY on Windows), which is the point — the bugs this suite
  * exists for (#150's crash guard, the double-spawn guard, orphan reaping) all
  * live in node-pty's actual behaviour rather than in anything mockable.
  *
@@ -81,15 +81,16 @@ describe('PtyManager', { timeout: 60_000 }, () => {
 
   it('keeps the launch arguments when reattaching with different preferences', () => {
     const manager = makeManager();
+    const shell = `${TEST_SHELL} ${process.platform === 'win32' ? '/q' : '-i'}`;
     const created = manager.create({
-      shell: 'cmd.exe /q', cwd: process.env.USERPROFILE || 'C:\\', env: TEST_ENV,
+      shell, cwd: os.homedir(), env: TEST_ENV,
     });
-    expect(created.launchShell).toBe('cmd.exe /q');
+    expect(created.launchShell).toBe(shell);
     const reused = manager.create({
       surfaceId: created.id, shell: 'powershell.exe', cwd: process.env.USERPROFILE || 'C:\\', env: TEST_ENV,
     });
     expect(reused.reused).toBe(true);
-    expect(reused.launchShell).toBe('cmd.exe /q');
+    expect(reused.launchShell).toBe(shell);
   });
 
   it('inherits the WSL shell chosen for a POSIX cwd', () => {
@@ -97,7 +98,10 @@ describe('PtyManager', { timeout: 60_000 }, () => {
       pid: 0, onData: vi.fn(), onExit: vi.fn(), kill: vi.fn(),
     });
     const spawn = vi.spyOn(nodePty, 'spawn').mockReturnValue(fakePty as unknown as nodePty.IPty);
+    const isWindows = vi.spyOn(shellEnv, 'isWindows').mockReturnValue(true);
     const hasWsl = vi.spyOn(shellEnv, 'hasWsl').mockReturnValue(true);
+    const onPath = vi.spyOn(shellProbe, 'onPath').mockImplementation((name) => name === 'cmd.exe' ? name : undefined);
+    resetShellPathCache();
     try {
       const manager = makeManager();
       const created = manager.create({ shell: 'cmd.exe', cwd: '/home/user/project', env: TEST_ENV });
@@ -106,11 +110,14 @@ describe('PtyManager', { timeout: 60_000 }, () => {
       expect(spawn).toHaveBeenCalledWith('wsl.exe', expect.any(Array), expect.any(Object));
     } finally {
       spawn.mockRestore();
+      isWindows.mockRestore();
       hasWsl.mockRestore();
+      onPath.mockRestore();
+      resetShellPathCache();
     }
   });
 
-  it('lets a fresh ConPTY shell inherit the cursor below visible restored output', async () => {
+  it.skipIf(process.platform !== 'win32')('lets a fresh ConPTY shell inherit the cursor below visible restored output', async () => {
     const manager = makeManager();
     const terminal = new Terminal({ cols: 100, rows: 12, allowProposedApi: true });
     await new Promise<void>((resolve) => terminal.write('saved output\r\n[new session]\r\n', resolve));
@@ -167,7 +174,7 @@ describe('PtyManager', { timeout: 60_000 }, () => {
   // #434: clearing xterm alone leaves ConPTY's screen copy (and its cursor) on the
   // old bottom row, so the next echo is an absolute CUP back down there. clear()
   // re-bases ConPTY, and the echo lands on the one row xterm kept.
-  it('clear() re-bases ConPTY so input typed after a frontend clear echoes on the kept row', async () => {
+  it.skipIf(process.platform !== 'win32')('clear() re-bases ConPTY so input typed after a frontend clear echoes on the kept row', async () => {
     const manager = makeManager();
     const terminal = new Terminal({ cols: 80, rows: 12, allowProposedApi: true });
     const { id } = manager.create({
@@ -298,15 +305,14 @@ describe('PtyManager', { timeout: 60_000 }, () => {
   // commands typed by the RENDERER on a blind 600 ms timer. PtyManager now
   // types them itself once the cmd integration's OSC 133 prompt mark arrives,
   // and says it has taken them so no caller types them again.
-  it('runs startup commands in cmd once, after the prompt, and reports them consumed', async () => {
+  it('runs startup commands once, after the prompt, and reports them consumed', async () => {
     const manager = makeManager();
     const { id, startupCommandsConsumed } = manager.create({
       shell: TEST_SHELL,
-      cwd: process.env.USERPROFILE || 'C:\\',
+      cwd: os.homedir(),
       env: TEST_ENV,
-      // %WMUX% only expands if cmd EXECUTES the line; the echoed keystrokes
-      // still read `%WMUX%`, so the expanded form proves it ran.
-      startupCommands: ['echo STARTUP_%WMUX%_RAN'],
+      // Only the executed command expands the variable, not the echoed keystrokes.
+      startupCommands: [process.platform === 'win32' ? 'echo STARTUP_%WMUX%_RAN' : 'echo STARTUP_${WMUX}_RAN'],
     });
     expect(startupCommandsConsumed).toBe(true);
 
@@ -333,12 +339,13 @@ describe('PtyManager', { timeout: 60_000 }, () => {
   // through the same gated delivery as a cold start, exactly once.
   it('deliverCommands types into an already-running shell, once', async () => {
     const manager = makeManager();
-    const { id } = manager.create({ shell: TEST_SHELL, cwd: process.env.USERPROFILE || 'C:\\', env: { ...TEST_ENV, MANIFEST_PORT: '4000' } });
+    const { id } = manager.create({ shell: TEST_SHELL, cwd: os.homedir(), env: { ...TEST_ENV, MANIFEST_PORT: '4000' } });
     let out = '';
     const unsub = manager.onData(id, (d) => { out += d; });
     await firstData(manager, id);
     await new Promise((r) => setTimeout(r, 1500)); // well past the first prompt
-    expect(manager.deliverCommands(id, ['echo LATER_%MANIFEST_PORT%_RAN'])).toBe(true);
+    const command = process.platform === 'win32' ? 'echo LATER_%MANIFEST_PORT%_RAN' : 'echo LATER_${MANIFEST_PORT}_RAN';
+    expect(manager.deliverCommands(id, [command])).toBe(true);
     const deadline = Date.now() + 15_000;
     while (!out.includes('LATER_4000_RAN') && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));
@@ -450,7 +457,7 @@ describe('parseShellSpec (issue #78 — shell command lines with args)', () => {
   it('never splits an existing absolute path containing spaces', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux spec '));
     const exe = path.join(dir, 'my shell.exe');
-    fs.writeFileSync(exe, '');
+    fs.writeFileSync(exe, '', { mode: 0o755 });
     try {
       expect(parseShellSpec(exe)).toEqual({ command: exe, args: [] });
     } finally {
@@ -669,7 +676,7 @@ describe('shell path resolution is memoized (issue #176)', () => {
     // node-pty's opaque "File not found: " and a pane that dies on open. The
     // existsSync re-validation is what keeps the cache from causing that.
     const tmp = path.join(os.tmpdir(), `wmux-shell-cache-${process.pid}.exe`);
-    fs.writeFileSync(tmp, '');
+    fs.writeFileSync(tmp, '', { mode: 0o755 });
     try {
       vi.mocked(shellProbe.onPath).mockImplementation((name: string) => {
         probes.push(name);
@@ -697,7 +704,8 @@ describe('shell path resolution is memoized (issue #176)', () => {
     // default shell was memoized as; the next pane must not spawn that path.
     const before = path.join(os.tmpdir(), `wmux-default-old-${process.pid}.exe`);
     const after = path.join(os.tmpdir(), `wmux-default-new-${process.pid}.exe`);
-    fs.writeFileSync(before, '');
+    fs.writeFileSync(before, '', { mode: 0o755 });
+    if (process.platform !== 'win32') vi.stubEnv('SHELL', before);
     let current = before;
     try {
       vi.mocked(shellProbe.onPath).mockImplementation((name: string) =>
@@ -707,11 +715,13 @@ describe('shell path resolution is memoized (issue #176)', () => {
       expect(resolveShell(undefined)).toBe(before);
 
       fs.unlinkSync(before);
-      fs.writeFileSync(after, '');
+      fs.writeFileSync(after, '', { mode: 0o755 });
+      if (process.platform !== 'win32') vi.stubEnv('SHELL', after);
       current = after;
       expect(resolveShell(undefined)).toBe(after);
     } finally {
       for (const p of [before, after]) if (fs.existsSync(p)) fs.unlinkSync(p);
+      vi.unstubAllEnvs();
     }
   });
 
@@ -807,25 +817,28 @@ describe('WSL launch cwd', () => {
  * before `git worktree add` finished), so it cannot be trusted to still exist.
  */
 describe('resolveSpawnCwd', () => {
-  const home = process.env.USERPROFILE || 'C:\\';
+  const windowsHome = 'C:\\Users\\wmux-test';
+  const windowsEnv = { USERPROFILE: windowsHome } as NodeJS.ProcessEnv;
+  const home = process.platform === 'win32' ? windowsHome : os.homedir();
+  const env = { HOME: home, USERPROFILE: home } as NodeJS.ProcessEnv;
 
-  it('keeps a cwd that exists', () => {
+  it('keeps a native cwd that exists', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-cwd-'));
     try {
-      expect(resolveSpawnCwd(dir)).toBe(dir);
+      expect(resolveSpawnCwd(dir, process.platform, env)).toBe(dir);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('falls back when the cwd was deleted (the worktree case → error 267)', () => {
+  it('falls back when the cwd was deleted (the worktree case)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-cwd-'));
     fs.rmSync(dir, { recursive: true, force: true });
-    expect(resolveSpawnCwd(dir)).toBe(home);
+    expect(resolveSpawnCwd(dir, process.platform, env)).toBe(home);
   });
 
   it('falls back when the cwd never existed', () => {
-    expect(resolveSpawnCwd('C:\\definitely\\not\\here\\wmux-test')).toBe(home);
+    expect(resolveSpawnCwd('/definitely/not/here/wmux-test', 'darwin', env)).toBe(home);
   });
 
   it('falls back when the cwd is a file, not a directory', () => {
@@ -833,21 +846,19 @@ describe('resolveSpawnCwd', () => {
     const file = path.join(dir, 'not-a-dir.txt');
     fs.writeFileSync(file, 'x');
     try {
-      expect(resolveSpawnCwd(file)).toBe(home);
+      expect(resolveSpawnCwd(file, process.platform, env)).toBe(home);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it('falls back for a POSIX/WSL cwd (issue #60)', () => {
-    expect(resolveSpawnCwd('/home/user/project')).toBe(home);
+  it('keeps the Windows WSL fallback policy for a POSIX cwd', () => {
+    expect(resolveSpawnCwd('/home/user/project', 'win32', windowsEnv)).toBe(windowsHome);
   });
 
-  // Deliberately NOT node-pty's default any more (#214). Its default is "inherit
-  // the parent process's cwd", and wmux's own cwd is whatever the launcher gave
-  // it — C:\Windows\system32 for a Start-menu launch or an OS crash relaunch.
-  it('falls back for no cwd, rather than inheriting wmux\'s own (issue #214)', () => {
-    expect(resolveSpawnCwd(undefined)).toBe(home);
+  it('falls back for no cwd rather than inheriting the launcher cwd', () => {
+    expect(resolveSpawnCwd(undefined, 'win32', windowsEnv)).toBe(windowsHome);
+    expect(resolveSpawnCwd(undefined, 'darwin', env)).toBe(home);
   });
 });
 /**
@@ -911,15 +922,17 @@ describe('resolveShellForCwd (POSIX cwd → WSL shell)', () => {
     // the substring match. These are real install layouts: Cmder ships bash
     // under a "cmder" directory, and a path can contain "wsl" or "pwsh" for
     // reasons that have nothing to do with the executable at the end of it.
-    expect(resolveShellForCwd('C:\\tools\\cmder\\bin\\bash.exe', POSIX)).toBe('C:\\tools\\cmder\\bin\\bash.exe');
-    expect(resolveShellForCwd('C:\\Users\\wsl-admin\\bin\\bash.exe', POSIX)).toBe('C:\\Users\\wsl-admin\\bin\\bash.exe');
+    const cmder = path.resolve('tools', 'cmder', 'bin', 'bash.exe');
+    const wslAdmin = path.resolve('Users', 'wsl-admin', 'bin', 'bash.exe');
+    expect(resolveShellForCwd(cmder, POSIX)).toBe(cmder);
+    expect(resolveShellForCwd(wslAdmin, POSIX)).toBe(wslAdmin);
   });
 
   it('still classifies a real absolute PowerShell path', () => {
     // The flip side: narrowing to the basename must not stop recognising the
     // absolute pwsh path resolveShell now actually returns.
-    expect(resolveShellForCwd('C:\\Program Files\\PowerShell\\7\\pwsh.exe', POSIX)).toBe('wsl.exe');
-    expect(resolveShellForCwd('C:\\Windows\\System32\\cmd.exe', POSIX)).toBe('wsl.exe');
+    expect(resolveShellForCwd(path.resolve('Program Files', 'PowerShell', '7', 'pwsh.exe'), POSIX)).toBe('wsl.exe');
+    expect(resolveShellForCwd(path.resolve('Windows', 'System32', 'cmd.exe'), POSIX)).toBe('wsl.exe');
   });
 });
 
