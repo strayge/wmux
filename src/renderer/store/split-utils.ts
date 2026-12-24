@@ -267,20 +267,21 @@ export function findLeaf(
   return findLeaf(tree.children[0], paneId) ?? findLeaf(tree.children[1], paneId);
 }
 
-export function findSurfacePane(tree: SplitNode, surfaceId: SurfaceId): PaneId | null {
+export function findSurfaceInTree(tree: SplitNode, surfaceId: string): { paneId: PaneId; surface: SurfaceRef } | null {
   if (tree.type === 'leaf') {
-    return tree.surfaces.some((s) => s.id === surfaceId) ? tree.paneId : null;
+    const surface = tree.surfaces.find(s => s.id === surfaceId);
+    return surface ? { paneId: tree.paneId, surface } : null;
   }
-  return findSurfacePane(tree.children[0], surfaceId) ?? findSurfacePane(tree.children[1], surfaceId);
+  return findSurfaceInTree(tree.children[0], surfaceId) ?? findSurfaceInTree(tree.children[1], surfaceId);
 }
 
 export function findSurfaceOwner(
   workspaces: { id: WorkspaceId; splitTree: SplitNode }[],
   surfaceId: SurfaceId,
-): { workspaceId: WorkspaceId; paneId: PaneId } | null {
+): { workspaceId: WorkspaceId; paneId: PaneId; surface: SurfaceRef } | null {
   for (const ws of workspaces) {
-    const paneId = findSurfacePane(ws.splitTree, surfaceId);
-    if (paneId) return { workspaceId: ws.id, paneId };
+    const match = findSurfaceInTree(ws.splitTree, surfaceId);
+    if (match) return { workspaceId: ws.id, ...match };
   }
   return null;
 }

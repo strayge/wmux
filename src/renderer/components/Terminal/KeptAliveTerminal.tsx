@@ -60,7 +60,6 @@ export function TerminalHost() {
 }
 
 interface KeptAliveTerminalProps extends TerminalPaneProps {
-  surfaceId: string;
   /** Focus this terminal's pane; see the note on event bubbling above. */
   onActivate?: () => void;
 }

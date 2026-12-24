@@ -6,7 +6,7 @@ import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import { isValidAgyConversationId } from '../../src/main/agy-resume';
 import { AgentIdentityTracker } from '../../src/main/agent-identity';
 import { identifyAgentCommand } from '../../src/main/agent-argv';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import type { SurfaceId, SplitNode } from '../../src/shared/types';
 
@@ -25,10 +25,10 @@ function rpc(method: string, params: any): any {
   expect(handleAgentStateV2(method, params, value => { response = value; }, (_code, message) => { throw new Error(message); })).toBe(true);
   return response;
 }
-function restore(surface: any, agyEnabled = true) {
-  return withClaudeResume({ base: undefined, surfaceId: surface.id, claudeSessionId: surface.claudeSessionId,
-    codexSessionId: surface.codexSessionId, opencodeSessionId: surface.opencodeSessionId,
-    agySessionId: surface.agySessionId, agyEnabled, enabled: true, codexEnabled: true, opencodeEnabled: true });
+function restore(surface: any, agyEnabled = true, base?: string[]) {
+  return withAgentResume({ base, surface, preferences: {
+    restoreClaudeSessions: true, restoreCodexSessions: true, restoreOpencodeSessions: true, restoreAgySessions: agyEnabled,
+  } });
 }
 const savedAgy = (tree: unknown) => (stampAgentSessionIds(tree) as any).surfaces[0].agySessionId;
 beforeEach(() => { resetAgentState(); resetResumedSurfaces(); });
@@ -61,20 +61,19 @@ describe('agy per-tab restore', () => {
 
   it('is opt-in, and resumes once, after the shell setup', () => {
     expect(restore(terminal(SA, { agySessionId: AGY }), false)).toBeUndefined();
-    const options = { base: ['activate-env'], surfaceId: SA, claudeSessionId: undefined, enabled: true,
-      agySessionId: AGY, agyEnabled: true };
-    expect(withClaudeResume(options)).toEqual(['activate-env', `agy --conversation ${AGY}`]);
-    expect(withClaudeResume(options)).toBe(options.base);
+    const surface = terminal(SA, { agySessionId: AGY });
+    const base = ['activate-env'];
+    expect(restore(surface, true, base)).toEqual(['activate-env', `agy --conversation ${AGY}`]);
+    expect(restore(surface, true, base)).toBe(base);
   });
 
   // #302: a pane whose own startup command IS the launcher gets the resume
   // merged into it, flags kept; one that launches another agent gets nothing.
   it('merges into the pane\'s own agy launcher, and never types into another agent', () => {
-    const own = { base: ['agy --model fast'], surfaceId: SA, claudeSessionId: undefined, enabled: true,
-      agySessionId: AGY, agyEnabled: true };
-    expect(withClaudeResume(own)).toEqual([`agy --model fast --conversation ${AGY}`]);
-    const other = { ...own, surfaceId: SB, base: ['codex'] };
-    expect(withClaudeResume(other)).toBe(other.base);
+    expect(restore(terminal(SA, { agySessionId: AGY }), true, ['agy --model fast']))
+      .toEqual([`agy --model fast --conversation ${AGY}`]);
+    const other = ['codex'];
+    expect(restore(terminal(SB, { agySessionId: AGY }), true, other)).toBe(other);
   });
 
   it('types nothing when a tab carries two providers\' handles', () => {

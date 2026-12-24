@@ -7,7 +7,7 @@ import * as nodePty from 'node-pty';
 import { PtyManager, resetShellPathCache, shellProbe } from '../../src/main/pty-manager';
 import { pruneDeadPiSessions } from '../../src/main/pi-resume';
 import { deliverStartupCommandsWhenReady } from '../../src/main/startup-commands';
-import { forceResumeOnSpawn, resetResumedSurfaces, withClaudeResume } from '../../src/renderer/hooks/claude-resume-command';
+import { forceResumeOnSpawn, resetResumedSurfaces, withAgentResume } from '../../src/renderer/hooks/claude-resume-command';
 import type { SurfaceId } from '../../src/shared/types';
 
 vi.mock('node-pty', () => ({ spawn: vi.fn() }));
@@ -50,8 +50,9 @@ describe.runIf(process.platform === 'darwin')('Mac Pi restore at the actual PTY 
 
   function payload(handle = file, enabled = true, base = ['pi --continue'], shell = '/bin/zsh') {
     let attempted: string | undefined;
-    const startupCommands = withClaudeResume({ base, surfaceId: ID, claudeSessionId: undefined, enabled: false,
-      piSessionFile: handle, piEnabled: enabled, shell, platform: 'darwin',
+    const startupCommands = withAgentResume({ base,
+      surface: { id: ID, type: 'terminal', piSessionFile: handle },
+      preferences: { restorePiSessions: enabled }, shell, platform: 'darwin',
       onPiResumeAttempt: value => { attempted = value; },
     });
     return { shell, cwd: dir, env: {}, surfaceId: ID,

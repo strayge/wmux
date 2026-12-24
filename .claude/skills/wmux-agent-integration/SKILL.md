@@ -31,10 +31,10 @@ A provider's session handle goes from the agent's report, to `agent-state.ts`, t
 
 | Area | Files |
 |------|-------|
-| Main | `<agent>-resume.ts` (validator, stamp, prune), `agent-session-persistence.ts`, `agent-state.ts`, `agent-state-rpc.ts`, `index.ts` (startup prune, quit refusal) |
-| Shared | The `<agent>SessionId` field in `src/shared/types.ts` |
-| Pane | `store/split-utils.ts` (`applyMintedIds` drops the handle from a copied surface), `PaneWrapper.tsx`, `TerminalPane.tsx`, `hooks/useTerminal.ts` |
-| Launch | `hooks/claude-resume-command.ts`, `hooks/agent-launcher.ts` |
+| Main | `<agent>-resume.ts` (validator, prune), `agent-state.ts` (`SESSION_VALIDATORS`), `agent-state-rpc.ts`, `index.ts` (startup prune, quit refusal). `agent-session-persistence.ts` stamps all providers in one pass. |
+| Shared | The `SurfaceRef` field and `AGENT_SESSION_FIELD` mapping in `src/shared/types.ts` |
+| Pane | `store/split-utils.ts` (`applyMintedIds` drops the handle from a copied surface). Do not thread session props through React. |
+| Launch | `hooks/claude-resume-command.ts` (`withAgentResume` at PTY creation only), `hooks/agent-launcher.ts` |
 | Setting | `workspacePrefs.restore<Agent>Sessions` in `store/settings-slice.ts`, `WorkspaceSettings.tsx`, `i18n/locales/` |
 
 Rules every provider follows:

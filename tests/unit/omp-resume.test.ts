@@ -9,7 +9,7 @@ import { handleAgentStateV2 } from '../../src/main/agent-state-rpc';
 import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import { isValidOmpSessionId, pruneDeadOmpSessions } from '../../src/main/omp-resume';
 import { quoteOmpArg } from '../../src/renderer/hooks/agent-launcher';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import type { SurfaceId, SplitNode, SplitLeaf, SurfaceRef, PaneId } from '../../src/shared/types';
 
@@ -32,19 +32,9 @@ function rpc(method: string, params: Record<string, unknown>): unknown {
 }
 
 function restore(surface: SurfaceRef, ompEnabled = true, shell?: string, base?: string[]) {
-  return withClaudeResume({
-    base,
-    surfaceId: surface.id,
-    claudeSessionId: surface.claudeSessionId,
-    codexSessionId: surface.codexSessionId,
-    opencodeSessionId: surface.opencodeSessionId,
-    ompSessionId: surface.ompSessionId,
-    enabled: true,
-    codexEnabled: true,
-    opencodeEnabled: true,
-    ompEnabled,
-    shell,
-  });
+  return withAgentResume({ base, surface, shell, preferences: {
+    restoreClaudeSessions: true, restoreCodexSessions: true, restoreOpencodeSessions: true, restoreOmpSessions: ompEnabled,
+  } });
 }
 
 beforeEach(() => {

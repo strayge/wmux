@@ -16,7 +16,7 @@ import {
   PiSeqGate,
 } from '../../src/main/pi-resume';
 import { mergeResume } from '../../src/renderer/hooks/agent-launcher';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import type { SurfaceId, SplitLeaf, SurfaceRef, PaneId } from '../../src/shared/types';
 
@@ -55,15 +55,10 @@ const saved = (surfaceId: SurfaceId) =>
   stampAgentSessionIds(leaf([terminal(surfaceId)])).surfaces[0].piSessionFile;
 
 function restore(surface: SurfaceRef, opts: { enabled?: boolean; shell?: string; base?: string[]; platform?: string } = {}) {
-  return withClaudeResume({
+  return withAgentResume({
     base: opts.base,
-    surfaceId: surface.id,
-    claudeSessionId: surface.claudeSessionId,
-    enabled: true,
-    ompSessionId: surface.ompSessionId,
-    ompEnabled: true,
-    piSessionFile: surface.piSessionFile,
-    piEnabled: opts.enabled ?? true,
+    surface,
+    preferences: { restoreClaudeSessions: true, restoreOmpSessions: true, restorePiSessions: opts.enabled ?? true },
     shell: opts.shell,
     platform: opts.platform,
   });

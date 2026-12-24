@@ -4,7 +4,7 @@ import { reportAgentSession, getAgentState, resetAgentState } from '../../src/ma
 import { handleAgentStateV2 } from '../../src/main/agent-state-rpc';
 import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import { isValidOpencodeSessionId } from '../../src/main/opencode-resume';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import type { SurfaceId, SplitNode } from '../../src/shared/types';
 
@@ -22,9 +22,10 @@ function rpc(method: string, params: any): any {
   expect(handleAgentStateV2(method, params, value => { response = value; }, (_code, message) => { throw new Error(message); })).toBe(true);
   return response;
 }
-function restore(surface: any, opencodeEnabled = true) {
-  return withClaudeResume({ base: undefined, surfaceId: surface.id, claudeSessionId: surface.claudeSessionId,
-    codexSessionId: surface.codexSessionId, opencodeSessionId: surface.opencodeSessionId, opencodeEnabled, enabled: true, codexEnabled: true });
+function restore(surface: any, restoreOpencodeSessions = true, base?: string[]) {
+  return withAgentResume({ base, surface, preferences: {
+    restoreClaudeSessions: true, restoreCodexSessions: true, restoreOpencodeSessions,
+  } });
 }
 beforeEach(() => { resetAgentState(); resetResumedSurfaces(); });
 
@@ -74,10 +75,10 @@ describe('OpenCode per-tab restore (#290)', () => {
 
   it('is opt-in, and resumes once, after the shell setup', () => {
     expect(restore(terminal(SA, { opencodeSessionId: OC }), false)).toBeUndefined();
-    const options = { base: ['activate-env'], surfaceId: SA, claudeSessionId: undefined, enabled: true,
-      opencodeSessionId: OC, opencodeEnabled: true };
-    expect(withClaudeResume(options)).toEqual(['activate-env', `opencode -s ${OC}`]);
-    expect(withClaudeResume(options)).toBe(options.base);
+    const surface = terminal(SA, { opencodeSessionId: OC });
+    const base = ['activate-env'];
+    expect(restore(surface, true, base)).toEqual(['activate-env', `opencode -s ${OC}`]);
+    expect(restore(surface, true, base)).toBe(base);
   });
 
   it('types nothing when a tab carries two providers\' handles', () => {

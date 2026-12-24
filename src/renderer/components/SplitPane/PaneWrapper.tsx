@@ -272,13 +272,6 @@ export default function PaneWrapper({
               colorScheme={surface.colorScheme}
               startupCommands={surface.startupCommands}
               env={surface.env}
-              claudeSessionId={surface.claudeSessionId}
-              codexSessionId={surface.codexSessionId}
-              opencodeSessionId={surface.opencodeSessionId}
-              agySessionId={surface.agySessionId}
-              qwenSessionId={surface.qwenSessionId}
-              ompSessionId={surface.ompSessionId}
-              piSessionFile={surface.piSessionFile}
               focused={isFocused && isActive}
               visible={isVisible}
               showFindBar={findBarVisible && isFocused && isActive}

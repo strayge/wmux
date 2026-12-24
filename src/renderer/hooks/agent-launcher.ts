@@ -15,7 +15,7 @@
 //
 // Pure: no Electron, no Node, exercised straight from vitest.
 
-export type ResumableAgent = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'omp' | 'pi';
+import type { AgentSessionProvider } from '../../shared/types';
 
 /** Which quoting rules a pane's shell applies to the resume it is typed. */
 export type ShellFamily = 'powershell' | 'posix' | 'cmd';
@@ -75,9 +75,9 @@ const RESUMABLE = {
   omp: { executable: /^omp\d*$/, args: (id: string) => `--resume ${id}` },
   // Same for pi (#382): `pi --session <path>`, quoted by mergePiResume.
   pi: { executable: /^pi\d*$/, args: (id: string) => `--session ${id}` },
-} satisfies Record<ResumableAgent, { executable: RegExp; args: (id: string) => string }>;
+} satisfies Record<AgentSessionProvider, { executable: RegExp; args: (id: string) => string }>;
 /** The command typed when nothing in the pane launches an agent. */
-const LAUNCH_COMMAND: Record<ResumableAgent, string> = {
+const LAUNCH_COMMAND: Record<AgentSessionProvider, string> = {
   claude: 'claude --resume',
   codex: 'codex resume',
   opencode: 'opencode -s',
@@ -88,7 +88,7 @@ const LAUNCH_COMMAND: Record<ResumableAgent, string> = {
 };
 
 /** Agents whose handle is a file path, quoted for the pane's own shell. */
-function takesPath(agent: ResumableAgent): boolean {
+function takesPath(agent: AgentSessionProvider): boolean {
   return agent === 'omp' || agent === 'pi';
 }
 
@@ -116,8 +116,8 @@ function executableName(token: string): string | undefined {
 }
 
 /** Which agent, if any, an executable name means. */
-function agentNamed(name: string): ResumableAgent | undefined {
-  for (const [agent, spec] of Object.entries(RESUMABLE) as Array<[ResumableAgent, (typeof RESUMABLE)[ResumableAgent]]>) {
+function agentNamed(name: string): AgentSessionProvider | undefined {
+  for (const [agent, spec] of Object.entries(RESUMABLE) as Array<[AgentSessionProvider, (typeof RESUMABLE)[AgentSessionProvider]]>) {
     if (spec.executable.test(name)) return agent;
   }
   return undefined;
@@ -153,7 +153,7 @@ function tokensOf(command: string): string[] {
  * stepped over, with its own flags and verbs, because `npx -y opencode` and
  * `pnpm dlx codex` still start those agents.
  */
-export function launchedAgent(command: string): ResumableAgent | undefined {
+export function launchedAgent(command: string): AgentSessionProvider | undefined {
   const tokens = tokensOf(command);
   if (tokens.length === 0) return undefined;
   let index = 0;
@@ -174,7 +174,7 @@ export function launchedAgent(command: string): ResumableAgent | undefined {
 }
 
 /** The last startup command that launches an agent, if there is one. */
-export function lastAgentLauncher(commands: readonly string[]): { index: number; agent: ResumableAgent } | undefined {
+export function lastAgentLauncher(commands: readonly string[]): { index: number; agent: AgentSessionProvider } | undefined {
   for (let index = commands.length - 1; index >= 0; index--) {
     const agent = launchedAgent(commands[index]);
     if (agent) return { index, agent };
@@ -362,7 +362,7 @@ function mergePiResume(command: string, id: string, shell?: string): string | nu
  */
 export function mergeResume(
   base: readonly string[] | undefined,
-  agent: ResumableAgent,
+  agent: AgentSessionProvider,
   id: string,
   shell?: string,
   platform = 'win32',

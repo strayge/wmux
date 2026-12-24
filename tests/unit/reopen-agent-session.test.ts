@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { createWorkspaceSlice, WorkspaceSlice } from '../../src/renderer/store/workspace-slice';
 import { createSurfaceSlice, SurfaceSlice } from '../../src/renderer/store/surface-slice';
 import { createLeaf } from '../../src/renderer/store/split-utils';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { WorkspaceId, PaneId, SplitNode, SurfaceRef } from '../../src/shared/types';
 
 type TestStore = WorkspaceSlice & SurfaceSlice & { agentStates: Record<string, unknown> };
@@ -50,8 +50,10 @@ describe('Ctrl+Shift+T reopens the agent session of the most recently closed tab
     const reopened = useStore.getState().reopenClosedSurface(workspaceId, paneId)!;
     expect(surface(reopened).claudeSessionId).toBe(CLAUDE_ID);
 
-    const commands = withClaudeResume({ base: undefined, surfaceId: reopened, claudeSessionId: CLAUDE_ID, enabled: false });
+    const options = { base: undefined, surface: surface(reopened), preferences: { restoreClaudeSessions: false } };
+    const commands = withAgentResume(options);
     expect(commands).toEqual([`claude --resume ${CLAUDE_ID}`]);
+    expect(withAgentResume(options)).toBeUndefined();
   });
 
   it('maps a non-Claude provider to its own field', () => {
@@ -94,6 +96,8 @@ describe('Ctrl+Shift+T reopens the agent session of the most recently closed tab
     useStore.getState().closeSurface(workspaceId, paneId, plain);
     const reopened = useStore.getState().reopenClosedSurface(workspaceId, paneId)!;
     // Even handed an id, the pref still gates a surface nothing forced.
-    expect(withClaudeResume({ base: undefined, surfaceId: reopened, claudeSessionId: CLAUDE_ID, enabled: false })).toBeUndefined();
+    expect(withAgentResume({ base: undefined,
+      surface: { ...surface(reopened), claudeSessionId: CLAUDE_ID }, preferences: { restoreClaudeSessions: false },
+    })).toBeUndefined();
   });
 });

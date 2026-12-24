@@ -4,7 +4,7 @@ import { reportAgent, reportAgentSession, getAgentState, releaseAgent, resetAgen
 import { handleAgentStateV2 } from '../../src/main/agent-state-rpc';
 import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import { isValidCodexSessionId } from '../../src/main/codex-resume';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import { CodexSessionTracker } from '../../src/cli/codex-session-tracker';
 import type { SurfaceId, SplitNode } from '../../src/shared/types';
@@ -20,9 +20,8 @@ function rpc(method: string, params: any): any {
   expect(handleAgentStateV2(method, params, value => { response = value; }, (_code, message) => { throw new Error(message); })).toBe(true);
   return response;
 }
-function restore(surface: any, codexEnabled = true, enabled = true) {
-  return withClaudeResume({ base: undefined, surfaceId: surface.id, claudeSessionId: surface.claudeSessionId,
-    codexSessionId: surface.codexSessionId, codexEnabled, enabled });
+function restore(surface: any, restoreCodexSessions = true, restoreClaudeSessions = true, base?: string[]) {
+  return withAgentResume({ base, surface, preferences: { restoreClaudeSessions, restoreCodexSessions } });
 }
 beforeEach(() => { resetAgentState(); resetResumedSurfaces(); });
 
@@ -57,10 +56,10 @@ describe('Codex per-tab restore', () => {
   });
 
   it('resumes once on remount, and appends after shell setup', () => {
-    const options = { base: ['activate-env'], surfaceId: SA, claudeSessionId: undefined,
-      codexSessionId: A, enabled: false, codexEnabled: true };
-    expect(withClaudeResume(options)).toEqual(['activate-env', `codex resume ${A}`]);
-    expect(withClaudeResume(options)).toBe(options.base);
+    const surface = terminal(SA, { codexSessionId: A });
+    const base = ['activate-env'];
+    expect(restore(surface, true, false, base)).toEqual(['activate-env', `codex resume ${A}`]);
+    expect(restore(surface, true, false, base)).toBe(base);
   });
 
   it('keeps the ID if autosave happens before the restored agent reports', () => {

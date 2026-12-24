@@ -11,7 +11,7 @@ import {
   listKnownQwenSessionIds,
   pruneDeadQwenSessions,
 } from '../../src/main/qwen-resume';
-import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
+import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { mergeResume, launchedAgent } from '../../src/renderer/hooks/agent-launcher';
 
 const ID = '0f8e6b0c-3c1a-4a5e-9b7d-2a1c3e4f5a6b';
@@ -75,21 +75,26 @@ describe('qwen resume, renderer side', () => {
   beforeEach(() => resetResumedSurfaces());
 
   it('types qwen --resume once, only when enabled', () => {
-    const base = { base: undefined, surfaceId: 's1', claudeSessionId: undefined, enabled: true, qwenSessionId: ID };
-    expect(withClaudeResume({ ...base, qwenEnabled: false })).toBeUndefined();
-    expect(withClaudeResume({ ...base, qwenEnabled: true })).toEqual([`qwen --resume ${ID}`]);
-    expect(withClaudeResume({ ...base, qwenEnabled: true })).toBeUndefined();
+    const surface = { id: 'surf-1', type: 'terminal', qwenSessionId: ID } as const;
+    const restore = (restoreQwenSessions: boolean) => withAgentResume({
+      base: undefined, surface, preferences: { restoreClaudeSessions: true, restoreQwenSessions },
+    });
+    expect(restore(false)).toBeUndefined();
+    expect(restore(true)).toEqual([`qwen --resume ${ID}`]);
+    expect(restore(true)).toBeUndefined();
   });
 
   it('never resumes a tab that also carries another agent\'s handle', () => {
-    expect(withClaudeResume({
-      base: undefined, surfaceId: 's2', claudeSessionId: 'abc123DEF-456', enabled: true, qwenSessionId: ID, qwenEnabled: true,
+    expect(withAgentResume({
+      base: undefined, surface: { id: 'surf-2', type: 'terminal', claudeSessionId: 'abc123DEF-456', qwenSessionId: ID },
+      preferences: { restoreClaudeSessions: true, restoreQwenSessions: true },
     })).toBeUndefined();
   });
 
   it('refuses an edited session.json value', () => {
-    expect(withClaudeResume({
-      base: undefined, surfaceId: 's3', claudeSessionId: undefined, enabled: true, qwenSessionId: `${ID} && calc`, qwenEnabled: true,
+    expect(withAgentResume({
+      base: undefined, surface: { id: 'surf-3', type: 'terminal', qwenSessionId: `${ID} && calc` },
+      preferences: { restoreClaudeSessions: true, restoreQwenSessions: true },
     })).toBeUndefined();
   });
 

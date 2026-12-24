@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
+import type { SurfaceId } from '../../../shared/types';
 import { useTerminal } from '../../hooks/useTerminal';
 import FindBar from './FindBar';
 import CopyMode from './CopyMode';
@@ -10,7 +11,7 @@ import '../../styles/terminal.css';
 import '../../styles/prompt-marks.css';
 
 export interface TerminalPaneProps {
-  surfaceId?: string;
+  surfaceId: SurfaceId;
   shell?: string;
   cwd?: string;
   /** Per-surface color scheme override (issue #4). */
@@ -19,20 +20,6 @@ export interface TerminalPaneProps {
   startupCommands?: string[];
   /** Extra shell environment — workspace manifest panes (#284). */
   env?: Record<string, string>;
-  /** Claude Code session to resume on a restored pane (issue #186). */
-  claudeSessionId?: string;
-  /** Exact Codex conversation to resume, independently of Claude. */
-  codexSessionId?: string;
-  /** OpenCode session to resume on a restored pane (#290). */
-  opencodeSessionId?: string;
-  /** Antigravity CLI conversation to resume on a restored pane. */
-  agySessionId?: string;
-  /** Qwen Code session to resume on a restored pane. */
-  qwenSessionId?: string;
-  /** Omp session to resume on a restored pane. */
-  ompSessionId?: string;
-  /** pi session file to resume on a restored pane (#382). */
-  piSessionFile?: string;
   focused?: boolean;
   visible?: boolean;
   showFindBar?: boolean;
@@ -54,13 +41,6 @@ export default function TerminalPane({
   colorScheme,
   startupCommands,
   env,
-  claudeSessionId,
-  codexSessionId,
-  opencodeSessionId,
-  agySessionId,
-  qwenSessionId,
-  ompSessionId,
-  piSessionFile,
   focused = true,
   visible = true,
   showFindBar = false,
@@ -69,7 +49,7 @@ export default function TerminalPane({
   attachGeneration,
   fontZoom,
 }: TerminalPaneProps) {
-  const { terminalRef, searchAddonRef, xtermRef } = useTerminal({ surfaceId, shell, cwd, visible, focused, attachGeneration, fontZoom, colorScheme, startupCommands, env, claudeSessionId, codexSessionId, opencodeSessionId, agySessionId, qwenSessionId, ompSessionId, piSessionFile });
+  const { terminalRef, searchAddonRef, xtermRef } = useTerminal({ surfaceId, shell, cwd, visible, focused, attachGeneration, fontZoom, colorScheme, startupCommands, env });
 
   const [_lastQuery, setLastQuery] = useState('');
 

@@ -11,10 +11,10 @@ import { ProgressAddon } from '@xterm/addon-progress';
 import { useStore } from '../store';
 import { useT } from '../i18n';
 import type { Translator } from '../i18n/core';
-import { collectActiveTerminalSurfaceIds, findSurfaceOwner } from '../store/split-utils';
+import { collectActiveTerminalSurfaceIds, findSurfaceInTree, findSurfaceOwner } from '../store/split-utils';
 import { fireNotification } from '../utils/notifications';
 import { paneFontSize } from '../utils/wheel-zoom';
-import { SplitNode, SurfaceId, ThemeConfig, type InsertionResult } from '../../shared/types';
+import { SurfaceId, ThemeConfig, type InsertionResult } from '../../shared/types';
 import { UserColorScheme } from '../store/settings-slice';
 import { normalizeOscTitle, isConsoleDefaultTitle } from '../store/osc-title-slice';
 import { terminalBgAlpha } from '../store/backdrop';
@@ -73,7 +73,7 @@ import {
   release as releaseAnchor,
   releaseAll as releaseAllAnchors,
 } from '../utils/prompt-anchor';
-import { withClaudeResume } from './claude-resume-command';
+import { withAgentResume } from './claude-resume-command';
 import '@xterm/xterm/css/xterm.css';
 import { trackTerminal, markTerminalDisposed } from '../utils/terminal-census';
 import { setTerminalRenderPaused } from '../utils/terminal-render-pause';
@@ -86,7 +86,7 @@ declare global {
 }
 
 interface UseTerminalOptions {
-  surfaceId?: string;
+  surfaceId: SurfaceId;
   shell?: string;
   cwd?: string;
   /** Whether this terminal tab is currently visible (for refit on tab switch) */
@@ -112,25 +112,6 @@ interface UseTerminalOptions {
   startupCommands?: string[];
   /** Extra shell environment (manifest panes, #284); `${env:NAME}` is resolved in main. */
   env?: Record<string, string>;
-  /**
-   * Claude Code session this surface was running when the session was saved
-   * (issue #186). Only present on a restored tree, only honoured when
-   * `workspacePrefs.restoreClaudeSessions` is on, and only on the FIRST PTY
-   * this surface gets in this run — see `claude-resume-command.ts`.
-   */
-  claudeSessionId?: string;
-  /** Exact Codex conversation to resume, independently of Claude. */
-  codexSessionId?: string;
-  /** OpenCode session to resume on a restored pane (#290). */
-  opencodeSessionId?: string;
-  /** Antigravity CLI conversation to resume on a restored pane. */
-  agySessionId?: string;
-  /** Qwen Code session to resume on a restored pane. */
-  qwenSessionId?: string;
-  /** Omp session to resume on a restored pane. */
-  ompSessionId?: string;
-  /** pi session file to resume on a restored pane (#382). */
-  piSessionFile?: string;
 }
 
 interface UseTerminalResult {
@@ -140,20 +121,6 @@ interface UseTerminalResult {
   searchAddonRef: React.RefObject<SearchAddon | null>;
   /** The live PTY's id once attached; null before the first attach. */
   ptyIdRef: React.RefObject<string | null>;
-}
-
-function treeHasSurface(node: SplitNode, surfaceId: string): boolean {
-  if (node.type === 'leaf') return node.surfaces.some((surface) => surface.id === surfaceId);
-  return treeHasSurface(node.children[0], surfaceId) || treeHasSurface(node.children[1], surfaceId);
-}
-
-function findSurfaceLocation(node: SplitNode, surfaceId: string): { paneId: string } | null {
-  if (node.type === 'leaf') {
-    return node.surfaces.some((surface) => surface.id === surfaceId)
-      ? { paneId: node.paneId }
-      : null;
-  }
-  return findSurfaceLocation(node.children[0], surfaceId) || findSurfaceLocation(node.children[1], surfaceId);
 }
 
 // Auto-heal a stuck "Running" badge. A shell that emits "running" but is killed
@@ -166,7 +133,7 @@ function clearStuckRunningState(surfaceId: string): void {
   try {
     forgetSurfaceShellState(surfaceId);
     const store = useStore.getState();
-    const ws = store.workspaces.find((w) => treeHasSurface(w.splitTree, surfaceId));
+    const ws = store.workspaces.find((w) => findSurfaceInTree(w.splitTree, surfaceId));
     if (ws && ws.shellState === 'running') {
       store.updateWorkspaceMetadata(ws.id, { shellState: workspaceShellState(treeSurfaceIds(ws.splitTree), 'idle') });
     }
@@ -208,14 +175,11 @@ function snapshotSurfaceBuffer(
  * Main also returns the original effective launch spec on reattachment, so
  * inheritance preserves arguments even if workspace/default preferences changed.
  */
-function setResolvedShellForSurface(surfaceId: string | undefined, resolvedShell: string, launchShell: string): void {
-  if (!surfaceId || !resolvedShell) return;
+function setResolvedShellForSurface(surfaceId: SurfaceId, resolvedShell: string, launchShell: string): void {
+  if (!resolvedShell) return;
   const state = useStore.getState();
-  const workspace = state.workspaces.find((ws) => treeHasSurface(ws.splitTree, surfaceId));
-  if (!workspace) return;
-  const location = findSurfaceLocation(workspace.splitTree, surfaceId);
-  if (!location) return;
-  state.updateSurface(workspace.id, location.paneId as any, surfaceId as any, { resolvedShell, launchShell });
+  const owner = findSurfaceOwner(state.workspaces, surfaceId);
+  if (owner) state.updateSurface(owner.workspaceId, owner.paneId, surfaceId, { resolvedShell, launchShell });
 }
 
 /**
@@ -431,7 +395,7 @@ function mouseModesFor(surfaceId: string): MouseModeState {
 // on RemountSnapshotCache. Bounded, and only for surfaces still in the store.
 const surfaceBufferCache = new RemountSnapshotCache({
   capacity: 32,
-  isOpen: (surfaceId) => useStore.getState().workspaces.some((ws) => treeHasSurface(ws.splitTree, surfaceId)),
+  isOpen: (surfaceId) => useStore.getState().workspaces.some((ws) => findSurfaceInTree(ws.splitTree, surfaceId)),
 });
 
 // Live xterm instances keyed by surfaceId, so the pipe bridge can read screen
@@ -937,7 +901,7 @@ export async function fetchTheme(name: string): Promise<ThemeConfig> {
   }
 }
 
-export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = true, attachGeneration, fontZoom = 1, colorScheme, startupCommands, env, claudeSessionId, codexSessionId, opencodeSessionId, agySessionId, qwenSessionId, ompSessionId, piSessionFile }: UseTerminalOptions = {}): UseTerminalResult {
+export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = true, attachGeneration, fontZoom = 1, colorScheme, startupCommands, env }: UseTerminalOptions): UseTerminalResult {
   const t = useT();
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
@@ -970,20 +934,6 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
   // Read at spawn only, like the commands: a later edit applies to the next PTY.
   const envRef = useRef<Record<string, string> | undefined>(env);
   envRef.current = env;
-  const claudeSessionIdRef = useRef<string | undefined>(claudeSessionId);
-  claudeSessionIdRef.current = claudeSessionId;
-  const codexSessionIdRef = useRef<string | undefined>(codexSessionId);
-  codexSessionIdRef.current = codexSessionId;
-  const opencodeSessionIdRef = useRef<string | undefined>(opencodeSessionId);
-  opencodeSessionIdRef.current = opencodeSessionId;
-  const agySessionIdRef = useRef<string | undefined>(agySessionId);
-  agySessionIdRef.current = agySessionId;
-  const qwenSessionIdRef = useRef<string | undefined>(qwenSessionId);
-  qwenSessionIdRef.current = qwenSessionId;
-  const ompSessionIdRef = useRef<string | undefined>(ompSessionId);
-  ompSessionIdRef.current = ompSessionId;
-  const piSessionFileRef = useRef<string | undefined>(piSessionFile);
-  piSessionFileRef.current = piSessionFile;
   // Read by the bell handler (#335), whose closure outlives every render.
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -1146,7 +1096,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     if (surfaceId) terminalCloseCancellations.set(surfaceId, cancelClosed);
     const isCurrent = () => !disposed && !preparation.signal.aborted && xtermRef.current === terminal
       && (!surfaceId || (surfaceTerminalRegistry.get(surfaceId) === terminal
-        && useStore.getState().workspaces.some((ws) => treeHasSurface(ws.splitTree, surfaceId))));
+        && useStore.getState().workspaces.some((ws) => findSurfaceInTree(ws.splitTree, surfaceId))));
 
     // Create and load addons
     const fitAddon = new FitAddon();
@@ -1977,19 +1927,6 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       terminal.writeln('\x1b[33m[wmux] requested directory is unavailable; opened home without startup or resume commands.\x1b[0m');
     };
 
-    // Resolve effective shell: explicit (workspace) > user default preference > main-process fallback.
-    // Read prefs at spawn time so changing the default later doesn't re-spawn live PTYs.
-    const effectiveShell = withPreference(shell, useStore.getState().workspacePrefs.defaultShell);
-
-    // Same rule for the directory (issue #205): the surface's own cwd wins —
-    // a split inheriting its parent, "Open in wmux", `--cwd`, a restored
-    // session — and the preference only fills the hole that was otherwise left
-    // to node-pty's default (wherever wmux.exe was launched from). Read at
-    // spawn time for the same reason as the shell: changing it must not
-    // re-spawn the PTYs already running. Left as the user typed it; `~` and
-    // `%VAR%` are expanded in the main process by resolveSpawnCwd.
-    const effectiveCwd = withPreference(cwd, useStore.getState().workspacePrefs.defaultCwd);
-
     connectTerminalWithHistory({
       terminal, surfaceId, bridge: window.wmux?.terminalHistory, hold: replayHold,
       signal: preparation.signal, isCurrent, events: window.wmux.pty,
@@ -1999,24 +1936,21 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         // Cursor inheritance needs the geometry replay actually finished at,
         // including hidden panes where dimensions cannot currently be measured.
         const { cols, rows } = inheritCursor ? terminal : proposeInitialDims(fitAddon);
+        // History preparation may await I/O. Read the exact current surface
+        // only now; a parked React tree can still carry an old handle or a tab
+        // that was closed while preparation ran. Reattachment never comes here.
+        const state = useStore.getState();
+        const surface = findSurfaceOwner(state.workspaces, surfaceId)?.surface;
+        if (surface?.type !== 'terminal') throw new Error('Terminal surface is no longer available.');
+        // Explicit shell/cwd win; preferences fill only an absent value. Main
+        // expands directory variables and supplies the final shell fallback.
+        const effectiveShell = withPreference(shell, state.workspacePrefs.defaultShell);
+        const effectiveCwd = withPreference(cwd, state.workspacePrefs.defaultCwd);
         let attemptedPiSessionFile: string | undefined;
-        const spawnCommands = surfaceId && window.wmux.pty.has ? withClaudeResume({
+        const spawnCommands = window.wmux.pty.has ? withAgentResume({
           base: startupCommandsRef.current,
-          surfaceId,
-          claudeSessionId: claudeSessionIdRef.current,
-          enabled: useStore.getState().workspacePrefs.restoreClaudeSessions,
-          codexSessionId: codexSessionIdRef.current,
-          codexEnabled: useStore.getState().workspacePrefs.restoreCodexSessions,
-          opencodeSessionId: opencodeSessionIdRef.current,
-          opencodeEnabled: useStore.getState().workspacePrefs.restoreOpencodeSessions,
-          agySessionId: agySessionIdRef.current,
-          agyEnabled: useStore.getState().workspacePrefs.restoreAgySessions,
-          qwenSessionId: qwenSessionIdRef.current,
-          qwenEnabled: useStore.getState().workspacePrefs.restoreQwenSessions,
-          ompSessionId: ompSessionIdRef.current,
-          ompEnabled: useStore.getState().workspacePrefs.restoreOmpSessions,
-          piSessionFile: piSessionFileRef.current,
-          piEnabled: useStore.getState().workspacePrefs.restorePiSessions,
+          surface,
+          preferences: state.workspacePrefs,
           shell: effectiveShell,
           platform: window.wmux.system.platform,
           onPiResumeAttempt: file => { attemptedPiSessionFile = file; },
@@ -2041,7 +1975,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       abandoned: (created) => {
         // An in-flight create cannot be recalled. Kill only a genuinely new,
         // now-closed surface, never a PTY a replacement mount may have adopted.
-        const open = surfaceId && useStore.getState().workspaces.some((ws) => treeHasSurface(ws.splitTree, surfaceId));
+        const open = findSurfaceOwner(useStore.getState().workspaces, surfaceId);
         const replacement = surfaceId && surfaceTerminalRegistry.get(surfaceId);
         if (!created.reused && !open && (!replacement || replacement === terminal)) window.wmux.pty.kill(created.id);
       },
@@ -2058,7 +1992,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       // the focused terminal's onData fires, so this is the single source pane.
       const st = useStore.getState();
       if (st.broadcastInputActive && surfaceId && !dictationDelivery.isTargeted(surfaceId)) {
-        const ws = st.workspaces.find((w) => treeHasSurface(w.splitTree, surfaceId));
+        const ws = st.workspaces.find((w) => findSurfaceInTree(w.splitTree, surfaceId));
         if (ws) {
           for (const id of collectActiveTerminalSurfaceIds(ws.splitTree)) {
             window.wmux.pty.write(id, data);
