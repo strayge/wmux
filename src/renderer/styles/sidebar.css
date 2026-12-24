@@ -814,8 +814,6 @@
   opacity: 0.8;
   font-variant-numeric: tabular-nums;
 }
-.workspace-row__agent--done { opacity: 0.55; }
-.workspace-row__agent--done .workspace-row__agent-detail { color: #4caf50; opacity: 1; }
 
 /* ── Per-Claude-session sub-lines (2+ claude panes in one workspace) ── */
 .workspace-row__sessions {

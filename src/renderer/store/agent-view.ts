@@ -75,14 +75,13 @@ function declaredLine(surfaceId: string, a: ObserverAgent, now: number, t: T): W
   return {
     key: `${surfaceId}#${a.id}`,
     name: shell ? t('agentView.backgroundShell', 'shell') : a.name,
-    detail: a.done ? '✓' : parts.join(' · '),
+    detail: parts.join(' · '),
     done: a.done,
     toolUses: a.toolUses,
     ...(shell ? { shell: true } : {}),
   };
 }
 const MAX_LINES = 4;
-export const AGENT_LINGER_MS = 10_000;
 /** Key of the synthetic "+N more" summary line appended when the list overflows. */
 export const MORE_KEY = '__more';
 
@@ -108,7 +107,7 @@ function observerLines(surfaceId: string, activity: ObserverActivity | undefined
   return activity.agents.map(a => ({
     key: `${surfaceId}:${a.name}`,
     name: a.name,
-    detail: a.done ? '✓' : `⚒${a.toolUses} · ${a.tokens}`,
+    detail: `⚒${a.toolUses} · ${a.tokens}`,
     done: a.done,
     toolUses: a.toolUses,
   }));
@@ -116,29 +115,26 @@ function observerLines(surfaceId: string, activity: ObserverActivity | undefined
 
 function wmuxLine(surfaceId: string, paneId: PaneId, meta: AgentMeta | undefined): WorkspaceAgent | null {
   if (!meta) return null;
-  const done = meta.status === 'exited';
-  return { key: `wmux:${surfaceId}`, name: meta.label, detail: done ? '✓' : '', done, paneId };
+  return { key: `wmux:${surfaceId}`, name: meta.label, detail: '', done: meta.status === 'exited', paneId };
 }
 
 function summarize(ordered: WorkspaceAgent[], t: T): WorkspaceAgent[] {
   if (ordered.length <= MAX_LINES) return ordered;
   const shown = ordered.slice(0, MAX_LINES - 1);
   const hidden = ordered.slice(MAX_LINES - 1);
-  // Done observer agents contribute their toolUses too — the summary reads
-  // "work done by hidden agents", not "work in flight".
   const hiddenTools = hidden.reduce((sum, a) => sum + (a.toolUses ?? 0), 0);
   shown.push({
     key: MORE_KEY,
     name: t('agentView.moreSummary', '+{n} more').replace('{n}', String(hidden.length)),
     detail: hiddenTools > 0 ? `⚒${hiddenTools}` : '',
-    done: hidden.every(a => a.done),
+    done: false,
   });
   return shown;
 }
 
 /** Agent list of one workspace, plus true counts unaffected by the display cap. */
 export interface WorkspaceAgentsView {
-  /** Display lines, running first, capped at MAX_LINES (last may be "+N more"). */
+  /** Active display lines, capped at MAX_LINES (last may be "+N more"). */
   lines: WorkspaceAgent[];
   /** True number of merged agents, before summarize() truncates. */
   total: number;
@@ -150,9 +146,9 @@ export interface WorkspaceAgentsView {
 
 /**
  * Merge observer-parsed subagents and wmux-spawned agents of one workspace
- * into a single display list, running first, capped at MAX_LINES (3 agents +
- * one "+N more" summary when overflowing). `total`/`running` count the full
- * merged list so callers can report real numbers despite the cap.
+ * into an active-only display list, capped at MAX_LINES (3 agents + one
+ * "+N more" summary when overflowing). Completed history still contributes
+ * to `total`, but never occupies a row or the overflow summary.
  */
 export function agentsForWorkspace(
   splitTree: SplitNode,
@@ -171,29 +167,12 @@ export function agentsForWorkspace(
     if (wmux) merged.push(wmux);
   }
 
-  // Stable partition: running agents first, done ones after.
   const runningLines = merged.filter(a => !a.done);
-  const ordered = [...runningLines, ...merged.filter(a => a.done)];
   const shells = runningLines.filter(a => a.shell).length;
   return {
-    lines: summarize(ordered, t),
+    lines: summarize(runningLines, t),
     total: merged.filter(a => !a.shell).length,
     running: runningLines.length - shells,
     shells,
   };
-}
-
-/**
- * Linger state machine: agent lines stay visible while anything runs, then
- * linger AGENT_LINGER_MS after everything finished so the ✓s are seen, then
- * collapse. Pure — the caller stores doneAt and supplies the clock.
- */
-export function resolveAgentLinger(
-  allDone: boolean,
-  prevDoneAt: number | null,
-  now: number,
-): { visible: boolean; doneAt: number | null } {
-  if (!allDone) return { visible: true, doneAt: null };
-  const doneAt = prevDoneAt ?? now;
-  return { visible: now - doneAt <= AGENT_LINGER_MS, doneAt };
 }
