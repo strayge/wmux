@@ -86,6 +86,9 @@ import { parseOsc7Cwd } from '../shared/osc7';
 import * as os from 'os';
 import { sessionWindows, toRestorePayload, restoreAnswerFor } from './session-windows';
 import { loadSettings, saveSetting } from './settings-store';
+import { UPDATE_PREFS_KEY, normalizeUpdatePrefs } from '../shared/update-prefs';
+import { setAutoUpdaterEnabled } from './updater';
+import { setUpdateCheckerEnabled } from './update-checker';
 import { TerminalHistoryStore, TERMINAL_HISTORY_SETTINGS_KEY } from './terminal-history';
 import { TerminalHistoryIntegration } from './terminal-history-integration';
 import { TerminalHistoryHandoff } from './terminal-history-handoff';
@@ -1031,9 +1034,21 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.on('settings:get-all-sync', (event) => {
     event.returnValue = loadSettings();
   });
-  ipcMain.on(IPC_CHANNELS.SETTINGS_SET, (_event, key: string, value: unknown) => {
+  ipcMain.on(IPC_CHANNELS.SETTINGS_SET, (event, key: string, value: unknown) => {
     if (key === TERMINAL_HISTORY_SETTINGS_KEY) return;
-    saveSetting(key, value);
+    const saved = saveSetting(key, value);
+    if (key !== UPDATE_PREFS_KEY || process.platform !== 'win32') return;
+    if (!saved) {
+      // Roll back the optimistic checkbox rather than hiding a still-active updater.
+      event.reply(IPC_CHANNELS.UPDATE_PREFS_CHANGED, normalizeUpdatePrefs(loadSettings()[key]));
+      return;
+    }
+    const prefs = normalizeUpdatePrefs(value);
+    setAutoUpdaterEnabled(prefs.autoCheck);
+    setUpdateCheckerEnabled(prefs.autoCheck);
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.UPDATE_PREFS_CHANGED, prefs);
+    }
   });
 
   // Community translations (~/.wmux/locales/*.json, issue #147). Synchronous

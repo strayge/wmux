@@ -159,6 +159,9 @@ export const hi: Translation = {
   'settings.tab.browser': 'ब्राउज़र',
   'settings.tab.profiles': 'प्रोफ़ाइल',
   'settings.tab.shortcuts': 'शॉर्टकट',
+  'settings.general.updatesSection': 'अपडेट',
+  'settings.general.autoCheckUpdates': 'अपने आप अपडेट जाँचें',
+  'settings.general.autoCheckUpdatesDesc': 'नए संस्करण जाँचें और टाइटल बार में अपडेट बैज दिखाएँ। इसे बंद करने पर भी आप सहायता से अपडेट जाँच सकते हैं।',
   // सेटिंग्स — सामान्य पैनल
   'settings.general.languageSection': 'भाषा',
   'settings.general.language': 'इंटरफ़ेस भाषा',

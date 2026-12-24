@@ -162,6 +162,9 @@ export const zhTW: Translation = {
   'settings.tab.shortcuts': '快速鍵',
   'settings.tab.remote': '遠端',
   // 設定 — 一般面板
+  'settings.general.updatesSection': '更新',
+  'settings.general.autoCheckUpdates': '自動檢查更新',
+  'settings.general.autoCheckUpdatesDesc': '檢查新版本並在標題列顯示更新標記。關閉後，仍可在「說明」中檢查更新。',
   'settings.general.languageSection': '語言',
   'settings.general.language': '介面語言',
   'settings.general.languageHint': '變更立即生效。未翻譯的文字會回退為英文。',

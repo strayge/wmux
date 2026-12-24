@@ -158,6 +158,9 @@ export const nl: Translation = {
   'settings.tab.browser': 'Browser',
   'settings.tab.profiles': 'Profielen',
   'settings.tab.shortcuts': 'Sneltoetsen',
+  'settings.general.updatesSection': 'Updates',
+  'settings.general.autoCheckUpdates': 'Automatisch op updates controleren',
+  'settings.general.autoCheckUpdatesDesc': 'Op nieuwe versies controleren en de updatebadge in de titelbalk tonen. Als dit uitstaat, kun je nog steeds via Help op updates controleren.',
   'settings.general.languageSection': 'Taal',
   'settings.general.language': 'Interfacetaal',
   'settings.general.languageHint':

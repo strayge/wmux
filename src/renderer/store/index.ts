@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { UpdatePrefs } from '../../shared/update-prefs';
 import { WorkspaceSlice, createWorkspaceSlice } from './workspace-slice';
 import { SettingsSlice, createSettingsSlice } from './settings-slice';
 import { NotificationSlice, createNotificationSlice } from './notification-slice';
@@ -27,6 +28,13 @@ export const useStore = create<WmuxStore>()((...args) => ({
   ...createOscTitleSlice(...args),
   ...createBrowserTitleSlice(...args),
 }));
+
+// Reflect preferences saved in another window without writing them back.
+if (typeof window !== 'undefined') {
+  window.wmux?.settings?.onUpdatePrefsChanged?.((updatePrefs: UpdatePrefs) => {
+    useStore.setState({ updatePrefs });
+  });
+}
 
 // A removed logical browser retires its credentials. Hiding, hibernation and
 // moving between panel/tree retain the identity and never reach this close path.

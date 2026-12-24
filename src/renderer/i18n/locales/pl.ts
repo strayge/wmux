@@ -160,6 +160,9 @@ export const pl: Translation = {
   'settings.tab.profiles': 'Profile',
   'settings.tab.shortcuts': 'Skróty klawiszowe',
   // Ustawienia — panel Ogólne
+  'settings.general.updatesSection': 'Aktualizacje',
+  'settings.general.autoCheckUpdates': 'Automatycznie sprawdzaj aktualizacje',
+  'settings.general.autoCheckUpdatesDesc': 'Sprawdzaj nowe wersje i pokazuj plakietkę aktualizacji na pasku tytułu. Po wyłączeniu nadal możesz sprawdzać aktualizacje w Pomocy.',
   'settings.general.languageSection': 'Język',
   'settings.general.language': 'Język interfejsu',
   'settings.general.languageHint':

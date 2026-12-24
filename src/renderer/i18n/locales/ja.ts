@@ -160,6 +160,9 @@ export const ja: Translation = {
   'settings.tab.profiles': 'プロファイル',
   'settings.tab.shortcuts': 'ショートカット',
   // 設定 — 一般パネル
+  'settings.general.updatesSection': '更新',
+  'settings.general.autoCheckUpdates': '更新を自動的に確認',
+  'settings.general.autoCheckUpdatesDesc': '新しいバージョンを確認し、タイトルバーに更新バッジを表示します。オフでもヘルプから更新を確認できます。',
   'settings.general.languageSection': '言語',
   'settings.general.language': 'インターフェース言語',
   'settings.general.languageHint':

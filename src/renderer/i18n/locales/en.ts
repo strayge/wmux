@@ -204,6 +204,9 @@ export const en = {
   'settings.tab.shortcuts': 'Shortcuts',
   'settings.tab.remote': 'Remote',
   // Settings — General panel
+  'settings.general.updatesSection': 'Updates',
+  'settings.general.autoCheckUpdates': 'Automatically check for updates',
+  'settings.general.autoCheckUpdatesDesc': 'Check for new versions and show the titlebar update badge. When off, you can still check for updates in Help.',
   'settings.general.languageSection': 'Language',
   'settings.general.language': 'Interface language',
   'settings.general.languageHint':

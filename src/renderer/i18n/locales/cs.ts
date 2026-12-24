@@ -157,6 +157,9 @@ export const cs: Translation = {
   'settings.tab.profiles': 'Profily',
   'settings.tab.shortcuts': 'Klávesové zkratky',
   // Nastavení — panel Obecné
+  'settings.general.updatesSection': 'Aktualizace',
+  'settings.general.autoCheckUpdates': 'Automaticky kontrolovat aktualizace',
+  'settings.general.autoCheckUpdatesDesc': 'Kontrolovat nové verze a zobrazovat odznak aktualizace v horní liště. Po vypnutí můžete aktualizace nadále zkontrolovat v Nápovědě.',
   'settings.general.languageSection': 'Jazyk',
   'settings.general.language': 'Jazyk rozhraní',
   'settings.general.languageHint':

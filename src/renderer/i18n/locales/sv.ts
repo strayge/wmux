@@ -158,6 +158,9 @@ export const sv: Translation = {
   'settings.tab.browser': 'Webbläsare',
   'settings.tab.profiles': 'Profiler',
   'settings.tab.shortcuts': 'Genvägar',
+  'settings.general.updatesSection': 'Uppdateringar',
+  'settings.general.autoCheckUpdates': 'Sök efter uppdateringar automatiskt',
+  'settings.general.autoCheckUpdatesDesc': 'Sök efter nya versioner och visa uppdateringsmärket i namnlisten. När detta är av kan du fortfarande söka efter uppdateringar under Hjälp.',
   'settings.general.languageSection': 'Språk',
   'settings.general.language': 'Gränssnittsspråk',
   'settings.general.languageHint':

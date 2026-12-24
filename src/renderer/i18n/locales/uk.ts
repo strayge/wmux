@@ -160,6 +160,9 @@ export const uk: Translation = {
   'settings.tab.profiles': 'Профілі',
   'settings.tab.shortcuts': 'Сполучення клавіш',
   // Налаштування — панель «Загальні»
+  'settings.general.updatesSection': 'Оновлення',
+  'settings.general.autoCheckUpdates': 'Автоматично перевіряти оновлення',
+  'settings.general.autoCheckUpdatesDesc': 'Перевіряти нові версії та показувати значок оновлення в заголовку вікна. Якщо вимкнено, перевірити оновлення можна в розділі «Довідка».',
   'settings.general.languageSection': 'Мова',
   'settings.general.language': 'Мова інтерфейсу',
   'settings.general.languageHint':

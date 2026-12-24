@@ -1,5 +1,7 @@
 import { app, BrowserWindow, net } from 'electron';
 import { IPC_CHANNELS } from '../shared/types';
+import { UPDATE_PREFS_KEY, normalizeUpdatePrefs } from '../shared/update-prefs';
+import { loadSettings } from './settings-store';
 
 // wmux has two distinct update paths:
 //   1. updater.ts (electron-updater) — actually downloads/installs, now gated by a
@@ -92,9 +94,15 @@ export function fetchLatestRelease(): Promise<GithubRelease | null> {
   });
 }
 
+let initialized = false;
+let generation = 0;
+let firstCheck: ReturnType<typeof setTimeout> | undefined;
+let interval: ReturnType<typeof setInterval> | undefined;
+
 async function checkOnce(): Promise<void> {
+  const started = generation;
   const release = await fetchLatestRelease();
-  if (!release || release.draft || release.prerelease) return;
+  if (started !== generation || !interval || !release || release.draft || release.prerelease) return;
   const current = app.getVersion();
   if (compareVersions(release.tag_name, current) <= 0) return;
 
@@ -112,7 +120,22 @@ async function checkOnce(): Promise<void> {
   }
 }
 
+export function setUpdateCheckerEnabled(enabled: boolean): void {
+  if (!initialized) return;
+  if (enabled && process.env.WMUX_DISABLE_UPDATER !== '1') {
+    if (interval) return;
+    firstCheck = setTimeout(() => { checkOnce().catch(() => {}); }, FIRST_CHECK_DELAY_MS);
+    interval = setInterval(() => { checkOnce().catch(() => {}); }, CHECK_INTERVAL_MS);
+  } else {
+    generation++;
+    clearTimeout(firstCheck);
+    clearInterval(interval);
+    firstCheck = undefined;
+    interval = undefined;
+  }
+}
+
 export function initUpdateChecker(): void {
-  setTimeout(() => { checkOnce().catch(() => {}); }, FIRST_CHECK_DELAY_MS);
-  setInterval(() => { checkOnce().catch(() => {}); }, CHECK_INTERVAL_MS);
+  initialized = true;
+  setUpdateCheckerEnabled(normalizeUpdatePrefs(loadSettings()[UPDATE_PREFS_KEY]).autoCheck);
 }

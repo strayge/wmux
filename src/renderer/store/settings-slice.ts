@@ -1,4 +1,5 @@
 import { StateCreator } from 'zustand';
+import { UPDATE_PREFS_KEY, normalizeUpdatePrefs, type UpdatePrefs } from '../../shared/update-prefs';
 import { QuickLaunchProfile, SavedLayout } from '../../shared/types';
 import { DEFAULT_INACTIVE_PANE_DIM_PCT } from '../../shared/inactive-pane-dim';
 import { DEFAULT_FOCUSED_PANE_BORDER_PCT } from '../../shared/focused-pane-border';
@@ -29,6 +30,7 @@ import {
 // localStorage values forward on first launch.
 
 const STORAGE_KEYS = {
+  updatePrefs: UPDATE_PREFS_KEY,
   workspacePrefs:    'wmux-workspace-prefs',
   terminalPrefs:     'wmux-terminal-prefs',
   sidebarPrefs:      'wmux-sidebar-prefs',
@@ -1471,6 +1473,8 @@ export interface SettingsSlice {
   importStatus: string | null;
   importUndo: ImportUndo | null;
 
+  updatePrefs: UpdatePrefs;
+  setUpdatePrefs(prefs: Partial<UpdatePrefs>): void;
   setShortcut(action: ShortcutAction, binding: ShortcutBinding): void;
   resetShortcuts(): void;
   toggleSidebar(): void;
@@ -1522,6 +1526,14 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set) => ({
   // Brought up to SHORTCUT_DEFAULT_REV on load (#249) — see loadShortcuts.
   shortcuts:         loadShortcuts(),
   sidebarVisible:    true,
+  updatePrefs: normalizeUpdatePrefs(loadPersisted<UpdatePrefs>(STORAGE_KEYS.updatePrefs)),
+  setUpdatePrefs(prefs) {
+    set((state) => {
+      const updatePrefs = normalizeUpdatePrefs({ ...state.updatePrefs, ...prefs });
+      persist(STORAGE_KEYS.updatePrefs, updatePrefs);
+      return { updatePrefs };
+    });
+  },
   sidebarPrefs:      { ...DEFAULT_SIDEBAR_PREFS,      ...loadPersisted<SidebarPrefs>(STORAGE_KEYS.sidebarPrefs) },
   workspacePrefs:    { ...DEFAULT_WORKSPACE_PREFS,    ...loadPersisted<WorkspacePrefs>(STORAGE_KEYS.workspacePrefs) },
   terminalPrefs:     { ...DEFAULT_TERMINAL_PREFS,     ...loadPersisted<TerminalPrefs>(STORAGE_KEYS.terminalPrefs) },

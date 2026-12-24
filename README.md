@@ -58,7 +58,7 @@ Windows may show a SmartScreen warning for unsigned releases. Use the upstream r
 <details>
 <summary>Update controls</summary>
 
-Set `WMUX_DISABLE_UPDATER=1` to disable the updater. For unattended installer downloads, `WMUX_MIN_RELEASE_AGE_DAYS` sets the minimum release age (3 days by default). A manual update check bypasses that delay. Installing an update still requires confirmation.
+On Windows, turn off **Settings → General → Automatically check for updates** to skip background checks but keep manual checks in Help. Set `WMUX_DISABLE_UPDATER=1` to disable the updater. For unattended installer downloads, `WMUX_MIN_RELEASE_AGE_DAYS` sets the minimum release age (3 days by default). A manual update check bypasses that delay. Installing an update still requires confirmation.
 
 </details>
 

@@ -160,6 +160,9 @@ export const ru: Translation = {
   'settings.tab.profiles': 'Профили',
   'settings.tab.shortcuts': 'Горячие клавиши',
   // Настройки — панель «Основные»
+  'settings.general.updatesSection': 'Обновления',
+  'settings.general.autoCheckUpdates': 'Автоматически проверять обновления',
+  'settings.general.autoCheckUpdatesDesc': 'Проверять новые версии и показывать значок обновления в заголовке окна. Если выключено, проверить обновления можно в разделе «Справка».',
   'settings.general.languageSection': 'Язык',
   'settings.general.language': 'Язык интерфейса',
   'settings.general.languageHint':

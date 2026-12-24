@@ -158,6 +158,9 @@ export const de: Translation = {
   'settings.tab.browser': 'Browser',
   'settings.tab.profiles': 'Profile',
   'settings.tab.shortcuts': 'Tastenkürzel',
+  'settings.general.updatesSection': 'Updates',
+  'settings.general.autoCheckUpdates': 'Automatisch nach Updates suchen',
+  'settings.general.autoCheckUpdatesDesc': 'Nach neuen Versionen suchen und den Update-Hinweis in der Titelleiste anzeigen. Auch wenn dies deaktiviert ist, können Sie unter Hilfe nach Updates suchen.',
   'settings.general.languageSection': 'Sprache',
   'settings.general.language': 'Oberflächensprache',
   'settings.general.languageHint':

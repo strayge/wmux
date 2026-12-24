@@ -200,6 +200,9 @@ export const fr: Translation = {
   'settings.tab.browser': 'Navigateur',
   'settings.tab.profiles': 'Profils',
   'settings.tab.shortcuts': 'Raccourcis',
+  'settings.general.updatesSection': 'Mises à jour',
+  'settings.general.autoCheckUpdates': 'Rechercher automatiquement les mises à jour',
+  'settings.general.autoCheckUpdatesDesc': 'Recherche les nouvelles versions et affiche un indicateur dans la barre de titre. Si cette option est désactivée, vous pouvez toujours rechercher les mises à jour dans Aide.',
   'settings.general.languageSection': 'Langue',
   'settings.general.language': "Langue de l'interface",
   'settings.general.languageHint':

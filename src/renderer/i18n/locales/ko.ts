@@ -207,6 +207,9 @@ export const ko: Translation = {
   'settings.tab.profiles': '프로필',
   'settings.tab.shortcuts': '단축키',
   // 설정 — 일반 패널
+  'settings.general.updatesSection': '업데이트',
+  'settings.general.autoCheckUpdates': '자동으로 업데이트 확인',
+  'settings.general.autoCheckUpdatesDesc': '새 버전을 확인하고 제목 표시줄에 업데이트 배지를 표시합니다. 꺼도 도움말에서 업데이트를 확인할 수 있습니다.',
   'settings.general.languageSection': '언어',
   'settings.general.language': '인터페이스 언어',
   'settings.general.languageHint':

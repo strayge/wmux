@@ -159,6 +159,9 @@ export const tr: Translation = {
   'settings.tab.browser': 'Tarayıcı',
   'settings.tab.profiles': 'Profiller',
   'settings.tab.shortcuts': 'Kısayollar',
+  'settings.general.updatesSection': 'Güncellemeler',
+  'settings.general.autoCheckUpdates': 'Güncellemeleri otomatik denetle',
+  'settings.general.autoCheckUpdatesDesc': 'Yeni sürümleri denetler ve başlık çubuğunda güncelleme rozetini gösterir. Kapalıyken de Yardım bölümünden güncellemeleri denetleyebilirsiniz.',
   // Ayarlar — Genel panel
   'settings.general.languageSection': 'Dil',
   'settings.general.language': 'Arayüz dili',
