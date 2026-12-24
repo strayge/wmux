@@ -9,6 +9,14 @@
  */
 import * as path from 'path';
 
+export function getCliPath(): string {
+  try {
+    const { app } = require('electron') as typeof import('electron');
+    if (app.isPackaged) return path.join(process.resourcesPath, 'cli', 'wmux.js');
+  } catch { /* Not running in Electron. */ }
+  return path.join(__dirname, '../cli/wmux.js');
+}
+
 /**
  * Dir holding the `wmux`/`wmux.cmd` shims (each runs `node $WMUX_CLI`).
  *

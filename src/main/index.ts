@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
-import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
+import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, piNativeHost, reapOrphanedNativePi, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
 import { prepareAgentSpawn } from './agent-spawn-window';
 import { sequenceFrom, splitSequencedReport } from './ssh-detect';
 import { handleDetectionV2 } from './detection-rpc';
@@ -501,6 +501,7 @@ const windowManager = new WindowManager();
 // *last* window, which is how most people quit wmux and must still persist
 // everything for the next launch.
 windowManager.onWindowClosed = (id, webContentsId) => {
+  void piNativeHost.closeOwner({ windowId: id, webContentsId });
   clearFileGrants(webContentsId);
   terminalHistory.closeWindow(id, webContentsId, isQuitting, windowManager.getCount());
 };
@@ -1753,7 +1754,10 @@ app.whenReady().then(async () => {
   // Runs before the restore for tidiness only: the orphans are unrelated to the
   // PTYs about to be created, and the reap itself is async and unawaited so
   // startup never blocks on it.
-  if (process.platform === 'win32') reapOrphanedPtys();
+  if (process.platform === 'win32') {
+    reapOrphanedPtys();
+    reapOrphanedNativePi();
+  }
 
   // The agent-browser half of the same problem. A crashed wmux leaves its
   // sessions' Chromes resident for exactly the reason its PTY subtrees survive
@@ -2033,7 +2037,7 @@ app.whenReady().then(async () => {
     // each window keeps only notifications for surfaces it owns, so that one
     // would be dropped everywhere; sent surface-less, the active workspace
     // takes it as before. Only main knows which surfaces still exist.
-    if (cmd.command === 'notify' && cmd.surfaceId && !ptyManager.has(cmd.surfaceId as SurfaceId)) {
+    if (cmd.command === 'notify' && cmd.surfaceId && !ptyManager.has(cmd.surfaceId as SurfaceId) && !piNativeHost.has(cmd.surfaceId)) {
       broadcastMetadataUpdate({ ...cmd, surfaceId: '' });
       return;
     }
@@ -2695,6 +2699,7 @@ app.on('browser-window-created', (_event, win) => {
   win.on('session-end', () => {
     if (sessionEndHandled) return;
     sessionEndHandled = true;
+    void piNativeHost.stopAll().then(() => piNativeHost.forceAll());
     logDiagnostic('session-end', { ptys: ptyManager.count(), guard: isPtyCrashGuardInstalled() });
     ptyManager.killAll();
   });
@@ -2766,7 +2771,8 @@ app.on('will-quit', (event) => {
   // per agent pane — on Windows a dead parent does not take its descendants
   // with it, which is the whole of issue #139.
   const agentBrowserPending = !agentBrowserTornDown && agentBrowserNeedsTeardown();
-  const plan = planQuit({ ptysAtQuit, agentBrowserPending, alreadyDeferred: quitDeferred });
+  const nativePending = piNativeHost.pendingCount > 0;
+  const plan = planQuit({ ptysAtQuit, agentBrowserPending, nativePending, alreadyDeferred: quitDeferred });
 
   if (!plan.defer) return;   // nothing outstanding — let Electron unwind normally
   event.preventDefault();
@@ -2788,16 +2794,22 @@ app.on('will-quit', (event) => {
   // Bounded twice over. `teardownAgentBrowser` caps itself, and this timer caps
   // IT — because the one outcome worse than leaking a browser is a wmux the
   // user cannot quit.
+  // stopAll synchronously cancels reserved starts and begins abort-before-EOF.
+  const nativeShutdown = piNativeHost.stopAll().then(() => piNativeHost.forceAll());
+  const forceNative = setTimeout(() => { void piNativeHost.forceAll(); }, QUIT_TEARDOWN_BUDGET_MS);
   const forceQuit = setTimeout(leave, QUIT_TEARDOWN_BUDGET_MS + 2_000);
   const finish = (): void => {
+    clearTimeout(forceNative);
     clearTimeout(forceQuit);
     // The drain: the PTYs were killed at the top of this handler, so their exit
     // callbacks are already on their way. This is the window in which they can
     // land against a healthy environment instead of a dying one.
     setTimeout(leave, plan.drainMs);
   };
-  if (agentBrowserPending) teardownAgentBrowser(agentBrowserTeardownDeps).then(finish, finish);
-  else finish();
+  void Promise.allSettled([
+    nativeShutdown,
+    ...(agentBrowserPending ? [teardownAgentBrowser(agentBrowserTeardownDeps)] : []),
+  ]).then(finish, finish);
 });
 
 app.on('window-all-closed', () => {

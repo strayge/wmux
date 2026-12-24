@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
+import { restoreNativePiSessions, subscribePiMetadata } from './components/PiNative/open-pi';
 import { startGpuProbe } from './utils/gpu-watchdog';
 import { installWheelZoom, nextPaneZoom, paneIdAt } from './utils/wheel-zoom';
 import { useShallow } from 'zustand/react/shallow';
@@ -208,6 +209,7 @@ async function restoreAutoSaved(t: T, setWidth: SetWidth): Promise<'restored' | 
     const autoSaved = await window.wmux?.session?.loadAuto?.();
     if (autoSaved && Array.isArray(autoSaved.workspaces) && autoSaved.workspaces.length > 0) {
       useStore.getState().replaceAllWorkspaces(autoSaved.workspaces, autoSaved.activeIndex, t);
+      restoreNativePiSessions();
       if (autoSaved.sidebarWidth) setWidth(autoSaved.sidebarWidth);
       return 'restored';
     }
@@ -234,6 +236,7 @@ async function restoreNamedSession(t: T, setWidth: SetWidth): Promise<boolean> {
     const session = await window.wmux?.session?.loadStartupFallback(name);
     if (!session) return false;
     useStore.getState().replaceAllWorkspaces(session.workspaces, undefined, t);
+    restoreNativePiSessions();
     if (session.sidebarWidth) setWidth(session.sidebarWidth);
     if (session.terminalPrefs) useStore.getState().setTerminalPrefs(session.terminalPrefs);
     return true;
@@ -773,6 +776,11 @@ export default function App() {
   // Track when each workspace entered "running" state (for notification threshold)
   const runningStartTimes = useRef<Record<string, number>>({});
   // Browser URL tracking is now per-workspace via WorkspaceInfo.browserUrl
+
+  useEffect(() => {
+    const bridge = window.wmux?.piNative;
+    if (bridge) return subscribePiMetadata(bridge);
+  }, []);
 
   // Remote console (#254): answer main's terminal snapshot / modes requests for
   // the surfaces this window hosts. One IPC listener, no store subscription —
@@ -1565,6 +1573,7 @@ export default function App() {
     if (!session) return;
     const { replaceAllWorkspaces, setTerminalPrefs } = useStore.getState();
     replaceAllWorkspaces(session.workspaces, undefined, t);
+    restoreNativePiSessions();
     if (session.sidebarWidth) setSidebarWidth(session.sidebarWidth);
     if (session.terminalPrefs) setTerminalPrefs(session.terminalPrefs);
   }, [t]);
@@ -2222,6 +2231,7 @@ export default function App() {
 
       {commandPaletteOpen && (
         <CommandPalette
+          focusedPaneId={focusedPaneId}
           onClose={handlePaletteClose}
           onAction={handlePaletteAction}
         />

@@ -76,7 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const key of ['WMUX', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL']) {
+  for (const key of ['WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL']) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
   }
@@ -97,6 +97,12 @@ describe('#231 pi extension: activation', () => {
   it('is inert with no surface id', async () => {
     const pi = await extensionWith({ WMUX_SURFACE_ID: undefined });
     expect(pi.handlers.size).toBe(0);
+  });
+
+  it('keeps consented instructions but leaves RPC status and images to the native pane', async () => {
+    const pi = await extensionWith({ WMUX_NATIVE_PI: SURFACE, PI_IMAGE_PROTOCOL: undefined }, { instructions: 'rules', hooks: true });
+    expect([...pi.handlers.keys()]).toEqual(['before_agent_start']);
+    expect(process.env.PI_IMAGE_PROTOCOL).toBeUndefined();
   });
 
   it('enables iTerm2 images during extension loading inside wmux', async () => {

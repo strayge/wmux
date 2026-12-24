@@ -17,7 +17,7 @@ import { isPosixPath, expandPathVars } from '../shared/paths';
 import { PtyLedger } from './pty-ledger';
 import { attachErrorSink, installPtyCrashGuard } from './pty-crash-guard';
 import { powerShellShimDir } from './powershell-shim';
-import { getCliBinPath } from './cli-paths';
+import { getCliBinPath, getCliPath } from './cli-paths';
 import { codexShimDirs } from './codex-launcher';
 import { loadSettings } from './settings-store';
 import { getNodeRuntime } from './node-runtime';
@@ -399,20 +399,6 @@ function getShellIntegrationPath(): string {
   }
   return path.join(__dirname, '../../src/shell-integration');
 }
-
-function getCliPath(): string {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { app } = require('electron') as typeof import('electron');
-    if (app.isPackaged) {
-      return path.join(process.resourcesPath, 'cli', 'wmux.js');
-    }
-  } catch {
-    // Not running in Electron
-  }
-  return path.join(__dirname, '../cli/wmux.js');
-}
-
 
 function getShellType(shell: string): 'powershell' | 'cmd' | 'wsl' | 'zsh' | 'fish' | 'unknown' {
   // The basename, not the whole path. resolveShell used to hand back the bare

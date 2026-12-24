@@ -1,0 +1,138 @@
+/** Main and desktop share a projection, never a persisted RPC event log. */
+import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
+export type PiNativeTarget = { host: 'darwin'; cwd: string } | { host: 'windows'; cwd: string } | { host: 'wsl'; distro: string; cwd: string; user?: string };
+/** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
+export interface PiNativeLaunchContext { host: 'context'; shell?: string; cwd?: string; originSurfaceId?: string }
+export type PiNativeStart = PiNativeTarget | PiNativeLaunchContext;
+export interface PiNativeStartOptions { sessionFile?: string; restart?: boolean }
+export type PiRecord = { [key: string]: unknown; type: string };
+export interface PiMessage { role: string; content: string | PiRecord[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
+export interface PiEntry { id: string; message: PiMessage; complete: boolean }
+export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
+export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
+export interface PiProjection { conversation?: string; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiNativeSnapshot {
+  surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
+  /** Undefined preserves saved metadata; null explicitly clears it. */
+  sessionFile?: string | null;
+  phase: 'starting' | 'live' | 'stopping' | 'failed' | 'stopped'; projection: PiProjection; error?: string;
+}
+export interface PiNativeBatch { surfaceId: string; generation: string; events: { seq: number; event: PiRecord }[] }
+export type PiPromptDisposition = 'started' | 'queued' | 'handled';
+export interface PiNativeBridge {
+  start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
+  attach(id: string): Promise<PiNativeSnapshot | undefined>;
+  prompt(id: string, message: string): Promise<PiPromptDisposition>;
+  abort(id: string): Promise<void>;
+  models(id: string): Promise<PiModel[]>;
+  setModel(id: string, provider: string, modelId: string): Promise<PiModel>;
+  setThinking(id: string, level: PiThinkingLevel): Promise<void>;
+  dialog(id: string, generation: string, requestId: string, answer: { cancelled: true } | { value: string } | { confirmed: boolean }): Promise<void>;
+  stop(id: string): Promise<void>;
+  /** Subscribe BEFORE attach; discard sequences <= snapshot.seq, require the same generation. */
+  onEvents(callback: (batch: PiNativeBatch) => void): () => void;
+}
+export const emptyPiProjection = (): PiProjection => ({ entries: [], busy: false, dialogs: [] });
+
+/** A gap requires reattachment; a late batch must never overwrite a replacement. */
+export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBatch): PiNativeSnapshot {
+  if (batch.surfaceId !== snapshot.surfaceId || batch.generation !== snapshot.generation) return snapshot;
+  let next = snapshot;
+  for (const { seq, event } of batch.events) {
+    if (seq <= next.seq) continue;
+    if (seq !== next.seq + 1) throw new Error('Native Pi sequence gap; reattach');
+    next = { ...next, seq, projection: reducePiEvent(next.projection, event, `${next.generation}:${seq}`) };
+    if (event.type === 'session_metadata') next = { ...next, sessionFile: event.sessionFile as string | null };
+    if (event.type === 'runtime_target') next = { ...next, target: event.target as PiNativeTarget };
+    if (event.type === 'runtime_phase') next = { ...next, phase: event.phase as PiNativeSnapshot['phase'], error: event.error as string | undefined };
+  }
+  return next;
+}
+
+export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
+  if (event.type === 'conversation_reset') return { ...emptyPiProjection(), conversation: entryId };
+  const subagents = reducePiSubagents(state.subagents, event, state.entries);
+  if (subagents !== state.subagents) state = { ...state, subagents };
+  if (event.type === 'initial_history') {
+    const messages = event.messages as PiMessage[];
+    const consumed = new Set<string>();
+    const toolArgs = new Map<string, unknown>();
+    const history = messages.map((message, index) => {
+      // History stores arguments on the assistant's call, not on the result card.
+      if (message.role === 'assistant' && Array.isArray(message.content)) {
+        for (const block of message.content) {
+          if (block?.type === 'toolCall' && typeof block.id === 'string') toolArgs.set(block.id, block.arguments);
+        }
+      } else if (message.role === 'toolResult' && message.toolCallId && message.args === undefined && toolArgs.has(message.toolCallId)) {
+        message = { ...message, args: toolArgs.get(message.toolCallId) };
+      }
+      const sameBoundary = (candidate: PiMessage) => message.timestamp !== undefined && candidate.timestamp === message.timestamp && candidate.role === message.role;
+      const existing = state.entries.find(e => !consumed.has(e.id) && (message.toolCallId
+        ? e.message.toolCallId === message.toolCallId
+        : sameBoundary(e.message) && (e.complete
+          ? JSON.stringify(e.message) === JSON.stringify(message)
+          // A partial active message belongs to the newest matching history boundary.
+          : e.id === state.active && !messages.slice(index + 1).some(sameBoundary))));
+      if (existing) consumed.add(existing.id);
+      return existing ?? { id: message.toolCallId ? 'tool:' + message.toolCallId : `${entryId}:history:${index}`, message, complete: true };
+    });
+    return { ...state, entries: [...history, ...state.entries.filter(e => !consumed.has(e.id))] };
+  }
+  if (event.type === 'initial_state') return { ...state, busy: event.busy === true, model: event.model as PiModel | undefined };
+  if (event.type === 'session_details') return { ...state, model: event.model as PiModel | undefined, thinkingLevel: event.thinkingLevel as PiThinkingLevel | undefined, thinkingLevels: event.thinkingLevels as PiThinkingLevel[] | undefined, stats: event.stats as PiSessionStats | undefined };
+  if (event.type === 'thinking_level_changed') return { ...state, thinkingLevel: event.level as PiThinkingLevel };
+  if (event.type === 'model_changed') return { ...state, model: event.model as PiModel };
+  if (event.type === 'agent_start' || event.type === 'auto_retry_start' || event.type === 'compaction_start') return { ...state, busy: true };
+  if (event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual') return { ...state, busy: false };
+  if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(String(event.method))) {
+    return { ...state, dialogs: [...state.dialogs.filter(d => d.id !== event.id), event] };
+  }
+  if (event.type === 'extension_ui_request' && event.method === 'notify' && typeof event.message === 'string') {
+    return { ...state, notifications: [...(state.notifications ?? []), { id: entryId, message: event.message.slice(0, 4000), kind: ['warning', 'error'].includes(String(event.notifyType)) ? String(event.notifyType) : 'info' }].slice(-20) };
+  }
+  if (event.type === 'extension_ui_request' && event.method === 'setStatus' && typeof event.statusKey === 'string') {
+    const key = event.statusKey.slice(0, 200);
+    const statuses = (state.statuses ?? []).filter(s => s.key !== key);
+    if (typeof event.statusText === 'string') statuses.push({ key, text: event.statusText.slice(0, 1000) });
+    return { ...state, statuses: statuses.slice(-20) };
+  }
+  if (event.type === 'dialog_closed') return { ...state, dialogs: state.dialogs.filter(d => d.id !== event.id) };
+  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], statuses: [], active: undefined };
+  if (['tool_execution_start', 'tool_execution_update', 'tool_execution_end'].includes(event.type) && typeof event.toolCallId === 'string') {
+    const id = 'tool:' + event.toolCallId;
+    const old = state.entries.find(e => e.id === id);
+    if (old?.complete && event.type !== 'tool_execution_end') return state;
+    const result = (event.result ?? event.partialResult) as { content?: PiRecord[]; details?: unknown } | undefined;
+    const message: PiMessage = { ...old?.message, role: 'toolResult', toolCallId: event.toolCallId, toolName: event.toolName ?? old?.message.toolName, content: result?.content ?? old?.message.content ?? [], details: result?.details ?? old?.message.details, args: event.args ?? old?.message.args, isError: event.isError ?? old?.message.isError };
+    const entry = { id, message, complete: event.type === 'tool_execution_end' || !!old?.complete };
+    return { ...state, entries: old ? state.entries.map(e => e.id === id ? entry : e) : [...state.entries, entry] };
+  }
+  if (event.type === 'message_start' || event.type === 'message_end') {
+    const message = event.message as PiMessage;
+    if (!message || typeof message.role !== 'string') return state;
+    const active = state.entries.find(e => e.id === state.active && e.message.role === message.role
+      && (message.timestamp === undefined || e.message.timestamp === undefined || e.message.timestamp === message.timestamp));
+    const id = message.toolCallId ? 'tool:' + message.toolCallId : (event.type === 'message_end' ? active?.id : undefined) ?? entryId;
+    const old = state.entries.find(e => e.id === id);
+    const entry = { id, message: { ...old?.message, ...message }, complete: event.type === 'message_end' };
+    return { ...state, active: message.toolCallId ? state.active : event.type === 'message_start' ? id : state.active === id ? undefined : state.active, entries: old ? state.entries.map(e => e.id === id ? entry : e) : [...state.entries, entry] };
+  }
+  if (event.type !== 'message_update' || !state.active) return state;
+  const delta = event.assistantMessageEvent as PiRecord;
+  const index = delta?.contentIndex;
+  if (typeof delta?.type !== 'string' || !/^(text|thinking|toolcall)_(start|delta|end)$/.test(delta.type) || !Number.isSafeInteger(index) || (index as number) < 0 || (index as number) > 10000) return state;
+  return { ...state, entries: state.entries.map(entry => {
+    if (entry.id !== state.active) return entry;
+    const content = Array.isArray(entry.message.content) ? [...entry.message.content] : [];
+    const i = index as number;
+    const old = content[i];
+    const kind = delta.type.split('_')[0];
+    if (kind === 'text' || kind === 'thinking') {
+      content[i] = { type: kind, [kind]: delta.type.endsWith('_delta') ? String(old?.[kind] ?? '') + String(delta.delta ?? '') : String(delta.content ?? '') };
+    } else if (kind === 'toolcall') {
+      content[i] = delta.type === 'toolcall_end' ? delta.toolCall as PiRecord : { ...old, type: 'toolCall', id: delta.id ?? old?.id, name: delta.toolName ?? old?.name, argumentsText: String(old?.argumentsText ?? '') + String(delta.delta ?? '') };
+    } else return entry;
+    return { ...entry, message: { ...entry.message, content } };
+  }) };
+}

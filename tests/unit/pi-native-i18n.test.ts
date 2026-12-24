@@ -1,0 +1,161 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import PiNativePane from '../../src/renderer/components/PiNative/PiNativePane';
+import { applyUserLocales, makeT, type TranslationKey } from '../../src/renderer/i18n/core';
+import { en } from '../../src/renderer/i18n/locales/en';
+import { useStore } from '../../src/renderer/store';
+import { disposePiPresentation, piErrorText } from '../../src/renderer/utils/pi-native-presentation';
+import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
+import type { SurfaceId } from '../../src/shared/types';
+
+const id = 'pi-i18n-test';
+const localized = (key: TranslationKey) => `[L] ${en[key]}`;
+let root: Root, container: HTMLDivElement, snapshot: PiNativeSnapshot, bridge: PiNativeBridge;
+const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const click = (selector: string) => act(async () => find(selector).click());
+const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(el => el.textContent === text)!;
+const press = (target: HTMLElement, key: string) => act(async () => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+async function input(target: HTMLTextAreaElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(target, value);
+    target.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+const mount = () => act(async () => root.render(React.createElement(PiNativePane, { surface: { id: id as SurfaceId, type: 'pi' }, bridge })));
+
+beforeEach(() => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } },
+  });
+  applyUserLocales({ locales: [{ code: 'test-pi', strings: Object.fromEntries(Object.entries(en).filter(([key]) => key.startsWith('pi.')).map(([key, value]) => [key, `[L] ${value}`])) }] });
+  useStore.setState({ language: 'test-pi' });
+  snapshot = { surfaceId: id, generation: 'g', seq: 0, phase: 'live', projection: {
+    busy: true, dialogs: [], model: { provider: 'Provider', id: 'model-id', name: 'Provider model' }, thinkingLevel: 'high', thinkingLevels: ['high', 'future-level'],
+    statuses: [{ key: 'quota', text: 'Provider status: Stop' }], notifications: [{ id: 'n', kind: 'info', message: 'Provider notification: Stop' }],
+    entries: [{ id: 'm', complete: true, message: { role: 'assistant', content: 'Provider content: Stop / Native Pi exited' } }],
+  } };
+  bridge = {
+    attach: vi.fn(async () => snapshot), start: vi.fn(async () => snapshot), prompt: vi.fn(async () => 'queued'),
+    dialog: vi.fn(async () => {}), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    models: vi.fn(async () => []), setThinking: vi.fn(async () => {}), setModel: vi.fn(async () => ({ provider: 'Provider', id: 'model-id' })), onEvents: () => () => {},
+  };
+  (window as any).wmux = { piNative: bridge };
+  container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount()); container.remove(); disposePiPresentation(id);
+  applyUserLocales(undefined); useStore.setState({ language: 'en' }); vi.useRealTimers(); vi.restoreAllMocks();
+});
+
+describe('Native Pi application-owned translations', () => {
+  it('localizes chrome and known errors but preserves provider text and protocol model values', async () => {
+    snapshot.error = 'Native Pi exited';
+    await mount();
+    expect(find('section.pi-native').getAttribute('aria-label')).toBe(localized('pi.title'));
+    expect(find('.pi-native__busy').textContent).toBe(localized('pi.workingSteer'));
+    expect(find('.pi-native__markdown').textContent?.trim()).toBe('Provider content: Stop / Native Pi exited');
+    expect(find('.pi-native__model').textContent).toContain('Provider model');
+    expect(container.textContent).toContain('Provider status: Stop');
+    expect(container.textContent).toContain('Provider notification: Stop');
+    expect(find('.pi-native__notice').textContent).toBe(localized('pi.error.exited'));
+    await click(`[aria-label="${localized('pi.selectThinking')}"]`);
+    expect(button(localized('pi.thinking.high'))).toBeDefined();
+    expect(button('future-level')).toBeDefined();
+    await act(async () => button(localized('pi.thinking.high')).click());
+    expect(bridge.setThinking).toHaveBeenCalledWith(id, 'high');
+    await click(`[aria-label="${localized('pi.selectModel')}"]`);
+    expect(find('input[type="search"]').getAttribute('placeholder')).toBe(localized('pi.filterModels'));
+    expect(document.body.textContent).toContain(localized('pi.noModels'));
+    const t = makeT('test-pi');
+    expect(piErrorText("Error: Error invoking remote method 'pi-native:start': Error: Native Pi exited", t)).toBe(localized('pi.error.exited'));
+    expect(piErrorText('Error: Provider failure $& at /raw/path', t)).toBe('Error: Provider failure $& at /raw/path');
+    expect(piErrorText('Native Pi exited: raw diagnostic', t)).toBe('Native Pi exited: raw diagnostic');
+    expect(piErrorText(en['pi.error.launcherMissing'], t)).toBe(localized('pi.error.launcherMissing'));
+  });
+
+  it('localizes known notification kinds without changing provider text or unknown kinds', async () => {
+    snapshot.projection.notifications = [
+      { id: 'info', kind: 'info', message: 'Provider info' },
+      { id: 'warning', kind: 'warning', message: 'Provider warning' },
+      { id: 'error', kind: 'error', message: 'Provider error' },
+      { id: 'unknown', kind: '__proto__', message: 'Provider future kind' },
+    ];
+    const raw = structuredClone(snapshot.projection.notifications);
+    await mount();
+    expect(Array.from(container.querySelectorAll('.pi-native__notice > div'), el => el.textContent)).toEqual([
+      '[L] Info: Provider info', '[L] Warning: Provider warning', '[L] Error: Provider error', '__proto__: Provider future kind',
+    ]);
+    expect(snapshot.projection.notifications).toEqual(raw);
+  });
+
+  it('expires translated acceptance notices across a language switch, never error text that resembles acceptance', async () => {
+    vi.useFakeTimers();
+    await mount();
+    const editor = find<HTMLTextAreaElement>('.pi-native__composer textarea');
+    await input(editor, 'Keep the original prompt'); await press(editor, 'Enter');
+    expect(bridge.prompt).toHaveBeenCalledWith(id, 'Keep the original prompt');
+    expect(container.textContent).toContain(localized('pi.accepted.queued'));
+    await act(async () => useStore.setState({ language: 'en' }));
+    expect(container.textContent).toContain('Accepted: queued');
+    await act(async () => vi.advanceTimersByTime(3501));
+    expect(container.textContent).not.toContain('Accepted: queued');
+    vi.mocked(bridge.prompt).mockRejectedValueOnce(Error('Accepted: provider diagnostic $&'));
+    await input(editor, 'Try again'); await press(editor, 'Enter');
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(container.textContent).toContain('Accepted: provider diagnostic $&');
+  });
+
+  it('localizes dialog controls and acknowledgement without changing provider titles or answers', async () => {
+    vi.useFakeTimers();
+    snapshot.projection.dialogs = [{ id: 'confirm', method: 'confirm', title: 'Provider question', message: 'Provider explanation' }];
+    await mount();
+    expect(find('.pi-native__dialog').getAttribute('aria-label')).toBe('Provider question');
+    expect(container.textContent).toContain('Provider explanation');
+    await act(async () => button(localized('pi.dialog.yes')).click());
+    expect(bridge.dialog).toHaveBeenCalledWith(id, 'g', 'confirm', { confirmed: true });
+    expect(container.textContent).toContain(localized('pi.dialog.responseSent'));
+    await act(async () => useStore.setState({ language: 'en' }));
+    expect(container.textContent).toContain(en['pi.dialog.responseSent']);
+    await act(async () => vi.advanceTimersByTime(3501));
+    expect(container.textContent).not.toContain(en['pi.dialog.responseSent']);
+  });
+
+  it('localizes subagent observations and image controls without changing their content', async () => {
+    snapshot.projection.subagents = [{ id: 'child', name: 'Provider child $&', status: 'accepted', prompt: 'Provider task', result: 'Provider result', toolUses: 3 }];
+    snapshot.projection.entries = [{ id: 'img', complete: true, message: { role: 'toolResult', content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }] } }];
+    await mount();
+    expect(find('.pi-native__entry img').getAttribute('alt')).toBe(localized('pi.image.output'));
+    await act(async () => button(localized('pi.image.viewFullSize')).click());
+    expect(find('dialog').getAttribute('aria-label')).toBe(localized('pi.image.fullSize'));
+    await act(async () => button(localized('pi.image.close')).click());
+    await click('button.pi-native__subagent-summary'); await click('.pi-native__subagent-row button');
+    expect(find('.pi-native__child h3').textContent).toBe('[L] Provider child $& · details / results');
+    expect(find('.pi-native__child').textContent).toContain(localized('pi.subagents.liveUnavailable'));
+    expect(find('.pi-native__child').textContent).toContain('Provider task');
+    expect(find('.pi-native__child').textContent).toContain('Provider result');
+    expect(find('.pi-native__child').textContent).toContain('[L] 3 tool uses');
+  });
+
+  it('localizes missing subagent names and structured turn limits, not matching provider literals', async () => {
+    snapshot.projection.subagents = [
+      { id: 'unnamed', status: 'completed', turnLimit: true, activity: 'Wrapped up at turn limit' },
+      { id: 'provider', name: 'Agent', status: 'unknown' },
+    ];
+    const raw = structuredClone(snapshot.projection.subagents);
+    await mount(); await click('button.pi-native__subagent-summary');
+    expect(Array.from(container.querySelectorAll('.pi-native__subagent-name'), el => el.textContent).sort()).toEqual(['Agent', localized('pi.subagents.fallbackName')]);
+    await click('[aria-label="[L] Open [L] Subagent"]');
+    expect(find('.pi-native__child h3').textContent).toBe('[L] [L] Subagent · details / results');
+    expect(Array.from(container.querySelectorAll('.pi-native__child p'), el => el.textContent)).toContain('Wrapped up at turn limit');
+    expect(find('.pi-native__child').textContent).toContain(localized('pi.subagents.turnLimit'));
+    await act(async () => useStore.setState({ language: 'en' }));
+    expect(find('.is-selected .pi-native__subagent-name').textContent).toBe('Subagent');
+    expect(find('.pi-native__child h3').textContent).toBe('Subagent · details / results');
+    expect(snapshot.projection.subagents).toEqual(raw);
+  });
+});

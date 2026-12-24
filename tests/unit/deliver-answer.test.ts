@@ -44,6 +44,12 @@ describe('deliverAnswer (#254)', () => {
     expect(await deliverAnswer(SID, 'allow', p)).toEqual({ ok: true });
   });
 
+  it('native attention has no terminal choices and cannot reach the PTY writer', async () => {
+    reportAgent(SID, { awaitingHuman: true, reason: 'Answer in the native Pi pane', runDepth: 0, choices: [] });
+    expect(await deliverAnswer(SID, 'yes', currentPromptId(SID)!)).toEqual({ ok: false, reason: 'no-choices' });
+    expect(written).toEqual([]); expect(getAgentState(SID)?.state).toBe('blocked');
+  });
+
   it('writes the declared payload and answers only { ok: true }', async () => {
     block();
     const res = await deliverAnswer(SID, 'allow');

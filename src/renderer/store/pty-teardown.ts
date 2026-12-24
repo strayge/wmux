@@ -18,6 +18,7 @@
  * stays testable in Node.
  */
 import { SplitNode, SurfaceRef } from '../../shared/types';
+import { disposePiPresentation } from '../utils/pi-native-presentation';
 import { beginAgentBrowserHandoff, clearAgentBrowserHandoff, closeAgentBrowserHandoff, invalidateAgentBrowserReadback } from './agent-browser-handoff';
 
 /**
@@ -39,10 +40,18 @@ export const SURFACE_CLOSED_EVENT = 'wmux:surface-closed';
  *  `PtyManager.kill` no-ops on an unknown/already-dead id, so double-calls (e.g.
  *  a legacy UI kill + the store kill) are harmless. */
 export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type' | 'browserEngine'>): void {
+  disposePiPresentation(surface.id);
   announceSurfaceClosed(surface.id);
   if (surface.type === 'browser') {
     if (surface.browserEngine === 'agent') beginAgentBrowserHandoff(surface.id);
     closeAgentBrowserHandoff(surface.id);
+  }
+  if (surface.type === 'pi') {
+    try {
+      void (globalThis as { window?: { wmux?: { piNative?: { stop?: (id: string) => Promise<void> } } } }).window
+        ?.wmux?.piNative?.stop?.(surface.id)?.catch(() => {});
+    } catch { /* preload unavailable */ }
+    return;
   }
   if (surface.type !== 'terminal') return;
   try {
@@ -110,7 +119,7 @@ export function killDroppedSurfaces(outgoing: SplitNode[], incoming: SplitNode[]
     if (tree.type === 'leaf') {
       for (const surface of tree.surfaces) {
         const next = kept.get(surface.id);
-        if (!next) killSurfacePty(surface);
+        if (!next || surface.type === 'pi' && next.type !== 'pi') killSurfacePty(surface);
         else if (surface.type === 'browser' && surface.browserEngine === 'agent'
           && (next.type !== 'browser' || next.browserEngine !== 'agent')) {
           void beginAgentBrowserHandoff(surface.id);

@@ -37,9 +37,12 @@ export function isPosixPath(p: string): boolean {
  * directory on the current drive — and the pane would open somewhere plausible
  * and wrong. Left as-is it fails the stat downstream, which falls back to the
  * home directory AND logs the path it could not use.
+ *
+ * Captured machine paths can opt out of trimming with `trim: false`: whitespace
+ * in a WSL UNC directory is part of its identity, not a settings paste artefact.
  */
-export function expandPathVars(p: string, env: Record<string, string | undefined>): string {
-  let out = p.trim();
+export function expandPathVars(p: string, env: Record<string, string | undefined>, options: { trim?: boolean } = {}): string {
+  let out = options.trim === false ? p : p.trim();
   if (!out) return '';
 
   // USERPROFILE on Windows, HOME for the POSIX shells reached through wsl.exe.

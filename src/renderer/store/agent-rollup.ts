@@ -165,6 +165,7 @@ export interface AgentRollup {
 }
 
 interface SurfaceEntry {
+  type?: string;
   surfaceId: SurfaceId;
   paneId: PaneId;
   currentCwd?: string;
@@ -176,6 +177,7 @@ function collectSurfaces(tree: SplitNode, out: SurfaceEntry[]): void {
   if (tree.type === 'leaf') {
     for (const s of tree.surfaces) {
       out.push({
+        type: s.type,
         surfaceId: s.id,
         paneId: tree.paneId,
         currentCwd: (s as { currentCwd?: string }).currentCwd,
@@ -217,9 +219,12 @@ function rosterEntryFor(
   detection: DetectionSnapshot | undefined,
   now: number,
 ): AgentRosterEntry | null {
+  const native = surface.type === 'pi';
+  if (native && (!declared || declared.state === 'unknown')) return null;
+  if (native) { identity = undefined; detection = undefined; }
   const declaredState = declared && declared.state !== 'unknown' ? declared.state : null;
   const detectedState = detection && detection.state !== 'unknown' ? detection.state : null;
-  const kind = identity?.kind ?? detection?.agent ?? (declared?.sessionId ? declared.sessionProvider : null) ?? null;
+  const kind = native ? 'pi' : identity?.kind ?? detection?.agent ?? (declared?.sessionId ? declared.sessionProvider : null) ?? null;
 
   // Three independent ways to be an agent pane: the agent said so, wmux
   // identified the process, or the screen carries an agent's chrome. Any one is
@@ -242,7 +247,7 @@ function rosterEntryFor(
   const state: AgentPresenceState = refined ?? screenOnlyState(detectedState) ?? 'unknown';
   const stateSource = refined !== declaredState ? 'detected' : resolveStateSource(declaredState, detectedState);
   const blocked = state === 'blocked';
-  const choices = blocked ? (declared?.choices ?? []) : [];
+  const choices = blocked && !native ? (declared?.choices ?? []) : [];
   // A stamped blockedSince is truthful; updatedAt is the best guess when main
   // did not stamp one. The dwell is clamped at 0 — a report from the future
   // (clock skew, a replayed hookAt) must not sort to the top of the queue.

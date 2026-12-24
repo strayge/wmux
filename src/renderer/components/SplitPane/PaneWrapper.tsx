@@ -5,6 +5,8 @@ import { activeTerminalShell, findLeaf, splitNode } from '../../store/split-util
 import { isPaneLocked, isPaneSizeLocked } from '../../store/pane-lock';
 import KeptAliveTerminal from '../Terminal/KeptAliveTerminal';
 import HibernatingBrowserPane from '../Browser/HibernatingBrowserPane';
+import PiNativePane from '../PiNative/PiNativePane';
+import { openNativePi } from '../PiNative/open-pi';
 import { ExplorerPanel } from '../Explorer/ExplorerPanel';
 import MarkdownPane from '../Markdown/MarkdownPane';
 import DiffPane from '../Diff/DiffPane';
@@ -170,7 +172,7 @@ export default function PaneWrapper({
 
   // Keyboard shortcut listeners for find (Ctrl+F) and copy mode (Ctrl+Alt+[)
   useEffect(() => {
-    if (!isFocused) return;
+    if (!isFocused || leaf.surfaces[leaf.activeSurfaceIndex]?.type === 'pi') return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape' && copyModeActive) {
@@ -197,7 +199,7 @@ export default function PaneWrapper({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isFocused, shortcuts, copyModeActive]);
+  }, [isFocused, shortcuts, copyModeActive, leaf]);
 
   // ─── Global drag tracking ─────────────────────────────────────────────────
   useEffect(() => {
@@ -387,6 +389,7 @@ export default function PaneWrapper({
               baseRef={worktreeDiffBase(surface.cwd ?? workspace?.cwd, workspace?.worktree)}
             />
           )}
+          {surface.type === 'pi' && <PiNativePane surface={surface} visible={isVisible} />}
           {surface.type === 'code' && <CodePane surfaceId={surface.id} />}
           {surface.type === 'explorer' && (
             <ExplorerPanel docked workspaceId={workspaceId} rootSurfaceId={surface.explorerRootSurfaceId}
@@ -412,7 +415,8 @@ export default function PaneWrapper({
     }
   };
 
-  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git') => {
+  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi') => {
+    if (type === 'pi') { openNativePi(workspaceId, paneId); return; }
     if (activeWorkspaceId) {
       // A Git tab pins the folder it opens on (#362) — this pane's terminal.
       const gitRoot = type === 'git' && workspace ? gitRootFor(workspace, paneId) : undefined;

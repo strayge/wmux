@@ -5,7 +5,7 @@ wmux is a terminal multiplexer for Windows (including WSL terminals) and local m
 ## Language
 
 **Surface**:
-A single terminal, browser, markdown, or diff instance shown as a tab inside a pane. Users drag a surface by grabbing its tab title.
+A single terminal, Native Pi, browser, markdown, or diff instance shown as a tab inside a pane. Users drag a surface by grabbing its tab title.
 _Avoid_: Console window, terminal window, panel
 
 **Pane**:

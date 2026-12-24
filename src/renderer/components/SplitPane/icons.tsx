@@ -96,6 +96,9 @@ export function IconSurface({ type, isAgent = false, size = 14 }: IconProps & { 
     case 'terminal':
       drawing = <><path d="m5 6 6 6-6 6" /><path d={isAgent ? 'M13 18h6' : 'M14 18h4'} /></>;
       break;
+    case 'pi':
+      drawing = <><path d="M4 5h16M8 5v14M16 5v14M5 19h5M14 19h5" /></>;
+      break;
     case 'browser':
       drawing = <><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18" /></>;
       break;

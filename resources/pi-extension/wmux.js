@@ -1,4 +1,4 @@
-// wmux-plugin-version: 4
+// wmux-plugin-version: 5
 // wmux pi extension — scoped instructions and independently gated status reporting.
 // Auto-installed by wmux to ~/.pi/agent/extensions/wmux/index.js.
 // No-ops entirely outside wmux (WMUX !== '1').
@@ -267,7 +267,8 @@ export default function wmuxExtension(pi) {
   // Pi cannot detect wmux's iTerm2 image support. Set this before its UI starts,
   // without overriding an explicit choice. Pi disables iTerm2 images in
   // fullscreen mode; use --tui-mode regular to display them.
-  process.env.PI_IMAGE_PROTOCOL ??= "iterm2";
+  const native = process.env.WMUX_NATIVE_PI === surface;
+  if (!native) process.env.PI_IMAGE_PROTOCOL ??= "iterm2";
 
   // The installed module carries a consent snapshot, refreshed by Pi's /reload.
   const { instructions, hooks = true } = wmuxExtension.config ?? {};
@@ -280,7 +281,8 @@ export default function wmuxExtension(pi) {
       }
     });
   }
-  if (!hooks) return;
+  // RPC already owns native status and session identity; terminal hooks would report them twice.
+  if (native || !hooks) return;
 
   const runtime = resolveNodeRuntime();
 

@@ -118,6 +118,7 @@ vi.mock('../../src/main/agent-browser-control', async (importOriginal) => {
 import { initPipeBridge } from '../../src/renderer/pipe-bridge';
 import {
   authorizeAgentBrowserSurface,
+  piNativeHost,
   registerIpcHandlers,
   disableAgentBrowser,
   enableAgentBrowser,
@@ -345,6 +346,45 @@ describe('browser sender ownership', () => {
     const manager = { idForWebContents: () => 'win-owned', getWindow: () => win };
     return { event: { sender, senderFrame: frame }, manager, sender, win };
   }
+
+  it('native start checks the exact desktop main frame before reserving a launch', () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    const start = vi.spyOn(piNativeHost, 'start');
+    try {
+      const handle = registeredIpc.handles.get(IPC_CHANNELS.PI_NATIVE_START)!;
+      expect(() => handle({ ...h.event, senderFrame: {} }, SURF, {})).toThrow('Unauthorized');
+      const foreign = { ...h.sender, id: 99 };
+      expect(() => handle({ sender: foreign, senderFrame: foreign.mainFrame }, SURF, {})).toThrow('Unauthorized');
+      expect(start).not.toHaveBeenCalled();
+    } finally { start.mockRestore(); }
+  });
+
+  it('native authorization composes both tree lookups in one call and rechecks after await', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    seed([surface(SURF, { type: 'pi' })]);
+    const start = vi.spyOn(piNativeHost, 'start').mockImplementation(async (_id, _owner, _target, authorize) => { await authorize(); return {} as any; });
+    try {
+      const handle = registeredIpc.handles.get(IPC_CHANNELS.PI_NATIVE_START)!;
+      h.sender.executeJavaScript.mockImplementation(async (script: string) => (0, eval)(script));
+      await handle(h.event, SURF, { host: 'windows', cwd: 'C:\\work' });
+      expect(h.sender.executeJavaScript).toHaveBeenCalledTimes(1);
+      seed([surface(SURF, { type: 'terminal' })]);
+      await expect(handle(h.event, SURF, {})).rejects.toThrow('Unauthorized');
+      h.sender.executeJavaScript.mockImplementation(async () => { h.event.senderFrame = {} as any; return true as any; });
+      await expect(handle(h.event, SURF, {})).rejects.toThrow('Unauthorized');
+    } finally { start.mockRestore(); delete (globalThis as any).window; }
+  });
+
+  it('rejects a foreign captured origin without consulting it for saved targets', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    h.sender.executeJavaScript.mockResolvedValue(true as any);
+    const start = vi.spyOn(piNativeHost, 'start').mockImplementation(async (_id, _owner, _target, authorize) => { await authorize(); return {} as any; });
+    try {
+      const handle = registeredIpc.handles.get(IPC_CHANNELS.PI_NATIVE_START)!;
+      await expect(handle(h.event, SURF, { host: 'context', shell: 'pwsh', originSurfaceId: 'surf-99999999-2222-3333-4444-555555555555' })).rejects.toThrow('Unauthorized native Pi origin');
+      await expect(handle(h.event, SURF, { host: 'windows', cwd: 'C:\\work' })).resolves.toEqual({});
+    } finally { start.mockRestore(); }
+  });
 
   it('accepts only a live Agent surface in the sending desktop window', async () => {
     const h = owner();

@@ -12,9 +12,12 @@ import { IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type Insertion
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
 import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
-import { clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
+import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
+import { PiNativeHost, piNativeProcessDeps, type PiNativeOwner } from './pi-native-host';
+import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
+import { resolvePiNativeTarget } from './pi-native-target';
 import { SshDetector } from './ssh-detect';
 import { agentIdentity } from './agent-identity';
 import { setDetection, forgetDetection, activeManifests } from './detection-store';
@@ -596,7 +599,59 @@ export async function authorizeAgentBrowserSurface(
   if (engine !== 'agent' || !isAgentDesktopSender(event, manager)) throw new Error('Unauthorized browser owner');
 }
 
+// PTY killAll must never clear ownership of a native Pi subprocess.
+let nativeLedger: PtyLedger | undefined;
+export const piNativeHost = new PiNativeHost({
+  ...piNativeProcessDeps,
+  resolveTarget: resolvePiNativeTarget,
+  report: (id, params) => { if (params) reportAgent(id as SurfaceId, params); else clearAgentState(id as SurfaceId); },
+  ledger: {
+    add: (pid, image) => { if (!nativeLedger) throw new Error('Native ledger not initialized'); nativeLedger.add(pid, image); },
+    remove: pid => nativeLedger?.remove(pid),
+  },
+  publish: (owner, batch) => {
+    const sender = webContents.fromId(owner.webContentsId);
+    if (sender && !sender.isDestroyed()) sender.send(IPC_CHANNELS.PI_NATIVE_EVENTS, batch);
+  },
+});
+
+export function reapOrphanedNativePi(): void {
+  nativeLedger = new PtyLedger(path.join(getAppDataDir(), 'pi-native-ledger.json'));
+  void reapOrphans(nativeLedger.takeOver());
+}
+
 export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstance?: CDPProxy): void {
+  const nativeOwner = (event: Electron.IpcMainInvokeEvent, id: unknown): PiNativeOwner => {
+    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) throw new Error('Unauthorized native Pi owner');
+    return { windowId: windowManager.idForWebContents(event.sender)!, webContentsId: event.sender.id };
+  };
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (event, id: string, target: PiNativeStart, options?: PiNativeStartOptions) => {
+    const owner = nativeOwner(event, id);
+    return piNativeHost.start(id, owner, target, async () => {
+      const found = await event.sender.executeJavaScript(`(() => {
+        const id = ${JSON.stringify(id)};
+        const location = window.__wmux_locateSurface?.(id);
+        if (!location) return false;
+        const panes = window.__wmux_listPanes?.(location.workspaceId);
+        return !!panes?.some(p => p.surfaces?.some(s => s.id === id && s.type === 'pi'));
+      })()`);
+      if (found !== true || !isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized native Pi surface');
+      if (target?.host === 'context' && target.originSurfaceId !== undefined) {
+        const origin = target.originSurfaceId;
+        if (typeof origin !== 'string' || !SURFACE_ID_RE.test(origin) || !ownsLiveSurface(origin, event.sender)) throw new Error('Unauthorized native Pi origin');
+        if (sshDetector.remoteHint(origin) || sshDetector.detect(origin)) throw new Error('Native Pi does not support SSH origins');
+      }
+    }, options);
+  });
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ATTACH, (e, id: string) => piNativeHost.attachIfPresent(id, nativeOwner(e, id)));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string) => piNativeHost.prompt(id, nativeOwner(e, id), text));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_MODELS, (e, id: string) => piNativeHost.models(id, nativeOwner(e, id)));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_MODEL, (e, id: string, provider: string, model: string) => piNativeHost.setModel(id, nativeOwner(e, id), provider, model));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_THINKING, (e, id: string, level: PiThinkingLevel) => piNativeHost.setThinking(id, nativeOwner(e, id), level));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_DIALOG, (e, id: string, generation: string, request: string, answer) => piNativeHost.dialog(id, nativeOwner(e, id), generation, request, answer));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_STOP, (e, id: string) => piNativeHost.stop(id, nativeOwner(e, id)));
+
   registerDictationIpc({
     desktop: (wc) => {
       const id=windowManager.idForWebContents(wc);

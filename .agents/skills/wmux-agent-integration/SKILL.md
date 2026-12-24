@@ -46,6 +46,10 @@ Rules every provider follows:
 - **Never substitute a new conversation for a missing one.** Check each provider's pruning rules. On macOS `pruneRestoredPiSessions` retains Terminal Pi's requested session through PTY creation so a missing or empty file causes an explicit refusal, not an unintended new session.
 - **Respect the user's launcher.** A launcher already in the pane's startup commands keeps its args, and one that means something else (`--no-session`) is left alone. See `mergePiResume`.
 
+## Native Pi is not a terminal session
+
+`pi-native-host.ts` owns `pi --mode rpc` subprocesses on Windows, WSL and macOS, with a user-installed Node/Pi runtime, never Electron-as-Node or the SDK. `pi-native-target.ts` resolves the captured launch context; an explicit target must not fall back to another host or distro. Attaching is read-only: store/window destruction owns stopping, not React unmount. Shutdown sends RPC abort and awaits its response before stdin EOF, then applies bounded cleanup.
+
 ## Tests
 
 Follow `tests/unit/qwen-context.test.ts`, `qwen-resume.test.ts` and `wmux-hook-qwen.test.ts`. Cover install, removal and the gate on the agent's home, plus every rejected id shape.
