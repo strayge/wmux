@@ -1,53 +1,40 @@
-import { getAgentState, wasAgentReleased, isSessionMissing, orphanedSession, agentSessionHost } from './agent-state';
-import { mapSurfaces, stampClaudeSessionIds } from './claude-resume';
-import { stampCodexSessionIds } from './codex-resume';
-import { stampOpencodeSessionIds } from './opencode-resume';
-import { stampAgySessionIds } from './agy-resume';
-import { stampQwenSessionIds } from './qwen-resume';
-import type { AgentSessionProvider } from './agent-state';
-import { stampOmpSessionIds } from './omp-resume';
-import { stampPiSessionFiles } from './pi-resume';
-import type { SurfaceId } from '../shared/types';
+import { AGENT_SESSION_FIELD, type SurfaceId } from '../shared/types';
+import { getAgentSession, isSessionMissing, SESSION_VALIDATORS } from './agent-state';
+import { mapSurfaces } from './claude-resume';
+
+const SESSION_FIELDS = [...Object.values(AGENT_SESSION_FIELD), 'claudeSessionHost'] as const;
 
 /**
- * The handle a provider keeps on save. Its own report wins; another provider's
- * report, or a deliberate exit, clears it; and silence keeps it — a restored
- * agent has not reported yet, and that is its recovery handle. A pane whose
- * process died under its agent keeps the handle it held, by the same rules.
+ * Stamp the persisted copy only. Reports replace other providers, deliberate
+ * exits clear, and silence keeps restored handles — including unopened tabs.
+ * A dead PTY's orphaned handle follows the same rules as a live report.
  */
-function providerLookup(provider: AgentSessionProvider) {
-  return (id: SurfaceId): string | null | undefined => {
-    const agent = getAgentState(id);
-    // An absent provider is Claude: that is what every report before #261 meant.
-    if (agent?.sessionId && (agent.sessionProvider ?? 'claude') === provider) return agent.sessionId;
-    if (agent?.sessionId || wasAgentReleased(id)) return null;
-    const orphan = orphanedSession(id);
-    if (orphan) return orphan.provider === provider ? orphan.sessionId : null;
-    return undefined;
-  };
-}
-
-/**
- * Drop a saved Codex id that Codex said it cannot open. Silence keeps a
- * restored handle (above), so this is the one way such an id leaves — and only
- * when the id on disk is exactly the one Codex refused.
- */
-function dropMissingCodexIds<T>(tree: T): T {
-  return mapSurfaces(tree, surface => {
-    const id = surface.codexSessionId;
-    if (typeof id !== 'string' || !isSessionMissing(surface.id as SurfaceId, 'codex', id)) return surface;
-    const rest = { ...surface };
-    delete rest.codexSessionId;
-    return rest;
-  });
-}
-
 export function stampAgentSessionIds<T>(tree: T): T {
-  const claude = stampClaudeSessionIds(tree, providerLookup('claude'), agentSessionHost);
-  const codex = dropMissingCodexIds(stampCodexSessionIds(claude, providerLookup('codex')));
-  const opencode = stampOpencodeSessionIds(codex, providerLookup('opencode'));
-  const agy = stampAgySessionIds(opencode, providerLookup('agy'));
-  const qwen = stampQwenSessionIds(agy, providerLookup('qwen'));
-  const omp = stampOmpSessionIds(qwen, providerLookup('omp'));
-  return stampPiSessionFiles(omp, providerLookup('pi'));
+  return mapSurfaces(tree, surface => {
+    if (surface.type !== 'terminal') return surface;
+    const id = surface.id as SurfaceId;
+    const session = getAgentSession(id);
+    if (session === undefined) {
+      // Only an exact Codex refusal can invalidate a silent tab's recovery id.
+      const saved = surface.codexSessionId;
+      if (typeof saved !== 'string' || !isSessionMissing(id, 'codex', saved)) return surface;
+      const stamped = { ...surface };
+      delete stamped.codexSessionId;
+      return stamped;
+    }
+
+    const next: Partial<Record<typeof SESSION_FIELDS[number], string>> = {};
+    if (session && SESSION_VALIDATORS[session.provider](session.sessionId)) {
+      const { provider, sessionId, host } = session;
+      next[AGENT_SESSION_FIELD[provider]] = provider === 'qwen' ? sessionId.toLowerCase() : sessionId;
+      if (provider === 'claude' && host === 'wsl') next.claudeSessionHost = host;
+      if (provider === 'codex' && isSessionMissing(id, provider, sessionId)) delete next.codexSessionId;
+    }
+    if (SESSION_FIELDS.every(field => surface[field] === next[field])) return surface;
+    const stamped = { ...surface, ...next };
+    for (const field of SESSION_FIELDS) {
+      if (next[field] === undefined) delete stamped[field];
+    }
+    return stamped;
+  });
 }

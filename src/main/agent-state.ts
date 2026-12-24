@@ -29,7 +29,7 @@
 
 import { randomInt } from 'node:crypto';
 import { BrowserWindow } from 'electron';
-import { IPC_CHANNELS, SurfaceId } from '../shared/types';
+import { IPC_CHANNELS, SurfaceId, type AgentSessionProvider } from '../shared/types';
 import { isValidClaudeSessionId } from './claude-resume';
 import { isValidCodexSessionId } from './codex-resume';
 import { isValidOpencodeSessionId } from './opencode-resume';
@@ -185,7 +185,6 @@ export const WORKING_TRUST_MS = 15 * 60_000;
 const records = new Map<SurfaceId, AgentStateRecord>();
 // Distinguish a restored session still starting from one deliberately ended.
 const releasedSessions = new Set<SurfaceId>();
-export function wasAgentReleased(surfaceId: SurfaceId): boolean { return releasedSessions.has(surfaceId); }
 const sessionListeners = new Set<() => void>();
 export function onAgentSessionChanged(listener: () => void): () => void {
   sessionListeners.add(listener);
@@ -200,6 +199,12 @@ function notifySessionChanged(): void {
 /** Guards against a hostile or buggy reporter growing the map without bound. */
 const MAX_TRACKED_SURFACES = 256;
 
+interface AgentSession {
+  provider: AgentSessionProvider;
+  sessionId: string;
+  host?: AgentSessionHost;
+}
+
 /**
  * Handles whose pane lost its process while the agent still held them.
  *
@@ -212,20 +217,20 @@ const MAX_TRACKED_SURFACES = 256;
  * process. The handle stays, so the next restore reopens the conversation
  * instead of a bare shell in every tab that was working.
  */
-const orphanedSessions = new Map<SurfaceId, { provider: AgentSessionProvider; sessionId: string; host?: AgentSessionHost }>();
-export function orphanedSession(surfaceId: SurfaceId): { provider: AgentSessionProvider; sessionId: string; host?: AgentSessionHost } | undefined {
-  return orphanedSessions.get(surfaceId);
-}
+const orphanedSessions = new Map<SurfaceId, AgentSession>();
 
 /**
- * Where the handle this surface holds (live, or orphaned by a dead PTY) keeps
- * its transcript: `wsl`, or undefined for Windows. Read at save time next to
- * the handle itself, so the two always describe the same session.
+ * The save-time handle, without building a run-state snapshot. A live report
+ * wins over a dead PTY's handle; a deliberate exit clears; silence keeps the
+ * restored handle until its agent reports. Provider-less reports are Claude.
  */
-export function agentSessionHost(surfaceId: SurfaceId): AgentSessionHost | undefined {
+export function getAgentSession(surfaceId: SurfaceId): AgentSession | null | undefined {
   const record = records.get(surfaceId);
-  if (record?.sessionId) return record.sessionHost;
-  return orphanedSessions.get(surfaceId)?.host;
+  if (record?.sessionId) {
+    return { provider: record.sessionProvider ?? 'claude', sessionId: record.sessionId, host: record.sessionHost };
+  }
+  if (releasedSessions.has(surfaceId)) return null;
+  return orphanedSessions.get(surfaceId);
 }
 
 function blank(surfaceId: SurfaceId): AgentStateRecord {
@@ -556,9 +561,7 @@ function resolveHookBlock(record: AgentStateRecord, params: ReportAgentParams): 
   return params;
 }
 
-/** Who a session handle belongs to — it decides the validator and the restore command. */
-export type AgentSessionProvider = 'claude' | 'codex' | 'opencode' | 'agy' | 'qwen' | 'omp' | 'pi';
-const SESSION_VALIDATORS: Record<AgentSessionProvider, (id: unknown) => id is string> = {
+export const SESSION_VALIDATORS: Record<AgentSessionProvider, (id: unknown) => id is string> = {
   claude: isValidClaudeSessionId,
   codex: isValidCodexSessionId,
   opencode: isValidOpencodeSessionId,

@@ -1,11 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
-import { reportAgent, reportAgentSession, releaseAgent, clearAgentState, resetAgentState } from '../../src/main/agent-state';
+import * as agentState from '../../src/main/agent-state';
+import { reportAgent, reportAgentSession, releaseAgent, clearAgentState, resetAgentState, noteMissingSession } from '../../src/main/agent-state';
 import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import { pruneDeadClaudeSessions } from '../../src/main/claude-resume';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import type { SurfaceId } from '../../src/shared/types';
+import { AGENT_SESSION_FIELD, type SurfaceId } from '../../src/shared/types';
 
 const A = '11111111-2222-3333-4444-555555555555';
 const B = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -14,6 +15,57 @@ const leaf = (surfaces: any[]) => ({ type: 'leaf', paneId: 'pane-test', activeSu
 const terminal = (id: string, extra = {}) => ({ type: 'terminal', id, ...extra });
 
 beforeEach(() => { resetAgentState(); });
+afterEach(() => { vi.restoreAllMocks(); });
+
+// A hand-edited save can carry conflicting providers; a report or release must
+// remove all of them, including the host mark that belonged to Claude's id.
+const staleHandles = { ...Object.fromEntries(Object.values(AGENT_SESSION_FIELD).map(field => [field, A])), claudeSessionHost: 'wsl' };
+
+describe('central save-time tree walk', () => {
+  it('reads each terminal once and shares untouched surfaces and branches', () => {
+    const SB = 'surf-22222222' as SurfaceId;
+    reportAgentSession(SA, { sessionId: B });
+    reportAgentSession(SB, { sessionId: A });
+    const read = vi.spyOn(agentState, 'getAgentSession');
+    const left = leaf([terminal(SA, { cwd: 'D:/work', shell: 'pwsh', startupCommands: ['nvm use'] })]);
+    const right = leaf([terminal(SB, { claudeSessionId: A })]);
+    const tree = { type: 'split', children: [left, right] };
+    const out = stampAgentSessionIds(tree);
+    expect(out.children[0].surfaces[0]).toEqual({ ...left.surfaces[0], claudeSessionId: B });
+    expect(left.surfaces[0].claudeSessionId).toBeUndefined();
+    expect(out.children[1]).toBe(right);
+    expect(read.mock.calls).toEqual([[SA], [SB]]);
+  });
+
+  it('does not read or alter nonterminals, including Native Pi and missing Codex ids', () => {
+    reportAgentSession(SA, { sessionId: B });
+    noteMissingSession(SA, 'codex', A);
+    const read = vi.spyOn(agentState, 'getAgentSession');
+    const tree = leaf(['browser', 'markdown', 'pi'].map(type => ({ id: SA, type, ...staleHandles })));
+    expect(stampAgentSessionIds(tree)).toBe(tree);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('clears an invalid reported handle rather than persisting it or stale providers', () => {
+    const record = reportAgentSession(SA, { sessionId: A })!;
+    record.sessionId = 'x; rm -rf /';
+    expect(stampAgentSessionIds(leaf([terminal(SA, staleHandles)])).surfaces[0]).toEqual(terminal(SA));
+  });
+
+  it.each([undefined, 'wsl'])('keeps tree identity when the id and host %s are unchanged', host => {
+    reportAgentSession(SA, { sessionId: A, host });
+    const tree = leaf([terminal(SA, { claudeSessionId: A, ...(host ? { claudeSessionHost: host } : {}) })]);
+    expect(stampAgentSessionIds(tree)).toBe(tree);
+    resetAgentState();
+    expect(stampAgentSessionIds(tree)).toBe(tree);
+  });
+
+  it('survives malformed trees rather than throwing on the save path', () => {
+    for (const tree of [null, { type: 'leaf' }, { type: 'split', children: [] }, leaf([null, 'not a surface'])]) {
+      expect(stampAgentSessionIds(tree)).toBe(tree);
+    }
+  });
+});
 
 describe('Claude handle across an autosave', () => {
   // The first auto-save after a restart runs before most restored panes have
@@ -41,7 +93,7 @@ describe('Claude handle across an autosave', () => {
     const saved = stampAgentSessionIds(leaf([terminal(SA)]));
     expect(saved.surfaces[0].claudeSessionId).toBe(A);
     expect(releaseAgent(SA)).toBe(true);
-    expect('claudeSessionId' in stampAgentSessionIds(saved).surfaces[0]).toBe(false);
+    expect(stampAgentSessionIds(leaf([terminal(SA, staleHandles)])).surfaces[0]).toEqual(terminal(SA));
   });
 
   it('forgets a conversation the user exited before the shell died', () => {
@@ -54,9 +106,8 @@ describe('Claude handle across an autosave', () => {
 
   it('gives the tab to another provider that reports', () => {
     reportAgentSession(SA, { sessionId: B, provider: 'codex' });
-    const out = stampAgentSessionIds(leaf([terminal(SA, { claudeSessionId: A })]));
-    expect(out.surfaces[0].claudeSessionId).toBeUndefined();
-    expect(out.surfaces[0].codexSessionId).toBe(B);
+    const out = stampAgentSessionIds(leaf([terminal(SA, staleHandles)]));
+    expect(out.surfaces[0]).toEqual(terminal(SA, { codexSessionId: B }));
   });
 });
 
@@ -131,10 +182,10 @@ describe('a Claude session reported from a WSL pane', () => {
     expect(stampAgentSessionIds(leaf([terminal(SA)])).surfaces[0].claudeSessionHost).toBe('wsl');
   });
 
-  it('loses the mark when the tab reports a Windows Claude', () => {
+  it('loses the mark when the same session is now reported from Windows', () => {
     reportAgentSession(SA, { sessionId: A, host: 'wsl' });
     const saved = stampAgentSessionIds(leaf([terminal(SA)]));
-    reportAgentSession(SA, { sessionId: B });
+    reportAgentSession(SA, { sessionId: A });
     expect('claudeSessionHost' in stampAgentSessionIds(saved).surfaces[0]).toBe(false);
   });
 

@@ -31,6 +31,18 @@ export type SplitNode =
  */
 export type SurfaceType = 'pi' | 'terminal' | 'browser' | 'markdown' | 'diff' | 'code' | 'prompts' | 'git' | 'explorer';
 
+/** Existing on-disk fields for terminal resume. Native Pi owns its session separately. */
+export const AGENT_SESSION_FIELD = {
+  claude: 'claudeSessionId',
+  codex: 'codexSessionId',
+  opencode: 'opencodeSessionId',
+  agy: 'agySessionId',
+  qwen: 'qwenSessionId',
+  omp: 'ompSessionId',
+  pi: 'piSessionFile',
+} as const satisfies Record<string, keyof SurfaceRef>;
+export type AgentSessionProvider = keyof typeof AGENT_SESSION_FIELD;
+
 export interface WorktreeMetadata {
   repoRoot: string;      // the MAIN checkout, not this one
   branch: string;
@@ -110,14 +122,8 @@ export interface SurfaceRef {
    * own environment (a token, say) never lands in session.json.
    */
   env?: Record<string, string>;
-  /**
-   * Claude Code session this terminal was running when the session was saved
-   * (issue #186). Written only into the PERSISTED copy of the tree, by
-   * `stampClaudeSessionIds` in the main process — a live surface never carries
-   * one, so it cannot go stale in the store. On restore, and only when
-   * `workspacePrefs.restoreClaudeSessions` is on, the pane spawns with
-   * `claude --resume <id>` prepended to its startup commands.
-   */
+  // Main stamps the persisted copy, not the live tree. A restored terminal
+  // may carry one handle until its own agent reports a replacement.
   claudeSessionId?: string;
   /**
    * Where `claudeSessionId`'s transcript lives when it is not on Windows: `wsl`
@@ -126,37 +132,13 @@ export interface SurfaceRef {
    * calling it dead. Stamped and removed together with the id.
    */
   claudeSessionHost?: 'wsl';
-  /** Exact Codex conversation to resume, independently of Claude. */
   codexSessionId?: string;
-  /**
-   * OpenCode session to resume (#290), stamped by `stampOpencodeSessionIds`
-   * from what wmux's OpenCode plugin reported. Restored as `opencode -s <id>`
-   * when `workspacePrefs.restoreOpencodeSessions` is on.
-   */
   opencodeSessionId?: string;
-  /**
-   * Antigravity CLI conversation to resume, stamped by `stampAgySessionIds`
-   * from what wmux's agy plugin reported. Restored as `agy --conversation <id>`
-   * when `workspacePrefs.restoreAgySessions` is on.
-   */
   agySessionId?: string;
-  /**
-   * Qwen Code session to resume, stamped by `stampQwenSessionIds` from the
-   * `session_id` wmux's Qwen hooks report. Restored as `qwen --resume <id>`
-   * when `workspacePrefs.restoreQwenSessions` is on.
-   */
   qwenSessionId?: string;
-  /**
-   * Omp session to resume, stamped by `stampOmpSessionIds` from what wmux's
-   * omp extension reported. Restored as `omp --resume <path>` when
-   * `workspacePrefs.restoreOmpSessions` is on.
-   */
+  /** Omp's handle is a path, not an opaque id. */
   ompSessionId?: string;
-  /**
-   * pi session FILE to resume (#382), stamped by `stampPiSessionFiles` from
-   * what wmux's pi extension reported. Restored as `pi --session <path>` when
-   * `workspacePrefs.restorePiSessions` is on.
-   */
+  /** Exact session file for terminal Pi or the separate Native Pi pane. */
   piSessionFile?: string;
   /** Initial URL for a browser surface created from a quick-launch profile (issue #32). */
   url?: string;

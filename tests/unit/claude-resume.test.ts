@@ -7,7 +7,6 @@ import {
   CLAUDE_SESSION_ID_RE,
   isValidClaudeSessionId,
   buildResumeCommand,
-  stampClaudeSessionIds,
   listKnownTranscriptIds,
   pruneDeadClaudeSessions,
 } from '../../src/main/claude-resume';
@@ -73,72 +72,6 @@ describe('isValidClaudeSessionId', () => {
 describe('buildResumeCommand', () => {
   it('is a single claude --resume invocation', () => {
     expect(buildResumeCommand(ID_A)).toBe(`claude --resume ${ID_A}`);
-  });
-});
-
-describe('stampClaudeSessionIds', () => {
-  it('writes the live id onto the terminal that owns it', () => {
-    const tree = leaf([terminal('surf-1')]);
-    const out = stampClaudeSessionIds(tree, (id) => (id === 'surf-1' ? ID_A : null));
-    expect(out.surfaces[0].claudeSessionId).toBe(ID_A);
-  });
-
-  it('recurses into both halves of a split', () => {
-    const tree = split(leaf([terminal('surf-1')]), leaf([terminal('surf-2')]));
-    const out: any = stampClaudeSessionIds(tree, (id) => (id === 'surf-2' ? ID_B : null));
-    expect(out.children[0].surfaces[0].claudeSessionId).toBeUndefined();
-    expect(out.children[1].surfaces[0].claudeSessionId).toBe(ID_B);
-  });
-
-  it('never stamps a non-terminal surface', () => {
-    const tree = leaf([{ id: 'surf-1', type: 'browser' }, { id: 'surf-2', type: 'markdown' }]);
-    const out = stampClaudeSessionIds(tree, () => ID_A);
-    expect(out.surfaces[0].claudeSessionId).toBeUndefined();
-    expect(out.surfaces[1].claudeSessionId).toBeUndefined();
-  });
-
-  it('refuses an id that would not survive the validator', () => {
-    const tree = leaf([terminal('surf-1')]);
-    const out = stampClaudeSessionIds(tree, () => 'x; rm -rf /');
-    expect(out.surfaces[0].claudeSessionId).toBeUndefined();
-  });
-
-  // SessionEnd calls releaseAgent, so a cleanly-exited Claude looks up to
-  // nothing. If a previously stamped id survived that, quitting Claude and
-  // restarting wmux would resume the conversation the user just closed.
-  it('REMOVES a stale id when the pane no longer hosts a session', () => {
-    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A })]);
-    const out = stampClaudeSessionIds(tree, () => null);
-    expect('claudeSessionId' in out.surfaces[0]).toBe(false);
-  });
-
-  // `undefined` is "no opinion": a restored pane whose Claude has not reported
-  // yet (or whose tab was never shown) must not lose its handle to an autosave.
-  it('KEEPS the id when the lookup has no opinion', () => {
-    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A })]);
-    expect(stampClaudeSessionIds(tree, () => undefined)).toBe(tree);
-  });
-
-  it('preserves every other surface field', () => {
-    const tree = leaf([terminal('surf-1', { cwd: 'D:\\work', shell: 'pwsh', startupCommands: ['nvm use'] })]);
-    const out = stampClaudeSessionIds(tree, () => ID_A);
-    expect(out.surfaces[0]).toMatchObject({
-      id: 'surf-1', type: 'terminal', cwd: 'D:\\work', shell: 'pwsh',
-      startupCommands: ['nvm use'], claudeSessionId: ID_A,
-    });
-  });
-
-  it('returns the identical object when nothing changed', () => {
-    // Structural sharing keeps the 30s auto-save from rewriting untouched trees.
-    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A })]);
-    expect(stampClaudeSessionIds(tree, () => ID_A)).toBe(tree);
-  });
-
-  it('survives malformed trees rather than throwing on the save path', () => {
-    expect(stampClaudeSessionIds(null, () => ID_A)).toBeNull();
-    expect(stampClaudeSessionIds({ type: 'leaf' }, () => ID_A)).toEqual({ type: 'leaf' });
-    expect(stampClaudeSessionIds({ type: 'split', children: [] }, () => ID_A))
-      .toEqual({ type: 'split', children: [] });
   });
 });
 
@@ -240,35 +173,5 @@ describe('a WSL session through the startup prune (#428)', () => {
   it('does not exempt a host value it does not know', () => {
     const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'mars' })]);
     expect(pruneDeadClaudeSessions(tree, new Set<string>()).dropped).toBe(1);
-  });
-});
-
-describe('stampClaudeSessionIds with a host (#428)', () => {
-  const wsl = (id: string) => (id === 'surf-1' ? 'wsl' : undefined);
-
-  it('stamps the host next to a found id', () => {
-    const out = stampClaudeSessionIds(leaf([terminal('surf-1')]), () => ID_A, wsl);
-    expect((out as any).surfaces[0]).toEqual(terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' }));
-  });
-
-  it('clears the host when the same id is now reported from Windows', () => {
-    const tree = leaf([terminal('surf-2', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' })]);
-    const out = stampClaudeSessionIds(tree, () => ID_A, wsl);
-    expect((out as any).surfaces[0]).toEqual(terminal('surf-2', { claudeSessionId: ID_A }));
-  });
-
-  it('removes the host with a released id', () => {
-    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' })]);
-    expect((stampClaudeSessionIds(tree, () => null, wsl) as any).surfaces[0]).toEqual(terminal('surf-1'));
-  });
-
-  it('keeps the host, untouched, while a restored pane is silent', () => {
-    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' })]);
-    expect(stampClaudeSessionIds(tree, () => undefined, () => undefined)).toBe(tree);
-  });
-
-  it('returns the same tree when id and host are unchanged', () => {
-    const tree = leaf([terminal('surf-1', { claudeSessionId: ID_A, claudeSessionHost: 'wsl' })]);
-    expect(stampClaudeSessionIds(tree, () => ID_A, wsl)).toBe(tree);
   });
 });

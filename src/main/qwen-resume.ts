@@ -15,7 +15,6 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { SurfaceId } from '../shared/types';
 import { mapSurfaces } from './claude-resume';
 
 /**
@@ -28,25 +27,6 @@ import { mapSurfaces } from './claude-resume';
 export const QWEN_SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export function isValidQwenSessionId(id: unknown): id is string {
   return typeof id === 'string' && QWEN_SESSION_ID_RE.test(id);
-}
-
-/**
- * `undefined` from the lookup means "no opinion" and keeps what the persisted
- * copy already had: a restored Qwen that has not reported yet must not lose its
- * handle to the first auto-save.
- */
-export function stampQwenSessionIds<T>(tree: T, lookup: (id: SurfaceId) => string | null | undefined): T {
-  return mapSurfaces(tree, surface => {
-    if (surface.type !== 'terminal') return surface;
-    const found = lookup(surface.id as SurfaceId);
-    if (found === undefined) return surface;
-    const next = isValidQwenSessionId(found) ? found.toLowerCase() : undefined;
-    if (next === surface.qwenSessionId) return surface;
-    if (next) return { ...surface, qwenSessionId: next };
-    const rest = { ...surface };
-    delete rest.qwenSessionId;
-    return rest;
-  });
 }
 
 /**

@@ -372,6 +372,14 @@ describe.skipIf(HOST_PLATFORM === 'win32')('native POSIX Pi sessions', () => {
     expect(restore(tree.surfaces[0], { platform: 'darwin' })).toBeUndefined();
   });
 
+  it('revalidates a reported native file at save time after it disappears', () => {
+    report(SA, file);
+    const tree = stampAgentSessionIds(leaf([terminal(SA)]));
+    expect(tree.surfaces[0].piSessionFile).toBe(file);
+    fs.unlinkSync(file);
+    expect(stampAgentSessionIds(tree).surfaces[0].piSessionFile).toBeUndefined();
+  });
+
   it('checks a native file only once while pruning, without opening and reading it again', () => {
     const realpath = vi.spyOn(fs, 'realpathSync');
     const access = vi.spyOn(fs, 'accessSync');

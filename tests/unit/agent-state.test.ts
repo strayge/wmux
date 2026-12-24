@@ -16,8 +16,7 @@ import {
   listAgentStates,
   listBlocked,
   clearAgentState,
-  orphanedSession,
-  wasAgentReleased,
+  getAgentSession,
   onAgentSessionChanged,
   resetAgentState,
   resolveState,
@@ -179,13 +178,11 @@ describe('release', () => {
     reportAgentSession(surf, { sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', provider: 'codex' });
     clearAgentState(surf);
     expect(getAgentState(surf)).toBeUndefined();
-    expect(orphanedSession(surf)).toEqual({ provider: 'codex', sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' });
-    expect(wasAgentReleased(surf)).toBe(false);
+    expect(getAgentSession(surf)).toEqual({ provider: 'codex', sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' });
 
     reportAgentSession(other, { sessionId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee' });
     releaseAgent(other);
-    expect(orphanedSession(other)).toBeUndefined();
-    expect(wasAgentReleased(other)).toBe(true);
+    expect(getAgentSession(other)).toBeNull();
   });
 
   it('a PTY exit does not ask for a prompt save — the saved id does not change', () => {

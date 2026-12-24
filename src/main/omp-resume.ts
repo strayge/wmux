@@ -3,12 +3,10 @@
 // The fourth provider beside Claude (#186), Codex (#261), and OpenCode (#290).
 // The handle comes from wmux's own omp extension, which sees session events
 // and calls `wmux report-session <path> --provider omp`; restore launches
-// `omp --resume <path>`. Same shape as opencode-resume.ts / codex-resume.ts
-// on purpose — one stamp per provider, mutually exclusive through
+// `omp --resume <path>`. Save-time stamping is mutually exclusive through
 // agent-session-persistence.ts.
 
 import fs from 'node:fs';
-import type { SurfaceId } from '../shared/types';
 import { mapSurfaces } from './claude-resume';
 
 /**
@@ -36,25 +34,6 @@ export function isValidOmpSessionId(id: unknown): id is string {
   const isPosixAbsolute = id.startsWith('/');
 
   return isWindowsAbsolute || isPosixAbsolute;
-}
-
-/**
- * `undefined` from the lookup means "no opinion" and keeps what the persisted
- * copy already had: a restored omp pane that has not reported yet must not
- * lose its handle to the first auto-save.
- */
-export function stampOmpSessionIds<T>(tree: T, lookup: (id: SurfaceId) => string | null | undefined): T {
-  return mapSurfaces(tree, surface => {
-    if (surface.type !== 'terminal') return surface;
-    const found = lookup(surface.id as SurfaceId);
-    if (found === undefined) return surface;
-    const next = isValidOmpSessionId(found) ? found : undefined;
-    if (next === surface.ompSessionId) return surface;
-    if (next) return { ...surface, ompSessionId: next };
-    const rest = { ...surface };
-    delete rest.ompSessionId;
-    return rest;
-  });
 }
 
 /**

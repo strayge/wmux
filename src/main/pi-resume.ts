@@ -93,25 +93,6 @@ export function isValidPiSessionFile(file: unknown, sessionsDir = piSessionsDir(
   return contained(file, sessionsDir, path.win32);
 }
 
-/**
- * `undefined` from the lookup means "no opinion" and keeps what the persisted
- * copy already had: a restored pi pane that has not reported yet must not lose
- * its handle to the first auto-save.
- */
-export function stampPiSessionFiles<T>(tree: T, lookup: (id: SurfaceId) => string | null | undefined): T {
-  return mapSurfaces(tree, surface => {
-    if (surface.type !== 'terminal') return surface;
-    const found = lookup(surface.id as SurfaceId);
-    if (found === undefined) return surface;
-    const next = isValidPiSessionFile(found) ? found : undefined;
-    if (next === surface.piSessionFile) return surface;
-    if (next) return { ...surface, piSessionFile: next };
-    const rest = { ...surface };
-    delete rest.piSessionFile;
-    return rest;
-  });
-}
-
 /** A separator-aware, host-case-aware boundary, not a string prefix. */
 function contained(file: string, root: string, paths: typeof path.posix): boolean {
   if (!paths.isAbsolute(root)) return false;

@@ -1,6 +1,6 @@
 import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
-import { WorkspaceId, PaneId, SurfaceId, SurfaceRef, SurfaceType } from '../../shared/types';
+import { AGENT_SESSION_FIELD, WorkspaceId, PaneId, SurfaceId, SurfaceRef, SurfaceType } from '../../shared/types';
 import { activeTerminalShell, findLeaf, inheritedTerminalCwd, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
 import { setLeafLocked, setLeafSizeLocked } from './pane-lock';
 import { killSurfacePty } from './pty-teardown';
@@ -309,16 +309,6 @@ interface ClosedSurface {
 const closedSurfaceStack: ClosedSurface[] = [];
 const MAX_CLOSED_SURFACES = 25;
 
-/** The SurfaceRef field each provider's resume handle lives in. */
-const AGENT_SESSION_FIELD = {
-  claude: 'claudeSessionId',
-  codex: 'codexSessionId',
-  opencode: 'opencodeSessionId',
-  agy: 'agySessionId',
-  qwen: 'qwenSessionId',
-  omp: 'ompSessionId',
-  pi: 'piSessionFile',
-} as const satisfies Record<string, keyof SurfaceRef>;
 type AgentSessionField = (typeof AGENT_SESSION_FIELD)[keyof typeof AGENT_SESSION_FIELD];
 
 type AgentStateView = { sessionId?: string | null; sessionProvider?: string | null };

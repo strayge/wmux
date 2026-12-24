@@ -1,4 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
+import { reportAgentSession, releaseAgent, resetAgentState } from '../../src/main/agent-state';
+import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -7,7 +10,6 @@ import {
   isValidQwenSessionId,
   listKnownQwenSessionIds,
   pruneDeadQwenSessions,
-  stampQwenSessionIds,
 } from '../../src/main/qwen-resume';
 import { withClaudeResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { mergeResume, launchedAgent } from '../../src/renderer/hooks/agent-launcher';
@@ -16,6 +18,8 @@ const ID = '0f8e6b0c-3c1a-4a5e-9b7d-2a1c3e4f5a6b';
 const leaf = (surfaces: any[]) => ({ type: 'leaf', paneId: 'pane-1', surfaces });
 
 describe('qwen resume, main side', () => {
+  beforeEach(() => resetAgentState());
+
   it('accepts only the strict UUID Qwen accepts', () => {
     expect(isValidQwenSessionId(ID)).toBe(true);
     expect(isValidQwenSessionId(ID.toUpperCase())).toBe(true);
@@ -25,12 +29,16 @@ describe('qwen resume, main side', () => {
   });
 
   it('stamps, keeps on silence, and clears on release', () => {
-    const tree = leaf([{ id: 's1', type: 'terminal' }, { id: 'b1', type: 'browser' }]);
-    const stamped = stampQwenSessionIds(tree, () => ID) as any;
+    const tree = leaf([{ id: 'surf-1', type: 'terminal' }, { id: 'surf-2', type: 'browser' }]);
+    reportAgentSession('surf-1', { sessionId: ID.toUpperCase(), provider: 'qwen' });
+    const stamped = stampAgentSessionIds(tree);
     expect(stamped.surfaces[0].qwenSessionId).toBe(ID);
     expect(stamped.surfaces[1].qwenSessionId).toBeUndefined();
-    expect(stampQwenSessionIds(stamped, () => undefined)).toBe(stamped);
-    expect((stampQwenSessionIds(stamped, () => null) as any).surfaces[0].qwenSessionId).toBeUndefined();
+    resetAgentState();
+    expect(stampAgentSessionIds(stamped)).toBe(stamped);
+    reportAgentSession('surf-1', { sessionId: ID, provider: 'qwen' });
+    releaseAgent('surf-1');
+    expect(stampAgentSessionIds(stamped).surfaces[0].qwenSessionId).toBeUndefined();
   });
 
   it('resolves the runtime dir: QWEN_RUNTIME_DIR, then QWEN_HOME, absolute only', () => {

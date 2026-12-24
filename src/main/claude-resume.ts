@@ -1,7 +1,6 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { SurfaceId } from '../shared/types';
 
 // ─── Restore Claude Code sessions on workspace restore (issue #186) ──────────
 //
@@ -103,54 +102,6 @@ function withoutSessionId(surface: SurfaceLike): SurfaceLike {
   delete rest.claudeSessionId;
   delete rest.claudeSessionHost;
   return rest;
-}
-
-// ─── Stamping (save time) ────────────────────────────────────────────────────
-
-type SessionIdLookup = (surfaceId: SurfaceId) => string | null | undefined;
-type SessionHostLookup = (surfaceId: SurfaceId) => string | undefined;
-
-/**
- * Rewrite a split tree so every terminal surface that currently hosts a Claude
- * session carries that session's id, for the copy that goes into session.json.
- *
- * Mirrors `freezeSurfaceCwds`: pure, immutable, and applied to the persisted
- * copy only — the live tree keeps no `claudeSessionId`, so nothing about a
- * running pane changes and the field cannot go stale in memory.
- *
- * A surface whose agent was released (Claude exited cleanly — `SessionEnd`
- * calls `releaseAgent`) looks up to `null` and has any previously stamped id
- * REMOVED rather than left behind. That is what makes "exit Claude, restart
- * wmux, get a plain shell" work, and it is why the delete branch is not an
- * optimisation that can be skipped. It also depends on `handleHookEvent`
- * (index.ts) skipping `SessionEnd` when it records ids: SessionEnd carries a
- * session_id like every hook, but `releaseAgent()` has just run for it, and
- * recording there would resume a Claude the user deliberately quit.
- *
- * `undefined` is the other answer and means "no opinion": a restored pane
- * whose `claude --resume` has not reported yet — or whose tab has not even
- * been shown, so its PTY does not exist — keeps the id it was restored with.
- * Treating silence as an exit wiped every unopened tab's conversation on the
- * first 30 s auto-save after a restart (same rule as codex-resume.ts).
- *
- * `hostLookup` says where a found id's transcript lives (#428). It travels with
- * the id as `claudeSessionHost` and follows the same three answers: a found id
- * sets or clears it, a released one removes it, silence keeps it.
- */
-export function stampClaudeSessionIds<T>(tree: T, lookup: SessionIdLookup, hostLookup: SessionHostLookup = () => undefined): T {
-  return mapSurfaces(tree, (s) => {
-    if (s.type !== 'terminal') return s;
-    const found = lookup(s.id as SurfaceId);
-    if (found === undefined) return s;
-    const next = isValidClaudeSessionId(found) ? found : undefined;
-    if (!next) return s.claudeSessionId === undefined && s.claudeSessionHost === undefined ? s : withoutSessionId(s);
-    const host = hostLookup(s.id as SurfaceId) === 'wsl' ? 'wsl' : undefined;
-    if (next === s.claudeSessionId && host === s.claudeSessionHost) return s;
-    const stamped: SurfaceLike = { ...s, claudeSessionId: next };
-    if (host) stamped.claudeSessionHost = host;
-    else delete stamped.claudeSessionHost;
-    return stamped;
-  });
 }
 
 // ─── Pruning (load time) ─────────────────────────────────────────────────────
