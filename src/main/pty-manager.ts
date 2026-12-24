@@ -19,7 +19,7 @@ import { attachErrorSink, installPtyCrashGuard } from './pty-crash-guard';
 import { powerShellShimDir } from './powershell-shim';
 import { getCliBinPath, getCliPath } from './cli-paths';
 import { codexShimDirs } from './codex-launcher';
-import { loadSettings } from './settings-store';
+import { getSettingsPath, loadSettings } from './settings-store';
 import { getNodeRuntime } from './node-runtime';
 import { system32, opensshPath } from './system32';
 import { bashAlias, gitBashCandidates, isWslBashLauncher, isGitBashLauncher, gitBashIntegrationArgs, GIT_BASH_LOGIN_ARGS } from './git-bash';
@@ -857,6 +857,7 @@ export class PtyManager {
       WMUX_SURFACE_ID: id,
       WMUX_PIPE: getPipePath(),
       WMUX_PIPE_TOKEN: readPipeToken(),
+      ...(shellType === 'powershell' ? { WMUX_SETTINGS_PATH: getSettingsPath() } : {}),
       WMUX_CLI: cliPath,
       WMUX_NODE: nodeRuntime.path,
     };

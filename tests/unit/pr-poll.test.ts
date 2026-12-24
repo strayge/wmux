@@ -56,10 +56,10 @@ function pollerJobBlock(): string {
   return source.slice(start);
 }
 
-function findPowerShell(): string | null {
-  for (const exe of ['pwsh.exe', 'powershell.exe', 'pwsh']) {
+function findPowerShell(candidates = ['pwsh.exe', 'powershell.exe', 'pwsh']): string | null {
+  for (const exe of candidates) {
     try {
-      execFileSync(exe, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { stdio: 'ignore' });
+      execFileSync(exe, ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
       return exe;
     } catch {
       // Not installed, or refused to run — try the next host.
@@ -69,6 +69,8 @@ function findPowerShell(): string | null {
 }
 
 const host = findPowerShell();
+const preferenceHosts = [findPowerShell(['powershell.exe']), findPowerShell(['pwsh.exe', 'pwsh'])]
+  .filter((exe): exe is string => exe !== null);
 
 /**
  * Run `Get-WmuxPrMessage` in a real host. Written to a temp .ps1 and invoked
@@ -557,7 +559,101 @@ describe.skipIf(!host)('the poller job', () => {
   });
 });
 
+describe.skipIf(preferenceHosts.length === 0)('PR preference read failures', () => {
+  it.each(preferenceHosts)('distinguishes missing paths from denied reads in %s', (exe) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pr-read-'));
+    const file = path.join(dir, 'probe.ps1');
+    fs.writeFileSync(file, [
+      extractFunction('Test-WmuxPrPollingEnabled'),
+      'function Test-Path { return $false }',
+      'Test-WmuxPrPollingEnabled -SettingsPath (Join-Path $PSScriptRoot "missing.json")',
+      'Test-WmuxPrPollingEnabled -SettingsPath (Join-Path $PSScriptRoot "missing/settings.json")',
+      'Test-WmuxPrPollingEnabled -SettingsPath $PSScriptRoot',
+      '$p = Join-Path $PSScriptRoot "settings.json"',
+      '[System.IO.File]::WriteAllText($p, "{}")',
+      '$lock = [System.IO.File]::Open($p, "Open", "ReadWrite", "None")',
+      'try { Test-WmuxPrPollingEnabled -SettingsPath $p } finally { $lock.Dispose() }',
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+    ].join('\n'));
+    try {
+      const output = execFileSync(exe, ['-NoProfile', '-NonInteractive', '-File', file],
+        { encoding: 'utf8', windowsHide: true, timeout: 10000 });
+      expect(output.trim().split(/\r?\n/)).toEqual(['True', 'True', 'False', 'False', 'True']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }, 15000);
+});
+
+describe.skipIf(!host)('PR polling preference', () => {
+  it('uses the saved default and skips disabled or unreadable preferences', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pr-pref-'));
+    const settings = path.join(dir, 'settings.json');
+    const file = path.join(dir, 'probe.ps1');
+    fs.writeFileSync(file, [
+      extractFunction('Test-WmuxPrPollingEnabled'),
+      '$p = $args[0]',
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'{}' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'{"wmux-sidebar-prefs":{"showPR":false}}' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'{"wmux-sidebar-prefs":{"showPR":true}}' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `[System.IO.File]::WriteAllText($p, '')`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `'invalid json' | Set-Content -LiteralPath $p`,
+      'Test-WmuxPrPollingEnabled -SettingsPath $p',
+      `Test-WmuxPrPollingEnabled -SettingsPath ''`,
+    ].join('\n'));
+    try {
+      const output = execFileSync(host!, ['-NoProfile', '-NonInteractive', '-File', file, settings], { encoding: 'utf8' });
+      expect(output.trim().split(/\r?\n/)).toEqual(['True', 'True', 'False', 'True', 'False', 'False', 'False']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('stops and resumes git/gh queries in the same worker as the preference changes', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pr-toggle-'));
+    const file = path.join(dir, 'probe.ps1');
+    const job = pollerJobBlock();
+    const body = job.slice(job.indexOf('param($surfaceId'), job.indexOf('} -ArgumentList'));
+    fs.writeFileSync(file, [
+      extractFunction('Test-WmuxPrPollingEnabled'),
+      '$settingsPath = Join-Path $PSScriptRoot "settings.json"',
+      '$cwdFile = Join-Path $PSScriptRoot "cwd.txt"',
+      'Set-Content -LiteralPath $cwdFile -Value $PSScriptRoot',
+      '$global:ticks = 0; $global:gitCalls = 0; $global:ghCalls = 0',
+      'function Start-Sleep {',
+      '  param($Seconds)',
+      '  $global:ticks++',
+      '  if ($global:ticks -gt 3) { throw "finished" }',
+      `  $enabled = if ($global:ticks -eq 2) { 'true' } else { 'false' }`,
+      `  Set-Content -LiteralPath $settingsPath -Value ('{"wmux-sidebar-prefs":{"showPR":' + $enabled + '}}')`,
+      '}',
+      'function Resolve-WmuxPaneCwd { return $PSScriptRoot }',
+      'function git { $global:gitCalls++; $global:LASTEXITCODE = 0 }',
+      'function gh { $global:ghCalls++; $global:LASTEXITCODE = 0 }',
+      `function Get-WmuxPrMessage { return '' }`,
+      'function Invoke-WmuxPrTick { return $false }',
+      `try { & { ${body}\n} 'surf-test' 'unused' '' $cwdFile $settingsPath }`,
+      `catch { if ($_.Exception.Message -ne 'finished') { throw } }`,
+      `Write-Output "$global:gitCalls,$global:ghCalls,$global:ticks"`,
+    ].join('\n'));
+    try {
+      const output = execFileSync(host!, ['-NoProfile', '-NonInteractive', '-File', file], { encoding: 'utf8' });
+      expect(output.trim()).toBe('1,1,4');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('PR poller wiring', () => {
+  it('passes the canonical settings path into the worker', () => {
+    expect(pollerJobBlock()).toContain('$env:WMUX_SETTINGS_PATH');
+    const manager = fs.readFileSync(path.join(__dirname, '../../src/main/pty-manager.ts'), 'utf8');
+    expect(manager).toContain('WMUX_SETTINGS_PATH: getSettingsPath()');
+  });
   it('sends whatever the tick decided, not only the success case', () => {
     const job = pollerJobBlock();
     expect(job).toContain('Get-WmuxPrMessage');
