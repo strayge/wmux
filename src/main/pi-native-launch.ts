@@ -1,6 +1,7 @@
 /**
  * Native Pi subprocess primitives, live-tested with Windows Pi 1.6.0 and Linux
- * Pi 1.6.1 (fish login shell). Pi stays user-installed; no Electron-as-Node.
+ * Pi 1.6.1 (fish login shell); launch-only ask discovery checked with macOS
+ * Pi 1.10.0. Pi stays user-installed; no Electron-as-Node.
  *
  * Shutdown MUST abort through RPC and await its response before stdin EOF.
  * Windows RPC `bash` is not the normal agent tool path: EOF alone orphaned its
@@ -49,6 +50,15 @@ export function piNativeEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env;
 }
 
+/** The native tool is bundled, never copied into Pi's auto-discovered directories. */
+function nativeAskExtensionPath(): string {
+  try {
+    const { app } = require('electron') as typeof import('electron');
+    if (app.isPackaged) return path.join(process.resourcesPath, 'pi-extension', 'wmux-ask.js');
+  } catch { /* Not running in Electron. */ }
+  return path.resolve(__dirname, '../../resources/pi-extension/wmux-ask.js');
+}
+
 /** Bind only after ownership checks and discovery. Never put the pipe token in argv. */
 export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: PiNativeTarget['host']): PiNativeInvocation {
   const env = invocation.env;
@@ -58,8 +68,8 @@ export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: 
   if (host === 'wsl') {
     // Carry a private copy through login; restore it only after scrubbing profile exports.
     const key = Object.keys(env).find(k => k.toUpperCase() === 'WSLENV') ?? 'WSLENV';
-    env[key] = [env[key], 'WMUX_NATIVE_PI/u:WMUX_NATIVE_PIPE/u:WMUX_NATIVE_TOKEN/u:WMUX_NATIVE_CLI/up:WMUX_NATIVE_BIN/up'].filter(Boolean).join(':');
-    Object.assign(env, { WMUX_NATIVE_PI: id, WMUX_NATIVE_PIPE: getPipePath(), WMUX_NATIVE_TOKEN: token, WMUX_NATIVE_CLI: getCliPath(), WMUX_NATIVE_BIN: bin });
+    env[key] = [env[key], 'WMUX_NATIVE_PI/u:WMUX_NATIVE_PIPE/u:WMUX_NATIVE_TOKEN/u:WMUX_NATIVE_CLI/up:WMUX_NATIVE_BIN/up:WMUX_NATIVE_ASK/up'].filter(Boolean).join(':');
+    Object.assign(env, { WMUX_NATIVE_PI: id, WMUX_NATIVE_PIPE: getPipePath(), WMUX_NATIVE_TOKEN: token, WMUX_NATIVE_CLI: getCliPath(), WMUX_NATIVE_BIN: bin, WMUX_NATIVE_ASK: nativeAskExtensionPath() });
   } else {
     const key = host === 'windows' ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') ?? 'Path' : 'PATH';
     env[key] = [bin, env[key]].filter(Boolean).join(host === 'windows' ? ';' : ':');
@@ -67,6 +77,7 @@ export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: 
       WMUX: '1', WMUX_NATIVE_PI: id, WMUX_SURFACE_ID: id, WMUX_PIPE: getPipePath(), WMUX_PIPE_TOKEN: token,
       WMUX_NODE: invocation.file, WMUX_CLI: getCliPath(), WMUX_CLI_BIN: bin,
     });
+    invocation.args.push('--extension', nativeAskExtensionPath());
   }
   return invocation;
 }
@@ -191,7 +202,7 @@ if(!found||/[\\r\\n]/.test(bin))throw Error('Unsupported Pi launcher');process.s
 
 // Keep the setsid shell alive as group owner through Pi exit. If Pi crashes,
 // the shell can still terminate its own group without a PID-reuse race.
-const LINUX_EXEC = `node=$1; entry=$2; shift 2
+const LINUX_EXEC = `node=$1; entry=$2; ask=$3; shift 3
 identity=$(cat /proc/$$/stat) || exit 74
 start=$(set -f; set -- \${identity##*) }; [ "$3" = "$$" ] && [ "$4" = "$$" ] && printf %s "\${20}") || exit 74
 printf 'wmux-pi-native-root:{"pid":%s,"startTime":"%s"}\\n' "$$" "$start" >&2
@@ -201,13 +212,14 @@ fi
 # Pi has already had its graceful shutdown. Kill the remaining group (including
 # this supervisor) before losing ownership, even if a tool ignores SIGTERM.
 trap 'kill -KILL "-$$"' EXIT
+if [ -n "$ask" ]; then set -- --extension "$ask" "$@"; fi
 "$node" "$entry" --mode rpc "$@"
 exit $?`;
 const LINUX_LAUNCH = `set -eu
 cd -- "$1"
 shift
 surface=\${WMUX_NATIVE_PI-}; pipe=\${WMUX_NATIVE_PIPE-}; token=\${WMUX_NATIVE_TOKEN-}
-cli=\${WMUX_NATIVE_CLI-}; bin=\${WMUX_NATIVE_BIN-}
+cli=\${WMUX_NATIVE_CLI-}; bin=\${WMUX_NATIVE_BIN-}; ask=\${WMUX_NATIVE_ASK-}
 # Login profiles may have reintroduced pane identity; scrub again after login.
 for key in $(env | cut -d= -f1); do
  case "$key" in [Ww][Mm][Uu][Xx]|[Ww][Mm][Uu][Xx]_*) unset "$key";; esac
@@ -226,10 +238,11 @@ case "$node:$pi" in *'/mnt/'*|*'.exe'*|*'.cmd'*) echo 'Windows runtime is not na
 entry=$("$node" -e ${posixShellQuote(LINUX_RESOLVE)} "$pi") || exit 73
 if [ -n "$surface" ]; then
   test -n "$token" && test -n "$pipe" && test -n "$cli" && test -n "$bin" || exit 76
+  case "$ask" in /*) ;; *) echo 'Native Pi ask extension needs an absolute Linux path' >&2; exit 76;; esac
   export WMUX=1 WMUX_SURFACE_ID="$surface" WMUX_NATIVE_PI="$surface" WMUX_PIPE="$pipe" WMUX_PIPE_TOKEN="$token"
   export WMUX_CLI="$cli" WMUX_CLI_BIN="$bin" WMUX_NODE="$node" PATH="$bin:$PATH"
 fi
-exec setsid --wait sh -c ${posixShellQuote(LINUX_EXEC)} sh "$node" "$entry" "$@"`;
+exec setsid --wait sh -c ${posixShellQuote(LINUX_EXEC)} sh "$node" "$entry" "$ask" "$@"`;
 
 /** Fixed shell code, encoded data, login PATH, and a final cwd after profiles. */
 export function wslPiInvocation(

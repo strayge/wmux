@@ -81,7 +81,9 @@ Relative paths resolve against your cwd; text/markdown files must be at most 5 M
 
 ## Asking the user something
 
-Terminal reports use `WMUX_SURFACE_ID` (or an
+In Native Pi, ask with `wmux_ask`; posting is not an answer or approval. Do only
+independent work until later WMUX answers arrive. RPC owns waiting/session state;
+do not manually report agent state. Terminal reports use `WMUX_SURFACE_ID` (or an
 explicit `--surface <id>`); a successful ping alone supplies no reporting target.
 
 For terminal questions, declare actual answers: the sidebar shows **"Needs you"**

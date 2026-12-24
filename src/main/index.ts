@@ -55,6 +55,7 @@ import {
 import { randomUUID } from 'crypto';
 import { SessionFlushWaiters, SESSION_FLUSH_TIMEOUT_MS } from './session-flush';
 import { browserViews, isBrowserWindowShown } from './browser-views';
+import { piQuestionPreviews } from './pi-question-previews';
 import { ignoreMenuShortcutsInGuest } from './webview-menu-shortcuts';
 import { forwardGuestKeys } from './webview-guest-keys';
 import { stampAgentSessionIds } from './agent-session-persistence';
@@ -876,6 +877,12 @@ const browserPopups = new Set<BrowserWindow>();
 /** A native browser view reports type `window` too. Only our factory can claim it. */
 function hardenWebContents(): void {
   app.on('web-contents-created', (_event, contents) => {
+    // A preview never reaches browser/CDP registration or an external-link handler.
+    if (piQuestionPreviews.isCreating(contents)) {
+      contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      contents.on('will-navigate', event => event.preventDefault());
+      return;
+    }
     const type = contents.getType();
     const browser = browserViews.isCreating(contents);
     const dictation = isChatGPTDictationContents(contents);
@@ -1471,6 +1478,7 @@ app.whenReady().then(async () => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (win.isDestroyed()) continue;
       browserViews.setLocked(win.webContents, state.locked);
+      piQuestionPreviews.setLocked(win.webContents, state.locked);
       applyLockToWindow(win, state.locked, app.isPackaged);
       win.webContents.send(IPC_CHANNELS.APP_LOCK_STATE_CHANGED, state);
     }

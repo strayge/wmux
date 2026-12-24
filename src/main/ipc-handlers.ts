@@ -119,6 +119,7 @@ import { getAppLock } from './app-lock';
 import { SURFACE_ID_RE } from '../shared/types';
 import { resolveSurfaceEnv } from './surface-env';
 import { browserViews } from './browser-views';
+import { piQuestionPreviews } from './pi-question-previews';
 import { recordTopology } from './topology-mirror';
 
 // Claimed at module load, before anything can spawn a PTY, so the candidate
@@ -384,6 +385,8 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   });
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ATTACH, (e, id: string) => piNativeHost.attachIfPresent(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string) => piNativeHost.prompt(id, nativeOwner(e, id), text));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, (e, id: string, generation: string, conversation: string, answers) =>
+    piNativeHost.answerQuestions(id, nativeOwner(e, id), generation, conversation, answers));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_MODELS, (e, id: string) => piNativeHost.models(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_MODEL, (e, id: string, provider: string, model: string) => piNativeHost.setModel(id, nativeOwner(e, id), provider, model));
@@ -843,6 +846,23 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     if (!win || win.isDestroyed()) return;
     if (on) notificationManager.flashTaskbar(win);
     else notificationManager.stopFlash(win);
+  });
+
+  const previewOwner = (event: Electron.IpcMainInvokeEvent) => {
+    if (!isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized Pi preview owner');
+    return event.sender;
+  };
+  ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_MOUNT, (event, slot, html) => {
+    const host = previewOwner(event);
+    if (getAppLock().isLocked()) throw new Error('Pi preview is locked');
+    return piQuestionPreviews.mount(host, slot, html);
+  });
+  ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_LAYOUT, (event, slot, layout) =>
+    piQuestionPreviews.layout(previewOwner(event), slot, getAppLock().isLocked() ? { mode: 'hidden' } : layout));
+  ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_RELEASE, (event, slot) => piQuestionPreviews.release(previewOwner(event), slot));
+  ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_ACTIVATE, (event, slot) => {
+    const host = previewOwner(event);
+    if (!getAppLock().isLocked()) return piQuestionPreviews.activate(host, slot);
   });
 
   const browserOwner = (event: Electron.IpcMainInvokeEvent, id: string) => {

@@ -50,6 +50,8 @@ Rules every provider follows:
 
 `pi-native-host.ts` owns `pi --mode rpc` subprocesses on Windows, WSL and macOS, with a user-installed Node/Pi runtime, never Electron-as-Node or the SDK. `pi-native-target.ts` resolves the captured launch context; an explicit target must not fall back to another host or distro. Attaching is read-only: store/window destruction owns stopping, not React unmount. Shutdown sends RPC abort and awaits its response before stdin EOF, then applies bounded cleanup.
 
+`resources/pi-extension/wmux-ask.js` is loaded only for Native Pi launches, without writing Pi's extension directories. Main validates staged questions, binds answers to the complete observed batch/request IDs and context, and rebuilds option labels itself (`pi-questions.ts`). Keep these request IDs distinct from `agent-state.ts` numeric `promptId`s. HTML previews use isolated `pi-question-previews.ts` views with no network or browser-profile/automation access.
+
 ## Tests
 
 Follow `tests/unit/qwen-context.test.ts`, `qwen-resume.test.ts` and `wmux-hook-qwen.test.ts`. Cover install, removal and the gate on the agent's home, plus every rejected id shape.

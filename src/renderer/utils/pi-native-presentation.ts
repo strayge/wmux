@@ -1,4 +1,5 @@
 /** Transient document state survives reparenting, never session serialization. */
+import type { PiQuestion, PiQuestionAnswer } from '../../shared/pi-questions';
 import type { TranslationKey, Translator } from '../i18n/core';
 
 /** Stable keys keep notice expiry independent of the current UI language. */
@@ -21,6 +22,8 @@ const piErrorKeys: Record<string, TranslationKey> = {
   'User-installed Pi npm launcher not found on PATH': 'pi.error.launcherMissing',
   'Native Pi directory does not exist': 'pi.error.directoryMissing',
   'Unsupported Pi npm installation': 'pi.error.unsupportedInstallation',
+  'Stale Pi question batch': 'pi.questions.error.staleBatch',
+  'Pi answer delivery unknown. Check the conversation before replying manually.': 'pi.questions.error.deliveryUnknown',
 };
 
 export function piErrorText(error: string, t: Translator): string {
@@ -34,8 +37,32 @@ export function piNoticeText(notice: PiNotice, t: Translator): string {
   return typeof notice === 'string' ? piErrorText(notice, t) : t(notice.key).replace('{error}', () => piErrorText(notice.error ?? '', t));
 }
 
+export interface PiQuestionDraft {
+  selected: string[];
+  custom: boolean;
+  text: string;
+  notes: Record<string, string>;
+  openNotes: Set<string>;
+  viewed?: string;
+}
+export interface PiQuestionPage { key: string; questionId: string; optionId?: string; html: string; title: string }
+export interface PiQuestionsPresentation {
+  generation: string;
+  conversation: string;
+  drafts: Map<string, PiQuestionDraft>;
+  unseen: Set<string>;
+  visited: Set<string>;
+  active?: string;
+  collapsed: boolean;
+  height?: number;
+  pending?: boolean;
+  notice?: PiNotice;
+  pages: Map<string, PiQuestionPage>;
+  panel?: { key: string; zoom: boolean };
+}
 export interface PiPresentation {
   draft: string;
+  questions?: PiQuestionsPresentation;
   subagents?: {
     generation: string;
     selected?: string;
@@ -63,6 +90,36 @@ export interface PiPresentation {
   anchor?: { id: string; offset: number };
   expanded: Set<string>;
 }
+export function piQuestionPresentation(presentation: PiPresentation, generation: string, conversation: string, questions: PiQuestion[], quiet = false): PiQuestionsPresentation {
+  let state = presentation.questions;
+  if (!state || state.generation !== generation || state.conversation !== conversation) {
+    state = { generation, conversation, drafts: new Map(), unseen: new Set(), visited: new Set(), collapsed: quiet, pages: new Map() };
+    presentation.questions = state;
+  }
+  const initial = !state.drafts.size;
+  if (initial && questions.length) state.collapsed = quiet;
+  const ids = new Set(questions.map(q => q.id));
+  for (const id of state.drafts.keys()) if (!ids.has(id)) { state.drafts.delete(id); state.unseen.delete(id); state.visited.delete(id); }
+  for (const [key, page] of state.pages) if (!ids.has(page.questionId)) state.pages.delete(key);
+  if (state.panel && !state.pages.has(state.panel.key)) state.panel = undefined;
+  for (const q of questions) {
+    if (state.drafts.has(q.id)) continue;
+    if (!initial || quiet) state.unseen.add(q.id);
+    state.drafts.set(q.id, { selected: [], custom: q.options.length === 0, text: '', notes: Object.create(null), openNotes: new Set(), viewed: q.options.find(o => o.image || o.preview?.display === 'inline')?.id });
+  }
+  if (!state.active || !ids.has(state.active)) state.active = questions[0]?.id;
+  if (!state.collapsed && state.active) { state.visited.add(state.active); state.unseen.delete(state.active); }
+  return state;
+}
+
+export function piQuestionAnswer(question: PiQuestion, draft: PiQuestionDraft): PiQuestionAnswer | undefined {
+  const selected = question.options.filter(o => draft.selected.includes(o.id)).map(o => o.id);
+  const customText = draft.custom ? draft.text.trim() : '';
+  if (draft.custom && !customText || !selected.length && !customText) return undefined;
+  const optionNotes = question.options.flatMap(o => draft.notes[o.id]?.trim() ? [{ id: o.id, note: draft.notes[o.id].trim() }] : []);
+  return { requestId: question.id, selected, ...(customText ? { customText } : {}), ...(optionNotes.length ? { optionNotes } : {}) };
+}
+
 const states = new Map<string, PiPresentation>();
 export function piPresentation(id: string): PiPresentation {
   let state = states.get(id);

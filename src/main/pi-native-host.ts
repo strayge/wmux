@@ -3,6 +3,8 @@
  * destructive store/window transitions own lifetime. No SDK or user-config writes.
  */
 import type { ReportAgentParams } from './agent-state';
+import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
+import { readPiQuestion, questionPrompt } from './pi-questions';
 import { isPiSubagentRecord } from '../shared/pi-native-subagents';
 import { randomUUID } from 'crypto';
 import { realpathSync } from 'fs';
@@ -23,6 +25,7 @@ const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLe
 type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
 type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown; isStreaming?: boolean; isCompacting?: boolean };
 class PiSessionIdentityError extends Error {}
+class PiRpcRejection extends Error {}
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 interface Runtime {
   controller: AbortController; target?: PiNativeTarget;
@@ -30,6 +33,7 @@ interface Runtime {
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
   detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
+  ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; rebinding: boolean };
   declared?: string; reportedAt?: number;
   owner: PiNativeOwner; snapshot: PiNativeSnapshot; child?: ChildProcessWithoutNullStreams;
   root?: PiNativeLinuxRoot; pending: Map<string, Pending>; writes: Promise<void>;
@@ -283,7 +287,10 @@ export class PiNativeHost {
       for (const timer of r.dialogs.values()) clearTimeout(timer);
       r.dialogs.clear(); r.attention.clear();
       this.invalidateDetails(r);
-      this.emit(r, { type: 'conversation_reset' });
+      // The extension can announce a new conversation and post questions
+      // before get_state confirms the session switch. Don't clear them twice.
+      if (!r.ask?.rebinding) r.ask?.staged.clear();
+      this.emit(r, { type: 'conversation_reset', keepQuestions: r.ask?.rebinding });
       if (old.file !== next.file) this.emit(r, { type: 'session_metadata', sessionFile: null });
       this.reportStatus(r);
     }
@@ -331,6 +338,7 @@ export class PiNativeHost {
           this.reserveSession(r, r.target!, file);
         }
         const changed = this.setConversation(r, state);
+        if (r.ask) r.ask.rebinding = false;
         if (changed) {
           this.emit(r, { type: 'initial_state', busy: !!state?.isStreaming || !!state?.isCompacting, model: state?.model });
           // Queue the history read before details probes, so subsequent live events merge normally.
@@ -455,7 +463,7 @@ export class PiNativeHost {
       r.pending.delete(String(event.id)); clearTimeout(p.timer);
       if (event.success === true) {
         p.resolve(event.data);
-      } else p.reject(new Error(String(event.error ?? 'Pi RPC failed')));
+      } else p.reject(new PiRpcRejection(String(event.error ?? 'Pi RPC failed')));
     } else {
       if (!r.conversation && /^(message_|tool_execution_|entry_appended$)/.test(event.type)) {
         (r.startupEvents ??= []).push(event);
@@ -471,6 +479,37 @@ export class PiNativeHost {
       // Unknown additive records never become a second transcript or IPC flood.
       if (!/^(agent_(start|end|settled)|message_(start|update|end)|tool_execution_(start|update|end)|auto_retry_(start|end)|compaction_(start|end)|summarization_retry_(scheduled|attempt_start|finished)|queue_update|extension_ui_request|extension_error|thinking_level_changed)$/.test(event.type)) return;
       if (event.type === 'thinking_level_changed' && !isThinkingLevel(event.level)) return;
+      if (event.type === 'extension_ui_request' && event.method === 'setStatus' && event.statusKey === 'wmux:ask:context') {
+        // Tree navigation can replace the active branch without changing the session file.
+        const context = event.statusText;
+        if (context === r.ask?.context) return;
+        const rebinding = !!r.ask;
+        if (rebinding) this.emit(r, { type: 'questions_reset' });
+        r.ask = typeof context === 'string' && /^[a-f0-9-]{36}$/i.test(context)
+          ? { context, staged: new Map(), seen: new Set(), rebinding } : undefined;
+        if (rebinding) this.refreshMetadata(r);
+        return;
+      }
+      if (event.toolName === 'wmux_ask' && typeof event.toolCallId === 'string') {
+        const ask = r.ask, id = event.toolCallId;
+        if (event.type === 'tool_execution_update') {
+          // Attachment bytes travel only in a live partial result, never in Pi history.
+          const details = (event.partialResult as { details?: { wmuxAsk?: number; question?: unknown } })?.details;
+          if (ask && details?.wmuxAsk === 1 && !ask.seen.has(id)) {
+            const question = readPiQuestion(id, details.question);
+            if (question) ask.staged.set(id, question);
+          }
+          return;
+        }
+        if (ask && event.type === 'tool_execution_end') {
+          const question = ask.staged.get(id);
+          ask.staged.delete(id);
+          if (question && event.isError === false && (event.result as { details?: { wmuxAsk?: number } })?.details?.wmuxAsk === 1) {
+            ask.seen.add(id);
+            this.emit(r, { type: 'question_posted', question });
+          }
+        }
+      }
       this.emit(r, event);
       if (event.type === 'thinking_level_changed') void this.refreshDetails(r);
       if (event.type === 'agent_settled' || event.type === 'compaction_end' || event.type === 'message_end' && (event.message as { role?: string })?.role === 'assistant') this.refreshMetadata(r);
@@ -491,12 +530,13 @@ export class PiNativeHost {
     this.rejectPending(r, new Error(String(error)));
     this.emit(r, { type: 'runtime_phase', phase: 'failed', error: r.snapshot.error });
   }
-  private write(r: Runtime, record: PiRecord): Promise<void> {
+  private write(r: Runtime, record: PiRecord, beforeWrite?: () => void): Promise<void> {
     const conversation = r.conversationVersion;
     const write = r.writes.then(() => new Promise<void>((resolve, reject) => {
       if (record.type === 'extension_ui_response' && conversation !== r.conversationVersion) { reject(new Error('Stale Pi dialog')); return; }
       if (record.type !== 'extension_ui_response' && !r.pending.has(String(record.id))) { resolve(); return; }
       if (this.records.get(r.snapshot.surfaceId) !== r || !r.child || r.closed || r.child.stdin.destroyed) { reject(new Error('Native Pi is not connected')); return; }
+      beforeWrite?.();
       // Serialize through completion callbacks rather than growing stdin's buffer.
       const timer = setTimeout(() => {
         r.writeTimers.delete(timer);
@@ -519,21 +559,52 @@ export class PiNativeHost {
     r.writes = write.catch(() => {});
     return write;
   }
-  private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms = this.deps.requestMs ?? 30000): Promise<unknown> {
+  private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms = this.deps.requestMs ?? 30000, beforeWrite?: () => void): Promise<unknown> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { r.pending.delete(id); reject(new Error(`Native Pi ${type} deadline`)); }, ms);
       r.pending.set(id, { resolve, reject, timer });
-      void this.write(r, { ...fields, type, id }).catch(error => { const p = r.pending.get(id); if (p) { clearTimeout(timer); r.pending.delete(id); reject(error); } });
+      void this.write(r, { ...fields, type, id }, beforeWrite).catch(error => { const p = r.pending.get(id); if (p) { clearTimeout(timer); r.pending.delete(id); reject(error); } });
     });
   }
   private live(id: string, owner: PiNativeOwner): Runtime { const r = this.owned(id, owner); if (r.snapshot.phase !== 'live') throw new Error('Native Pi is not live'); return r; }
   async prompt(id: string, owner: PiNativeOwner, message: string): Promise<PiPromptDisposition> {
     if (typeof message !== 'string' || !message.trim() || message.length > 1000000) throw new Error('Invalid Pi prompt');
+    return this.sendPrompt(this.live(id, owner), message);
+  }
+  private async sendPrompt(r: Runtime, message: string, beforeWrite?: () => void): Promise<PiPromptDisposition> {
+    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer' }, undefined, beforeWrite) as { disposition?: PiPromptDisposition };
+    const disposition = data?.disposition;
+    if (disposition !== 'started' && disposition !== 'queued' && disposition !== 'handled') throw new Error('Invalid Pi prompt disposition');
+    return disposition;
+  }
+  async answerQuestions(id: string, owner: PiNativeOwner, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition> {
     const r = this.live(id, owner);
-    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer' }) as { disposition?: PiPromptDisposition };
-    if (!['started', 'queued', 'handled'].includes(String(data?.disposition))) throw new Error('Invalid Pi prompt disposition');
-    return data.disposition!;
+    const ask = r.ask;
+    const current = () => this.currentLive(r) && !this.quitting && ask === r.ask && generation === r.snapshot.generation
+      && conversation === (r.snapshot.projection.conversation ?? generation);
+    if (!ask || ask.sending || !current()) throw new Error('Stale Pi question batch');
+    const questions = r.snapshot.projection.questions ?? [];
+    const message = questionPrompt(questions, answers, ask.context);
+    // Claim synchronously. An arrival after this click belongs to the next batch.
+    ask.sending = true;
+    let written = false;
+    try {
+      const disposition = await this.sendPrompt(r, message, () => {
+        if (!current()) throw new Error('Stale Pi question batch');
+        written = true;
+      });
+      if (disposition === 'handled') written = false;
+      return disposition;
+    } catch (error) {
+      if (error instanceof PiRpcRejection) written = false;
+      if (written) throw new Error('Pi answer delivery unknown. Check the conversation before replying manually.', { cause: error });
+      throw error;
+    } finally {
+      ask.sending = false;
+      // Never replay an ambiguous write, or retire questions from a replacement branch.
+      if (written && current()) this.emit(r, { type: 'questions_sent', count: questions.length });
+    }
   }
   async abort(id: string, owner: PiNativeOwner): Promise<void> {
     const r = this.live(id, owner); await this.cancelDialogs(r); await this.request(r, 'abort');

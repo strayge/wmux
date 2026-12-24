@@ -122,6 +122,129 @@ describe('native Pi JSONL and projection', () => {
   });
 });
 
+describe('nonblocking Native Pi questions', () => {
+  const context = '11111111-2222-4333-8444-555555555555';
+  const bind = (statusText = context) => ({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText });
+  const q = { label: 'Chart', prompt: 'Which **chart**?', options: [
+    { id: 'a', label: 'Line', preview: { display: 'inline', html: '<button>Try</button>' } },
+    { id: 'b', label: 'Bars', image: 'data:image/png;base64,AAAA' },
+  ] };
+  const update = (toolCallId: string, question: unknown = q) => ({ type: 'tool_execution_update', toolName: 'wmux_ask', toolCallId, partialResult: { content: [], details: { wmuxAsk: 1, question } } });
+  const finish = (toolCallId: string, isError = false) => ({ type: 'tool_execution_end', toolName: 'wmux_ask', toolCallId, isError, result: { content: [], details: { wmuxAsk: 1 } } });
+  const answer = { requestId: 'chart', selected: ['a'], optionNotes: [{ id: 'b', note: 'Borrow the colors' }] };
+  async function live() {
+    const f = fixture();
+    f.rpcData.set('prompt', { disposition: 'queued' });
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    f.record(bind());
+    const snapshot = () => f.host.attach('s', owner);
+    const reply = (answers = [answer] as import('../../src/shared/pi-questions').PiQuestionAnswer[]) => f.host.answerQuestions('s', owner, generation, generation, answers);
+    return { ...f, generation, snapshot, reply };
+  }
+  it('only admits validated, successful, live tool calls and preserves work status', async () => {
+    const f = await live();
+    f.record({ type: 'agent_start' });
+    f.record(update('bad', { ...q, image: 'https://example.com/image' })); f.record(finish('bad'));
+    f.record(update('bad2', { ...q, options: [q.options[0], q.options[0]] })); f.record(finish('bad2'));
+    f.record(update('failed')); f.record(finish('failed', true));
+    f.record(update('chart'));
+    expect(f.snapshot().projection.questions).toBeUndefined();
+    expect(JSON.stringify(f.snapshot())).not.toContain('<button>');
+    f.record(finish('chart')); f.record(finish('chart'));
+    const current = f.snapshot().projection;
+    expect(current).toMatchObject({ busy: true, questions: [{ ...q, id: 'chart' }], dialogs: [] });
+    expect(current.statuses).toBeUndefined();
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: false, runDepth: 1 }));
+    f.record({ type: 'agent_settled' });
+    expect(f.snapshot().projection.questions).toHaveLength(1);
+    expect(reducePiEvent(emptyPiProjection(), { type: 'initial_history', messages: current.entries.map(e => e.message) }, 'old').questions).toBeUndefined();
+    await f.host.stopAll();
+  });
+  it('requires the full observed batch, declared choices, matching owner, generation and conversation', async () => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    await expect(f.host.answerQuestions('s', { ...owner, webContentsId: 99 }, f.generation, f.generation, [answer])).rejects.toThrow(/Unauthorized/);
+    await expect(f.host.answerQuestions('s', owner, 'old', f.generation, [answer])).rejects.toThrow(/Stale/);
+    await expect(f.host.answerQuestions('s', owner, f.generation, 'old', [answer])).rejects.toThrow(/Stale/);
+    for (const invalid of [{ selected: ['z'] }, { selected: [] }, { selected: ['a', 'b'] }, { selected: ['a', 'a'] }, { customText: 'both' }, { optionNotes: [{ id: 'z', note: 'x' }] }]) {
+      await expect(f.reply([{ ...answer, ...invalid }])).rejects.toThrow(/Invalid/);
+    }
+    f.record(update('metrics', { ...q, multi: true })); f.record(finish('metrics'));
+    await expect(f.reply()).rejects.toThrow(/changed/);
+    await expect(f.reply([answer, answer])).rejects.toThrow(/Stale/);
+    expect(f.sent.filter(m => m.type === 'prompt')).toHaveLength(0);
+    const send = f.reply([answer, { requestId: 'metrics', selected: ['b', 'a'], customText: '/also this' }]);
+    await expect(f.reply([answer, answer])).rejects.toThrow(/Stale/);
+    f.record(update('later')); f.record(finish('later'));
+    await expect(send).resolves.toBe('queued');
+    const prompts = f.sent.filter(m => m.type === 'prompt');
+    expect(prompts).toHaveLength(1);
+    const message = String(prompts[0].message);
+    expect(prompts[0].streamingBehavior).toBe('steer');
+    expect(message.split('\n')[0]).toBe(`WMUX answers ${context}`);
+    expect(message).not.toMatch(/<button>|data:image/);
+    expect(JSON.parse(message.split('\n')[1]).answers).toMatchObject([
+      { requestId: 'chart', question: q.prompt, selected: [{ id: 'a', label: 'Line' }], optionNotes: [{ id: 'b', label: 'Bars', note: 'Borrow the colors' }] },
+      { requestId: 'metrics', selected: [{ id: 'b' }, { id: 'a' }], customText: '/also this' },
+    ]);
+    f.record(update('chart')); f.record(finish('chart'));
+    expect(f.snapshot().projection.questions?.map(x => x.id)).toEqual(['later']);
+    await expect(f.reply()).rejects.toThrow(/Stale/);
+    await f.host.stopAll();
+  });
+  it('keeps a new question posted before the metadata probe confirms the session change', async () => {
+    const f = await live();
+    f.record(update('old')); f.record(finish('old'));
+    f.rpcData.set('get_state', { sessionId: 'replacement' });
+    f.record(bind('22222222-3333-4444-8555-666666666666'));
+    const conversation = f.snapshot().projection.conversation;
+    f.record(update('new')); f.record(finish('new'));
+    await vi.waitFor(() => expect(f.sent.filter(m => m.type === 'get_messages')).toHaveLength(2));
+    expect(f.snapshot().projection.conversation).toBe(conversation);
+    expect(f.snapshot().projection.questions?.map(q => q.id)).toEqual(['new']);
+    await f.host.stopAll();
+  });
+  it('keeps the draft available if input was intercepted instead of queued', async () => {
+    const f = await live(); f.rpcData.set('prompt', { disposition: 'handled' });
+    f.record(update('chart')); f.record(finish('chart'));
+    await expect(f.reply()).resolves.toBe('handled');
+    expect(f.snapshot().projection.questions).toHaveLength(1);
+    expect(f.sent.filter(m => m.type === 'prompt')).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it('refuses a queued write after branch replacement, even with reused tool call IDs', async () => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    f.rpcData.set('get_available_models', { models: [] });
+    f.holdNextWrite('get_available_models');
+    const blocker = f.host.models('s', owner);
+    await f.held;
+    const pending = f.reply();
+    f.record(bind('22222222-3333-4444-8555-666666666666'));
+    f.record(update('chart')); f.record(finish('chart'));
+    f.releaseWrite(); await blocker;
+    await expect(pending).rejects.toThrow(/Stale/);
+    await expect(f.reply()).rejects.toThrow(/Stale/);
+    expect(f.sent.some(m => m.type === 'prompt')).toBe(false);
+    expect(f.snapshot().projection.questions).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it('allows correction after explicit preflight rejection but never replays an uncertain delivery', async () => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    f.manual();
+    const rejected = f.reply();
+    await vi.waitFor(() => expect(f.sent.at(-1)?.type).toBe('prompt'));
+    f.record({ type: 'response', command: 'prompt', id: f.sent.at(-1)?.id, success: false, error: 'compacting' });
+    await expect(rejected).rejects.toThrow('compacting');
+    expect(f.snapshot().projection.questions).toHaveLength(1);
+    await expect(f.reply()).rejects.toThrow(/delivery unknown/);
+    expect(f.snapshot().projection.questions).toEqual([]);
+    await expect(f.reply()).rejects.toThrow(/changed/);
+    f.automatic(); await f.host.stopAll();
+  });
+});
+
 describe('native Pi subagent RPC ingestion', () => {
   const saved = (id: string, agentId: string) => ({ type: 'custom', id, parentId: null, customType: 'subagents:record', data: { id: agentId, type: 'Explore', status: 'completed', result: 'Final result' } });
   it('forwards only recognized live completion fields', async () => {

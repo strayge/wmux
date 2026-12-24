@@ -4,7 +4,7 @@ import { installBrowserInputFocusGuard } from './browser-input-focus';
 import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, type UpdateTriggerResult,
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
-  type AgentInventory,
+  type AgentInventory, type PiQuestionPreviewApi,
   type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import { createIdDispatcher } from '../shared/id-dispatcher';
@@ -91,10 +91,28 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   } satisfies DictationBridge,
   terminalHistory,
+  piQuestionPreview: {
+    mount: (slot, html) => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_MOUNT, slot, html),
+    layout: (slot, layout) => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_LAYOUT, slot, layout),
+    release: slot => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_RELEASE, slot),
+    activate: slot => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_ACTIVATE, slot),
+    onEvicted: callback => {
+      const listener = (_event: Electron.IpcRendererEvent, slot: string) => callback(slot);
+      ipcRenderer.on(IPC_CHANNELS.PI_PREVIEW_EVICTED, listener);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.PI_PREVIEW_EVICTED, listener); };
+    },
+    onEscape: callback => {
+      const listener = (_event: Electron.IpcRendererEvent, slot: string) => callback(slot);
+      ipcRenderer.on(IPC_CHANNELS.PI_PREVIEW_ESCAPE, listener);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.PI_PREVIEW_ESCAPE, listener); };
+    },
+  } satisfies PiQuestionPreviewApi,
   piNative: {
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),
     prompt: (id, text) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text),
+    answerQuestions: (id, generation, conversation, answers) =>
+      ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, id, generation, conversation, answers),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),
     models: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_MODELS, id),
     setModel: (id, provider, model) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_MODEL, id, provider, model),

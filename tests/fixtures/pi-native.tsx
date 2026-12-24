@@ -45,6 +45,11 @@ const bridge: PiNativeBridge = {
     snapshots.set(id, next); return next;
   },
   prompt: async (id, text) => { calls.push(['prompt', id, text]); emit(id, { type: 'message_start', message: { role: 'user', content: text } }); return 'queued'; },
+  answerQuestions: async (id, generation, conversation, answers) => {
+    calls.push(['answerQuestions', id, generation, conversation, answers]);
+    emit(id, { type: 'questions_sent', count: answers.length });
+    return 'queued';
+  },
   abort: async id => { calls.push(['abort', id]); emit(id, { type: 'agent_settled' }); },
   models: async () => [{ provider: 'fixture', id: 'fake', name: 'Fake model' }],
   setThinking: async (id, level) => { calls.push(['setThinking', id, level]); emit(id, { type: 'thinking_level_changed', level }); },

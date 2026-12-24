@@ -92,6 +92,39 @@ describe('native Pi installation and argv', () => {
     expect(wsl.env.WSLENV).not.toContain('WMUX_PIPE_TOKEN');
     expect(wsl.args.join(' ')).not.toContain('current-secret');
   });
+  it.each(['darwin', 'windows'] as const)('adds the bundled absolute extension only when binding %s, preserving literal resume argv', host => {
+    vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
+    const entry = host === 'darwin' ? '/pi/cli.js' : 'C:\\pi\\cli.js';
+    const session = host === 'darwin' ? "/saved/session é ' $(x).jsonl" : 'C:\\saved\\session & é.jsonl';
+    const invocation = { file: 'node', args: [entry, '--mode', 'rpc', '--session', session], cwd: 'unused', env: {} };
+    bindPiSurface(invocation, 'surf-native', host);
+    expect(invocation.args).toEqual([entry, '--mode', 'rpc', '--session', session, '--extension', path.resolve(__dirname, '../../resources/pi-extension/wmux-ask.js')]);
+    expect(path.isAbsolute(invocation.args.at(-1)!)).toBe(true);
+    expect(realFs.statSync(invocation.args.at(-1)!).isFile()).toBe(true);
+    expect(invocation.args.join(' ')).not.toContain('never-in-argv');
+  });
+
+  it('translates the WSL extension path through WSLENV and passes it quoted after the unchanged session guard', () => {
+    vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
+    const invocation = bindPiSurface(wslPiInvocation({ distro: 'Ubuntu', cwd: '/home/user' }, '/home/user/saved.jsonl'), 'surf-native', 'wsl');
+    expect(invocation.env.WSLENV).toContain('WMUX_NATIVE_ASK/up');
+    expect(invocation.env.WMUX_NATIVE_ASK).toBe(path.resolve(__dirname, '../../resources/pi-extension/wmux-ask.js'));
+    expect(invocation.args.join(' ')).not.toContain(invocation.env.WMUX_NATIVE_ASK);
+    expect(invocation.args.join(' ')).not.toContain('never-in-argv');
+    let command = invocation.args.at(-1)!;
+    for (let i = 0; i < 8; i++) command = command.replace(/[A-Za-z0-9+/=]{80,}/g, value => {
+      const decoded = Buffer.from(value, 'base64').toString('utf8');
+      return decoded.includes('�') ? value : decoded;
+    });
+    expect(command).toContain('ask=${WMUX_NATIVE_ASK-}');
+    expect(command).toContain('case "$ask" in /*)');
+    expect(command).toContain('node=$1; entry=$2; ask=$3; shift 3');
+    expect(command).toContain('sh "$node" "$entry" "$ask" "$@"');
+    expect(command).toContain('set -- --extension "$ask" "$@"');
+    expect(command.indexOf('[ -f "$2" ] && [ -s "$2" ]')).toBeLessThan(command.indexOf('set -- --extension'));
+    expect(command).toContain('"$node" "$entry" --mode rpc "$@"');
+  });
+
   it('strips all reserved keys and WSLENV entries without changing other extension environment', () => {
     const source = { WMUX: '1', wmux_secret: 'x', WMUXISH: 'keep', Path: 'path', WSLENV: 'LANG/u:WMUX_SURFACE_ID/u:wmux/x:OTHER/p', ELECTRON_RUN_AS_NODE: '1', EXTENSION: 'unchanged' };
     expect(piNativeEnv(source)).toEqual({ WMUXISH: 'keep', Path: 'path', WSLENV: 'LANG/u:OTHER/p', EXTENSION: 'unchanged' });

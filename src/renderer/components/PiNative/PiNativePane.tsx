@@ -11,6 +11,7 @@ import PiImage from './PiImage';
 import PiSubagents, { PiSubagentDetails } from './PiSubagents';
 import PiPopup from './PiPopup';
 import PiDialogs from './PiDialogs';
+import PiQuestions from './PiQuestions';
 import { attachPi } from './attach-pi';
 import { piBridge, startNativePi } from './open-pi';
 import '../../styles/pi-native.css';
@@ -62,6 +63,27 @@ export function rawPiText(entry: PiEntry, t: Translator = makeT('en')): string {
   }
   return contentText(message.content, t) || contentText(message.text ?? message.message ?? message.summary, t);
 }
+function questionNotificationText(message: string, kind: string, t: Translator): string {
+  // Only the launch-local wmux-ask warning is app-owned; other extension text stays verbatim.
+  return kind === 'warning' && message === 'Pi still has queued messages. If you stopped Pi, send a message to resume before switching branches.'
+    ? t('pi.questions.error.queuedMessages') : message;
+}
+export function piAnswersText(text: string, t: Translator = makeT('en')): string | undefined {
+  if (!/^WMUX answers [\w-]+\n/.test(text)) return;
+  try {
+    const payload = JSON.parse(text.slice(text.indexOf('\n') + 1));
+    if (!Array.isArray(payload?.answers) || !payload.answers.length) return;
+    const sections: string[] = [];
+    for (const answer of payload.answers) {
+      if (!answer || typeof answer.question !== 'string') return;
+      const selected = (Array.isArray(answer.selected) ? answer.selected : []).flatMap((option: { label?: unknown } | null) => typeof option?.label === 'string' ? [option.label] : []);
+      if (typeof answer.customText === 'string' && answer.customText.trim()) selected.push(answer.customText);
+      const notes = (Array.isArray(answer.optionNotes) ? answer.optionNotes : []).flatMap((option: { label?: unknown; note?: unknown } | null) => typeof option?.label === 'string' && typeof option.note === 'string' ? [t('pi.questions.answerNote').replace(/\{(label|note)\}/g, (_match, field: string) => field === 'label' ? String(option.label) : String(option.note))] : []);
+      sections.push([answer.question, selected.join(' · '), ...notes].filter(Boolean).join('\n'));
+    }
+    return `${t('pi.questions.answers')}\n\n${sections.join('\n\n')}`;
+  } catch { return; }
+}
 export function piImageSource(block: PiRecord): string | undefined {
   return /^image\/(png|jpeg|gif|webp)$/.test(String(block.mimeType)) && typeof block.data === 'string'
     && block.data.length > 0 && block.data.length <= 20_000_000 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(block.data)
@@ -79,9 +101,11 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions }: { e
   const state = piPresentation(surfaceId);
   const [, refresh] = useState(0);
   const text = rawPiText(entry, t);
+  const answerText = useMemo(() => entry.message.role === 'user' ? piAnswersText(text, t) : undefined, [entry.message.role, text, t]);
+  const displayedText = answerText ?? text;
   const content = Array.isArray(entry.message.content) ? entry.message.content.filter((block): block is PiRecord => !!block && typeof block === 'object' && typeof block.type === 'string') : [];
   const toggle = (id: string, open: boolean) => { if (open) state.expanded.add(id); else state.expanded.delete(id); };
-  const large = text.length > 2400;
+  const large = displayedText.length > 2400;
   const expanded = state.expanded.has(entry.id);
   const outputExpanded = state.expanded.has(`${entry.id}:output`);
   const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
@@ -98,7 +122,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions }: { e
       {entry.message.stopReason === 'aborted' ? t('pi.aborted') : t('pi.assistantError')}{errorMessage ? `: ${errorMessage}` : ''}
     </pre>}
     {entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
-    {text && <Text text={large && !outputExpanded ? text.slice(0, 2400) : text} complete={entry.complete} highlight={!tool} />}
+    {text && (answerText ? <pre>{large && !outputExpanded ? answerText.slice(0, 2400) : answerText}</pre> : <Text text={large && !outputExpanded ? text.slice(0, 2400) : text} complete={entry.complete} highlight={!tool} />)}
     {large && <button aria-expanded={outputExpanded} onClick={() => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); }}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
     {blocks.map(block => {
       const key = `${entry.id}:${content.indexOf(block)}`;
@@ -184,6 +208,7 @@ function PiNativeContent({ surface, visible = true, bridge = piBridge() }: PaneP
   const closePicker = useCallback(() => setPicker(undefined), []);
   const [selectionPending, setSelectionPending] = useState(false);
   const pane = useRef<HTMLElement>(null);
+  const [questionPanelFull, setQuestionPanelFull] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const [editorHeight, setEditorHeight] = useState(58);
   const maxEditor = () => Math.max(58, (pane.current?.clientHeight || 600) * .4);
@@ -327,7 +352,7 @@ function PiNativeContent({ surface, visible = true, bridge = piBridge() }: PaneP
   const stats = projection?.stats;
   const numeric = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const context = stats?.contextUsage;
-  return <section ref={pane} className="pi-native" style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi="" data-child-view={childSelected || undefined} aria-label={t('pi.title')} onKeyDown={e => {
+  return <section ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi="" data-child-view={childSelected || undefined} aria-label={t('pi.title')} onKeyDown={e => {
     if (childSelected && e.altKey && e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !picker && !(e.target as Element).closest('input,textarea,select,[contenteditable="true"],[role="menu"],[role="dialog"]')) {
       e.preventDefault(); e.stopPropagation(); navigateChild();
     }
@@ -360,18 +385,19 @@ function PiNativeContent({ surface, visible = true, bridge = piBridge() }: PaneP
     }}><div ref={content}>{snapshot?.projection.entries.map(entry => <Entry key={entry.id} entry={entry} surfaceId={id} visible={visible && !childSelected} executions={executions} />)}</div></div>
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
       {snapshot && <PiDialogs snapshot={snapshot} bridge={bridge} />}
-      {!!snapshot?.projection.notifications?.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(snapshot.projection.notifications.length))}</summary>{snapshot.projection.notifications.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {n.message}</div>)}</details>}
+      {!!snapshot?.projection.notifications?.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(snapshot.projection.notifications.length))}</summary>{snapshot.projection.notifications.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {questionNotificationText(n.message, n.kind, t)}</div>)}</details>}
     </div>
     {!childSelected && !following && <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>}
     <div className="pi-native__dock">
     {subagents && (!!projection?.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
-      {!!projection?.dialogs.length && snapshot?.phase === 'live' && <div role="status">{t('pi.parentNeedsYou').replace('{count}', String(projection.dialogs.length))}</div>}
+      {!!(projection?.dialogs.length || projection?.questions?.length) && snapshot?.phase === 'live' && <div role="status">{t('pi.parentNeedsYou').replace('{count}', String((projection?.dialogs.length ?? 0) + (projection?.questions?.length ?? 0)))}</div>}
       <div>{t('pi.readOnlyDetails')}</div>
       <div role="status">{t('pi.parentStatus').replace('{status}', snapshot?.phase && snapshot.phase !== 'live' ? t(`pi.phase.${snapshot.phase}`) : projection?.busy ? t('pi.working') : t('pi.idle'))}</div>
     </div>}
     <div ref={tail} hidden={childSelected} inert={childSelected}>
     {(projection?.busy || presentation.promptPending) && <div className="pi-native__busy">{presentation.promptPending ? t('pi.submitting') : t('pi.workingSteer')}</div>}
+    {snapshot && <PiQuestions snapshot={snapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     <div className="pi-native__composer" style={{ height: editorHeight }}>
       <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={() => { presentation.editorHeight = undefined; setEditorHeight(58); }} />
       <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={58} aria-valuemax={Math.round(maxEditor())} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={() => { presentation.editorHeight = undefined; setEditorHeight(58); refreshPresentation(n => n + 1); }} onKeyDown={e => {

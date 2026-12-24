@@ -26,6 +26,7 @@ function fake() {
   const listeners = new Set<(b: PiNativeBatch) => void>();
   const bridge: PiNativeBridge = {
     start: vi.fn(async id => snapshot(id)), attach: vi.fn(async id => snapshot(id)),
+    answerQuestions: vi.fn(async () => 'queued' as const),
     prompt: vi.fn(async () => 'queued' as const), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
     setThinking: vi.fn(async () => {}),
     models: vi.fn(async () => [{ id: 'model', provider: 'provider' }]), setModel: vi.fn(async () => ({ id: 'model', provider: 'provider' })),

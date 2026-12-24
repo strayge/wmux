@@ -2,7 +2,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import PiNativePane from '../../src/renderer/components/PiNative/PiNativePane';
+import PiNativePane, { piAnswersText, rawPiText } from '../../src/renderer/components/PiNative/PiNativePane';
 import { applyUserLocales, makeT, type TranslationKey } from '../../src/renderer/i18n/core';
 import { en } from '../../src/renderer/i18n/locales/en';
 import { useStore } from '../../src/renderer/store';
@@ -41,7 +41,7 @@ beforeEach(() => {
   } };
   bridge = {
     attach: vi.fn(async () => snapshot), start: vi.fn(async () => snapshot), prompt: vi.fn(async () => 'queued'),
-    dialog: vi.fn(async () => {}), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    answerQuestions: vi.fn(async () => 'queued'), dialog: vi.fn(async () => {}), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
     models: vi.fn(async () => []), setThinking: vi.fn(async () => {}), setModel: vi.fn(async () => ({ provider: 'Provider', id: 'model-id' })), onEvents: () => () => {},
   };
   (window as any).wmux = { piNative: bridge };
@@ -76,6 +76,7 @@ describe('Native Pi application-owned translations', () => {
     expect(piErrorText('Error: Provider failure $& at /raw/path', t)).toBe('Error: Provider failure $& at /raw/path');
     expect(piErrorText('Native Pi exited: raw diagnostic', t)).toBe('Native Pi exited: raw diagnostic');
     expect(piErrorText(en['pi.error.launcherMissing'], t)).toBe(localized('pi.error.launcherMissing'));
+    expect(piErrorText(en['pi.questions.error.deliveryUnknown'], t)).toBe(localized('pi.questions.error.deliveryUnknown'));
   });
 
   it('localizes known notification kinds without changing provider text or unknown kinds', async () => {
@@ -90,6 +91,23 @@ describe('Native Pi application-owned translations', () => {
     expect(Array.from(container.querySelectorAll('.pi-native__notice > div'), el => el.textContent)).toEqual([
       '[L] Info: Provider info', '[L] Warning: Provider warning', '[L] Error: Provider error', '__proto__: Provider future kind',
     ]);
+    expect(snapshot.projection.notifications).toEqual(raw);
+  });
+
+  it('localizes only the exact wmux-ask queued-message warning at render time', async () => {
+    const message = 'Pi still has queued messages. If you stopped Pi, send a message to resume before switching branches.';
+    snapshot.projection.notifications = [
+      { id: 'known', kind: 'warning', message },
+      { id: 'provider', kind: 'warning', message: `${message} Provider diagnostic` },
+      { id: 'other-kind', kind: 'info', message },
+    ];
+    const raw = structuredClone(snapshot.projection.notifications);
+    await mount();
+    expect(Array.from(container.querySelectorAll('.pi-native__notice > div'), el => el.textContent)).toEqual([
+      `[L] Warning: ${localized('pi.questions.error.queuedMessages')}`, `[L] Warning: ${message} Provider diagnostic`, `[L] Info: ${message}`,
+    ]);
+    await act(async () => useStore.setState({ language: 'en' }));
+    expect(find('.pi-native__notice > div').textContent).toBe(`Warning: ${message}`);
     expect(snapshot.projection.notifications).toEqual(raw);
   });
 
@@ -125,6 +143,34 @@ describe('Native Pi application-owned translations', () => {
     expect(container.textContent).not.toContain(en['pi.dialog.responseSent']);
   });
 
+  it('localizes questions and previews while Escape uses the structural composer and answers retain raw data', async () => {
+    snapshot.projection.questions = [{ id: 'q', label: 'Provider tab', prompt: 'Provider prompt', options: [{ id: 'one', label: 'Provider choice $&' }], preview: { html: '<b>Provider HTML</b>', display: 'panel' } }];
+    await mount();
+    expect(container.textContent).toContain('[L] 0 / 1 answered');
+    expect(find('.pi-questions__tabs button').textContent).toBe('Provider tab');
+    await click('[data-note]');
+    const note = find<HTMLTextAreaElement>('.pi-questions__note textarea');
+    expect(note.getAttribute('aria-label')).toBe('[L] Feedback on Provider choice $&');
+    await input(note, 'Provider feedback $&');
+    await press(note, 'Escape');
+    const choice = find<HTMLInputElement>('.pi-questions__options input');
+    await press(choice, 'Escape');
+    expect(document.activeElement).toBe(find('.pi-native__composer textarea'));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(localized('pi.messagePi'));
+    await click('[data-question-preview]');
+    expect(find('.pi-questions__panel').getAttribute('aria-label')).toBe(localized('pi.questions.previewPanel'));
+    expect(find('.pi-question-preview').getAttribute('aria-description')).toBe(localized('pi.questions.previewDescription'));
+    expect(document.body.textContent).toContain(localized('pi.questions.previewUnavailable'));
+    await click(`[aria-label="${localized('pi.questions.closePanel')}"]`);
+    await act(async () => choice.click());
+    await click('.pi-questions__send');
+    expect(bridge.answerQuestions).toHaveBeenCalledWith(id, 'g', 'g', [{ requestId: 'q', selected: ['one'], optionNotes: [{ id: 'one', note: 'Provider feedback $&' }] }]);
+    expect(container.textContent).toContain(localized('pi.questions.queued'));
+    vi.mocked(bridge.answerQuestions).mockRejectedValueOnce(Error('Provider failure $&'));
+    await click('.pi-questions__send');
+    expect(container.textContent).toContain('[L] Error: Provider failure $& — no automatic retry.');
+  });
+
   it('localizes subagent observations and image controls without changing their content', async () => {
     snapshot.projection.subagents = [{ id: 'child', name: 'Provider child $&', status: 'accepted', prompt: 'Provider task', result: 'Provider result', toolUses: 3 }];
     snapshot.projection.entries = [{ id: 'img', complete: true, message: { role: 'toolResult', content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }] } }];
@@ -157,5 +203,13 @@ describe('Native Pi application-owned translations', () => {
     expect(find('.is-selected .pi-native__subagent-name').textContent).toBe('Subagent');
     expect(find('.pi-native__child h3').textContent).toBe('Subagent · details / results');
     expect(snapshot.projection.subagents).toEqual(raw);
+  });
+
+  it('localizes generated summaries, not persisted question payloads or literal placeholder-like provider content', () => {
+    const t = makeT('test-pi');
+    expect(rawPiText({ id: 'bash', complete: true, message: { role: 'bashExecution', command: 'pwd', output: '/provider/path', exitCode: 0, cancelled: true } }, t)).toBe('$ pwd\n/provider/path\n[L] Exit code: 0\n[L] Cancelled');
+    const payload = `WMUX answers g\n${JSON.stringify({ answers: [{ question: 'Provider question', selected: [{ label: 'Provider choice' }], optionNotes: [{ label: 'Provider $& {note}', note: 'Raw $& note' }] }] })}`;
+    expect(piAnswersText(payload, t)).toBe('[L] Answers\n\nProvider question\nProvider choice\n[L] Note on Provider $& {note}: Raw $& note');
+    expect(payload).toMatch(/^WMUX answers g\n/);
   });
 });

@@ -8,6 +8,19 @@ export const SURFACE_ID_RE = /^surf-[A-Za-z0-9-]{1,128}$/;
 export const BROWSER_SURFACE_ID_RE = /^surf-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type WindowId = `win-${string}`;
 
+export interface PiPreviewRect { x: number; y: number; width: number; height: number }
+export type PiPreviewLayout =
+  | { mode: 'hidden' }
+  | ({ mode: 'visible'; clip: PiPreviewRect; paneZoom: number } & PiPreviewRect);
+export interface PiQuestionPreviewApi {
+  mount(slot: string, html: string): Promise<void>;
+  layout(slot: string, layout: PiPreviewLayout): Promise<void>;
+  release(slot: string): Promise<void>;
+  activate(slot: string): Promise<void>;
+  onEscape(callback: (slot: string) => void): () => void;
+  onEvicted(callback: (slot: string) => void): () => void;
+}
+
 // Split tree
 //
 // A leaf carries two independent locks (issue #481). `locked` keeps agents and
@@ -765,6 +778,7 @@ export const IPC_CHANNELS = {
   PI_NATIVE_START: 'pi-native:start',
   PI_NATIVE_ATTACH: 'pi-native:attach',
   PI_NATIVE_PROMPT: 'pi-native:prompt',
+  PI_NATIVE_ANSWER_QUESTIONS: 'pi-native:answer-questions',
   PI_NATIVE_ABORT: 'pi-native:abort',
   PI_NATIVE_MODELS: 'pi-native:models',
   PI_NATIVE_SET_MODEL: 'pi-native:set-model',
@@ -772,6 +786,12 @@ export const IPC_CHANNELS = {
   PI_NATIVE_DIALOG: 'pi-native:dialog',
   PI_NATIVE_STOP: 'pi-native:stop',
   PI_NATIVE_EVENTS: 'pi-native:events',
+  PI_PREVIEW_MOUNT: 'pi-preview:mount',
+  PI_PREVIEW_LAYOUT: 'pi-preview:layout',
+  PI_PREVIEW_RELEASE: 'pi-preview:release',
+  PI_PREVIEW_ESCAPE: 'pi-preview:escape',
+  PI_PREVIEW_ACTIVATE: 'pi-preview:activate',
+  PI_PREVIEW_EVICTED: 'pi-preview:evicted',
   DICTATION_COMMAND: 'dictation:command',
   DICTATION_STATE: 'dictation:state',
   // PTY

@@ -1,4 +1,5 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
+import type { PiQuestion, PiQuestionAnswer } from './pi-questions';
 import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
 export type PiNativeTarget = { host: 'darwin'; cwd: string } | { host: 'windows'; cwd: string } | { host: 'wsl'; distro: string; cwd: string; user?: string };
 /** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
@@ -11,7 +12,7 @@ export interface PiEntry { id: string; message: PiMessage; complete: boolean }
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { conversation?: string; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot {
   surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
   /** Undefined preserves saved metadata; null explicitly clears it. */
@@ -24,6 +25,7 @@ export interface PiNativeBridge {
   start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
   attach(id: string): Promise<PiNativeSnapshot | undefined>;
   prompt(id: string, message: string): Promise<PiPromptDisposition>;
+  answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
   models(id: string): Promise<PiModel[]>;
   setModel(id: string, provider: string, modelId: string): Promise<PiModel>;
@@ -51,7 +53,14 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 }
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
-  if (event.type === 'conversation_reset') return { ...emptyPiProjection(), conversation: entryId };
+  if (event.type === 'conversation_reset') return event.keepQuestions
+    ? { ...emptyPiProjection(), conversation: state.conversation, questions: state.questions }
+    : { ...emptyPiProjection(), conversation: entryId };
+  // Only live host events can create questions. Transcript and restored tool results cannot.
+  if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
+  if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
+  if (event.type === 'questions_reset') return { ...state, questions: [], conversation: entryId };
+  if (event.type === 'runtime_phase' && event.phase !== 'live' && state.questions?.length) state = { ...state, questions: [] };
   const subagents = reducePiSubagents(state.subagents, event, state.entries);
   if (subagents !== state.subagents) state = { ...state, subagents };
   if (event.type === 'initial_history') {
@@ -98,7 +107,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     return { ...state, statuses: statuses.slice(-20) };
   }
   if (event.type === 'dialog_closed') return { ...state, dialogs: state.dialogs.filter(d => d.id !== event.id) };
-  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], statuses: [], active: undefined };
+  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], questions: [], statuses: [], active: undefined };
   if (['tool_execution_start', 'tool_execution_update', 'tool_execution_end'].includes(event.type) && typeof event.toolCallId === 'string') {
     const id = 'tool:' + event.toolCallId;
     const old = state.entries.find(e => e.id === id);

@@ -1,0 +1,229 @@
+// @vitest-environment jsdom
+import React, { act, useRef } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import PiQuestions from '../../src/renderer/components/PiNative/PiQuestions';
+import PiNativePane, { piAnswersText } from '../../src/renderer/components/PiNative/PiNativePane';
+import type { SurfaceRef } from '../../src/shared/types';
+import { disposePiPresentation, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../src/renderer/utils/pi-native-presentation';
+import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
+import type { PiQuestion } from '../../src/shared/pi-questions';
+
+vi.mock('../../src/renderer/components/PiNative/PiQuestionPreview', () => ({
+  PiQuestionPreview: ({ html, visible, onEscape }: { html: string; visible: boolean; onEscape: () => void }) =>
+    React.createElement('div', { 'data-preview': html, 'data-visible': String(visible) }, React.createElement('input', { 'aria-label': `Interactive ${html}`, defaultValue: '' }), React.createElement('button', { onClick: onEscape }, 'Preview Escape')),
+}));
+const question = (id = 'a', multi = false): PiQuestion => ({ id, label: id.toUpperCase(), prompt: `Choose **${id}**`, multi, options: [
+  { id: 'one', label: 'First', description: 'Safe **description**' }, { id: 'two', label: 'Second' },
+] });
+let root: Root, container: HTMLDivElement, current: PiNativeSnapshot, bridge: PiNativeBridge;
+let cover: ReturnType<typeof vi.fn>;
+function Harness({ visible = true }: { visible?: boolean }) {
+  const pane = useRef<HTMLElement>(null);
+  return React.createElement('section', { ref: pane, className: 'pi-native' },
+    React.createElement('div', { className: 'pi-native__log' }),
+    React.createElement('div', { className: 'pi-native__dock' },
+      React.createElement(PiQuestions, { snapshot: current, bridge, pane, visible, covered: cover }),
+      React.createElement('div', { className: 'pi-native__composer' }, React.createElement('textarea', { 'aria-label': 'Message Pi', defaultValue: 'Keep my draft' }))));
+}
+const render = (visible = true) => act(async () => root.render(React.createElement(Harness, { visible })));
+const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+const click = (selector: string) => act(async () => find(selector).click());
+const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(el => el.textContent === label)!;
+const key = (el: HTMLElement, value: string, extra = {}) => act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true, ...extra })));
+async function input(selector: string, value: string) {
+  await act(async () => {
+    const el = find<HTMLInputElement | HTMLTextAreaElement>(selector);
+    Object.getOwnPropertyDescriptor(el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+beforeEach(() => {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return this.classList.contains('pi-native') ? 800 : 0; } });
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return 650; } });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return { top: 0, left: 0, bottom: 800, right: 650, width: 650, height: this.classList.contains('pi-native') ? 800 : 0, x: 0, y: 0, toJSON() {} };
+  });
+  cover = vi.fn();
+  current = { surfaceId: 'questions-test', generation: 'g', seq: 0, phase: 'live', projection: { entries: [], busy: true, dialogs: [], questions: [question()] } };
+  bridge = { answerQuestions: vi.fn(async () => 'queued') } as unknown as PiNativeBridge;
+  (window as any).wmux = {};
+  container = document.createElement('div'); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); disposePiPresentation(current.surfaceId); vi.restoreAllMocks(); });
+
+describe('compact Native Pi questions', () => {
+  it('sends one ready batch with independent notes on unselected choices and never edits the composer', async () => {
+    current.projection.questions = [question(), question('b', true), { id: 'c', label: 'Free', prompt: 'Explain', options: [] }];
+    await render();
+    expect(button('Send all').disabled).toBe(true);
+    await click('[data-option-index="0"] input');
+    await click('[aria-label="Note on Second"]');
+    await input('[aria-label="Feedback on Second"]', '  Keep the spacing  ');
+    expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
+    await act(async () => button('Next question →').click());
+    await click('section[aria-label="B"] [data-option-index="0"] input');
+    await click('section[aria-label="B"] [data-option-index="1"] input');
+    await click('section[aria-label="B"] [data-option-index="2"] input');
+    await input('section[aria-label="B"] [aria-label="Custom answer"]', '  Also custom  ');
+    await act(async () => button('Next question →').click());
+    expect(document.querySelector('section[aria-label="Free"] input')).toBeNull();
+    await input('section[aria-label="Free"] [aria-label="Custom answer"]', 'Free answer');
+    expect(button('Send all').disabled).toBe(false);
+    await act(async () => button('Send all').click());
+    expect(bridge.answerQuestions).toHaveBeenCalledWith('questions-test', 'g', 'g', [
+      { requestId: 'a', selected: ['one'], optionNotes: [{ id: 'two', note: 'Keep the spacing' }] },
+      { requestId: 'b', selected: ['one', 'two'], customText: 'Also custom' }, { requestId: 'c', selected: [], customText: 'Free answer' },
+    ]);
+    expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
+    expect(container.textContent).toContain('Answers queued for Pi.');
+  });
+  it('does not count notes or blank selected custom text as an answer', async () => {
+    await render();
+    await click('[aria-label="Note on First"]'); await input('[aria-label="Feedback on First"]', 'A note');
+    expect(button('Send').disabled).toBe(true);
+    await click('[data-option-index="0"] input'); expect(button('Send').disabled).toBe(false);
+    await click('[data-option-index="2"] input'); expect(button('Send').disabled).toBe(true);
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
+    await input('[aria-label="Custom answer"]', 'Alternative'); expect(button('Send').disabled).toBe(false);
+    await click('[data-option-index="1"] input');
+    expect(piQuestionAnswer(question(), piPresentation(current.surfaceId).questions!.drafts.get('a')!)).toEqual({ requestId: 'a', selected: ['two'], optionNotes: [{ id: 'one', note: 'A note' }] });
+  });
+  it('arrives quietly in a focused editor and collapses to the next unanswered question', async () => {
+    current.projection.questions = []; await render();
+    find('[aria-label="Message Pi"]').focus();
+    current = { ...current, projection: { ...current.projection, questions: [question(), question('b')] } }; await render();
+    expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
+    expect(find<HTMLButtonElement>('.pi-questions__collapsed').hidden).toBe(false);
+    expect(find('.pi-questions__collapsed').textContent).toContain('0 / 2 answered');
+    await click('.pi-questions__collapsed'); await click('[data-option-index="0"] input'); await click('[aria-label="Collapse questions"]');
+    expect(find('.pi-questions__collapsed').textContent).toContain('1 / 2 answered•Choose **b**');
+    await click('.pi-questions__collapsed');
+    expect(find('[data-question-tab][aria-pressed="true"]').textContent).toBe('B');
+  });
+  it('keeps new arrivals separate from the active answer and preserves drafts across a remount', async () => {
+    await render(); await click('[data-option-index="0"] input');
+    current = { ...current, projection: { ...current.projection, questions: [question(), question('b')] } }; await render();
+    expect(find('[data-question-tab][aria-pressed="true"]').textContent).toBe('✓A');
+    expect(find('.pi-questions__new').textContent).toContain('1 new');
+    await act(async () => root.unmount()); root = createRoot(container); await render();
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
+    expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
+    current = { ...current, generation: 'g2' }; await render();
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
+    await click('[data-option-index="1"] input');
+    current = { ...current, projection: { ...current.projection, conversation: 'new-conversation' } }; await render();
+    expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
+  });
+  it('scopes keyboard selection, note editing and Escape, and ignores IME input', async () => {
+    await render();
+    const first = find<HTMLInputElement>('[data-option-index="0"] input'); first.focus();
+    await key(first, '2', { isComposing: true }); expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
+    await key(first, '2'); expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(true);
+    await key(find<HTMLInputElement>('[data-option-index="1"] input'), 'n');
+    const note = find<HTMLTextAreaElement>('[aria-label="Feedback on Second"]'); expect(document.activeElement).toBe(note);
+    await key(note, '1'); expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(true);
+    await key(note, 'Escape'); expect(document.activeElement).toBe(find('[aria-label="Note on Second"]'));
+    await key(find('[aria-label="Note on Second"]'), 'Escape'); expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
+    await key(find('[aria-label="Message Pi"]'), '1'); expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
+  });
+  it('opens full panels only explicitly and preserves isolated variant views without selecting them', async () => {
+    const q = question(); q.options[0].preview = { display: 'inline', html: 'first-inline' }; q.options[1].preview = { display: 'panel', html: 'second-panel' };
+    current.projection.questions = [q]; await render();
+    expect(document.querySelector('[data-preview="second-panel"]')).toBeNull();
+    expect(document.querySelector('.pi-questions__panel')).toBeNull();
+    await click('[aria-label="Open First in preview panel"]');
+    const firstPage = find('.pi-questions__panel [data-preview="first-inline"]');
+    expect(firstPage).toBeTruthy();
+    await input('.pi-questions__panel [aria-label="Interactive first-inline"]', 'kept');
+    await act(async () => Array.from(find('.pi-questions__variants').querySelectorAll('button')).find(b => b.textContent === 'Second')!.click());
+    expect(find('[data-preview="second-panel"]').getAttribute('data-visible')).toBe('true');
+    expect(firstPage.closest<HTMLElement>('.pi-questions__page')!.hidden).toBe(true);
+    await act(async () => Array.from(find('.pi-questions__variants').querySelectorAll('button')).find(b => b.textContent === 'First')!.click());
+    expect(find<HTMLInputElement>('.pi-questions__panel [aria-label="Interactive first-inline"]').value).toBe('kept');
+    expect(button('Send').disabled).toBe(true);
+    await click('[aria-label="Close preview panel"]');
+    expect(find<HTMLElement>('.pi-questions__panel').hidden).toBe(true);
+    expect(firstPage.getAttribute('data-visible')).toBe('false');
+    await click('[aria-label="Open First in preview panel"]'); expect(find('.pi-questions__panel [data-preview="first-inline"]')).toBe(firstPage);
+    await render(false); expect(firstPage.getAttribute('data-visible')).toBe('false');
+  });
+  it('uses adjacent portal space, zooms temporarily and restores before closing on Escape', async () => {
+    const q = question(); q.preview = { display: 'panel', html: 'question-panel' }; current.projection.questions = [q]; await render();
+    await click('[data-question-preview]');
+    const panel = find<HTMLElement>('.pi-questions__panel');
+    expect(container.contains(panel)).toBe(false);
+    expect(panel.style.left).toBe('650px'); expect(panel.style.width).toBe(`${window.innerWidth - 650}px`);
+    expect(panel.hasAttribute('data-browser-cover')).toBe(true);
+    await click('[aria-label="Zoom preview panel"]');
+    expect(panel.style.left).toBe('0px'); expect(panel.style.width).toBe(`${window.innerWidth}px`); expect(cover).toHaveBeenLastCalledWith(true);
+    await key(panel, 'Escape'); expect(panel.hidden).toBe(false); expect(cover).toHaveBeenLastCalledWith(false);
+    expect(document.activeElement).toBe(find('[aria-label="Zoom preview panel"]'));
+    await key(panel, 'Escape'); expect(panel.hidden).toBe(true); expect(document.activeElement).toBe(find('[data-question-preview]'));
+    await click('[aria-label="Collapse questions"]'); await key(find('.pi-questions__collapsed'), '1');
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
+    await click('.pi-questions__collapsed'); expect(document.activeElement).toBe(find('[data-option-index="0"] input'));
+  });
+  it('lets existing dialogs take precedence and retains drafts and previews under them', async () => {
+    const q = question(); q.preview = { display: 'panel', html: '<script>not-renderer</script>' }; current.projection.questions = [q]; await render();
+    await click('[data-option-index="0"] input'); await click('[data-question-preview]');
+    current.projection.dialogs = [{ type: 'extension_ui_request', id: 'dialog', method: 'input' }]; await render();
+    expect(find<HTMLElement>('.pi-questions').hidden).toBe(true);
+    expect(find<HTMLElement>('.pi-questions__panel').hidden).toBe(true);
+    expect(document.querySelector('script')).toBeNull();
+    current.projection.dialogs = []; await render();
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
+    expect(find<HTMLElement>('.pi-questions__panel').hidden).toBe(false);
+  });
+  it('retains the correct disposition after host removal and ignores stale settlements', async () => {
+    let settle!: (disposition: 'handled') => void;
+    vi.mocked(bridge.answerQuestions).mockImplementation(() => new Promise(resolve => { settle = resolve; }));
+    await render(); await click('[data-option-index="0"] input'); await act(async () => button('Send').click());
+    current = { ...current, projection: { ...current.projection, questions: [] } }; await render();
+    await act(async () => settle('handled'));
+    expect(container.textContent).toContain('Answers handled by an extension — not delivered to Pi.');
+    current = { ...current, projection: { ...current.projection, questions: [question('new')] } }; await render();
+    await click('[data-option-index="0"] input'); await act(async () => button('Send').click());
+    current = { ...current, generation: 'replacement' }; await render();
+    await act(async () => settle('handled'));
+    expect(container.textContent).not.toContain('not delivered to Pi.');
+  });
+  it('retains rejection diagnostics after disappearance without automatic retry', async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(bridge.answerQuestions).mockImplementation(() => new Promise((_, no) => { reject = no; }));
+    await render(); await click('[data-option-index="0"] input'); await act(async () => button('Send').click());
+    current = { ...current, projection: { ...current.projection, questions: [] } }; await render();
+    await act(async () => reject(Error('Uncertain transport')));
+    expect(container.textContent).toContain('Uncertain transport — no automatic retry.');
+    await render(); expect(bridge.answerQuestions).toHaveBeenCalledTimes(1);
+  });
+  it('resizes a real tray height and resets manual sizing', async () => {
+    await render(); const grip = find('[aria-label="Resize questions upward"]');
+    await key(grip, 'ArrowUp');
+    expect(find('.pi-questions').hasAttribute('data-manual')).toBe(true);
+    expect(piPresentation(current.surfaceId).questions!.height).toBeGreaterThan(0);
+    expect(find<HTMLElement>('.pi-questions').style.getPropertyValue('--pi-questions-height')).toMatch(/px$/);
+    await act(async () => grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(piPresentation(current.surfaceId).questions!.height).toBeUndefined();
+    expect(find('.pi-questions').hasAttribute('data-manual')).toBe(false);
+  });
+  it('renders answer transcript summaries as escaped text rather than UUIDs, JSON or active Markdown', async () => {
+    const text = 'WMUX answers answer-123\n' + JSON.stringify({ answers: [{ question: '**Question** <img src=x>', selected: [{ id: 'one', label: '<script>choice</script>' }], optionNotes: [{ id: 'two', label: 'Second', note: '[not a link](https://example.com)' }] }] });
+    current.projection.questions = [];
+    current.projection.entries = [{ id: 'answer', complete: true, message: { role: 'user', content: text } }];
+    bridge = { ...bridge, attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}) } as PiNativeBridge;
+    await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
+    expect(find('[data-entry="answer"]').textContent).toContain('Answers\n\n**Question** <img src=x>\n<script>choice</script>\nNote on Second: [not a link](https://example.com)');
+    expect(find('[data-entry="answer"]').textContent).not.toContain('answer-123');
+    expect(find('[data-entry="answer"]').querySelector('script,img,a')).toBeNull();
+    expect(piAnswersText('WMUX answers malformed\n{bad')).toBeUndefined();
+  });
+  it('handles arbitrary option IDs without treating object properties as notes', () => {
+    const q = question(); q.options[0].id = '__proto__'; q.options[1].id = 'toString';
+    const state = piQuestionPresentation(piPresentation('questions-test'), 'g', 'g', [q]);
+    const draft = state.drafts.get(q.id)!; draft.selected = ['__proto__']; draft.notes.toString = 'literal';
+    expect(piQuestionAnswer(q, draft)).toEqual({ requestId: 'a', selected: ['__proto__'], optionNotes: [{ id: 'toString', note: 'literal' }] });
+  });
+});

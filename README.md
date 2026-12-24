@@ -95,7 +95,11 @@ Activity comes from agent integrations and, for supported tools, from reading th
 
 Run `pi` in a terminal for the full TUI, or choose **Native Pi** beside **+** or **New Native Pi** in the command palette for a conversation pane. Both options use your installed Pi. You can assign **New Native Pi** a shortcut under **Settings → Shortcuts → Agents**. Native Pi opens in the current folder on macOS, Windows or WSL. Install Pi with npm and make `node` and `pi` available on PATH (inside the selected distro for WSL). SSH origins are unsupported.
 
-This is a standard RPC interface, not the full extension UI: custom widgets, including pi-ask, are unavailable. Extensions whose `session_start` hooks await UI before RPC stdin is installed (known with Windows Pi 1.6.0) can prevent initialization.
+Native Pi includes `wmux_ask` without changing terminal Pi or installing global hooks. Pi can post questions and keep working. Review them above the composer, add notes even on options you didn't choose, then **Send all** to reply in one message. Questions aren't approvals. Unsent drafts and questions last only for the live conversation.
+
+Drag the divider up for more room; double-click it to reset. Small offline HTML examples run inline; **Open ↗** shows a temporary preview panel. Click once to activate a preview. Exploring it never selects an answer. Attachments are snapshots of files under Pi's working directory, not live files.
+
+Other custom TUI widgets, including pi-ask, are unavailable over RPC. Extensions whose `session_start` hooks await UI before RPC stdin is installed (known with Windows Pi 1.6.0) can prevent initialization.
 
 Saved native conversations auto-resume independently of terminal restore settings; unused panes stay inactive. Failures offer **Retry** or **Start new session**, never a silent fresh conversation. **Start new session** replaces the saved association only after startup succeeds. Duplicate-writer protection is not cross-process locking: do not open the same session file in another Pi process.
 
