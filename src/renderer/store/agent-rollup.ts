@@ -114,9 +114,12 @@ export interface AgentRosterEntry {
    * `workspaceLabels` (the sidebar's name, #343), else its stored title.
    */
   workspaceTitle: string;
-  /** User-set tab title, else the pane cwd's folder name. */
+  /** Agent lists favor the kind; the sidebar distinguishes panes of the same kind. */
   label: string;
+  sidebarLabel: string;
   state: AgentPresenceState;
+  /** Original timestamp, without the activity fallback used for ranking. */
+  blockedSince: number | null;
   blockedReason: string | null;
   promptId: number | null;
   /** Answers offerable from the sidebar — empty unless the agent declared them. */
@@ -253,19 +256,19 @@ function rosterEntryFor(
   // A stamped blockedSince is truthful; updatedAt is the best guess when main
   // did not stamp one. The dwell is clamped at 0 — a report from the future
   // (clock skew, a replayed hookAt) must not sort to the top of the queue.
-  const since = (blocked ? declared?.blockedSince : null) ?? declared?.updatedAt ?? now;
+  const blockedSince = blocked ? declared?.blockedSince ?? null : null;
+  const since = blockedSince ?? declared?.updatedAt ?? now;
+  const paneLabel = surface.defaultTitle ?? cwdBasename(surface.currentCwd);
 
   return {
     surfaceId: surface.surfaceId,
     paneId: surface.paneId,
     workspaceId: workspace.id,
     workspaceTitle,
-    // The agent's own name beats a folder name: with three panes in one repo,
-    // "myproj / myproj / myproj" identifies nothing, "claude / codex / claude"
-    // is the distinction the user is looking at the list to make. A hand-set tab
-    // title still wins over both — it is the only label the user chose.
-    label: surface.customTitle ?? kind ?? surface.defaultTitle ?? cwdBasename(surface.currentCwd) ?? 'Agent',
+    label: surface.customTitle ?? kind ?? paneLabel ?? 'Agent',
+    sidebarLabel: surface.customTitle ?? paneLabel ?? kind ?? 'Agent',
     state,
+    blockedSince,
     blockedReason: blocked ? (declared?.blockedReason ?? null) : null,
     promptId: blocked && !native ? declared?.promptId ?? null : null,
     choices,

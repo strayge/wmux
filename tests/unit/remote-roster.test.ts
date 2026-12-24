@@ -28,6 +28,8 @@ function entry(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
     workspaceId: 'ws-1' as WorkspaceId,
     workspaceTitle: 'Session 1',
     label: 'wmux',
+    sidebarLabel: 'private-folder',
+    blockedSince: 100,
     state: 'blocked',
     promptId: 11,
     blockedReason: 'Run the migration?',
@@ -73,7 +75,7 @@ describe('toRemoteRosterSource', () => {
 
   it('drops metadata, detectedState, paneId and identitySource', () => {
     const out = toRemoteRosterSource(entry()) as unknown as Record<string, unknown>;
-    for (const k of ['metadata', 'detectedState', 'paneId', 'identitySource']) {
+    for (const k of ['metadata', 'detectedState', 'paneId', 'identitySource', 'sidebarLabel', 'blockedSince']) {
       expect(out).not.toHaveProperty(k);
     }
     expect(JSON.stringify(out)).not.toContain('opus');

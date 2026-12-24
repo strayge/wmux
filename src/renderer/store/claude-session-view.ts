@@ -1,5 +1,5 @@
-import { SplitNode, SurfaceId, PaneId } from '../../shared/types';
-import type { AgentPresenceState, AgentRosterEntry, DeclaredAgentSnapshot } from './agent-rollup';
+import type { SurfaceId, PaneId } from '../../shared/types';
+import type { AgentPresenceState, AgentRosterEntry } from './agent-rollup';
 import { runningBackgroundShells } from './agent-view';
 
 /** One sidebar hook-activity entry — written by App.tsx from Claude Code hook events. */
@@ -70,70 +70,20 @@ export interface WorkspaceSessionsView {
   oldestBlockedSince: number | null;
 }
 
-interface SurfaceEntry {
-  surfaceId: SurfaceId;
-  paneId: PaneId;
-  currentCwd?: string;
-  customTitle?: string;
-  defaultTitle?: string;
-}
-
-function collectTerminalSurfaces(tree: SplitNode, out: SurfaceEntry[]): void {
-  if (tree.type === 'leaf') {
-    for (const s of tree.surfaces) {
-      out.push({
-        surfaceId: s.id,
-        paneId: tree.paneId,
-        currentCwd: (s as { currentCwd?: string }).currentCwd,
-        customTitle: s.customTitle,
-        defaultTitle: s.defaultTitle,
-      });
-    }
-    return;
-  }
-  collectTerminalSurfaces(tree.children[0], out);
-  collectTerminalSurfaces(tree.children[1], out);
-}
-
-function cwdBasename(cwd: string | undefined): string | null {
-  if (!cwd) return null;
-  let normalized = cwd.replace(/\\/g, '/');
-  let end = normalized.length;
-  while (end > 0 && normalized[end - 1] === '/') end--;
-  normalized = normalized.slice(0, end);
-  const base = normalized.slice(normalized.lastIndexOf('/') + 1);
-  return base || null;
-}
-
-/**
- * The roster owns both presence and state so released agents cannot survive as
- * idle rows through retained hook or observer history. Keep the sidebar's pane
- * labels and activity details without using them to invent agent membership.
- * The one place activity still decides state is a member whose state is
- * `unknown`: fresh hook or observer activity reads as working there.
- * Read the original block timestamp separately so roster dwell-time fallbacks
- * do not change the sidebar's existing oldest-block timing.
- */
+/** Enrich one workspace's tree-ordered roster; retained activity cannot bring a released agent back. */
 export function claudeSessionsForWorkspace(
-  splitTree: SplitNode,
+  roster: readonly AgentRosterEntry[],
   claudeActivity: Record<string, ObserverActivity | undefined>,
   hookActivity: Record<string, HookActivityEntry | undefined>,
   now: number,
-  roster: readonly AgentRosterEntry[],
-  agentStates: Record<string, DeclaredAgentSnapshot | undefined>,
 ): WorkspaceSessionsView {
-  const surfaces: SurfaceEntry[] = [];
-  collectTerminalSurfaces(splitTree, surfaces);
-  const bySurface = new Map(roster.map(entry => [entry.surfaceId, entry]));
-
   const sessions: ClaudeSessionView[] = [];
   let working = 0;
   let blocked = 0;
   let oldestBlockedSince: number | null = null;
 
-  for (const { surfaceId, paneId, currentCwd, customTitle, defaultTitle } of surfaces) {
-    const entry = bySurface.get(surfaceId);
-    if (!entry) continue;
+  for (const entry of roster) {
+    const { surfaceId, paneId } = entry;
     const hook = hookActivity[surfaceId];
     const observed = claudeActivity[surfaceId];
     const hookFresh = !!hook && now - hook.lastSeen < SESSION_ACTIVITY_TTL_MS;
@@ -153,7 +103,7 @@ export function claudeSessionsForWorkspace(
     sessions.push({
       surfaceId,
       paneId,
-      label: customTitle ?? defaultTitle ?? cwdBasename(currentCwd) ?? entry.kind ?? 'Agent',
+      label: entry.sidebarLabel,
       state,
       working: isWorking,
       blocked: isBlocked,
@@ -169,7 +119,7 @@ export function claudeSessionsForWorkspace(
     if (isWorking) working++;
     if (isBlocked) {
       blocked++;
-      const since = agentStates[surfaceId]?.blockedSince ?? now;
+      const since = entry.blockedSince ?? now;
       if (oldestBlockedSince === null || since < oldestBlockedSince) oldestBlockedSince = since;
     }
   }

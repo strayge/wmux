@@ -230,15 +230,8 @@ export default function WorkspaceRow({
 
   // ── Per-surface Claude sessions (2 claude panes = 2 independent states) ──
   const sessionsView = useMemo(
-    () => claudeSessionsForWorkspace(
-      workspace.splitTree,
-      claudeActivity ?? {},
-      hookActivity ?? {},
-      Date.now(),
-      agentRollup.roster,
-      agentStates ?? {},
-    ),
-    [workspace.splitTree, claudeActivity, hookActivity, agentRollup, agentStates, tick],
+    () => claudeSessionsForWorkspace(agentRollup.roster, claudeActivity ?? {}, hookActivity ?? {}, Date.now()),
+    [agentRollup.roster, claudeActivity, hookActivity, tick],
   );
   const sessions = sessionsView.sessions;
   const activeSkill = sessions.find(s => claudeActivity?.[s.surfaceId])?.skill;

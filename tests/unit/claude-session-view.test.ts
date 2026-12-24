@@ -26,7 +26,7 @@ function view({
 } = {}) {
   const workspace = { id: 'ws-1', title: 'Test', splitTree } as WorkspaceInfo;
   const rollup = rollupAgents([workspace], states, NOW, identities, detections);
-  return claudeSessionsForWorkspace(splitTree, activity, hooks, NOW, rollup.roster, states);
+  return claudeSessionsForWorkspace(rollup.roster, activity, hooks, NOW);
 }
 
 describe('sidebar sessions share roster membership and state', () => {
