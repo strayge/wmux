@@ -104,13 +104,12 @@ export function trustedLocalCwd(
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
   if (!cwd) return undefined;
-  const trimmed = cwd.trim();
-  if (platform !== 'win32') return path.posix.isAbsolute(trimmed) ? trimmed : undefined;
+  if (platform !== 'win32') return path.posix.isAbsolute(cwd) ? cwd : undefined;
   // Git Bash's `pwd` uses /c/foo. WSL's /mnt/c/foo deliberately does not match.
-  const msys = /^\/([A-Za-z])(?:\/(.*))?$/.exec(trimmed);
+  const msys = /^\/([A-Za-z])(?:\/(.*))?$/.exec(cwd);
   if (msys) return `${msys[1].toUpperCase()}:\\${(msys[2] ?? '').replace(/\//g, '\\')}`;
-  return /^[A-Za-z]:[\\/]|^\\\\/.test(trimmed) && path.win32.isAbsolute(trimmed)
-    ? trimmed
+  return /^[A-Za-z]:[\\/]|^\\\\/.test(cwd) && path.win32.isAbsolute(cwd)
+    ? cwd
     : undefined;
 }
 

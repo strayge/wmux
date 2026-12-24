@@ -34,6 +34,14 @@ files. Native reports use `wmux raw-v1` over the owner-only Unix socket, not Win
 The hidden zsh wrapper files must ship in `extraResources` (`**/.*`); a normal glob alone
 omits them.
 
+**A prompt can report state and cwd together.** bash/zsh and fish send
+`report_shell_state <surface> seq=<n> idle|interrupted <literal-cwd>`; main emits `report_pwd`
+first and then the sequenced state. Keep spaces (including leading/trailing spaces) in the
+cwd, omit it if it contains CR/LF, and keep `running` reports state-only. Old unsequenced
+reports remain valid. Sequence numbers fence late SSH/agent-identity reports in main and
+are stripped before renderer metadata; they are not question `promptId`s. Command lines
+from `report_command` stay main-only, never forwarded to renderer or Remote Console.
+
 **WSL's explorer cwd is OSC 7.** A WSL shell reports its cwd in-band with OSC 7 (#378): the
 user adds a `PROMPT_COMMAND`/`precmd` one-liner (`docs/wsl-explorer.md`) that prints
 `file://localhost/<wslpath -w $PWD>`. The renderer forwards the raw payload to main

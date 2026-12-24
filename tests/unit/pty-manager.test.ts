@@ -831,6 +831,16 @@ describe('resolveSpawnCwd', () => {
     }
   });
 
+  it.skipIf(process.platform === 'win32')('does not redirect a Mac split to a similarly named directory after a prompt report', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-cwd-'));
+    try {
+      const literal = path.join(dir, '%PROJECT%  ');
+      fs.mkdirSync(literal);
+      fs.mkdirSync(path.join(dir, 'other'));
+      expect(resolveSpawnCwd(literal, 'darwin', { ...env, PROJECT: 'other' })).toBe(literal);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('falls back when the cwd was deleted (the worktree case)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-cwd-'));
     fs.rmSync(dir, { recursive: true, force: true });

@@ -150,7 +150,7 @@ The source still ships in `resources/wmux-orchestrator/`, with its layout in tha
 The scripts live in `src/shell-integration/`. `resources/shell-integration/` is a byte-identical mirror that `tests/unit/resources-sync.test.ts` enforces, so every edit is made in both. Before changing either, load the `wmux-shell-integration` skill (`.agents/skills/wmux-shell-integration/SKILL.md`).
 
 Env vars set by wmux in spawned shells: `WMUX=1`, `WMUX_SURFACE_ID`, `WMUX_PIPE`, `WMUX_CLI`,
-`WMUX_NODE` (+ `WMUX_NODE_ELECTRON` when it is wmux's own binary — issue #187).
+`WMUX_NODE` (+ `WMUX_NODE_ELECTRON` when it is wmux's own binary — issue #187), and `WMUX_PIPE_TOKEN`. Keep tokens out of argv and logs. A sequenced prompt's `report_shell_state` may carry its literal cwd; `pipe-server.ts` emits `report_pwd` before the state, preserving spaces.
 
 ## Website (wmux.org)
 

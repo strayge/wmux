@@ -104,6 +104,32 @@ describe('PipeServer', () => {
     expect(commands[0].args).toEqual(['C:\\Users\\test']);
   });
 
+  it('splits combined prompt reports into the legacy cwd and sequenced state events without trimming paths', async () => {
+    const pipe = uniquePipe();
+    server = new PipeServer(pipe, 'test-token');
+    const commands: any[] = [];
+    server.on('v1', (cmd) => commands.push(cmd));
+    const ready = once(server, 'listening');
+    server.start();
+    await ready;
+    for (const state of ['idle', 'interrupted']) {
+      const cwd = '/tmp/my project  ';
+      expect(await connectAndSend(pipe, `auth test-token report_shell_state surf-123 seq=7 ${state} ${cwd}`)).toBe('ok');
+      expect(commands.splice(0)).toEqual([
+        { command: 'report_pwd', surfaceId: 'surf-123', args: [cwd] },
+        { command: 'report_shell_state', surfaceId: 'surf-123', args: ['seq=7', state] },
+      ]);
+    }
+    await connectAndSend(pipe, 'auth test-token report_pwd surf-123 /tmp/legacy  ');
+    expect(commands.splice(0)[0].args).toEqual(['/tmp/legacy  ']);
+    for (const payload of ['idle', 'seq=8 running', 'seq=9 interrupted']) {
+      await connectAndSend(pipe, `auth test-token report_shell_state surf-123 ${payload}`);
+      expect(commands.splice(0)).toEqual([{ command: 'report_shell_state', surfaceId: 'surf-123', args: payload.split(' ') }]);
+    }
+    expect(await connectAndSend(pipe, 'report_shell_state surf-123 seq=10 idle /tmp')).toBe('unauthorized');
+    expect(commands).toEqual([]);
+  });
+
   // A restore command is a whole shell line — `cd '/some/path' && ./relaunch.sh`
   // (issue #19). Splitting it on whitespace like the default V1 case would turn
   // it into eight useless args, so it joins report_pwd/notify in the

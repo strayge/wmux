@@ -42,20 +42,19 @@ export function reportExplorerCwd(
   cwd: string,
   platform: NodeJS.Platform = process.platform,
 ): void {
-  const trimmed = typeof cwd === 'string' ? cwd.trim() : '';
-  if (!trimmed) {
+  if (typeof cwd !== 'string' || !cwd) {
     roots.delete(surfaceId);
     return;
   }
   const existing = roots.get(surfaceId);
-  if (existing && existing.cwd === trimmed) return;
+  if (existing && existing.cwd === cwd) return;
 
   // Route through the same normalization ssh-detect.ts uses for report_pwd:
   // Git Bash reports /c/foo, which is not a path realpath.native can resolve
   // as-is — falling back to path.resolve on the raw string would coincidentally
   // land on a wrong-but-real Windows directory (e.g. /tmp -> C:\tmp). WSL's
   // /mnt/c/foo is deliberately left unresolved rather than guessed at.
-  const localCwd = trustedLocalCwd(trimmed, platform);
+  const localCwd = trustedLocalCwd(cwd, platform);
   if (!localCwd) {
     roots.delete(surfaceId);
     return;
@@ -70,7 +69,7 @@ export function reportExplorerCwd(
     // not_found, which is the honest answer.
     realRoot = path.resolve(localCwd);
   }
-  roots.set(surfaceId, { cwd: trimmed, realRoot });
+  roots.set(surfaceId, { cwd, realRoot });
 }
 
 export function getExplorerRoot(surfaceId: string): ExplorerRoot | null {

@@ -472,20 +472,20 @@ export function resolveShellForCwd(shell: string, cwd: string | undefined): stri
 // still wins over all of this. Only the case where the answer was previously
 // "wherever wmux.exe was launched from" changes.
 //
-// This is also the single place a HUMAN-typed path lands (the default starting
-// path setting, issue #205), so `~` and `%VAR%` are expanded here rather than in
-// the settings UI: every other entry point — session.json, `--cwd`, an
-// inherited split — passes through here too, and gets the same courtesy for
-// free. Expansion happens only for the SPAWN dir; resolveShellForCwd and
-// buildShellArgs above still see the raw string, which is what keeps `~` on a
-// wsl.exe pane meaning "the distro's home" (`--cd ~`) rather than expanding it
-// to the Windows user's home.
+// Expand settings input only for the host spawn directory. WSL still receives
+// the raw string, so `--cd ~` means the distro's home, not the Windows user's.
+function expandSpawnCwd(raw: string | undefined, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string {
+  // Absolute macOS paths from shell reports are literal, not settings input.
+  // Trimming or expanding %NAME% could select a different project for startup commands.
+  return platform === 'darwin' && raw?.startsWith('/') ? raw : expandPathVars(raw ?? '', env);
+}
+
 export function resolveSpawnCwd(
   raw: string | undefined,
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
 ): string {
-  const cwd = expandPathVars(raw ?? '', env);
+  const cwd = expandSpawnCwd(raw, platform, env);
   const fallback = platform === 'win32' ? (env.USERPROFILE || 'C:\\') : (env.HOME || os.homedir());
   if (!cwd) return fallback;
 
@@ -918,7 +918,7 @@ export class PtyManager {
     // plain terminal that shows no junk.
     const requestedStartupCommands = nonBlankCommands(options.startupCommands);
     const spawnCwd = resolveSpawnCwd(options.cwd);
-    const expandedRequestedCwd = process.platform === 'darwin' && expandPathVars(options.cwd ?? '', process.env);
+    const expandedRequestedCwd = process.platform === 'darwin' && expandSpawnCwd(options.cwd, process.platform, process.env);
     const cwdFallback = !!expandedRequestedCwd && spawnCwd !== expandedRequestedCwd;
     if (cwdFallback) console.warn('[wmux] requested cwd is unavailable; project commands will not run in the fallback directory');
     const startupCommands = lostRequestedWsl(spec.command, requested, shellType) || cwdFallback

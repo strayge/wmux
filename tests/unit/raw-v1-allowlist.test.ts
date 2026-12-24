@@ -173,10 +173,10 @@ describe('ssh lifecycle report ordering', () => {
   it('gives every Bash ssh command and shell-state report a shared sequence marker', () => {
     const script = fs.readFileSync(INTEGRATION, 'utf8');
     const lifecycleReports = [...script.matchAll(
-      /_wmux_report "(report_(?:command|shell_state)) ([^"]+)"/g
+      /(?:_wmux_report |local report=)"(report_(?:command|shell_state)) ([^"]+)"/g
     )];
 
-    expect(lifecycleReports.length).toBe(4);
+    expect(lifecycleReports.length).toBe(3);
     for (const [, verb, payload] of lifecycleReports) {
       expect(payload, `${verb} must carry the ordering marker`).toContain(
         'seq=${_wmux_ssh_event_seq}'

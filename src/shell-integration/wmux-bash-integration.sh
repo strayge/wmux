@@ -130,7 +130,7 @@ esac
 _wmux_cwd_for=""
 _wmux_cwd_win=""
 
-_wmux_report_cwd() {
+_wmux_report_prompt_state() {
     local surface_id="${WMUX_SURFACE_ID}"
     [ -z "$surface_id" ] && return
     local cwd="$PWD"
@@ -142,7 +142,11 @@ _wmux_report_cwd() {
         fi
         cwd="$_wmux_cwd_win"
     fi
-    [ -n "$cwd" ] && _wmux_report "report_pwd $surface_id $cwd"
+    # A line-framed report cannot represent these names; still deliver the state.
+    case "$cwd" in *$'\n'*|*$'\r'*) cwd="" ;; esac
+    local report="report_shell_state $surface_id seq=${_wmux_ssh_event_seq} $1"
+    [ -n "$cwd" ] && report="$report $cwd"
+    _wmux_report "$report"
 }
 
 # One git spawn per prompt, not two. `status --porcelain=v2 --branch` carries
@@ -350,7 +354,6 @@ _wmux_precmd() {
     if [[ -n "${ZSH_VERSION-}" && -n "${WMUX_CLI_BIN-}" && $_wmux_ssh_event_seq == 0 ]]; then
         path=("$WMUX_CLI_BIN" ${path:#"$WMUX_CLI_BIN"})
     fi
-    _wmux_report_cwd
     if [[ -n "${ZSH_VERSION-}" && "${OSTYPE-}" == darwin* ]]; then
         ( _wmux_report_git </dev/null >/dev/null 2>&1 & )
     else
@@ -359,9 +362,9 @@ _wmux_precmd() {
     # 130 = SIGINT (Ctrl+C), 137 = SIGKILL, 143 = SIGTERM
     _wmux_next_ssh_event_seq
     if [ $exit_code -eq 130 ] || [ $exit_code -eq 137 ] || [ $exit_code -eq 143 ]; then
-        _wmux_report "report_shell_state ${WMUX_SURFACE_ID} seq=${_wmux_ssh_event_seq} interrupted"
+        _wmux_report_prompt_state interrupted
     else
-        _wmux_report "report_shell_state ${WMUX_SURFACE_ID} seq=${_wmux_ssh_event_seq} idle"
+        _wmux_report_prompt_state idle
     fi
     [[ "${OSTYPE-}" == darwin* ]] || _wmux_report "ports_kick ${WMUX_SURFACE_ID}"
 }

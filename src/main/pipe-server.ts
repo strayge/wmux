@@ -161,7 +161,8 @@ export class PipeServer extends EventEmitter {
         // Process complete lines
         let newlineIdx: number;
         while ((newlineIdx = buffer.indexOf('\n')) !== -1) {
-          const line = buffer.substring(0, newlineIdx).trim();
+          // Cwd payloads may end in literal spaces. Strip framing, not path bytes.
+          const line = buffer.substring(0, newlineIdx).replace(/\r$/, '').trimStart();
           buffer = buffer.substring(newlineIdx + 1);
 
           if (!line) continue;
@@ -280,8 +281,7 @@ export class PipeServer extends EventEmitter {
 
     const secondSpace = rest.indexOf(' ');
     const surfaceId = secondSpace === -1 ? rest : rest.substring(0, secondSpace);
-    const argsRaw = secondSpace === -1 ? '' : rest.substring(secondSpace + 1).trim();
-    const args = parseV1Args(command, argsRaw);
+    const payload = secondSpace === -1 ? '' : rest.substring(secondSpace + 1);
 
     if (command === 'ping') {
       reply('pong\n');
@@ -293,6 +293,13 @@ export class PipeServer extends EventEmitter {
       return;
     }
 
+    // A prompt carries two reports in one CLI call. Preserve the literal path,
+    // then deliver the same sequenced state as a standalone report.
+    const prompt = command === 'report_shell_state' && /^(seq=\d+) (idle|interrupted) ([^\r\n]+)$/.exec(payload);
+    if (prompt) {
+      this.emit('v1', { command: 'report_pwd', surfaceId, args: [prompt[3]] } satisfies V1Command);
+    }
+    const args = prompt ? [prompt[1], prompt[2]] : parseV1Args(command, command === 'report_pwd' ? payload : payload.trim());
     const v1Command: V1Command = { command, surfaceId, args };
     this.emit('v1', v1Command);
     reply('ok\n');
@@ -305,7 +312,7 @@ export class PipeServer extends EventEmitter {
     const token = tokenEnd === -1 ? rest : rest.substring(0, tokenEnd);
     return {
       authed: !!this.authToken && tokensMatch(token, this.authToken),
-      line: tokenEnd === -1 ? '' : rest.substring(tokenEnd + 1).trim(),
+      line: tokenEnd === -1 ? '' : rest.substring(tokenEnd + 1).trimStart(),
     };
   }
 

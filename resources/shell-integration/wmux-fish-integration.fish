@@ -31,16 +31,19 @@ function __wmux_report_prompt
     if not set -q WMUX_SURFACE_ID
         return
     end
-    __wmux_report "report_pwd $WMUX_SURFACE_ID $PWD"
-
     /bin/zsh -fc 'source "$1"; _wmux_report_git' wmux "$__wmux_git_script" >/dev/null 2>&1 &
     disown $last_pid 2>/dev/null
 
+    set -l cwd_suffix " $PWD"
+    # A line-framed report cannot represent these names; still deliver the state.
+    if string match -rq '[\r\n]' -- "$PWD"
+        set cwd_suffix ''
+    end
     __wmux_next_seq
     if contains -- $exit_code 130 137 143
-        __wmux_report "report_shell_state $WMUX_SURFACE_ID seq=$__wmux_fish_seq interrupted"
+        __wmux_report "report_shell_state $WMUX_SURFACE_ID seq=$__wmux_fish_seq interrupted$cwd_suffix"
     else
-        __wmux_report "report_shell_state $WMUX_SURFACE_ID seq=$__wmux_fish_seq idle"
+        __wmux_report "report_shell_state $WMUX_SURFACE_ID seq=$__wmux_fish_seq idle$cwd_suffix"
     end
 end
 
