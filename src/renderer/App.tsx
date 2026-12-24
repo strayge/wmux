@@ -2104,21 +2104,6 @@ export default function App() {
                   cursor: 'col-resize', background: 'transparent',
                 }} />
               )}
-              {/* Browser close button */}
-              <button
-                onClick={() => {
-                  if (activeWorkspaceId) updateWorkspaceMetadata(activeWorkspaceId, { browserOpen: false, browserSurfaceId: undefined });
-                }}
-                style={{
-                  position: 'absolute', top: 6, right: 8, zIndex: 20,
-                  background: 'rgba(0,0,0,0.5)', border: 'none', color: '#999',
-                  cursor: 'pointer', fontSize: 14, padding: '2px 6px', lineHeight: 1,
-                  borderRadius: 3, backdropFilter: 'blur(4px)',
-                }}
-                onMouseEnter={(e) => { (e.target as HTMLElement).style.color = '#fff'; (e.target as HTMLElement).style.background = 'rgba(220,50,50,0.7)'; }}
-                onMouseLeave={(e) => { (e.target as HTMLElement).style.color = '#999'; (e.target as HTMLElement).style.background = 'rgba(0,0,0,0.5)'; }}
-                title={t('app.closeBrowserPanel', 'Close browser panel')}
-              >×</button>
               {/* Only the active panel can place its native view over the workspace. */}
               {openBrowserWorkspaces.map((ws) => (
                 <div
@@ -2132,6 +2117,7 @@ export default function App() {
                   <HibernatingBrowserPane
                     hibernateAfterMinutes={browserPrefs.hibernateHiddenAfterMinutes}
                     onMoveToWorkspace={() => dockBrowser(ws.id)}
+                    onClosePanel={() => updateWorkspaceMetadata(ws.id, { browserOpen: false, browserSurfaceId: undefined })}
                     surfaceId={ws.browserSurfaceId!}
                     workspaceId={ws.id}
                     visible={ws.id === activeWorkspaceId && !!ws.browserOpen}

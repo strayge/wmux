@@ -13,10 +13,11 @@ interface AddressBarProps {
   onStop: () => void;
   onDevTools?: () => void;
   onMoveToWorkspace?: () => void;
+  onClosePanel?: () => void;
 }
 
 export default function AddressBar({ url, isLoading, canGoBack, canGoForward, onNavigate, onBack,
-  onForward, onReload, onStop, onDevTools, onMoveToWorkspace }: AddressBarProps) {
+  onForward, onReload, onStop, onDevTools, onMoveToWorkspace, onClosePanel }: AddressBarProps) {
   const t = useT();
   const [editingUrl, setEditingUrl] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -51,5 +52,7 @@ export default function AddressBar({ url, isLoading, canGoBack, canGoForward, on
     <input ref={inputRef} className="browser-address-bar__url" type="text" value={editingUrl ?? url}
       onFocus={handleFocus} onBlur={handleBlur} onChange={handleChange} onKeyDown={handleKeyDown}
       spellCheck={false} autoCorrect="off" autoCapitalize="off" />
+    {onClosePanel && <button className="browser-address-bar__btn" onClick={onClosePanel}
+      title={t('app.closeBrowserPanel', 'Close browser panel')} aria-label={t('app.closeBrowserPanel', 'Close browser panel')}>×</button>}
   </div>;
 }

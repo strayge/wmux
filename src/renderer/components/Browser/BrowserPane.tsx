@@ -14,6 +14,7 @@ import '../../styles/browser.css';
 
 export interface BrowserPaneProps {
   onMoveToWorkspace?: () => void;
+  onClosePanel?: () => void;
   initialUrl?: string;
   surfaceId: string;
   workspaceId?: string;
@@ -33,7 +34,7 @@ export function resolveInputUrl(input: string): string {
   return `https://www.google.com/search?q=${encodeURIComponent(input)}`;
 }
 
-export default function BrowserPane({ onMoveToWorkspace, initialUrl = BROWSER_BLANK_PAGE, surfaceId,
+export default function BrowserPane({ onMoveToWorkspace, onClosePanel, initialUrl = BROWSER_BLANK_PAGE, surfaceId,
   onUrlChange, onTitleChange, initialHistory, onHistoryChange, visible = true, onActivate, focused,
   onOpenInNewTab }: BrowserPaneProps) {
   const t = useT();
@@ -171,7 +172,7 @@ export default function BrowserPane({ onMoveToWorkspace, initialUrl = BROWSER_BL
         onNavigate={navigate} onBack={() => command({ type: 'back' })} onForward={() => command({ type: 'forward' })}
         onReload={() => command({ type: 'reload' })} onStop={() => command({ type: 'stop' })}
         onDevTools={() => { if (state) void window.wmux.browser.focusDevTools(state.guestId); }}
-        onMoveToWorkspace={onMoveToWorkspace} />
+        onMoveToWorkspace={onMoveToWorkspace} onClosePanel={onClosePanel} />
       {hoverUrl && !isBlank && <div className="browser-pane__link-status" title={hoverUrl}>{hoverUrl}</div>}
     </div>
     <div ref={bodyRef} className="browser-pane__body" data-browser-guest-id={ready ? state?.guestId : undefined}>

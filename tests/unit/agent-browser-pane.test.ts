@@ -109,6 +109,16 @@ describe('the native browser slot', () => {
     expect(patch.splitTree.surfaces[0].id).toBe(patch.browserSurfaceId);
   });
 
+  it('places the panel-only close action after the URL field', async () => {
+    const onClosePanel = vi.fn();
+    await render({ onClosePanel });
+    expect(container.querySelector('.browser-address-bar__url + button')?.getAttribute('aria-label')).toBe('Close browser panel');
+    await click('Close browser panel');
+    expect(onClosePanel).toHaveBeenCalledOnce();
+    await render();
+    expect(container.querySelector('[aria-label="Close browser panel"]')).toBeNull();
+  });
+
   it('routes refresh, navigation, loading controls and DevTools through the mounted view', async () => {
     await render();
     await click('Back');
