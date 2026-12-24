@@ -54,7 +54,7 @@ import {
 } from './session-persistence';
 import { randomUUID } from 'crypto';
 import { SessionFlushWaiters, SESSION_FLUSH_TIMEOUT_MS } from './session-flush';
-import { browserViews } from './browser-views';
+import { browserViews, isBrowserWindowShown } from './browser-views';
 import { ignoreMenuShortcutsInGuest } from './webview-menu-shortcuts';
 import { forwardGuestKeys } from './webview-guest-keys';
 import { stampAgentSessionIds } from './agent-session-persistence';
@@ -912,7 +912,7 @@ function hardenWebContents(): void {
         if (decision.kind === 'drop') return { action: 'deny' };
         const host = BrowserWindow.fromWebContents(owner);
         // Even showInactive() can unhide the whole application after Cmd+H.
-        if (!host || host.isDestroyed() || host.isMinimized() || !host.isVisible()) return { action: 'deny' };
+        if (!host || !isBrowserWindowShown(host)) return { action: 'deny' };
         return {
           action: 'allow',
           overrideBrowserWindowOptions: {
@@ -927,7 +927,8 @@ function hardenWebContents(): void {
       });
       contents.on('did-create-window', (child, { url }) => {
         const host = browserProfiles.hostForGuest(contents);
-        if (!host || getAppLock().isLocked()) { child.destroy(); return; }
+        const owner = host && BrowserWindow.fromWebContents(host);
+        if (!host || !owner || !isBrowserWindowShown(owner) || getAppLock().isLocked()) { child.destroy(); return; }
         browserPopups.add(child);
         child.setMenu(null);
         // No address bar, so the title says whose page this is.

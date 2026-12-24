@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ run: vi.fn(), proxy: vi.fn() }));
+const mocks = vi.hoisted(() => ({ run: vi.fn(), proxy: vi.fn(), beginPaint: vi.fn() }));
+vi.mock('../../src/main/browser-views', () => ({ browserViews: { beginPaint: mocks.beginPaint } }));
 vi.mock('../../src/main/agent-browser-cli', async (original) => ({
   ...await original<typeof import('../../src/main/agent-browser-cli')>(),
   agentBrowserPath: () => '/installed/agent-browser', runAgentBrowser: mocks.run,
@@ -30,6 +31,7 @@ let hold: (() => Promise<void>) | undefined;
 
 beforeEach(() => {
   homes = []; hold = undefined;
+  mocks.beginPaint.mockReset();
   mocks.proxy.mockReset().mockImplementation(async (wc) => ({ endpoint: `ws://127.0.0.1:1234/devtools/browser/token-${wc.id}`, stop: vi.fn() }));
   mocks.run.mockReset().mockImplementation(async (_binary, argv, _budget, _env, options) => {
     const home = options.cwd;
@@ -63,6 +65,27 @@ afterEach(async () => {
 });
 
 describe('embedded browser driver', () => {
+  it('only borrows a paint window inside a serialized command and returns it even on failure', async () => {
+    const wc = guest();
+    const { tree } = await runBrowserCommand(wc, 'browser.snapshot', {});
+    expect(mocks.beginPaint).not.toHaveBeenCalled();
+    const restore = vi.fn();
+    mocks.beginPaint.mockReturnValue(restore);
+    let release!: () => void;
+    hold = () => new Promise(resolve => { release = resolve; });
+    const first = runBrowserCommand(wc, 'browser.click', { ref: token(tree) });
+    const second = runBrowserCommand(wc, 'browser.screenshot', {});
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(mocks.beginPaint).toHaveBeenCalledOnce();
+    expect(restore).not.toHaveBeenCalled();
+    hold = async () => { throw new Error('capture failed'); };
+    release();
+    await first;
+    await expect(second).rejects.toThrow('capture failed');
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(restore.mock.invocationCallOrder[0]).toBeLessThan(mocks.beginPaint.mock.invocationCallOrder[1]);
+  });
+
   it('uses the captured structured snapshot and snapshot-unique refs, not reusable native refs', async () => {
     const wc = guest();
     const first = await runBrowserCommand(wc, 'browser.snapshot', {});

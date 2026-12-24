@@ -10,6 +10,7 @@ import * as path from 'path';
 import { agentBrowserPath, runAgentBrowser, unwrapAgentData, type RunResult } from './agent-browser-cli';
 import { toAgentBrowserArgv } from './agent-browser-verbs';
 import { startBrowserProxy } from './cdp-proxy';
+import { browserViews } from './browser-views';
 
 const IDLE_MS = 60_000;
 const COMMAND_MS = 35_000;
@@ -182,6 +183,7 @@ class Driver {
     if (method === 'browser.snapshot') this.refs.clear();
     const budget = method === 'browser.wait' || method === 'browser.navigate'
       ? Math.max(COMMAND_MS, (params.timeout ?? 10_000) + 3000) : COMMAND_MS;
+    const restore = method === 'browser.click' || method === 'browser.screenshot' ? browserViews.beginPaint(this.guest) : undefined;
     try {
       const data = await this.native(argv, Math.min(budget, deadline - Date.now()));
       if (this.stopped || this.guest.isDestroyed()) throw new Error('Browser guest closed during command');
@@ -216,6 +218,7 @@ class Driver {
         default: return { ok: true };
       }
     } finally {
+      restore?.();
       if (screenshot) await fs.promises.unlink(screenshot).catch(() => {});
     }
   }

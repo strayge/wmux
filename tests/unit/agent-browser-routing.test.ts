@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const env = vi.hoisted(() => ({ windows: [] as any[], focused: null as any, guests: new Map<string, any>(), owners: new WeakMap<object, any>(), run: vi.fn(async () => ({ tree: 'page', refCount: 0 })) }));
-vi.mock('electron', () => ({ BrowserWindow: { getFocusedWindow: () => env.focused } }));
+vi.mock('electron', () => ({ app: { isHidden: vi.fn(() => false) }, BrowserWindow: { getFocusedWindow: () => env.focused } }));
+import { app } from 'electron';
 vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: {
   guestFor: (host: any, id: string) => { const guest = env.guests.get(id); return guest && env.owners.get(guest) === host ? guest : undefined; },
   hostForGuest: (guest: object) => [...env.guests.values()].includes(guest) ? env.owners.get(guest) : undefined,
@@ -27,7 +28,7 @@ function host(n: number, panel = false) {
 function request(method: string, params: any = {}, windows = env.windows): Promise<any> {
   return new Promise(resolve => handleBrowserV2(method, params, result => resolve({ result }), (code, message) => resolve({ error: { code, message } }), windows));
 }
-beforeEach(() => { vi.clearAllMocks(); env.windows = []; env.focused = null; env.guests.clear(); });
+beforeEach(() => { vi.clearAllMocks(); vi.mocked(app.isHidden).mockReturnValue(false); env.windows = []; env.focused = null; env.guests.clear(); });
 
 it('lists logical tabs across desktop windows without waking sleeping guests', async () => {
   const first = host(1); const second = host(2, true);
@@ -75,6 +76,7 @@ it('rejects closed and duplicate identities rather than guessing', async () => {
 });
 it.each(['hidden', 'minimized'])('refuses paint-dependent commands for a %s window but still allows snapshots', async state => {
   const { win } = host(1);
+  vi.mocked(app.isHidden).mockReturnValue(true);
   win.isVisible = () => state !== 'hidden';
   win.isMinimized = () => state === 'minimized';
   const params = { surfaceId: id(1) };

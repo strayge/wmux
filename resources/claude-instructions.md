@@ -59,7 +59,7 @@ click/fill → targeted snapshot again. Copy the entire `ref=` value, including
 its suffix. A new snapshot, navigation, restart or idle disconnect invalidates
 old refs. Recheck the page before retrying an action with an unknown outcome.
 Use `click` for a Chromium left click, not a synthetic JavaScript `.click()`.
-Clicks and screenshots require a restored wmux window, not a focused tab.
+Clicks and screenshots work without focus. On macOS, minimizing works (Cmd+M), but hiding the app (Cmd+H) does not. On Windows, restore the window first.
 Tabs are embedded Chromium, not external Chrome or streamed windows. Each has
 isolated, memory-only site data, cleared on close or quit. Only automation needs
 `agent-browser` on the wmux host. Do not configure browser MCP/global CDP or

@@ -1,10 +1,11 @@
 import http from 'http';
 import { randomBytes } from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { BrowserWindow, type WebContents } from 'electron';
+import type { WebContents } from 'electron';
 import { browserProfiles } from './browser-profiles';
 import { BrowserDomainContext, handleBrowserCommand } from './cdp-browser-domain';
-import { requireBrowserPaintWindow, sendBrowserPageCommand, type BrowserPageInputState } from './cdp-input';
+import { sendBrowserPageCommand, type BrowserPageInputState } from './cdp-input';
+import { browserViews, requireBrowserPaintWindow } from './browser-views';
 
 /** Reject rebinding names and malformed loopback authorities. */
 export function isAllowedCdpHost(host: string | undefined): boolean {
@@ -83,6 +84,7 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
     }
     if (!ownsDebugger || !guest.debugger.isAttached()) throw new Error('Browser debugger unavailable');
   };
+  const assertPaint = () => requireBrowserPaintWindow(browserViews.paintWindow(guest));
   const attach = (): void => {
     assertOwner();
     if (ownsDebugger) return;
@@ -138,10 +140,10 @@ export async function startBrowserProxy(guest: WebContents): Promise<{ endpoint:
             // A press that already landed must still get its matching release.
             if (msg.method === 'Page.captureScreenshot' ||
                 (msg.method === 'Input.dispatchMouseEvent' && msg.params?.type !== 'mouseReleased')) {
-              requireBrowserPaintWindow(BrowserWindow.fromWebContents(host));
+              assertPaint();
             }
             attach();
-            const result = await sendBrowserPageCommand(guest, msg.method, msg.params ?? {}, assertLive, inputState);
+            const result = await sendBrowserPageCommand(guest, msg.method, msg.params ?? {}, assertLive, inputState, assertPaint);
             assertLive();
             reply(msg, { result });
             return;

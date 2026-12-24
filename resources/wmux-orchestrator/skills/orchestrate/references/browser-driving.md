@@ -34,7 +34,7 @@ Never choose another workspace implicitly. See `wmux help browser` for all verbs
   restart or idle disconnect invalidates previous references. Inspect the result of an
   interrupted command before deciding whether another action is needed.
 - Prefer `click` over JavaScript `.click()`: it sends a single left click through Chromium.
-  Clicks and screenshots require a restored wmux window; the tab itself can be in the background.
+  Clicks and screenshots work without focus, including while minimized on macOS. Unhide wmux after Cmd+H or restore the window on Windows first.
 
 - Keep `eval` self-contained with an IIFE: `(() => { …; return 'result' })()`.
   Do not depend on bindings surviving later calls, navigation or driver restarts.

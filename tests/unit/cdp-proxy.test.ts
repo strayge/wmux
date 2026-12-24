@@ -3,7 +3,11 @@ import http from 'http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 const owners = vi.hoisted(() => new WeakMap<object, any>());
-vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: (host: any) => host.window } }));
+vi.mock('electron', () => ({ app: { isHidden: () => false } }));
+vi.mock('../../src/main/browser-views', async (original) => ({
+  ...await original<typeof import('../../src/main/browser-views')>(),
+  browserViews: { paintWindow: (guest: object) => owners.get(guest)?.window },
+}));
 vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: {
   hostForGuest: (guest: object) => owners.get(guest),
   partitionForGuest: (guest: object) => owners.has(guest) ? 'test-partition' : undefined,
@@ -116,6 +120,19 @@ describe('guest browser capabilities', () => {
     expect((await command(ws, 'Runtime.evaluate', { expression: '1' })).result.value).toBe(42);
     win.isVisible = () => true;
     expect((await command(ws, 'Page.captureScreenshot')).result.value).toBe(42);
+    ws.terminate();
+  });
+  it('cancels a press if the paint window disappears during preflight', async () => {
+    const p = await start();
+    const ws = await connect(p.endpoint);
+    p.wc.capturePage = async () => ({ isEmpty: () => false });
+    p.wc.executeJavaScriptInIsolatedWorld = async () => {
+      owners.get(p.wc).window = undefined;
+      return true;
+    };
+    const press = { type: 'mousePressed', button: 'left', x: 2, y: 3 };
+    expect((await command(ws, 'Input.dispatchMouseEvent', press)).error.message).toMatch(/Restore/);
+    expect(p.wc.debugger.sendCommand).not.toHaveBeenCalled();
     ws.terminate();
   });
   it('requires an exact registered owner and rejects ownership changes during a command', async () => {

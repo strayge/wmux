@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({ BrowserWindow: { fromWebContents: vi.fn() }, WebContentsView: vi.fn(), session: {} }));
-import { WebContentsView } from 'electron';
+vi.mock('electron', () => ({ app: { isHidden: vi.fn(() => false) }, BaseWindow: vi.fn(), BrowserWindow: { fromWebContents: vi.fn() }, WebContentsView: vi.fn(), session: {} }));
+import { app, BaseWindow, WebContentsView } from 'electron';
 import { BrowserProfiles } from '../../src/main/browser-profiles';
 import { BrowserViews } from '../../src/main/browser-views';
 import { IPC_CHANNELS } from '../../src/shared/types';
@@ -26,10 +26,10 @@ function fixture() {
     isDestroyed: vi.fn(() => false), send: vi.fn(), getZoomFactor: vi.fn(() => 2),
     focus: vi.fn(() => { for (const guest of guests) guest.focused = false; }),
   }) as any;
-  const window = {
+  const window = Object.assign(new EventEmitter(), {
     webContents: host, isDestroyed: () => false, isMinimized: () => false, isVisible: () => true, getContentBounds: () => ({ x: 0, y: 0, width: 800, height: 600 }),
     contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
-  } as any;
+  }) as any;
   const views = new BrowserViews(profiles, (sender) => sender === host ? window : null);
   let creating: ((guest: any) => void) | undefined;
   vi.mocked(WebContentsView).mockImplementation(function (options: any) {
@@ -55,7 +55,8 @@ function fixture() {
       },
     }) as any;
     guest.close.mockImplementation(() => { guest.isDestroyed.mockReturnValue(true); guest.emit('destroyed'); });
-    const view = { webContents: guest, setVisible: vi.fn(), setBounds: vi.fn(), image };
+    const setBounds = vi.fn();
+    const view = { webContents: guest, setVisible: vi.fn(), setBounds, getBounds: () => setBounds.mock.calls.at(-1)?.[0], image };
     guests.push(guest);
     nativeViews.push(view);
     creating?.(guest);
@@ -272,6 +273,98 @@ describe('view authorization, presentation and event isolation', () => {
     await f.views.commandView(f.host, id, slot, { type: 'release' });
     await f.views.hibernateView(f.host, id);
     expect(f.guests[0].close).toHaveBeenCalledOnce();
+  });
+});
+
+describe('temporary macOS paint windows', () => {
+  function helper() {
+    let destroyed = false;
+    return {
+      contentView: { addChildView: vi.fn(), removeChildView: vi.fn() },
+      isDestroyed: () => destroyed, isMinimized: () => false, isVisible: () => true,
+      setOpacity: vi.fn(), getOpacity: () => 0, setIgnoreMouseEvents: vi.fn(), showInactive: vi.fn(),
+      destroy: vi.fn(() => { destroyed = true; }),
+    };
+  }
+  beforeEach(() => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    vi.mocked(app.isHidden).mockReturnValue(false);
+    vi.mocked(BaseWindow).mockImplementation(function () { return helper() as any; });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  async function minimized() {
+    const f = fixture();
+    await f.views.mountView(f.host, id, slot, url);
+    await f.views.layoutView(f.host, id, slot, visible);
+    f.window.isMinimized = () => true;
+    return { ...f, guest: f.guests[0], view: f.nativeViews[0] };
+  }
+
+  it('moves the exact page without giving it focus and restores the latest layout', async () => {
+    const f = await minimized();
+    const bounds = f.view.getBounds();
+    f.guest.emit('dom-ready');
+    const finish = f.views.beginPaint(f.guest)!;
+    const win = f.views.paintWindow(f.guest)!;
+    expect(BaseWindow).toHaveBeenCalledWith(expect.objectContaining({ show: false, focusable: false, hiddenInMissionControl: true }));
+    expect(win.setOpacity).toHaveBeenCalledWith(0);
+    expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true);
+    expect(win.setOpacity).toHaveBeenCalledBefore(win.showInactive as any);
+    expect(win.contentView.addChildView).toHaveBeenCalledWith(f.view);
+    expect(f.view.getBounds()).toEqual({ ...bounds, x: 0, y: 0 });
+    await f.views.commandView(f.host, id, slot, { type: 'focus' });
+    expect(f.guest.focus).not.toHaveBeenCalled();
+    await f.views.layoutView(f.host, id, slot, { ...visible, width: 120 });
+    expect(f.view.getBounds().width).toBe(bounds.width);
+    finish();
+    expect(win.destroy).toHaveBeenCalledOnce();
+    expect(f.window.contentView.addChildView).toHaveBeenLastCalledWith(f.view);
+    expect(f.view.getBounds()).toEqual({ ...bounds, width: 240 });
+    expect(f.views.paintWindow(f.guest)).toBe(f.window);
+    expect(f.profiles.guestFor(f.host, id)).toBe(f.guest);
+    expect(f.window.listenerCount('restore')).toBe(0);
+  });
+
+  it.each(['restore', 'show', 'closed', 'lock', 'retire', 'destroy'])('releases the helper on %s even before command completion', async event => {
+    const f = await minimized();
+    const finish = f.views.beginPaint(f.guest)!;
+    const win = f.views.paintWindow(f.guest)!;
+    await f.views.layoutView(f.host, id, slot, { mode: 'hidden' });
+    if (event === 'lock') f.views.setLocked(f.host, true);
+    else if (event === 'retire') await f.profiles.retire(f.host, id);
+    else if (event === 'destroy') f.guest.close();
+    else {
+      f.window.isDestroyed = () => event === 'closed';
+      f.window.emit(event);
+      expect(() => f.views.paintWindow(f.guest)).toThrow(/changed/);
+    }
+    expect(win.isDestroyed()).toBe(true);
+    finish();
+    expect(win.destroy).toHaveBeenCalledOnce();
+    if (event === 'restore' || event === 'show' || event === 'lock') expect(f.view.setVisible).toHaveBeenLastCalledWith(false);
+  });
+
+  it('never shows a helper for Cmd+H, a visible owner, or a minimized Windows desktop', async () => {
+    const f = await minimized();
+    vi.mocked(app.isHidden).mockReturnValue(true);
+    expect(() => f.views.beginPaint(f.guest)).toThrow(/Restore/);
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    expect(() => f.views.beginPaint(f.guest)).toThrow(/Restore/);
+    f.window.isMinimized = () => false;
+    expect(f.views.beginPaint(f.guest)).toBeUndefined();
+    expect(BaseWindow).not.toHaveBeenCalled();
+  });
+
+  it('puts the view back and destroys a failed helper without dispatching', async () => {
+    const f = await minimized();
+    const win = helper();
+    win.showInactive.mockImplementation(() => { throw new Error('unavailable'); });
+    vi.mocked(BaseWindow).mockImplementationOnce(function () { return win as any; });
+    expect(() => f.views.beginPaint(f.guest)).toThrow('unavailable');
+    expect(win.destroy).toHaveBeenCalledOnce();
+    expect(f.views.paintWindow(f.guest)).toBe(f.window);
+    expect(f.view.setVisible).toHaveBeenLastCalledWith(true);
   });
 });
 

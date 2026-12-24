@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron';
+import { app, BaseWindow, BrowserWindow, WebContentsView, type Rectangle, type Session, type WebContents } from 'electron';
 import { BROWSER_SURFACE_ID_RE, IPC_CHANNELS } from '../shared/types';
 import type { BrowserViewCommand, BrowserViewEvent, BrowserViewLayout, BrowserViewState } from '../shared/browser-view';
 import { popupBridgeSource } from '../shared/popup-bridge';
@@ -24,6 +24,24 @@ interface OwnedView {
   crashReloadedAt?: number;
   pageZoom: Map<string, number>;
   setPaneZoom?: (scale: number) => void;
+  layout?: Extract<BrowserViewLayout, { mode: 'visible' }>;
+  parked?: { window: BaseWindow; restore: () => void };
+  paintInterrupted?: boolean;
+}
+
+const restoreMessage = 'Restore the hidden or minimized wmux window for clicks and screenshots. It does not need focus.';
+
+/** showInactive() can unhide the entire macOS application after Cmd+H. */
+export function canParkBrowser(): boolean {
+  return process.platform === 'darwin' && !app.isHidden();
+}
+
+export function isBrowserWindowShown(win: BaseWindow): boolean {
+  return !win.isDestroyed() && !win.isMinimized() && win.isVisible() && (process.platform !== 'darwin' || !app.isHidden());
+}
+
+export function requireBrowserPaintWindow(win: BaseWindow | undefined): void {
+  if (!win || !isBrowserWindowShown(win)) throw new Error(restoreMessage);
 }
 
 /** Never let renderer commands or page redirects reach privileged URL schemes. */
@@ -88,6 +106,80 @@ export class BrowserViews {
     return true;
   }
 
+  private forGuest(guest: WebContents): OwnedView | undefined {
+    const id = this.profiles.surfaceForGuest(guest);
+    const record = id && this.views.get(id);
+    return record && record.view?.webContents === guest ? record : undefined;
+  }
+
+  /** The desktop remains the security and focus owner even while another window paints. */
+  paintWindow(guest: WebContents): BaseWindow | undefined {
+    const record = this.forGuest(guest);
+    if (!record || this.locked.has(record.host)) return;
+    if (record.paintInterrupted) throw new Error('Browser window changed during automation; check the page before retrying.');
+    return record.parked?.window ?? record.window;
+  }
+
+  /** Called inside the guest's serial queue, once for the whole command, not per CDP packet. */
+  beginPaint(guest: WebContents): (() => void) | undefined {
+    const record = this.forGuest(guest);
+    const view = record?.view;
+    if (!record || !view || record.window.isDestroyed() || this.locked.has(record.host)) throw new Error(restoreMessage);
+    const owner = record.window;
+    if (isBrowserWindowShown(owner)) return;
+    if (!canParkBrowser() || record.parked) throw new Error(restoreMessage);
+    const bounds = view.getBounds();
+    const helper = new BaseWindow({
+      show: false, focusable: false, skipTaskbar: true, frame: false, hasShadow: false,
+      hiddenInMissionControl: true, enableLargerThanScreen: true,
+      x: -bounds.width - 100, y: -bounds.height - 100, width: bounds.width, height: bounds.height,
+    });
+    const restore = () => {
+      if (record.parked?.window !== helper) return;
+      record.parked = undefined;
+      record.paintInterrupted = true;
+      owner.removeListener('show', restore);
+      owner.removeListener('restore', restore);
+      owner.removeListener('closed', restore);
+      try {
+        if (!helper.isDestroyed()) helper.contentView.removeChildView(view);
+        if (owner.isDestroyed() || guest.isDestroyed() || record.view !== view) return;
+        view.setVisible(false);
+        owner.contentView.addChildView(view);
+        if (record.layout && record.slot && !this.locked.has(record.host)) this.place(record, view, record.layout);
+        else view.setBounds(bounds);
+      } finally {
+        if (!helper.isDestroyed()) helper.destroy();
+      }
+    };
+    const finish = () => {
+      restore();
+      if (record.view === view) record.paintInterrupted = false;
+    };
+    record.parked = { window: helper, restore };
+    record.visible = false;
+    record.revision++;
+    try {
+      helper.setOpacity(0);
+      helper.setIgnoreMouseEvents(true);
+      helper.excludedFromShownWindowsMenu = true;
+      if (helper.getOpacity() !== 0 || !canParkBrowser()) throw new Error(restoreMessage);
+      owner.once('show', restore);
+      owner.once('restore', restore);
+      owner.once('closed', restore);
+      owner.contentView.removeChildView(view);
+      helper.contentView.addChildView(view);
+      view.setBounds({ ...bounds, x: 0, y: 0 });
+      view.setVisible(true);
+      helper.showInactive();
+      requireBrowserPaintWindow(this.paintWindow(guest));
+      return finish;
+    } catch (error) {
+      finish();
+      throw error;
+    }
+  }
+
   private hostWindow(host: WebContents): BrowserWindow {
     if (host.isDestroyed()) throw new Error('browser_host_destroyed');
     const window = this.windowForHost(host);
@@ -134,6 +226,7 @@ export class BrowserViews {
     let view: WebContentsView;
     try { view = this.createView(profile); } finally { this.creating = undefined; }
     record.view = view;
+    record.paintInterrupted = false;
     const guest = view.webContents;
     try {
       if (!this.profiles.attach(record.host, guest)) throw new Error('browser_guest_unauthorized');
@@ -195,8 +288,10 @@ export class BrowserViews {
       guest.once('destroyed', () => {
         if (record.view !== view) return;
         record.revision++;
+        record.parked?.restore();
         record.view = undefined;
         record.setPaneZoom = undefined;
+        record.layout = undefined;
         record.visible = false;
         if (!record.window.isDestroyed()) record.window.contentView.removeChildView(view);
         record.state = { ...record.state, guestId: 0, loading: false };
@@ -229,6 +324,8 @@ export class BrowserViews {
   private conceal(record: OwnedView): void {
     record.revision++;
     record.visible = false;
+    record.layout = undefined;
+    if (record.parked) return;
     const guest = record.view?.webContents;
     const wasFocused = guest && !guest.isDestroyed() && guest.isFocused();
     record.view?.setVisible(false);
@@ -240,6 +337,7 @@ export class BrowserViews {
     if (!view) return;
     this.readState(record);
     this.conceal(record);
+    record.parked?.restore();
     record.view = undefined;
     record.setPaneZoom = undefined;
     if (!record.window.isDestroyed()) record.window.contentView.removeChildView(view);
@@ -255,17 +353,14 @@ export class BrowserViews {
     const view = record.view;
     if (!view || view.webContents.isDestroyed()) return null;
     if (layout.mode === 'visible') {
-      const bounds = this.bounds(record, layout);
-      if (bounds.width === 0 || bounds.height === 0) { this.conceal(record); return null; }
-      record.revision++;
-      record.setPaneZoom?.(layout.paneZoom ?? 1);
-      view.setBounds(bounds);
-      view.setVisible(true);
-      record.visible = true;
+      // Retain the latest slot placement, but keep the viewport stable between
+      // resolving an element and sending its press and release.
+      record.layout = layout;
+      if (!record.parked) this.place(record, view, layout);
       return null;
     }
     this.conceal(record);
-    if (record.capturing || record.window.isMinimized() || !record.window.isVisible()) return null;
+    if (record.parked || record.capturing || record.window.isMinimized() || !record.window.isVisible()) return null;
     record.capturing = true;
     const revision = record.revision;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -282,6 +377,16 @@ export class BrowserViews {
       const jpeg = thumbnail.toJPEG(75);
       return jpeg.length <= MAX_CAPTURE_BYTES ? `data:image/jpeg;base64,${jpeg.toString('base64')}` : null;
     } catch { return null; } finally { clearTimeout(timer); record.capturing = false; }
+  }
+
+  private place(record: OwnedView, view: WebContentsView, layout: Extract<BrowserViewLayout, { mode: 'visible' }>): void {
+    const bounds = this.bounds(record, layout);
+    if (bounds.width === 0 || bounds.height === 0) { this.conceal(record); return; }
+    record.revision++;
+    record.setPaneZoom?.(layout.paneZoom ?? 1);
+    view.setBounds(bounds);
+    view.setVisible(true);
+    record.visible = true;
   }
 
   private bounds(record: OwnedView, layout: Extract<BrowserViewLayout, { mode: 'visible' }>): Rectangle {
@@ -335,6 +440,7 @@ export class BrowserViews {
     for (const record of this.views.values()) {
       if (record.host !== host) continue;
       this.conceal(record);
+      if (locked) record.parked?.restore();
       if (locked && !record.view?.webContents.isDestroyed()) record.view?.webContents.closeDevTools();
       if (!locked) this.publish(record, { type: 'state', state: this.readState(record) });
     }

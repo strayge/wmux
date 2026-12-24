@@ -1,13 +1,6 @@
 import type { WebContents, KeyboardInputEvent } from 'electron';
 import { withBrowserInputFocus } from './cdp-input-focus';
 
-/** Hiding the native window can suspend the compositor even with throttling disabled. */
-export function requireBrowserPaintWindow(win: Electron.BrowserWindow | null): void {
-  if (!win || win.isDestroyed() || win.isMinimized() || !win.isVisible()) {
-    throw new Error('Restore the hidden or minimized wmux window for clicks and screenshots. It does not need focus.');
-  }
-}
-
 export interface BrowserPageInputState {
   document?: number;
   click?: { x: number; y: number; status: 'pending' | 'pressed' | 'failed' };
@@ -108,6 +101,7 @@ export async function sendBrowserPageCommand(
   params: Record<string, unknown>,
   assertLive: () => void,
   inputState: BrowserPageInputState,
+  assertPaint?: () => void,
 ): Promise<unknown> {
   assertLive();
   if (method === 'Page.bringToFront') return {};
@@ -146,6 +140,7 @@ export async function sendBrowserPageCommand(
     const document = inputState.document ?? 0;
     const assertDocument = (): void => {
       assertLive();
+      assertPaint?.();
       if ((inputState.document ?? 0) !== document) throw new Error('Browser document changed before mouse input');
     };
     if (params.type === 'mousePressed' || params.type === 'mouseReleased') {
