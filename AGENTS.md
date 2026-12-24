@@ -97,7 +97,7 @@ As above: the rules other files must follow, with the design notes in each modul
 
 ### No MCP — CLI Only
 Do NOT build MCP servers. Use the wmux CLI (`wmux <command>`) via Bash instead.
-The CLI talks to the Windows named pipe or macOS Unix socket.
+The CLI talks to the Windows named pipe or macOS Unix socket. Retired browser MCP bridges are not an integration path; do not clean up users' existing MCP configuration at startup.
 For new Claude Code integrations, add CLI commands in `src/cli/wmux.ts`.
 
 ### Branded ID Types

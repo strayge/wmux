@@ -6,8 +6,8 @@ import path from 'path';
 // pi-integration-consent.test.ts: what is under test is which decision reaches
 // the WSL hooks (#428), not the files (wsl-claude-hooks.test.ts covers those).
 vi.mock('../../src/main/claude-context', () => ({
-  ensureClaudeContext: vi.fn(), ensureClaudeHooks: vi.fn(), ensureChromeDevtoolsConfig: vi.fn(),
-  removeClaudeContext: vi.fn(), removeClaudeHooks: vi.fn(), removeChromeDevtoolsConfig: vi.fn(),
+  ensureClaudeContext: vi.fn(), ensureClaudeHooks: vi.fn(),
+  removeClaudeContext: vi.fn(), removeClaudeHooks: vi.fn(),
   removeOrchestratorPlugin: vi.fn(),
 }));
 vi.mock('../../src/main/opencode-context', () => ({
@@ -22,9 +22,10 @@ vi.mock('../../src/main/grok-context', () => ({
   ensureGrokContext: vi.fn(), ensureGrokHooks: vi.fn(), removeGrokContext: vi.fn(), removeGrokHooks: vi.fn(),
 }));
 vi.mock('../../src/main/agy-context', () => ({ ensureAgyPlugin: vi.fn(), removeAgyPlugin: vi.fn() }));
+vi.mock('../../src/main/hermes-context', () => ({ ensureHermesPlugin: vi.fn(), removeHermesPlugin: vi.fn() }));
 vi.mock('../../src/main/qwen-context', () => ({
-  ensureQwenContext: vi.fn(), ensureQwenHooks: vi.fn(), ensureQwenMcp: vi.fn(),
-  removeQwenContext: vi.fn(), removeQwenHooks: vi.fn(), removeQwenMcp: vi.fn(),
+  ensureQwenContext: vi.fn(), ensureQwenHooks: vi.fn(),
+  removeQwenContext: vi.fn(), removeQwenHooks: vi.fn(),
 }));
 vi.mock('../../src/main/pi-context', () => ({
   ensurePiExtension: vi.fn(), removePiExtension: vi.fn(), removePiContext: vi.fn(),

@@ -11,7 +11,6 @@
  *
  *   ~/.qwen/QWEN.md         the wmux block, between markers (instructions)
  *   ~/.qwen/settings.json   `hooks` — the Claude set plus StopFailure (hooks)
- *                           `mcpServers.chrome-devtools` (browserMcp)
  *
  * Verified live against qwen 0.25.3 + Ollama: every event reports, and
  * `--resume` reopens the conversation (qwen-resume.ts).
@@ -40,9 +39,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { injectWmuxBlock, readRenderedInstructions } from './agent-instructions';
 import {
-  applyChromeDevtoolsMcp,
   getHookScriptPath,
-  stripChromeDevtoolsMcp,
   stripLegacyBlocks,
   stripWmuxBlock,
 } from './claude-context';
@@ -328,34 +325,6 @@ export function removeQwenHooks(): void {
       removeQwenHookStub(home);
     } catch (err) {
       console.warn('[wmux] Failed to remove Qwen hooks:', err);
-    }
-  }
-}
-
-// ─── Browser MCP: ~/.qwen/settings.json `mcpServers` ─────────────────────────
-//
-// Qwen reads user-scope MCP servers from settings.json, in the same
-// `{command, args}` shape as Claude's ~/.claude.json — so the same entry, the
-// same "did wmux author this" test and the same inverse apply unchanged.
-
-export function ensureQwenMcp(): void {
-  try {
-    if (!isDirectory(getQwenHome())) return;
-    const changed = updateQwenSettings(getQwenSettingsPath(), s => applyChromeDevtoolsMcp(s).next, true);
-    if (changed) console.log('[wmux] Configured chrome-devtools-mcp in', getQwenSettingsPath(), '→ localhost:9222');
-  } catch (err) {
-    console.warn('[wmux] Failed to update chrome-devtools-mcp for Qwen:', err);
-  }
-}
-
-export function removeQwenMcp(): void {
-  for (const home of qwenHomes()) {
-    try {
-      if (updateQwenSettings(settingsPathIn(home), s => stripChromeDevtoolsMcp(s).next, false)) {
-        console.log('[wmux] Removed chrome-devtools-mcp from', settingsPathIn(home));
-      }
-    } catch (err) {
-      console.warn('[wmux] Failed to remove chrome-devtools-mcp for Qwen:', err);
     }
   }
 }

@@ -54,12 +54,6 @@ const FEATURES: Array<{ key: Feature; labelKey: TranslationKey; labelFallback: s
     // what a checkbox actually touches.
     pathHint: '~/.config/opencode/plugin/',
   },
-  {
-    key: 'browserMcp',
-    labelKey: 'settings.integration.browserMcp',
-    labelFallback: 'Browser panel for MCP',
-    pathHint: '~/.claude.json · ~/.qwen/settings.json',
-  },
 ];
 
 export default function AgentIntegrationSettings() {

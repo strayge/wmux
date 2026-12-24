@@ -4,9 +4,6 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {
   applyWmuxHooks,
-  buildChromeDevtoolsMcpServer,
-  CHROME_DEVTOOLS_MCP_PACKAGE,
-  isWmuxAuthoredMcpEntry,
   removeWmuxHooks,
   stripWmuxBlock,
 } from '../../src/main/claude-context';
@@ -154,13 +151,10 @@ describe('parseConsent (issue #132)', () => {
 });
 
 describe('safe agent integration defaults', () => {
-  it('pins chrome-devtools-mcp to an exact version', () => {
-    expect(CHROME_DEVTOOLS_MCP_PACKAGE).toMatch(/^chrome-devtools-mcp@\d+\.\d+\.\d+$/);
-    expect(CHROME_DEVTOOLS_MCP_PACKAGE).not.toContain('@latest');
-    expect(buildChromeDevtoolsMcpServer()).toEqual({
-      command: 'npx',
-      args: ['-y', CHROME_DEVTOOLS_MCP_PACKAGE, '--browserUrl=http://127.0.0.1:9222'],
-    });
+  it('keeps the retired browser preference readable without exposing an active feature', () => {
+    expect(INTEGRATION_FEATURES).not.toContain('browserMcp');
+    expect(parseConsent({ decision: 'granted', features: { browserMcp: true } }).features.browserMcp).toBe(true);
+    expect(parseConsent({ decision: 'granted' }).features.browserMcp).toBe(false);
   });
 
   it('keeps Claude permission prompts by default', () => {
@@ -172,38 +166,6 @@ describe('safe agent integration defaults', () => {
       .toEqual(['--', 'do the task']);
     expect(buildClaudeArgs('do the task', { WMUX_ORCHESTRATOR_SKIP_PERMISSIONS: '1' }))
       .toEqual(['--dangerously-skip-permissions', '--', 'do the task']);
-  });
-
-  // The pin is a migration: existing installs carry `@latest` and have to be
-  // moved off it. What must NOT happen is the write path rewriting an entry the
-  // user retuned — uninstall already takes care to leave those alone
-  // (removeChromeDevtoolsConfig), and a plain "is this what I want" inequality
-  // would clobber them on every single launch. That is the issue #132 mistake.
-  it('recognises its own MCP entry across pins, so @latest can be migrated', () => {
-    expect(isWmuxAuthoredMcpEntry(buildChromeDevtoolsMcpServer())).toBe(true);
-    expect(isWmuxAuthoredMcpEntry({
-      command: 'npx',
-      args: ['-y', 'chrome-devtools-mcp@latest', '--browserUrl=http://127.0.0.1:9222'],
-    })).toBe(true);
-  });
-
-  it("leaves an entry it did not write alone", () => {
-    // A different port is the clearest "this is mine, not yours" signal: wmux
-    // only ever aims at its own proxy.
-    expect(isWmuxAuthoredMcpEntry({
-      command: 'npx',
-      args: ['-y', 'chrome-devtools-mcp@1.7.0', '--browserUrl=http://127.0.0.1:9333'],
-    })).toBe(false);
-    // A global install rather than npx.
-    expect(isWmuxAuthoredMcpEntry({
-      command: 'chrome-devtools-mcp',
-      args: ['--browserUrl=http://127.0.0.1:9222'],
-    })).toBe(false);
-    // Something else entirely under the same key.
-    expect(isWmuxAuthoredMcpEntry({ command: 'node', args: ['./my-server.js'] })).toBe(false);
-    for (const junk of [null, undefined, 'npx', 42, {}, { command: 'npx' }]) {
-      expect(isWmuxAuthoredMcpEntry(junk)).toBe(false);
-    }
   });
 
   it('tells the user why the worker is asking, unless they opted out', () => {
@@ -237,7 +199,7 @@ describe('safe agent integration defaults', () => {
       expect(INTEGRATION_CONSENT_DETAIL).toContain(event);
     }
     expect(INTEGRATION_CONSENT_DETAIL).toContain('~/.config/opencode/plugin/wmux.js');
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('pinned chrome-devtools-mcp');
+    expect(INTEGRATION_CONSENT_DETAIL).not.toMatch(/chrome-devtools|9222|MCP/);
   });
 
   it('discloses the Grok files in the dialog AND beside the toggles that write them (#259)', () => {
@@ -247,6 +209,7 @@ describe('safe agent integration defaults', () => {
     const panel = fs.readFileSync(
       path.resolve(__dirname, '../../src/renderer/components/Settings/AgentIntegrationSettings.tsx'), 'utf-8',
     );
+    expect(panel).not.toContain("key: 'browserMcp'");
     for (const written of ['~/.grok/rules/wmux.md', '~/.grok/hooks/wmux.json']) {
       expect(INTEGRATION_CONSENT_DETAIL).toContain(written);
       expect(panel).toContain(written);

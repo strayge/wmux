@@ -6,7 +6,6 @@ import {
   applyQwenHooks,
   ensureQwenContext,
   ensureQwenHooks,
-  ensureQwenMcp,
   getQwenContextPath,
   getQwenHome,
   getQwenSettingsPath,
@@ -17,7 +16,6 @@ import {
   removeQwenContext,
   removeQwenHooks,
   removeQwenHooksFrom,
-  removeQwenMcp,
 } from '../../src/main/qwen-context';
 
 /**
@@ -69,7 +67,6 @@ describe('qwen context', () => {
     it('writes nothing when ~/.qwen does not exist', () => {
       ensureQwenContext();
       ensureQwenHooks();
-      ensureQwenMcp();
       expect(fs.existsSync(path.join(tmp, '.qwen'))).toBe(false);
     });
   });
@@ -148,16 +145,14 @@ describe('qwen context', () => {
   describe('settings.json on disk', () => {
     beforeEach(() => fs.mkdirSync(path.join(tmp, '.qwen')));
 
-    it('adds hooks and MCP, then removes both, restoring the user\'s file', () => {
+    it('adds and removes hooks without configuring MCP, restoring the user\'s file', () => {
       fs.writeFileSync(getQwenSettingsPath(), JSON.stringify(userSettings(), null, 2));
       ensureQwenHooks();
-      ensureQwenMcp();
       const written = JSON.parse(fs.readFileSync(getQwenSettingsPath(), 'utf-8'));
       expect(written.hooks.SessionStart).toBeDefined();
-      expect(written.mcpServers['chrome-devtools'].args).toContain('--browserUrl=http://127.0.0.1:9222');
+      expect(written.mcpServers['chrome-devtools']).toBeUndefined();
       expect(written.mcpServers.mine).toEqual({ command: 'my-server' });
       removeQwenHooks();
-      removeQwenMcp();
       expect(JSON.parse(fs.readFileSync(getQwenSettingsPath(), 'utf-8'))).toEqual(userSettings());
     });
 
@@ -188,12 +183,5 @@ describe('qwen context', () => {
       expect(fs.readFileSync(getQwenSettingsPath(), 'utf-8')).toBe(jsonc);
     });
 
-    it('keeps a chrome-devtools entry the user pointed elsewhere', () => {
-      const own = { mcpServers: { 'chrome-devtools': { command: 'npx', args: ['chrome-devtools-mcp@latest'] } } };
-      fs.writeFileSync(getQwenSettingsPath(), JSON.stringify(own));
-      ensureQwenMcp();
-      removeQwenMcp();
-      expect(JSON.parse(fs.readFileSync(getQwenSettingsPath(), 'utf-8'))).toEqual(own);
-    });
   });
 });

@@ -1,8 +1,7 @@
 /**
  * Claude Code integration: injects wmux's instructions into
- * `~/.claude/CLAUDE.md`, configures hooks in `~/.claude/settings.json`, and
- * points chrome-devtools-mcp at the browser panel — and, since 0.40.0, the
- * inverse of each (issue #132).
+ * `~/.claude/CLAUDE.md` and configures hooks in `~/.claude/settings.json`.
+ * Browser automation uses wmux's private browser CLI, never agent MCP config.
  *
  * Since #386 the instructions are a SKILL, `~/.claude/skills/wmux/SKILL.md`,
  * built by `buildSkillFile` from the same `readRenderedInstructions` text, and
@@ -13,13 +12,8 @@
  * `skills/wmux` is never touched and keeps the full block inline. Other agents
  * (OpenCode, Kiro, pi, omp, Qwen) still get the full block.
  *
- * Two things it no longer does, both because they were writing into files on
- * terms Claude Code does not use, and both now only taken back:
- *
- *  - the orchestrator plugin, DEPRECATED and uninstall-only (#239) — see
- *    `removeOrchestratorPlugin` below;
- *  - the `chrome-devtools` MCP entry in `~/.claude/settings.json`, which goes
- *    to `~/.claude.json` instead (#237) — see `getClaudeConfigPath` below.
+ * The deprecated orchestrator plugin is uninstall-only; browser MCP settings,
+ * including entries left by older wmux releases, are left entirely untouched.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -317,17 +311,6 @@ function getSettingsPath(): string {
   return path.join(os.homedir(), '.claude', 'settings.json');
 }
 
-function getCliAbsolutePath(): string {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { app } = require('electron') as typeof import('electron');
-    if (app.isPackaged) {
-      return path.join(process.resourcesPath, 'cli', 'wmux.js');
-    }
-  } catch {}
-  return path.resolve(path.join(__dirname, '../cli/wmux.js'));
-}
-
 /** Tools tracked via PostToolUse hooks for the sidebar/diff view. */
 // PowerShell is Claude Code's other shell tool; like Bash it can run in the
 // background, and its PostToolUse is where that is reported (issue #276).
@@ -544,7 +527,6 @@ export function wmuxEventHookCommand(hookScript: string, event: string): string 
 export function getHookScriptPath(): string {
   let hookScript: string;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { app } = require('electron') as typeof import('electron');
     if (app.isPackaged) {
       hookScript = path.join(process.resourcesPath, 'cli', 'wmux-hook.js');
@@ -608,251 +590,6 @@ export function removeClaudeHooks(): void {
     console.warn('[wmux] Failed to remove Claude hooks:', err);
   }
 }
-
-/**
- * Where Claude Code actually reads user-scope MCP servers from (issue #237).
- *
- * NOT `~/.claude/settings.json`, which is where wmux wrote this for six
- * releases. `settings.json` has no `mcpServers` key — its schema strips unknown
- * keys rather than erroring, so the entry landed in a file, changed nothing, and
- * `ensureChromeDevtoolsConfig` logged a success. `claude mcp list` never showed
- * it. That is the whole of #237's first blocker, and it is a silent failure by
- * construction: there is no observable difference between "written" and
- * "written somewhere nobody reads" unless you go and look.
- *
- * `~/.claude.json`'s top-level `mcpServers` is the user scope — what
- * `claude mcp add --scope user` writes. `settings.json` holds only the
- * approval/policy keys (`enabledMcpjsonServers`, `allowedMcpServers`, …), which
- * is why the `enabledPlugins` half below stays exactly where it was.
- */
-function getClaudeConfigPath(): string {
-  return path.join(os.homedir(), '.claude.json');
-}
-
-/**
- * Version selected for this wmux release. Do not use a mutable npm dist-tag
- * here: this command is persisted in Claude's config and may execute long
- * after the wmux release that wrote it.
- */
-export const CHROME_DEVTOOLS_MCP_PACKAGE = 'chrome-devtools-mcp@1.7.0';
-
-/** Build the custom MCP server entry written to Claude's user config. */
-export function buildChromeDevtoolsMcpServer(): { command: string; args: string[] } {
-  return {
-    command: 'npx',
-    args: ['-y', CHROME_DEVTOOLS_MCP_PACKAGE, '--browserUrl=http://127.0.0.1:9222'],
-  };
-}
-
-/**
- * Whether a `chrome-devtools` entry already in Claude's config is one wmux wrote.
- *
- * The predicate has to be "did wmux author this", not "is this what wmux wants".
- * Pinning the package (#161) means the desired entry changes on every release
- * that moves the pin, and a plain inequality check would therefore rewrite the
- * entry on every launch — including one the user had deliberately retuned. That
- * is precisely the behaviour issue #132 was filed about, and it would have made
- * the write path contradict {@link removeChromeDevtoolsConfig}, which already
- * takes care to leave a user's own entry alone on the way out.
- *
- * wmux's signature is narrow and stable across pins: launched via npx, running
- * the chrome-devtools-mcp package, aimed at wmux's own CDP proxy port. Anything
- * else — a different port, a global install, extra flags someone added — is
- * treated as the user's and left untouched.
- */
-export function isWmuxAuthoredMcpEntry(entry: unknown): boolean {
-  if (!entry || typeof entry !== 'object') return false;
-  const e = entry as { command?: unknown; args?: unknown };
-  if (e.command !== 'npx') return false;
-  if (!Array.isArray(e.args)) return false;
-  const args = e.args.filter((a): a is string => typeof a === 'string');
-  return (
-    args.some(a => a.startsWith('chrome-devtools-mcp@')) &&
-    args.includes('--browserUrl=http://127.0.0.1:9222')
-  );
-}
-
-/** The `mcpServers` object of a parsed config, or undefined if there isn't a usable one. */
-function mcpServersOf(config: unknown): Record<string, unknown> | undefined {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return undefined;
-  const servers = (config as Record<string, unknown>).mcpServers;
-  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) return undefined;
-  return servers as Record<string, unknown>;
-}
-
-/**
- * Put the `chrome-devtools` entry into a parsed `~/.claude.json`, or report that
- * it is already right.
- *
- * Pure and separate from the write because `~/.claude.json` is Claude Code's own
- * live state file — it holds the OAuth account, per-project history, onboarding
- * flags — and wmux rewrites it whole. Every needless write is a chance to lose
- * something Claude Code wrote a millisecond earlier, so "changed" has to be
- * exact, not approximate.
- */
-export function applyChromeDevtoolsMcp(config: unknown): { next: any; changed: boolean } {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    return { next: config, changed: false };
-  }
-  const next = config as Record<string, any>;
-  const existing = mcpServersOf(next)?.['chrome-devtools'];
-  // Somebody else's entry stands; wmux does not get to retune it.
-  if (existing && !isWmuxAuthoredMcpEntry(existing)) return { next, changed: false };
-  const desired = buildChromeDevtoolsMcpServer();
-  if (existing && JSON.stringify(existing) === JSON.stringify(desired)) return { next, changed: false };
-  if (!mcpServersOf(next)) next.mcpServers = {};
-  next.mcpServers['chrome-devtools'] = desired;
-  return { next, changed: true };
-}
-
-/**
- * The inverse: drop the entry, and the `mcpServers` object with it if wmux's was
- * the only one in there — an empty key left behind is still a footprint in a
- * file wmux was asked to stay out of.
- *
- * Matches on {@link isWmuxAuthoredMcpEntry}, not on the port alone: a user who
- * has since pointed `chrome-devtools` at their own Chrome keeps it.
- *
- * This is also the migration for #237's first blocker. Older releases wrote the
- * entry into `~/.claude/settings.json`, where it did nothing; the same function
- * clears it from there, because the shape is identical and it is wmux's litter
- * either way. It is actively confusing litter: #237 was reported by someone who
- * found the entry sitting in settings.json, correct in every detail, while
- * `claude mcp list` disagreed.
- */
-export function stripChromeDevtoolsMcp(config: unknown): { next: any; changed: boolean } {
-  const next = config as Record<string, any>;
-  const servers = mcpServersOf(config);
-  if (!servers || !('chrome-devtools' in servers)) return { next, changed: false };
-  if (!isWmuxAuthoredMcpEntry(servers['chrome-devtools'])) return { next, changed: false };
-  delete servers['chrome-devtools'];
-  if (Object.keys(servers).length === 0) delete next.mcpServers;
-  return { next, changed: true };
-}
-
-/** Parsed JSON at `filePath`, or null if it is missing or unreadable. */
-function readJsonIfExists(filePath: string): any {
-  try {
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Write a parsed config back over Claude Code's live state file.
- *
- * Temp-file + rename, for the reason `session-persistence.ts` spells out at
- * length (#214): a plain `writeFileSync` over 160 KB of somebody else's state
- * leaves a truncated file readable if the process dies mid-write, and this
- * particular file holds the user's Claude Code login. `renameSync` maps onto
- * `MoveFileExW`/`MOVEFILE_REPLACE_EXISTING`, so the old file is replaced rather
- * than ever being absent.
- */
-function writeJsonAtomic(filePath: string, value: unknown): void {
-  const tmp = filePath + '.wmux.tmp';
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf-8');
-    fs.renameSync(tmp, filePath);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      // The temp file is already gone, or is locked by whatever just failed the
-      // write. Either way the original config is untouched, which is the only
-      // thing this cleanup is protecting.
-    }
-    throw err;
-  }
-}
-
-/**
- * The `~/.claude.json` half, both directions. Guarded on the file existing:
- * wmux does not bring Claude Code's state file into being on a machine where
- * Claude Code has never run, and an absent file means there is no install to
- * configure either.
- */
-function syncClaudeConfigMcp(wanted: boolean): void {
-  try {
-    const configPath = getClaudeConfigPath();
-    const config = readJsonIfExists(configPath);
-    if (!config) return;
-    const { next, changed } = wanted ? applyChromeDevtoolsMcp(config) : stripChromeDevtoolsMcp(config);
-    if (!changed) return;
-    writeJsonAtomic(configPath, next);
-    console.log(
-      wanted
-        ? '[wmux] Configured chrome-devtools-mcp in ~/.claude.json → localhost:9222'
-        : '[wmux] Removed chrome-devtools-mcp from ~/.claude.json'
-    );
-  } catch (err) {
-    console.warn('[wmux] Failed to update chrome-devtools-mcp in ~/.claude.json:', err);
-  }
-}
-
-/**
- * The `~/.claude/settings.json` half: the official plugin's enabled flag, which
- * genuinely IS read from here, plus the removal of the MCP entry older releases
- * wrote into this file by mistake. The stale entry goes on BOTH paths, so an
- * existing install is cleaned up by the upgrade rather than by the user first
- * having to switch the feature off.
- */
-function syncSettingsPluginFlag(wanted: boolean): void {
-  const pluginKey = 'chrome-devtools-mcp@claude-plugins-official';
-  try {
-    const settingsPath = getSettingsPath();
-    const settings = readJsonIfExists(settingsPath);
-    if (!settings) return;
-
-    let changed = stripChromeDevtoolsMcp(settings).changed;
-
-    if (wanted) {
-      // The official plugin launches its own Chrome, which is the thing being
-      // replaced.
-      if (settings.enabledPlugins?.[pluginKey] !== false) {
-        if (!settings.enabledPlugins) settings.enabledPlugins = {};
-        settings.enabledPlugins[pluginKey] = false;
-        changed = true;
-      }
-    } else if (settings.enabledPlugins?.[pluginKey] === false) {
-      // Only `false` — the value wmux set. A user who deliberately re-enabled
-      // the plugin keeps their `true`.
-      delete settings.enabledPlugins[pluginKey];
-      if (Object.keys(settings.enabledPlugins).length === 0) delete settings.enabledPlugins;
-      changed = true;
-    }
-
-    if (changed) fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
-  } catch (err) {
-    console.warn('[wmux] Failed to update the chrome-devtools plugin flag:', err);
-  }
-}
-
-/**
- * Point chrome-devtools-mcp at wmux's CDP proxy on localhost:9222, and stop the
- * official plugin from launching a Chrome of its own.
- *
- * Two files, because the two halves are read from two places (issue #237): the
- * server definition goes to `~/.claude.json`, the plugin flag stays in
- * `~/.claude/settings.json`.
- */
-export function ensureChromeDevtoolsConfig(): void {
-  syncClaudeConfigMcp(true);
-  syncSettingsPluginFlag(true);
-}
-
-/**
- * Undo {@link ensureChromeDevtoolsConfig} (issue #132): drop the MCP server
- * entry wmux added — from both the file it belongs in and the file older
- * releases put it in — and stop forcing the official plugin off.
- */
-export function removeChromeDevtoolsConfig(): void {
-  syncClaudeConfigMcp(false);
-  syncSettingsPluginFlag(false);
-}
-
-
 
 /**
  * The bundled wmux-orchestrator plugin, DEPRECATED in 2.12.0 (issue #239).

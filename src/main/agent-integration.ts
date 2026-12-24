@@ -7,7 +7,7 @@
  * ~/.kiro/steering/wmux.md, registers eight hook families in ~/.claude/settings.json
  * (and in the same file inside each running WSL distro, #428),
  * installs pi's scoped instructions and status extension into
- * ~/.pi/agent/extensions/wmux/, points chrome-devtools-mcp at its own CDP proxy, and
+ * ~/.pi/agent/extensions/wmux/, and
  * installs an OpenCode orchestrator plugin.
  *
  * It also used to install a Claude Code plugin, which is deprecated and gone
@@ -24,7 +24,7 @@
  *
  *   unset     nothing has been written yet; ask on first launch
  *   granted   apply the features that are switched on
- *   declined  write nothing, and take back anything a previous version wrote
+ *   declined  write nothing, and take back the active integrations' managed files
  *
  * `declined` is deliberately sticky and re-asserted on every launch: a user who
  * says no once should not have to say it again after an update, and should not
@@ -37,10 +37,8 @@
 import {
   ensureClaudeContext,
   ensureClaudeHooks,
-  ensureChromeDevtoolsConfig,
   removeClaudeContext,
   removeClaudeHooks,
-  removeChromeDevtoolsConfig,
   removeOrchestratorPlugin,
 } from './claude-context';
 import {
@@ -67,10 +65,8 @@ import { ensureHermesPlugin, removeHermesPlugin } from './hermes-context';
 import {
   ensureQwenContext,
   ensureQwenHooks,
-  ensureQwenMcp,
   removeQwenContext,
   removeQwenHooks,
-  removeQwenMcp,
 } from './qwen-context';
 import { setWslClaudeHooksWanted } from './wsl-claude-hooks';
 import { loadSettings, saveSetting } from './settings-store';
@@ -78,9 +74,8 @@ import { loadSettings, saveSetting } from './settings-store';
 export type IntegrationDecision = 'unset' | 'granted' | 'declined';
 
 /**
- * The four things wmux writes, split the way a user would reason about them
- * rather than the way the code is organised — each one is independently useful
- * and independently refusable.
+ * Independently consented writes. browserMcp remains only for stored-settings
+ * compatibility; it never changes agent configuration.
  */
 export type IntegrationFeature = 'instructions' | 'hooks' | 'orchestrator' | 'browserMcp';
 
@@ -88,7 +83,6 @@ export const INTEGRATION_FEATURES: IntegrationFeature[] = [
   'instructions',
   'hooks',
   'orchestrator',
-  'browserMcp',
 ];
 
 export interface IntegrationConsent {
@@ -99,12 +93,12 @@ export interface IntegrationConsent {
 
 const SETTINGS_KEY = 'agentIntegration';
 
-/** Every feature on: what "yes" means, and what every pre-0.40 install already had. */
+/** Active features default on; the retired browser setting is inert. */
 const ALL_ON: Record<IntegrationFeature, boolean> = {
   instructions: true,
   hooks: true,
   orchestrator: true,
-  browserMcp: true,
+  browserMcp: false,
 };
 
 export const DEFAULT_CONSENT: IntegrationConsent = { decision: 'unset', features: { ...ALL_ON } };
@@ -122,7 +116,7 @@ export const INTEGRATION_CONSENT_DETAIL =
   '      reading the ~/.claude/CLAUDE.md section\n' +
   '  • ~/.qwen/QWEN.md and ~/.qwen/settings.json (only if Qwen Code is installed)\n' +
   '      a wmux section in QWEN.md; in settings.json the same status hooks as\n' +
-  '      Claude Code below, plus chrome-devtools-mcp — your own keys untouched\n' +
+  '      Claude Code below — your own keys untouched\n' +
   '  • ~/.claude/settings.json\n' +
   '      eight hook families: PostToolUse, Notification, Stop, SubagentStop,\n' +
   '      SessionStart, UserPromptSubmit, PreToolUse and SessionEnd\n' +
@@ -140,11 +134,9 @@ export const INTEGRATION_CONSENT_DETAIL =
   '      the WMUX_* pane names are added to Hermes\'s terminal.client_env_passthrough\n' +
   '      with `hermes config set` so each session reports into its own pane\n' +
   '  • ~/.config/opencode/plugin/wmux.js\n' +
-  '      the wmux orchestrator plugin for OpenCode\n' +
-  '  • ~/.claude/settings.json\n' +
-  '      a pinned chrome-devtools-mcp pointed at the browser panel instead of its own Chrome\n\n' +
-  '"Not now" asks again next launch. "Never" writes nothing and removes anything ' +
-  'a previous version added. You can change this any time, feature by feature, ' +
+  '      the wmux orchestrator plugin for OpenCode\n\n' +
+  '"Not now" asks again next launch. "Never" writes nothing and removes the active ' +
+  'integrations\' managed files. You can change this any time, feature by feature, ' +
   'in Settings → General.';
 
 /**
@@ -161,6 +153,7 @@ export function parseConsent(raw: unknown): IntegrationConsent {
     obj.decision === 'granted' || obj.decision === 'declined' ? obj.decision : 'unset';
   const storedFeatures = (obj.features ?? {}) as Record<string, unknown>;
   const features = { ...ALL_ON };
+  features.browserMcp = storedFeatures.browserMcp === true;
   for (const feature of INTEGRATION_FEATURES) {
     // Only an explicit `false` turns a feature off. A key added by a later
     // version is missing from an older record, and must default to the same
@@ -245,8 +238,7 @@ function applyFeature(feature: IntegrationFeature, enabled: boolean): void {
       else removeOpencodePlugin();
       break;
     case 'browserMcp':
-      if (enabled) { ensureChromeDevtoolsConfig(); ensureQwenMcp(); }
-      else { removeChromeDevtoolsConfig(); removeQwenMcp(); }
+      // Retired setting: never install, migrate or remove a user's MCP config.
       break;
   }
 }
@@ -287,7 +279,6 @@ export function applyConsent(consent: IntegrationConsent): void {
  */
 export async function promptForConsent(parent?: Electron.BrowserWindow): Promise<IntegrationDecision | null> {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { dialog } = require('electron') as typeof import('electron');
     const options: Electron.MessageBoxOptions = {
       type: 'question',
