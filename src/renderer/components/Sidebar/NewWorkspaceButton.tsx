@@ -123,7 +123,9 @@ export default function NewWorkspaceButton({
   return (
     <div ref={groupRef} className="sidebar__new-group">
       <button className="sidebar__new-btn" onClick={onCreate} title={t('sidebar.newWorkspace', 'New workspace')}>
-        +
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
       </button>
       <button
         ref={caretRef}
@@ -133,7 +135,7 @@ export default function NewWorkspaceButton({
         aria-expanded={open}
         title={t('sidebar.newWorkspaceFromLayout', 'New workspace from layout…')}
       >
-        <IconCaret />
+        <IconCaret size={10} />
       </button>
 
       {pos && createPortal(

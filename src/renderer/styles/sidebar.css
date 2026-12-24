@@ -25,35 +25,21 @@
 }
 
 .sidebar__footer {
+  display: flex;
+  align-items: center;
+  gap: 1px;
   flex-shrink: 0;
   padding: 8px;
   border-top: 1px solid rgba(var(--ui-overlay-rgb), 0.06);
   position: relative;
 }
 
-.sidebar__new-btn {
-  width: 100%;
-  padding: 6px 0;
-  background: transparent;
-  border: 1px solid rgba(var(--ui-overlay-rgb), 0.1);
-  border-radius: 8px;
-  color: rgba(var(--ui-overlay-rgb), 0.5);
-  font-size: calc(12px * var(--sidebar-text-scale, 1));
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.sidebar__new-btn:hover {
-  background: rgba(var(--ui-overlay-rgb), 0.05);
-  color: rgba(var(--ui-overlay-rgb), 0.8);
-  border-color: rgba(var(--ui-overlay-rgb), 0.15);
-}
-
-/* `+ │ ▴` split-button: one border and radius around both halves, the same
-   footprint the lone `+` had. */
 .sidebar__new-group {
   display: flex;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  margin-right: 5px;
   border: 1px solid rgba(var(--ui-overlay-rgb), 0.1);
   border-radius: 6px;
   overflow: hidden;
@@ -62,29 +48,38 @@
 .sidebar__new-group:hover {
   border-color: rgba(var(--ui-overlay-rgb), 0.15);
 }
-.sidebar__new-group .sidebar__new-btn {
-  flex: 1;
-  width: auto;
-  border: none;
-  border-radius: 0;
-}
-.sidebar__new-caret {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
+.sidebar__new-btn,
+.sidebar__new-caret,
+.sidebar__footer-btn {
+  display: grid;
+  place-items: center;
   padding: 0;
   background: transparent;
   border: none;
-  border-left: 1px solid rgba(var(--ui-overlay-rgb), 0.1);
-  color: rgba(var(--ui-overlay-rgb), 0.5);
+  color: var(--ui-text-muted);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
+.sidebar__new-btn {
+  flex: 1;
+  color: var(--ui-text-secondary);
+}
+.sidebar__new-caret {
+  width: 26px;
+  border-left: 1px solid rgba(var(--ui-overlay-rgb), 0.1);
+}
+.sidebar__footer-btn {
+  width: 28px;
+  height: 30px;
+  border-radius: 5px;
+}
+.sidebar__new-btn:hover,
 .sidebar__new-caret:hover,
-.sidebar__new-caret[aria-expanded="true"] {
-  background: rgba(var(--ui-overlay-rgb), 0.05);
-  color: rgba(var(--ui-overlay-rgb), 0.8);
+.sidebar__new-caret[aria-expanded="true"],
+.sidebar__footer-btn:hover,
+.sidebar__footer-btn[aria-expanded="true"] {
+  background: rgba(var(--ui-overlay-rgb), 0.07);
+  color: var(--ui-text-primary);
 }
 .sidebar__new-caret svg {
   transition: transform 0.15s ease;
@@ -825,20 +820,6 @@
 .workspace-row__skill {
   color: rgba(var(--ui-accent-rgb), 0.5);
   font-size: calc(10px * var(--sidebar-text-scale, 1));
-}
-
-.sidebar__footer-btn {
-  background: none;
-  border: none;
-  color: rgba(var(--ui-overlay-rgb), 0.4);
-  cursor: pointer;
-  font-size: calc(14px * var(--sidebar-text-scale, 1));
-  padding: 4px 8px;
-  border-radius: 4px;
-}
-.sidebar__footer-btn:hover {
-  color: rgba(var(--ui-overlay-rgb), 0.8);
-  background: rgba(var(--ui-overlay-rgb), 0.06);
 }
 
 /* ─── OSC 9;4 workspace progress bar ─────────────────────────────────── */
