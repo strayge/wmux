@@ -417,6 +417,7 @@ export const zh: Translation = {
   'settings.keyboard.noMatch': '没有匹配的快捷键。',
   // 设置 — 键盘面板：各动作的标签
   'shortcutAction.newWorkspace': '新建工作区',
+  'shortcutAction.newNativePi': '新建 Native Pi',
   'shortcutAction.newWindow': '新建窗口',
   'shortcutAction.closeWorkspace': '关闭工作区',
   'shortcutAction.closeWindow': '关闭窗口',

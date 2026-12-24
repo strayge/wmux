@@ -478,6 +478,7 @@ export const pt: Translation = {
   'shortcutAction.focusDown': 'Focar abaixo',
   'shortcutAction.closeSurfaceOrPane': 'Fechar aba ou painel',
   'shortcutAction.newSurface': 'Nova aba',
+  'shortcutAction.newNativePi': 'Novo Native Pi',
   'shortcutAction.nextSurface': 'Próxima aba',
   'shortcutAction.prevSurface': 'Aba anterior',
   'shortcutAction.jumpToUnread': 'Ir para não lida',

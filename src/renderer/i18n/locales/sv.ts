@@ -440,6 +440,7 @@ export const sv: Translation = {
   'shortcutAction.focusUp': 'Fokusera upp',
   'shortcutAction.focusDown': 'Fokusera ner',
   'shortcutAction.closeSurfaceOrPane': 'Stäng flik eller ruta',
+  'shortcutAction.newNativePi': 'Ny Native Pi',
   'shortcutAction.newSurface': 'Ny flik',
   'shortcutAction.nextSurface': 'Nästa flik',
   'shortcutAction.prevSurface': 'Föregående flik',

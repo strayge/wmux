@@ -1,7 +1,7 @@
 import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import { WorkspaceId, PaneId, SurfaceId, SurfaceRef, SurfaceType } from '../../shared/types';
-import { findLeaf, inheritedTerminalCwd, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
+import { activeTerminalShell, findLeaf, inheritedTerminalCwd, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
 import { setLeafLocked, setLeafSizeLocked } from './pane-lock';
 import { killSurfacePty } from './pty-teardown';
 import { forceResumeOnSpawn } from '../hooks/claude-resume-command';
@@ -56,6 +56,7 @@ function clearPrIfOwner(
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 export interface SurfaceSlice {
+  splitPane(workspaceId: WorkspaceId, paneId: PaneId, type: 'terminal' | 'browser', direction: 'horizontal' | 'vertical'): PaneId | null;
   /**
    * Add a new surface (tab) to a pane; returns the new SurfaceId, or null if the
    * target workspace/pane no longer exists (so callers don't get an id for a
@@ -418,6 +419,19 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
   clearPrForSurface(surfaceId) {
     const ws = get().workspaces.find((w) => w.prSurfaceId === surfaceId);
     if (ws) clearPrIfOwner(get, ws.id, [surfaceId]);
+  },
+
+  splitPane(workspaceId, paneId, type, direction) {
+    const { workspaces, updateSplitTree } = get();
+    const ws = workspaces.find(w => w.id === workspaceId);
+    if (!ws) return null;
+    const newPaneId = `pane-${uuid()}` as PaneId;
+    const tree = splitNode(ws.splitTree, paneId, newPaneId, type, direction,
+      activeTerminalShell(findLeaf(ws.splitTree, paneId)));
+    // A missing or size-locked pane leaves the tree unchanged. Never focus a phantom pane.
+    if (tree === ws.splitTree) return null;
+    updateSplitTree(workspaceId, tree);
+    return newPaneId;
   },
 
   addSurface(workspaceId, paneId, type, options) {

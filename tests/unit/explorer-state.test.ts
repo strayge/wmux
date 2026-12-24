@@ -400,31 +400,6 @@ describe('nextRefillPaths', () => {
 });
 
 // ─── Wiring pin: the command palette ────────────────────────────────────
-// The palette builds its Actions category by iterating every ShortcutAction, so
-// adding `toggleExplorer` to DEFAULT_SHORTCUTS also puts it in the palette —
-// where it reaches App.tsx's `onAction`. That handler dispatches on the action
-// name and hands anything it does not recognise to a console.log, so an entry
-// with no case is selectable and does nothing. Exactly the failure the
-// prompt-log actions are called out for in AGENTS.md; this pins ours beside
-// them. There is deliberately only ONE explorer entry: routing it through the
-// shared handler is what lets the palette show its Ctrl+Shift+X binding.
-describe('command palette wiring', () => {
-  const app = readFileSync(resolve(__dirname, '../../src/renderer/App.tsx'), 'utf-8');
-  const palette = readFileSync(
-    resolve(__dirname, '../../src/renderer/components/CommandPalette/CommandPalette.tsx'), 'utf-8',
-  );
-
-  it('handles the toggleExplorer action rather than falling through to the log', () => {
-    expect(app).toContain("action === 'toggleExplorer'");
-  });
-
-  it('does not also carry a second, self-executing explorer item', () => {
-    expect(palette).not.toContain('command:toggle-explorer');
-    expect(palette).not.toContain('onToggleExplorer');
-  });
-});
-
-
 describe('toRemotePath', () => {
   it('joins with forward slashes only, so a remote path is never a mixed-separator one', () => {
     expect(toRemotePath('/home/dev/proj', 'docs/a.md')).toBe('/home/dev/proj/docs/a.md');

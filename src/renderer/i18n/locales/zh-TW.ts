@@ -506,6 +506,7 @@ export const zhTW: Translation = {
   'shortcutAction.jumpToUnread': '跳到未讀',
   'shortcutAction.jumpToBlocked': '跳到需要你處理的 agent',
   'shortcutAction.openAgentNavigator': '所有 agent',
+  'shortcutAction.newNativePi': '新增 Native Pi',
   'shortcutAction.openHub': 'agent 辦公室',
   'shortcutAction.showNotifications': '顯示通知',
   'shortcutAction.flashFocused': '閃爍目前窗格',

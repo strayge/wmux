@@ -29,7 +29,7 @@ import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { claimsKeyEvent } from './utils/shortcut-binding';
 import SettingsWindow, { type SettingsTab } from './components/Settings/SettingsWindow';
 import CommandPalette from './components/CommandPalette/CommandPalette';
-import { lockAppNow, OPEN_SETTINGS_EVENT } from './utils/app-lock';
+import { OPEN_SETTINGS_EVENT } from './utils/app-lock';
 import AgentNavigator from './components/AgentNavigator/AgentNavigator';
 import HubView from './components/Hub/hub-view';
 import { focusAgentTarget } from './store/focus-agent';
@@ -75,14 +75,13 @@ import { forgetClosedTerminal, surfaceTerminalRegistry, terminalHistoryCheckpoin
 import { subscribeTerminalHistoryState } from './utils/terminal-history-state';
 import { onTerminalHistoryFailure, reportTerminalHistoryFailure, terminalHistoryWarningText } from './utils/terminal-history-feedback';
 import { forgetSurface as forgetPromptLog, hookEventSurface, recordAgentPrompt } from './utils/prompt-log';
-import { forgetAlternateScreen, RESET_TERMINAL_LEAVE_ALT_ACTION } from './utils/alt-screen-owner';
+import { forgetAlternateScreen } from './utils/alt-screen-owner';
 import { SURFACE_CLOSED_EVENT } from './store/pty-teardown';
 import { installRemoteRendererHandler } from './utils/remote-snapshot';
 import { formatRemoteNotice } from './utils/remote-notice';
 import { SESSION_SAVE_NOW_EVENT } from './utils/session-save-now';
-import { followOutputFor, togglePinnedPromptFor, togglePromptOutlineFor } from './store/prompt-actions';
 import { v4 as uuid } from 'uuid';
-import { FOCUS_SURFACE_EVENT, gitSurfacesIn, openGitView, toggleGitView } from './components/Git/open-git';
+import { FOCUS_SURFACE_EVENT, gitSurfacesIn, toggleGitView } from './components/Git/open-git';
 import { useT } from './i18n';
 import type { TranslationKey } from './i18n';
 
@@ -243,20 +242,6 @@ async function restoreNamedSession(t: T, setWidth: SetWidth): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-/** The palette's two Reset terminal state entries (#175, #357). */
-function isPaletteResetAction(action: string): boolean {
-  return action === 'resetTerminal' || action === RESET_TERMINAL_LEAVE_ALT_ACTION;
-}
-
-/** Reset the focused terminal from the palette; nothing when it is not a terminal. */
-function dispatchPaletteReset(action: string, terminalSurfaceId: string | null): void {
-  if (!terminalSurfaceId) return;
-  // The palette's second entry skips the keep-then-press-again step
-  // (#357): choosing it by name already says "leave it anyway".
-  const leaveAlternateScreen = action === RESET_TERMINAL_LEAVE_ALT_ACTION;
-  document.dispatchEvent(new CustomEvent('wmux:reset-terminal', { detail: { surfaceId: terminalSurfaceId, leaveAlternateScreen } }));
 }
 
 /** Resolve the workspace that owns a surface, or undefined. */
@@ -1589,52 +1574,6 @@ export default function App() {
     setCommandPaletteOpen(false);
   }, []);
 
-  // The palette's Actions category has always been a stub that logs and closes
-  // — every entry is listed, none of them run. Fixing that wholesale means
-  // hoisting useKeyboardShortcuts' handler table out of its effect, which is a
-  // bigger change than #175 justifies and would put 40 untested paths into a
-  // patch release.
-  //
-  // resetTerminal is wired anyway, because it is a *recovery* command: the
-  // pane it exists for is one where the mouse is dead and the keyboard may be
-  // going somewhere unexpected, and "open the palette and pick it" is the one
-  // route that still works when the shortcut itself is what the user cannot
-  // remember. Listing it and not running it would be worse than not listing it.
-  const handlePaletteAction = useCallback((action: string) => {
-    const ws = workspaces.find((w) => w.id === activeWorkspaceId);
-    const leaf = ws && focusedPaneId ? findLeaf(ws.splitTree, focusedPaneId) : undefined;
-    const surface = leaf?.surfaces[leaf.activeSurfaceIndex];
-    const terminalSurfaceId = surface?.type === 'terminal' ? surface.id : null;
-
-    if (isPaletteResetAction(action)) {
-      dispatchPaletteReset(action, terminalSurfaceId);
-    } else if (action === 'clearTerminalBuffer') {
-      if (terminalSurfaceId) {
-        document.dispatchEvent(new CustomEvent('wmux:clear-terminal-buffer', { detail: { surfaceId: terminalSurfaceId } }));
-      }
-    } else if (action === 'togglePromptOutline') {
-      togglePromptOutlineFor(
-        terminalSurfaceId,
-        activeWorkspaceId && focusedPaneId ? { workspaceId: activeWorkspaceId, paneId: focusedPaneId } : null,
-      );
-    } else if (action === 'togglePinnedPrompt') {
-      togglePinnedPromptFor(terminalSurfaceId);
-    } else if (action === 'followOutput') {
-      followOutputFor(terminalSurfaceId);
-    } else if (action === 'toggleExplorer') {
-      handleToggleExplorer();
-    } else if (action === 'toggleDictation') {
-      document.dispatchEvent(new CustomEvent('wmux:dictation-toggle'));
-    } else if (action === 'lockApp') {
-      void lockAppNow();
-    } else if (action === 'openGitPanel') {
-      if (activeWorkspaceId) openGitView(useStore.getState(), activeWorkspaceId, focusedPaneId);
-    } else {
-      console.log(`[wmux] Command palette action: ${action}`);
-    }
-    setCommandPaletteOpen(false);
-  }, [workspaces, activeWorkspaceId, focusedPaneId, handleToggleExplorer]);
-
   const workspaceNames = useWorkspaceLabels(workspaces);
 
   const handleNotificationJump = useCallback(
@@ -1837,7 +1776,8 @@ export default function App() {
     if (!paneIds.includes(zoomedPaneId)) setZoomedPaneId(null);
   }, [zoomedPaneId, activeWorkspace]);
 
-  useKeyboardShortcuts(focusedPaneId, setSettingsOpenFromShortcut, toggleSideBrowser, handleToggleNotifPanel, setFocusedPaneId, handleToggleZoom, () => handleToggleExplorer(), adjustPaneZoom);
+  const shortcutHandlers = useKeyboardShortcuts(focusedPaneId, setSettingsOpenFromShortcut, toggleSideBrowser,
+    handleToggleNotifPanel, setFocusedPaneId, handleToggleZoom, handleToggleExplorer, adjustPaneZoom);
 
   // Derive a title for the titlebar: active workspace title or blank
   const titlebarText = (activeWorkspace && workspaceNames.get(activeWorkspace.id)) ?? '';
@@ -2233,7 +2173,7 @@ export default function App() {
         <CommandPalette
           focusedPaneId={focusedPaneId}
           onClose={handlePaletteClose}
-          onAction={handlePaletteAction}
+          handlers={shortcutHandlers}
         />
       )}
 

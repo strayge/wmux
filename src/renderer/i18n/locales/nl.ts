@@ -440,6 +440,7 @@ export const nl: Translation = {
   'shortcutAction.focusUp': 'Focus naar boven',
   'shortcutAction.focusDown': 'Focus naar beneden',
   'shortcutAction.closeSurfaceOrPane': 'Tabblad of paneel sluiten',
+  'shortcutAction.newNativePi': 'Nieuwe Native Pi',
   'shortcutAction.newSurface': 'Nieuw tabblad',
   'shortcutAction.nextSurface': 'Volgend tabblad',
   'shortcutAction.prevSurface': 'Vorig tabblad',

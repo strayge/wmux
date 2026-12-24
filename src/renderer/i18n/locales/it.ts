@@ -441,6 +441,7 @@ export const it: Translation = {
   'shortcutAction.focusDown': 'Focus in basso',
   'shortcutAction.closeSurfaceOrPane': 'Chiudi scheda o riquadro',
   'shortcutAction.newSurface': 'Nuova scheda',
+  'shortcutAction.newNativePi': 'Nuovo Native Pi',
   'shortcutAction.nextSurface': 'Scheda successiva',
   'shortcutAction.prevSurface': 'Scheda precedente',
   'shortcutAction.jumpToUnread': 'Vai al non letto',

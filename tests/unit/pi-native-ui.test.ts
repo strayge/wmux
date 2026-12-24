@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import hljs from 'highlight.js/lib/core';
 import { crc32, deflateSync } from 'node:zlib';
 import CommandPalette from '../../src/renderer/components/CommandPalette/CommandPalette';
+import { useKeyboardShortcuts } from '../../src/renderer/hooks/useKeyboardShortcuts';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PiPopup from '../../src/renderer/components/PiNative/PiPopup';
@@ -584,6 +585,24 @@ describe('native Pi surface', () => {
     expect(close).toHaveBeenCalledTimes(3);
     show.mockRestore(); close.mockRestore();
   });
+  function Palette({ focusedPaneId }: { focusedPaneId: PaneId }) {
+    const handlers = useKeyboardShortcuts(focusedPaneId);
+    return React.createElement(CommandPalette, { focusedPaneId, onClose: vi.fn(), handlers });
+  }
+  it('opens Native Pi once from a user binding, never from a held key or by default', async () => {
+    const original = useStore.getState().shortcuts;
+    expect(original.newNativePi.key).toBe('');
+    try {
+      useStore.setState({ shortcuts: { ...original, newNativePi: { key: 'F9' } } });
+      await act(async () => root.render(React.createElement(Palette, { focusedPaneId: pane })));
+      const item = [...container.querySelectorAll('.command-palette__item')].find(row => row.textContent?.includes('New Native Pi'));
+      expect(item?.querySelector('.command-palette__item-shortcut')?.textContent).toBe('F9');
+      for (const repeat of [false, true]) {
+        await act(async () => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', repeat, bubbles: true })); });
+      }
+      expect(rpc.bridge.start).toHaveBeenCalledTimes(1);
+    } finally { await act(async () => { useStore.setState({ shortcuts: original }); }); }
+  });
   it('opens from the focused right WSL pane and falls back when locked or invalid', async () => {
     const right = 'pane-right' as PaneId;
     useStore.getState().updateSplitTree(ws, { type: 'branch', direction: 'horizontal', ratio: .5, children: [
@@ -591,14 +610,14 @@ describe('native Pi surface', () => {
       { type: 'leaf', paneId: right, activeSurfaceIndex: 0, surfaces: [{ id: 'right-terminal' as SurfaceId, type: 'terminal', shell: 'wsl.exe -d Ubuntu', currentCwd: '/right-project' }] },
     ] });
     const palette = async (focusedPaneId: PaneId) => {
-      await act(async () => root.render(React.createElement(CommandPalette, { focusedPaneId, onClose: vi.fn(), onAction: vi.fn() })));
+      await act(async () => root.render(React.createElement(Palette, { focusedPaneId })));
       const item = Array.from(container.querySelectorAll('[role="option"],button, .command-palette__item')).find(el => el.textContent?.includes('New Native Pi')) as HTMLElement;
       expect(item).toBeTruthy();
       await act(async () => item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
     };
     await palette(right);
     expect(rpc.bridge.start).toHaveBeenLastCalledWith(expect.any(String), { host: 'context', shell: 'wsl.exe -d Ubuntu', cwd: '/right-project', originSurfaceId: 'right-terminal' }, {});
-    useStore.getState().setPaneLocked(ws, right, true);
+    await act(async () => { useStore.getState().setPaneLocked(ws, right, true); });
     await palette(right);
     expect(rpc.bridge.start).toHaveBeenLastCalledWith(expect.any(String), { host: 'context', shell: 'pwsh.exe', cwd: 'C:/left-project', originSurfaceId: 'left-terminal' }, {});
     await palette('missing' as PaneId);

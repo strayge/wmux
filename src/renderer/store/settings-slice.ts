@@ -165,6 +165,7 @@ export type ShortcutAction =
   | 'jumpToUnread'
   | 'jumpToBlocked'
   | 'openAgentNavigator'
+  | 'newNativePi'
   | 'openHub'
   | 'showNotifications'
   | 'flashFocused'
@@ -315,6 +316,7 @@ const WINDOWS_SHORTCUTS: Record<ShortcutAction, ShortcutBinding> = {
   // in Settings is one they will not have when they need it.
   jumpToBlocked:          { key: 'b', ctrl: true, shift: true },
   openAgentNavigator:     { key: 'a', ctrl: true, shift: true },
+  newNativePi:            { key: '' },
   // Ctrl+Shift+O was unbound (bare Ctrl+O already opens a folder).
   openHub:                { key: 'o', ctrl: true, shift: true },
   // ─── issue #207 ─────────────────────────────────────────────────────────────

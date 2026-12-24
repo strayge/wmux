@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { PaneId, SplitNode, SurfaceId, WorkspaceId, QuickLaunchProfile, ShellInfo, engineOf } from '../../../shared/types';
 import { workspaceFallbackCwd } from '../../../shared/paths';
-import { activeTerminalShell, findLeaf, splitNode } from '../../store/split-utils';
+import { activeTerminalShell, findLeaf } from '../../store/split-utils';
 import { isPaneLocked, isPaneSizeLocked } from '../../store/pane-lock';
 import KeptAliveTerminal from '../Terminal/KeptAliveTerminal';
 import HibernatingBrowserPane from '../Browser/HibernatingBrowserPane';
@@ -562,14 +562,8 @@ export default function PaneWrapper({
 
   const splitAndFocus = (direction: 'horizontal' | 'vertical') => {
     if (!activeWorkspaceId) return;
-    const { workspaces, updateSplitTree } = useStore.getState();
-    const ws = workspaces.find(w => w.id === activeWorkspaceId);
-    if (ws) {
-      const newPaneId = `pane-${crypto.randomUUID()}` as PaneId;
-      const newTree = splitNode(ws.splitTree, paneId, newPaneId, 'terminal', direction,
-        activeTerminalShell(findLeaf(ws.splitTree, paneId)));
-      if (newTree === ws.splitTree) return; // pane not in the tree: no split, nothing to focus
-      updateSplitTree(activeWorkspaceId, newTree);
+    const newPaneId = useStore.getState().splitPane(activeWorkspaceId, paneId, 'terminal', direction);
+    if (newPaneId) {
       // Deferred, not called inline: the button's click goes on to bubble up to
       // the leaf's onClick in SplitContainer (the layout menu too — portals
       // bubble through the React tree), which focuses THIS pane. Both updates

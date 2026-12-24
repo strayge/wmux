@@ -451,6 +451,7 @@ export const tr: Translation = {
   'shortcutAction.focusUp': 'Yukarı odaklan',
   'shortcutAction.focusDown': 'Aşağı odaklan',
   'shortcutAction.closeSurfaceOrPane': 'Yüzeyi veya paneli kapat',
+  'shortcutAction.newNativePi': 'Yeni Native Pi',
   'shortcutAction.newSurface': 'Yeni yüzey (sekme)',
   'shortcutAction.nextSurface': 'Sonraki yüzey',
   'shortcutAction.prevSurface': 'Önceki yüzey',

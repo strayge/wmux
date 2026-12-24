@@ -442,6 +442,7 @@ export const es: Translation = {
   'shortcutAction.focusDown': 'Foco abajo',
   'shortcutAction.closeSurfaceOrPane': 'Cerrar pestaña o panel',
   'shortcutAction.newSurface': 'Nueva pestaña',
+  'shortcutAction.newNativePi': 'Nuevo Native Pi',
   'shortcutAction.nextSurface': 'Siguiente pestaña',
   'shortcutAction.prevSurface': 'Pestaña anterior',
   'shortcutAction.jumpToUnread': 'Ir a lo no leído',

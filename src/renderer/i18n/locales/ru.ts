@@ -455,6 +455,7 @@ export const ru: Translation = {
   'shortcutAction.nextSurface': 'Следующая поверхность',
   'shortcutAction.prevSurface': 'Предыдущая поверхность',
   'shortcutAction.jumpToUnread': 'Перейти к непрочитанному',
+  'shortcutAction.newNativePi': 'Новый Native Pi',
   'shortcutAction.showNotifications': 'Показать уведомления',
   'shortcutAction.flashFocused': 'Мигнуть сфокусированной панелью',
   'shortcutAction.openBrowser': 'Открыть браузер',

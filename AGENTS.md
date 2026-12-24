@@ -87,7 +87,7 @@ As above: the rules other files must follow, with the design notes in each modul
 **Store** (Zustand, in `store/`):
 - `osc-title-slice.ts`: a program's window title is never a `SurfaceRef` field, which would persist it into `session.json`
 - `prompt-slice.ts`: `line: null` means "not jumpable"; a view must never read it as line 0
-- `prompt-actions.ts`: the shortcut table and the command palette both go through it, because the palette hands an action it does not recognise to a `console.log`
+- `useKeyboardShortcuts` supplies the command palette with its action handlers, including the per-surface commands in `prompt-actions.ts`. Keep keyboard ownership in `claimsKeyEvent`; palette actions do not synthesize keystrokes.
 
 ### Preload API (`window.wmux`)
 

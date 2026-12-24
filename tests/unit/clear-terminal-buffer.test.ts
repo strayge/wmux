@@ -33,9 +33,9 @@ function Probe({ id }: { id: string }) {
   return null;
 }
 
-function ShortcutProbe() {
-  useKeyboardShortcuts(paneId);
-  return null;
+function ShortcutProbe({ palette = false }: { palette?: boolean }) {
+  const handlers = useKeyboardShortcuts(paneId);
+  return palette ? createElement(CommandPalette, { onClose: vi.fn(), focusedPaneId: paneId, handlers }) : null;
 }
 
 function clear(id = surfaceId) {
@@ -201,8 +201,9 @@ describe('Clear terminal buffer', () => {
 
   it('exposes the unbound action in the command palette', () => {
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-    const onAction = vi.fn();
-    act(() => root.render(createElement(CommandPalette, { onClose: vi.fn(), onAction })));
+    const cleared = vi.fn();
+    document.addEventListener('wmux:clear-terminal-buffer', cleared, { once: true });
+    act(() => root.render(createElement(ShortcutProbe, { palette: true })));
     const input = host.querySelector('input')!;
     act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Clear terminal buffer');
@@ -213,6 +214,6 @@ describe('Clear terminal buffer', () => {
     );
     expect(item).toBeDefined();
     act(() => { item!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
-    expect(onAction).toHaveBeenCalledWith('clearTerminalBuffer');
+    expect(cleared).toHaveBeenCalledWith(expect.objectContaining({ detail: { surfaceId } }));
   });
 });

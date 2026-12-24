@@ -1,20 +1,20 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useStore } from '../../store';
 import { PaneId, SurfaceId } from '../../../shared/types';
-import { ShortcutAction, ShortcutBinding } from '../../store/settings-slice';
-import { actionLabel } from '../Settings/KeyboardSettings';
+import type { ShortcutHandlers } from '../../hooks/useKeyboardShortcuts';
+import { findLeaf } from '../../store/split-utils';
+import { actionLabel, formatBinding } from '../Settings/KeyboardSettings';
 import { useT } from '../../i18n';
 import type { Translator } from '../../i18n/core';
 import { RESET_TERMINAL_LEAVE_ALT_ACTION } from '../../utils/alt-screen-owner';
 import { useWorkspaceLabels } from '../SplitPane/use-osc-title';
 import { unlockedPaneIds } from '../../store/pane-lock';
 import '../../styles/command-palette.css';
-import { openNativePi } from '../PiNative/open-pi';
 
 interface CommandPaletteProps {
   focusedPaneId?: PaneId | null;
   onClose: () => void;
-  onAction: (action: string) => void;
+  handlers: ShortcutHandlers;
 }
 
 interface PaletteItem {
@@ -26,22 +26,6 @@ interface PaletteItem {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function formatBinding(binding: ShortcutBinding): string {
-  const parts: string[] = [];
-  if (binding.meta) parts.push('Cmd');
-  if (binding.ctrl) parts.push('Ctrl');
-  if (binding.alt) parts.push('Alt');
-  if (binding.shift) parts.push('Shift');
-  parts.push(binding.key.length === 1 ? binding.key.toUpperCase() : binding.key);
-  return parts.join('+');
-}
-
-// Labels come from the same map Settings and the F1 cheat-sheet read, so the
-// three views cannot drift and the palette is translated like everything else.
-// It used to de-camelCase the action name locally, which produced English-only
-// labels ("Reset Terminal") in every locale — invisible while the action names
-// happened to read like prose, and wrong the moment one didn't.
 
 function fuzzyMatch(needle: string, haystack: string): boolean {
   if (!needle) return true;
@@ -85,9 +69,9 @@ export async function openMarkdownFromPalette(t: Translator): Promise<string | n
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
-export default function CommandPalette({ onClose, onAction, focusedPaneId }: CommandPaletteProps) {
+export default function CommandPalette({ onClose, handlers, focusedPaneId }: CommandPaletteProps) {
   const {
-    shortcuts, workspaces, activeWorkspaceId, selectWorkspace,
+    shortcuts, workspaces, activeWorkspaceId, selectWorkspace, appearancePrefs, notifications,
     savedLayouts, createWorkspaceFromLayout, requestLayoutSave,
   } = useStore();
   const t = useT();
@@ -114,38 +98,55 @@ export default function CommandPalette({ onClose, onAction, focusedPaneId }: Com
   // Build palette items from all categories
   const allItems = useMemo((): PaletteItem[] => {
     const items: PaletteItem[] = [];
-    items.push({
-      id: 'command:new-native-pi', label: 'New Native Pi', category: t('palette.category.commands'),
-      action: () => {
-        const state = useStore.getState();
-        const ws = state.workspaces.find(w => w.id === state.activeWorkspaceId);
-        const panes = ws ? unlockedPaneIds(ws.splitTree) : [];
-        const pane = panes.find(id => id === focusedPaneId) ?? panes[0];
-        if (ws && pane && openNativePi(ws.id, pane)) onClose();
-        else setNotice('No unlocked pane available.');
-      },
-    });
+    const ws = workspaces.find(w => w.id === activeWorkspaceId);
+    const leaf = ws && focusedPaneId ? findLeaf(ws.splitTree, focusedPaneId) : undefined;
+    const type = leaf?.surfaces[leaf.activeSurfaceIndex]?.type;
+    const available = (action: keyof ShortcutHandlers): boolean => {
+      switch (action) {
+        case 'copy': return false; // The palette input has already taken the selection.
+        case 'openHub': return appearancePrefs.hubEnabled;
+        case 'newNativePi': return !!ws && unlockedPaneIds(ws.splitTree).length > 0;
+        case 'jumpToUnread': return notifications.some(n => !n.read);
+        case 'nextWorkspace': case 'prevWorkspace': return workspaces.length > 1;
+        case 'nextSurface': case 'prevSurface': return !!leaf && leaf.surfaces.length > 1;
+        case 'splitRight': case 'splitDown': case 'splitBrowserRight': case 'splitBrowserDown':
+          return !!leaf && !leaf.sizeLocked;
+        case 'toggleMarkdownSource': return type === 'markdown';
+        case 'refreshSurface': return !!type && !['pi', 'explorer', 'prompts'].includes(type);
+        case 'paste': case 'findNext': case 'findPrevious': case 'resetTerminal':
+        case RESET_TERMINAL_LEAVE_ALT_ACTION: case 'clearTerminalBuffer':
+        case 'togglePromptOutline': case 'togglePinnedPrompt': case 'followOutput':
+          return type === 'terminal';
+        case 'focusLeft': case 'focusRight': case 'focusUp': case 'focusDown': case 'toggleZoom':
+          return !!leaf && ws?.splitTree.type === 'branch';
+        case 'resizePaneLeft': case 'resizePaneRight': case 'resizePaneUp': case 'resizePaneDown':
+          return !!leaf && !leaf.sizeLocked && ws?.splitTree.type === 'branch';
+        case 'newSurface': case 'renameSurface': case 'closeSurfaceOrPane': case 'reopenClosedSurface':
+        case 'flashFocused': case 'openMarkdownPanel': case 'openDiffPanel':
+        case 'fontSizeIncrease': case 'fontSizeDecrease': case 'fontSizeReset': return !!leaf;
+        case 'closeWorkspace': case 'renameWorkspace': case 'togglePinWorkspace':
+        case 'markWorkspaceRead': case 'openGitPanel': return !!ws;
+        default: return true;
+      }
+    };
 
-    // Category: Actions — all shortcut actions
-    const actionEntries = Object.entries(shortcuts) as [ShortcutAction, ShortcutBinding][];
-    const hubEnabled = useStore.getState().appearancePrefs.hubEnabled;
-    for (const [action, binding] of actionEntries) {
-      // The agent-office easter egg stays out of the palette until enabled.
-      if (action === 'openHub' && !hubEnabled) continue;
+    // Enumerate implementations, not saved bindings: unbound commands work,
+    // stale settings and keyboard-only listeners never become dead entries.
+    for (const action of Object.keys(handlers) as (keyof ShortcutHandlers)[]) {
+      const run = handlers[action];
+      if (!run || !available(action)) continue;
+      const forceReset = action === RESET_TERMINAL_LEAVE_ALT_ACTION;
       items.push({
         id: `action:${action}`,
-        label: actionLabel(action, t),
-        shortcut: formatBinding(binding),
+        label: forceReset ? t('palette.resetTerminalLeaveAlt', 'Reset terminal state (leave alternate screen)') : actionLabel(action, t),
+        shortcut: forceReset ? undefined : formatBinding(shortcuts[action]),
         category: t('palette.category.actions'),
-        action: () => onAction(action),
+        action: () => { onClose(); run(); },
       });
     }
 
-    // Sidebar mode toggle. Deliberately a self-executing Commands-style item
-    // rather than a ShortcutAction: the Actions path in App.tsx is a stub that
-    // only console.logs, so anything routed through it silently does nothing.
     {
-      const nextMode = useStore.getState().appearancePrefs.uiMode === 'trace' ? 'classic' : 'trace';
+      const nextMode = appearancePrefs.uiMode === 'trace' ? 'classic' : 'trace';
       items.push({
         id: 'command:toggle-ui-mode',
         label: nextMode === 'trace'
@@ -191,17 +192,6 @@ export default function CommandPalette({ onClose, onAction, focusedPaneId }: Com
         onClose();
         (window as any).wmux?.workspaceFile?.open?.()?.catch?.(() => {});
       },
-    });
-
-    // Reset terminal state keeps the alternate screen while a program may be
-    // drawing on it (#347); this entry leaves it anyway, for a pane whose shell
-    // emits no prompt marks (#357). Routed through onAction because the focused
-    // terminal is App's to resolve, and App handles this id explicitly.
-    items.push({
-      id: 'command:reset-terminal-leave-alt',
-      label: t('palette.resetTerminalLeaveAlt', 'Reset terminal state (leave alternate screen)'),
-      category: t('palette.category.commands'),
-      action: () => onAction(RESET_TERMINAL_LEAVE_ALT_ACTION),
     });
 
     // Category: Layouts — saved pane arrangements
@@ -253,23 +243,10 @@ export default function CommandPalette({ onClose, onAction, focusedPaneId }: Com
       });
     }
 
-    // Category: Themes — placeholder entries for future theme switching
-    const themes = ['Dark (Default)', 'Light', 'Monokai', 'Solarized Dark', 'Nord'];
-    for (const theme of themes) {
-      items.push({
-        id: `theme:${theme}`,
-        label: theme,
-        category: t('palette.category.themes'),
-        action: () => {
-          console.log(`[wmux] Switch theme: ${theme}`);
-          onClose();
-        },
-      });
-    }
-
     return items;
   }, [
-    shortcuts, workspaces, workspaceLabels, activeWorkspaceId, selectWorkspace, onAction, onClose, focusedPaneId, t,
+    shortcuts, workspaces, workspaceLabels, activeWorkspaceId, selectWorkspace, handlers, onClose, focusedPaneId, t,
+    appearancePrefs, notifications,
     savedLayouts, createWorkspaceFromLayout, requestLayoutSave,
   ]);
 
@@ -300,7 +277,7 @@ export default function CommandPalette({ onClose, onAction, focusedPaneId }: Com
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setSelectedIndex((i) => Math.min(i + 1, filteredItems.length - 1));
+      setSelectedIndex((i) => Math.max(0, Math.min(i + 1, filteredItems.length - 1)));
       return;
     }
     if (e.key === 'ArrowUp') {
@@ -321,8 +298,6 @@ export default function CommandPalette({ onClose, onAction, focusedPaneId }: Com
     }
   };
 
-  const visibleItems = filteredItems.slice(0, 10);
-
   return (
     <div className="command-palette-overlay" onMouseDown={handleOverlayClick}>
       <div className="command-palette">
@@ -336,10 +311,10 @@ export default function CommandPalette({ onClose, onAction, focusedPaneId }: Com
         />
         <div className={notice ? 'command-palette__empty' : undefined} role="status">{notice}</div>
         <div className="command-palette__results" ref={listRef}>
-          {visibleItems.length === 0 ? (
+          {filteredItems.length === 0 ? (
             <div className="command-palette__empty">{t('palette.empty')}</div>
           ) : (
-            visibleItems.map((item, index) => (
+            filteredItems.map((item, index) => (
               <div
                 key={item.id}
                 className={`command-palette__item${index === selectedIndex ? ' command-palette__item--selected' : ''}`}

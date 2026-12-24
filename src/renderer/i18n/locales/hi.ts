@@ -451,6 +451,7 @@ export const hi: Translation = {
   'shortcutAction.focusUp': 'ऊपर फ़ोकस करें',
   'shortcutAction.focusDown': 'नीचे फ़ोकस करें',
   'shortcutAction.closeSurfaceOrPane': 'सरफ़ेस या पैन बंद करें',
+  'shortcutAction.newNativePi': 'नया Native Pi',
   'shortcutAction.newSurface': 'नया सरफ़ेस (टैब)',
   'shortcutAction.nextSurface': 'अगला सरफ़ेस',
   'shortcutAction.prevSurface': 'पिछला सरफ़ेस',

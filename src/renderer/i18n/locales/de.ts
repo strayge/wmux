@@ -440,6 +440,7 @@ export const de: Translation = {
   'shortcutAction.focusUp': 'Fokus nach oben',
   'shortcutAction.focusDown': 'Fokus nach unten',
   'shortcutAction.closeSurfaceOrPane': 'Tab oder Bereich schließen',
+  'shortcutAction.newNativePi': 'Neue Native Pi-Sitzung',
   'shortcutAction.newSurface': 'Neuer Tab',
   'shortcutAction.nextSurface': 'Nächster Tab',
   'shortcutAction.prevSurface': 'Vorheriger Tab',

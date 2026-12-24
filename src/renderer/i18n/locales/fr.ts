@@ -511,6 +511,7 @@ export const fr: Translation = {
   'shortcutAction.focusDown': 'Focus en bas',
   'shortcutAction.closeSurfaceOrPane': "Fermer l'onglet ou le panneau",
   'shortcutAction.newSurface': 'Nouvel onglet',
+  'shortcutAction.newNativePi': 'Nouveau Native Pi',
   'shortcutAction.nextSurface': 'Onglet suivant',
   'shortcutAction.prevSurface': 'Onglet précédent',
   'shortcutAction.jumpToUnread': 'Aller au non lu',

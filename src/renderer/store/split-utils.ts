@@ -369,7 +369,7 @@ export function adjustPaneRatio(
   }
 
   // No deeper match — this is the nearest enclosing divider for the pane.
-  if (tree.direction === orientation) {
+  if (tree.direction === orientation && !hasSizeLockedLeaf(tree)) {
     return { ...tree, ratio: clampRatio(tree.ratio + delta) };
   }
   return tree;

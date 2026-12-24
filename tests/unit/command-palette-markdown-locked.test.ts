@@ -79,7 +79,7 @@ afterEach(() => {
 function renderPalette(tree: SplitNode) {
   store.setState({ workspaces: [workspace(tree)], activeWorkspaceId: 'ws-1' as WorkspaceId });
   act(() => {
-    root.render(React.createElement(CommandPalette, { onClose, onAction: () => {} }));
+    root.render(React.createElement(CommandPalette, { onClose, handlers: {} }));
   });
   const item = [...container.querySelectorAll('.command-palette__item')].find(
     (el) => el.querySelector('.command-palette__item-label')?.textContent === en['palette.openMarkdown'],

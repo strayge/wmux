@@ -455,6 +455,7 @@ export const pl: Translation = {
   'shortcutAction.nextSurface': 'Następna powierzchnia',
   'shortcutAction.prevSurface': 'Poprzednia powierzchnia',
   'shortcutAction.jumpToUnread': 'Skocz do nieprzeczytanego',
+  'shortcutAction.newNativePi': 'Nowy Native Pi',
   'shortcutAction.showNotifications': 'Pokaż powiadomienia',
   'shortcutAction.flashFocused': 'Migotanie aktywnego panelu',
   'shortcutAction.openBrowser': 'Otwórz przeglądarkę',

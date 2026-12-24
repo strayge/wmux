@@ -10,6 +10,7 @@ import {
   unlockedPaneIds,
 } from '../../src/renderer/store/pane-lock';
 import {
+  adjustPaneRatio,
   buildAgentLayout,
   createLeaf,
   dropCodeContent,
@@ -288,6 +289,12 @@ describe('the size lock', () => {
     // The root divider (A | B/C) and the B/C divider both resize B.
     expect(updateRatio(tree, A, B, 0.7)).toBe(tree);
     expect(updateRatio(tree, B, C, 0.7)).toBe(tree);
+  });
+
+  it('keeps keyboard and palette resizing from moving a locked neighbour', () => {
+    const tree = setLeafSizeLocked(threePanes(), A, true);
+    expect(adjustPaneRatio(tree, B, 'horizontal', 0.05)).toBe(tree);
+    expect(adjustPaneRatio(tree, B, 'vertical', 0.05)).not.toBe(tree);
   });
 
   it('updateRatio still moves a divider that does not resize the size-locked pane', () => {

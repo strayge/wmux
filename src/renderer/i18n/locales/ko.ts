@@ -595,6 +595,7 @@ export const ko: Translation = {
   'shortcutAction.jumpToUnread': '읽지 않은 알림으로 이동',
   'shortcutAction.jumpToBlocked': '나를 기다리는 에이전트로 이동',
   'shortcutAction.openAgentNavigator': '모든 에이전트',
+  'shortcutAction.newNativePi': '새 Native Pi',
   'shortcutAction.openHub': '에이전트 사무실',
   'shortcutAction.showNotifications': '알림 보기',
   'shortcutAction.flashFocused': '현재 창 깜빡이기',

@@ -1013,6 +1013,7 @@ export const cs: Translation = {
   'settings.keyboard.indexMods.off': 'Vypnuto',
   'shortcutAction.jumpToBlocked': 'Přejít k agentovi, který vás potřebuje',
   'shortcutAction.openAgentNavigator': 'Všichni agenti',
+  'shortcutAction.newNativePi': 'Nový Native Pi',
   'shortcutAction.openHub': 'Kancelář agentů',
   'shortcutAction.togglePromptOutline': 'Přehled zadání',
   'shortcutAction.togglePinnedPrompt': 'Připnout / odepnout zadání',

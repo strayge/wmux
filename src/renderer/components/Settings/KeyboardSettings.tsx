@@ -40,6 +40,7 @@ export const ACTION_LABELS: Record<ShortcutAction, string> = {
   jumpToUnread: 'Jump to unread',
   jumpToBlocked: 'Jump to agent needing you',
   openAgentNavigator: 'All agents',
+  newNativePi: 'New Native Pi',
   openHub: 'Agent office',
   showNotifications: 'Show notifications',
   flashFocused: 'Flash focused pane',
@@ -110,7 +111,7 @@ export const CATEGORY: Partial<Record<ShortcutAction, string>> = {
   prevWorkspace: 'Workspaces', renameWorkspace: 'Workspaces', jumpToUnread: 'Workspaces',
   togglePinWorkspace: 'Workspaces', markWorkspaceRead: 'Workspaces', openFolder: 'Workspaces',
   newWindow: 'Workspaces', closeWindow: 'Workspaces',
-  jumpToBlocked: 'Agents', openAgentNavigator: 'Agents', openHub: 'Agents',
+  jumpToBlocked: 'Agents', openAgentNavigator: 'Agents', newNativePi: 'Agents', openHub: 'Agents',
   newSurface: 'Tabs', nextSurface: 'Tabs', prevSurface: 'Tabs', reopenClosedSurface: 'Tabs',
   renameSurface: 'Tabs', openMarkdownPanel: 'Tabs', openDiffPanel: 'Tabs', openGitPanel: 'Tabs',
   toggleMarkdownSource: 'Tabs', toggleExplorer: 'Tabs',
@@ -132,7 +133,7 @@ export const CATEGORY: Partial<Record<ShortcutAction, string>> = {
   refreshSurface: 'View', lockApp: 'View',
 };
 
-export const CATEGORY_ORDER = ['Workspaces', 'Tabs', 'Panes', 'Terminal', 'View', 'Other'];
+export const CATEGORY_ORDER = ['Workspaces', 'Tabs', 'Panes', 'Terminal', 'Agents', 'View', 'Other'];
 
 /** Internal (English) category constant → its translation key. */
 export const CATEGORY_LABEL_KEY: Record<string, TranslationKey> = {
@@ -140,6 +141,7 @@ export const CATEGORY_LABEL_KEY: Record<string, TranslationKey> = {
   Tabs: 'cheatSheet.category.tabs',
   Panes: 'cheatSheet.category.panes',
   Terminal: 'cheatSheet.category.terminal',
+  Agents: 'agentNavigator.title',
   View: 'cheatSheet.category.view',
   Other: 'cheatSheet.category.other',
 };
@@ -198,6 +200,7 @@ function IndexShortcutRow({ labelKey, labelFallback, value, onChange }: {
 export default function KeyboardSettings() {
   const t = useT();
   const shortcuts = useStore((s) => s.shortcuts);
+  const hubEnabled = useStore((s) => s.appearancePrefs.hubEnabled);
   const resetShortcuts = useStore((s) => s.resetShortcuts);
   const keyboardPrefs = useStore((s) => s.keyboardPrefs);
   const setKeyboardPrefs = useStore((s) => s.setKeyboardPrefs);
@@ -224,6 +227,7 @@ export default function KeyboardSettings() {
         category: CATEGORY[action] ?? 'Other',
       }))
       .filter((r) => {
+        if (r.action === 'openHub' && !hubEnabled) return false;
         if (q && !r.label.toLowerCase().includes(q)) return false;
         if (bindingFilter && !bindingsEqual(r.binding, bindingFilter)) return false;
         return true;
@@ -239,7 +243,7 @@ export default function KeyboardSettings() {
     return CATEGORY_ORDER
       .filter((c) => byCategory.has(c))
       .map((c) => ({ category: c, rows: byCategory.get(c)!.sort((a, b) => a.label.localeCompare(b.label)) }));
-  }, [shortcuts, query, bindingFilter, t]);
+  }, [shortcuts, query, bindingFilter, hubEnabled, t]);
 
   return (
     <div className="settings-section">

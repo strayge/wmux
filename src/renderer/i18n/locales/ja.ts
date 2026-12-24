@@ -432,6 +432,7 @@ export const ja: Translation = {
   'settings.keyboard.noMatch': '検索に一致するショートカットがありません。',
   // 設定 — キーボードパネル: アクションごとのショートカットラベル
   'shortcutAction.newWorkspace': '新しいワークスペース',
+  'shortcutAction.newNativePi': '新しい Native Pi',
   'shortcutAction.newWindow': '新しいウィンドウ',
   'shortcutAction.closeWorkspace': 'ワークスペースを閉じる',
   'shortcutAction.closeWindow': 'ウィンドウを閉じる',

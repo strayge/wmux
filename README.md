@@ -93,7 +93,7 @@ Activity comes from agent integrations and, for supported tools, from reading th
 
 ### Native Pi (experimental)
 
-Run `pi` in a terminal for the full TUI, or choose **Native Pi** beside **+** or **New Native Pi** in the command palette for a conversation pane. Both options use your installed Pi. Native Pi opens in the current folder on macOS, Windows or WSL. Install Pi with npm and make `node` and `pi` available on PATH (inside the selected distro for WSL). SSH origins are unsupported.
+Run `pi` in a terminal for the full TUI, or choose **Native Pi** beside **+** or **New Native Pi** in the command palette for a conversation pane. Both options use your installed Pi. You can assign **New Native Pi** a shortcut under **Settings → Shortcuts → Agents**. Native Pi opens in the current folder on macOS, Windows or WSL. Install Pi with npm and make `node` and `pi` available on PATH (inside the selected distro for WSL). SSH origins are unsupported.
 
 This is a standard RPC interface, not the full extension UI: custom widgets, including pi-ask, are unavailable. Extensions whose `session_start` hooks await UI before RPC stdin is installed (known with Windows Pi 1.6.0) can prevent initialization.
 
@@ -167,7 +167,9 @@ Any other command-line tool runs in a pane as usual.
 | Markdown pane | **Ctrl+Shift+M** |
 | Command palette | **Ctrl+Shift+P** |
 | Settings | **Ctrl+,** |
-| Shortcut reference | **Ctrl+F1** |
+| Shortcut reference | **F1** |
+
+On macOS, use **Cmd** instead of **Ctrl** and **Option** instead of **Alt** in this table. Copy and paste with **Cmd+C/V**; **Ctrl+C** still interrupts terminal jobs. Tab cycling stays on **Ctrl+Tab** and **Ctrl+Shift+Tab**.
 
 Rebind shortcuts in **Settings → Shortcuts**, including the workspace and tab number-row shortcuts.
 

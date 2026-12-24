@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useStore } from '../store';
 import { ShortcutBinding, ShortcutAction } from '../store/settings-slice';
-import { activeTerminalShell, splitNode, removeLeaf, getAllPaneIds, findLeaf, adjustPaneRatio } from '../store/split-utils';
+import { activeTerminalShell, removeLeaf, getAllPaneIds, findLeaf, adjustPaneRatio } from '../store/split-utils';
 import { rollupAgents } from '../store/agent-rollup';
 import { focusAgentTarget } from '../store/focus-agent';
 import { PaneId, SplitNode } from '../../shared/types';
@@ -13,7 +13,9 @@ import { matchIndexShortcut, resolveIndexTarget } from '../utils/index-shortcuts
 import { claimsKeyEvent, matchesBinding, shortcutPlatform, type ShortcutKeyEvent } from '../utils/shortcut-binding';
 import { followOutputFor, togglePinnedPromptFor, togglePromptOutlineFor } from '../store/prompt-actions';
 import { openGitView } from '../components/Git/open-git';
-import { v4 as uuid } from 'uuid';
+import { openNativePi } from '../components/PiNative/open-pi';
+import { unlockedPaneIds } from '../store/pane-lock';
+import { RESET_TERMINAL_LEAVE_ALT_ACTION } from '../utils/alt-screen-owner';
 import { useT } from '../i18n';
 import { lockAppNow } from '../utils/app-lock';
 
@@ -119,6 +121,8 @@ function findAdjacentPane(
 
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
+export type ShortcutHandlers = Partial<Record<ShortcutAction | typeof RESET_TERMINAL_LEAVE_ALT_ACTION, () => void>>;
+
 export function useKeyboardShortcuts(
   focusedPaneId: PaneId | null,
   onOpenSettings?: (open: boolean) => void,
@@ -129,7 +133,7 @@ export function useKeyboardShortcuts(
   onToggleExplorer?: () => void,
   /** Zoom one pane (#420): deltaY < 0 in, > 0 out, 0 resets. */
   onPaneZoom?: (paneId: PaneId, deltaY: number) => void,
-): void {
+): ShortcutHandlers {
   const {
     shortcuts,
     keyboardPrefs,
@@ -143,32 +147,21 @@ export function useKeyboardShortcuts(
     addSurface,
     nextSurface,
     prevSurface,
-    closeSurface,
+    splitPane,
     requestCloseSurface,
   } = useStore();
   const t = useT();
   const pendingGuestKey = useRef<{ paneId: PaneId; key: GuestKey; at: number } | null>(null);
 
-  useEffect(() => {
-    // ── Shared action helpers (kept small so each stays well under Sonar's
-    //    cognitive-complexity budget; the dispatch table below maps actions to
-    //    these instead of one giant switch). ──────────────────────────────────
+  // Only key events go through claimsKeyEvent. The palette invokes the same
+  // handlers directly, with the pane that had focus before its input opened.
+  const handlers = useMemo((): ShortcutHandlers => {
     const activeWs = () => useStore.getState().workspaces.find((w) => w.id === activeWorkspaceId);
 
     const doSplit = (type: 'terminal' | 'browser', dir: 'horizontal' | 'vertical') => {
       if (!activeWorkspaceId || !focusedPaneId) return;
-      const ws = activeWs();
-      if (!ws) return;
-      const newPaneId = `pane-${uuid()}` as PaneId;
-      const newTree = splitNode(ws.splitTree, focusedPaneId, newPaneId, type, dir,
-        activeTerminalShell(findLeaf(ws.splitTree, focusedPaneId)));
-      // splitNode hands back the SAME tree when the target is not in it; focusing
-      // newPaneId then would point focus at a pane that does not exist, and the
-      // fallback effect in App only re-runs on a tree change, so nothing repairs it.
-      if (newTree === ws.splitTree) return;
-      updateSplitTree(activeWorkspaceId, newTree);
-      // The pane the user just asked for is the one they mean to type into.
-      onFocusPane?.(newPaneId);
+      const created = splitPane(activeWorkspaceId, focusedPaneId, type, dir);
+      if (created) onFocusPane?.(created);
     };
 
     const doFocus = (dir: 'left' | 'right' | 'up' | 'down') => {
@@ -264,29 +257,18 @@ export function useKeyboardShortcuts(
     };
 
     const pasteIntoFocusedTerminal = () => {
-      if (!focusedPaneId || !activeWorkspaceId) return;
-      const ws = activeWs();
-      const leaf = ws ? findLeaf(ws.splitTree, focusedPaneId) : undefined;
-      const activeSurf = leaf?.surfaces[leaf.activeSurfaceIndex];
-      // Delegate to the focused terminal (see TerminalPane) instead of reading the
-      // clipboard here: navigator.clipboard.readText() garbles non-UTF-8 Windows
+      // Delegate to the terminal: reading here can lose Windows clipboard
       // formats and a raw pty.write strips bracketed-paste markers.
-      if (activeSurf?.type === 'terminal') {
-        document.dispatchEvent(new CustomEvent('wmux:paste-terminal', { detail: { surfaceId: activeSurf.id } }));
-      }
+      const surfaceId = focusedTerminalSurfaceId();
+      if (surfaceId) fire('wmux:paste-terminal', { surfaceId });
     };
 
     // Force the focused terminal back into a usable state (issue #175). Same
     // delegation shape as paste, and for the same reason: the fix belongs to
     // the xterm instance, which only useTerminal holds a reference to.
-    const resetFocusedTerminal = () => {
-      if (!focusedPaneId || !activeWorkspaceId) return;
-      const ws = activeWs();
-      const leaf = ws ? findLeaf(ws.splitTree, focusedPaneId) : undefined;
-      const activeSurf = leaf?.surfaces[leaf.activeSurfaceIndex];
-      if (activeSurf?.type === 'terminal') {
-        document.dispatchEvent(new CustomEvent('wmux:reset-terminal', { detail: { surfaceId: activeSurf.id } }));
-      }
+    const resetFocusedTerminal = (leaveAlternateScreen = false) => {
+      const surfaceId = focusedTerminalSurfaceId();
+      if (surfaceId) fire('wmux:reset-terminal', { surfaceId, leaveAlternateScreen });
     };
 
     /**
@@ -345,7 +327,14 @@ export function useKeyboardShortcuts(
     // ── Action → handler dispatch table. Replaces the previous 35-case switch;
     //    new actions just add an entry. `find`/`copyMode` are handled at the
     //    PaneWrapper level and short-circuited before this lookup. ─────────────
-    const handlers: Partial<Record<ShortcutAction, () => void>> = {
+    return {
+      newNativePi: () => {
+        const ws = activeWs();
+        if (!ws) return;
+        const panes = unlockedPaneIds(ws.splitTree);
+        const pane = panes.find(id => id === focusedPaneId) ?? panes[0];
+        if (pane && openNativePi(ws.id, pane) && pane !== focusedPaneId) onFocusPane?.(pane);
+      },
       newWorkspace: () => selectWorkspace(createWorkspace(undefined, t)),
       newWindow: () => window.wmux?.window?.create?.(),
       // Routed through the close guard (issue #90): prompts when the opt-in
@@ -388,7 +377,8 @@ export function useKeyboardShortcuts(
       browserConsole: () => window.wmux?.system?.toggleDevTools?.(),
       copy: copySelection,
       paste: pasteIntoFocusedTerminal,
-      resetTerminal: resetFocusedTerminal,
+      resetTerminal: () => resetFocusedTerminal(),
+      [RESET_TERMINAL_LEAVE_ALT_ACTION]: () => resetFocusedTerminal(true),
       clearTerminalBuffer: () => {
         const surfaceId = focusedTerminalSurfaceId();
         if (surfaceId) fire('wmux:clear-terminal-buffer', { surfaceId });
@@ -437,9 +427,6 @@ export function useKeyboardShortcuts(
       toggleExplorer: () => onToggleExplorer?.(),
       toggleDictation: () => fire('wmux:dictation-toggle'),
       lockApp: () => { void lockAppNow(); },
-      // commandPalette is opened by App.tsx's own listener; keep a no-op so we
-      // still preventDefault on the combo. find/copyMode are short-circuited above.
-      commandPalette: () => {},
       // ── issue #64 additions ──────────────────────────────────────────────
       reopenClosedSurface: () => { if (activeWorkspaceId && focusedPaneId) useStore.getState().reopenClosedSurface(activeWorkspaceId, focusedPaneId); },
       findNext: () => fire('wmux:find-next'),
@@ -469,7 +456,14 @@ export function useKeyboardShortcuts(
         });
       },
     };
+  }, [
+    workspaces, activeWorkspaceId, focusedPaneId, createWorkspace, requestCloseWorkspace,
+    selectWorkspace, updateSplitTree, toggleSidebar, addSurface, nextSurface, prevSurface,
+    splitPane, requestCloseSurface, onOpenSettings, onToggleBrowser, onToggleNotifications,
+    onFocusPane, onToggleZoom, onToggleExplorer, onPaneZoom, t,
+  ]);
 
+  useEffect(() => {
     function handleKeyDown(e: KeyboardEvent): void {
       const overTerminal = !!(e.target as HTMLElement | null)?.closest?.('.xterm');
       const inPage = !!(e.target as HTMLElement | null)?.closest?.('.agent-browser-viewer');
@@ -563,28 +557,7 @@ export function useKeyboardShortcuts(
       document.removeEventListener('keydown', handleKeyDown);
       offGuestKey?.();
     };
-  }, [
-    shortcuts,
-    keyboardPrefs,
-    workspaces,
-    activeWorkspaceId,
-    focusedPaneId,
-    createWorkspace,
-    requestCloseWorkspace,
-    selectWorkspace,
-    updateSplitTree,
-    toggleSidebar,
-    addSurface,
-    nextSurface,
-    prevSurface,
-    closeSurface,
-    onOpenSettings,
-    onToggleBrowser,
-    onToggleNotifications,
-    onFocusPane,
-    onToggleZoom,
-    onToggleExplorer,
-    onPaneZoom,
-    t,
-  ]);
+  }, [handlers, shortcuts, keyboardPrefs, workspaces, activeWorkspaceId, focusedPaneId, selectWorkspace, onFocusPane]);
+
+  return handlers;
 }
