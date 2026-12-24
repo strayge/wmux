@@ -1,31 +1,8 @@
 /**
- * Where is `agent-browser` on this machine, and how do we run it?
- *
- * The same lesson as `node-runtime.ts` (#187): do NOT assume the binary is on
- * PATH. wmux hands its panes a curated environment, and npm's global bin
- * directory is frequently absent from the PATH the Electron process inherited.
- *
- * Two traps sit on top of that, both found by running the real binary rather
- * than by reading its docs. One is how a run ends: `execFile` never returns
- * for a command that starts the daemon (see `runAgentBrowser`). The other, a
- * sharper lesson found while wiring this up: `npm i -g agent-browser` puts a
- * `.cmd` shim on Windows, and Node's own `child_process` refuses to
- * spawn a `.bat`/`.cmd` without `shell: true` (the CVE-2024-27980 mitigation) —
- * it throws a synchronous EINVAL, not a callback error, and in main that is an
- * uncaught throw rather than a failed command. `shell: true` is not an
- * acceptable fix here: argv can carry agent-controlled URLs and `eval` JS, and
- * shelling out would run them through cmd.exe's parser, the exact trap
- * `powershell-shim.ts` documents (#154). The actual fix is that the npm package ships
- * a real per-platform `.exe`/binary under its own `node_modules/agent-browser/bin/`
- * (see `platformBinaryName`), and resolution prefers that over any shim — so
- * the `.cmd` is simply never a candidate (see `AGENT_BROWSER_NAMES`). We always
- * spawn by ABSOLUTE path regardless.
- *
- * Resolution is pure (`resolveAgentBrowserBinary`) so it is testable with no
- * filesystem, and memoised at the module boundary, like `node-runtime.ts`,
- * because it is read on the pane-render path (#176: `where` cost 2x
- * pty.spawn). The memo is keyed on the configured path, so a Settings change
- * invalidates it without every caller remembering to ask (`agentBrowserPath`).
+ * Resolve agent-browser even when Electron's inherited PATH omits npm's bin dir.
+ * Prefer the package's native executable: Windows npm shims require a shell,
+ * which must never interpret agent-controlled argv. A daemon can inherit the
+ * CLI's output pipes, so bound the drain after process exit.
  */
 import { spawn } from 'child_process';
 import * as fs from 'fs';
@@ -63,39 +40,7 @@ export function platformBinaryName(platform: string, arch: string): string {
   return `agent-browser-${platform}-${arch}${platform === 'win32' ? '.exe' : ''}`;
 }
 
-/**
- * Candidate npm global prefixes — the `{prefix}` of
- * `{prefix}/[lib/]node_modules/agent-browser/bin/<platformBinaryName>`.
- *
- * On Windows there is no single prefix: `%APPDATA%\npm` is the default, but
- * nvm-windows points the active Node at `%NVM_SYMLINK%` (a dir the user picks
- * — `C:\Program Files\nodejs` by default, `C:\nvm4w\nodejs` in the wild), the
- * winget/system installer uses `%ProgramFiles%\nodejs`, and the per-user
- * installer uses `%LOCALAPPDATA%\Programs\nodejs`. Only the first was ever
- * probed here, so a healthy `npm i -g agent-browser` under nvm or a system
- * Node read as "not installed" however often wmux re-asked — the
- * "installed, still prompting" report. The `.cmd`/`.ps1` shim those prefixes
- * put in their root does not help: `AGENT_BROWSER_NAMES` deliberately never
- * considers it.
- *
- * On posix the prefixes are fixed dirs and packages live in
- * `{prefix}/lib/node_modules`, not `{prefix}/node_modules` — the entries used
- * to be spelled as the full `lib/node_modules` path and then had
- * `node_modules` joined on top, so this branch could never match on posix.
- *
- * Intentionally separate from `searchDirs`: that list hunts a bare shim/binary
- * on PATH, this one hunts the package's own native binary.
- *
- * Any of those is still a GUESS at where npm puts global packages, and a
- * custom prefix (`npm config set prefix D:\npm-global`) matched none of them
- * (#293). So npm's own answer comes first, read the way npm reads it, without
- * running npm (a `.cmd`, see `AGENT_BROWSER_NAMES`): `npm_config_prefix` in
- * the environment, then `prefix=` in the user `.npmrc`. And since a global
- * install is only usable once its prefix's bin dir is on PATH, every PATH
- * entry is a candidate prefix too — the shim dir IS the prefix on Windows,
- * and `{prefix}/bin` on posix — which also covers a prefix set only in a
- * global or project npmrc this does not read.
- */
+/** Probe the user's npm prefix before defaults, without invoking npm or a shell. */
 function npmGlobalPrefixes(env: NodeJS.ProcessEnv, platform: string, readFile?: (p: string) => string | null): string[] {
   const configured = [envValue(env, 'npm_config_prefix'), npmrcPrefix(env, platform, readFile)];
   const fromPath = pathDirs(env, platform).map((dir) => prefixOfBinDir(dir, platform));
@@ -168,11 +113,18 @@ function expandNpmrcPath(raw: string, env: NodeJS.ProcessEnv, home: string | und
   return value && !value.includes('${') ? value : undefined;
 }
 
-/** The npm package's native binary under one prefix — per-platform layout. */
-function npmPackageBinary(prefix: string, nativeName: string, platform: string): string {
-  return platform === 'win32'
-    ? path.join(prefix, 'node_modules', 'agent-browser', 'bin', nativeName)
-    : path.join(prefix, 'lib', 'node_modules', 'agent-browser', 'bin', nativeName);
+/** Prefer package binaries even when postinstall did not replace the npm shim. */
+function npmPackageBinaries(prefix: string, platform: string, arch: string): string[] {
+  const modules = path.join(prefix, platform === 'win32' ? '' : 'lib', 'node_modules');
+  const root = path.join(modules, 'agent-browser');
+  const candidates = [path.join(root, 'bin', platformBinaryName(platform, arch))];
+  // Current releases put the binary in a nested or hoisted optional dependency.
+  const target = platform === 'win32' ? 'win32-x64-msvc' : platform === 'darwin' ? `darwin-${arch}` : null;
+  if (target) {
+    const relative = path.join('@agent-browser', `cli-${target}`, 'bin', platform === 'win32' ? 'agent-browser.exe' : 'agent-browser');
+    candidates.push(path.join(root, 'node_modules', relative), path.join(modules, relative));
+  }
+  return candidates;
 }
 
 /**
@@ -240,10 +192,10 @@ export function resolveAgentBrowserBinary(opts: ResolveOptions): string | null {
   const { configured, env, platform, arch, exists, readFile } = opts;
   if (configured) return (platform === 'win32' || path.posix.isAbsolute(configured)) && exists(configured) ? configured : null;
 
-  const nativeName = platformBinaryName(platform, arch);
   for (const prefix of npmGlobalPrefixes(env, platform, readFile)) {
-    const candidate = npmPackageBinary(prefix, nativeName, platform);
-    if (exists(candidate)) return candidate;
+    for (const candidate of npmPackageBinaries(prefix, platform, arch)) {
+      if (exists(candidate)) return candidate;
+    }
   }
 
   for (const dir of searchDirs(env, platform)) {
@@ -275,112 +227,18 @@ function statExists(p: string, platform: string): boolean {
   }
 }
 
-// `cachedFor` records the `configured` value the cached answer was resolved
-// against. `cachedPath === undefined` means "never resolved yet" (distinct
-// from a resolved-to-null "not installed"), matching `cachedFor` being
-// meaningless until then. `cachedAt` is when the current answer was probed;
-// it only drives a negative one (see NEGATIVE_TTL_MS).
-let cachedFor: string | undefined;
-let cachedPath: string | null | undefined;
-let cachedAt = 0;
-
-/**
- * How long a "not installed" answer may be served from cache.
- *
- * A negative answer is the one that goes stale: `npm i -g agent-browser` runs
- * in a pane WHILE wmux is running, and the setup card polls `status()` every
- * two seconds waiting for exactly that transition. Before this TTL the poll
- * read a memoised `null` forever — it never flipped, gave up after 15 minutes
- * and offered Install again, and only a restart ever detected the binary (the
- * "installed, still prompting" report; `resetAgentBrowserCache` existed but
- * had no call site in `src/`).
- *
- * A positive answer does NOT expire: it cannot become more true, and a binary
- * that later disappears surfaces as `spawnFailed` on the next run, which
- * callers already treat as "re-resolve" rather than as a CLI error.
- *
- * 5s flips the card within a poll or two of the install finishing while
- * keeping the #176 pane-path cost bounded: at most one filesystem sweep per
- * window, and only while the answer is still "not installed".
- */
-export const NEGATIVE_TTL_MS = 5_000;
-
-export interface AgentBrowserPathDeps {
-  env?: NodeJS.ProcessEnv;
-  platform?: string;
-  arch?: string;
-  exists?: (p: string) => boolean;
-  /** Defaults to a real read only when `exists` is real too, so a faked filesystem never reads the real `~/.npmrc`. */
-  readFile?: (p: string) => string | null;
-  /** Test seam: the clock the negative TTL is measured against. Defaults to `Date.now()`. */
-  now?: number;
-}
-
-/**
- * Memoised resolution against the real machine.
- *
- * Three distinct triggers invalidate the cache, and they are not the same thing:
- *   - `configured` changing (e.g. the user edits the agent-browser path in
- *     Settings) is a CACHE KEY change — the old answer was correct for the old
- *     key and is simply the wrong answer to today's question, so this is
- *     handled unconditionally, with no flag needed from the caller.
- *   - a cached "not installed" lapsing after NEGATIVE_TTL_MS is the same
- *     fresh-probe-of-unchanged-inputs case as `force`, but the caller is the
- *     setup card's poll and must not know it has to ask — so it happens
- *     by itself.
- *   - `force` remains for an immediate re-probe without waiting out the TTL
- *     (a binary just got installed, or `npm i -g agent-browser` ran).
- * Correctness of the first case must not rest on every caller remembering to
- * pass `force`; only the third is optional.
- *
- * `deps` is a test seam (mirrors passing `exists`/`env`/`platform` into
- * `resolveAgentBrowserBinary` directly) — real callers omit it and get
- * `process.env`/`process.platform`/`process.arch`/a real `fs.statSync` probe.
- */
-export function agentBrowserPath(configured?: string, force = false, deps: AgentBrowserPathDeps = {}): string | null {
-  const now = deps.now ?? Date.now();
-  const fresh =
-    cachedPath !== undefined &&
-    cachedFor === configured &&
-    // A found path is valid until the binary moves; a null only until it
-    // might have been installed (see NEGATIVE_TTL_MS).
-    (cachedPath !== null || now - cachedAt < NEGATIVE_TTL_MS);
-  if (!force && fresh) return cachedPath ?? null;
-  cachedFor = configured;
-  cachedPath = resolveAgentBrowserBinary({
-    configured,
-    env: deps.env ?? process.env,
-    platform: deps.platform ?? process.platform,
-    arch: deps.arch ?? process.arch,
-    exists: deps.exists ?? ((p) => statExists(p, deps.platform ?? process.platform)),
-    readFile: deps.readFile ?? (deps.exists ? undefined : readTextFile),
+/** Each driver discovers the executable once. A new session sees installs and moves immediately. */
+export function agentBrowserPath(configured?: string): string | null {
+  return resolveAgentBrowserBinary({
+    configured, env: process.env, platform: process.platform, arch: process.arch,
+    exists: p => statExists(p, process.platform), readFile: readTextFile,
   });
-  cachedAt = now;
-  return cachedPath;
-}
-
-/** Drop the memoised answer, including the negative TTL (mirrors `node-runtime.ts`'s `resetNodeRuntimeCache`). */
-export function resetAgentBrowserCache(): void {
-  cachedFor = undefined;
-  cachedPath = undefined;
-  cachedAt = 0;
 }
 
 export interface RunResult {
   /** True only when the process ran to completion with exit code 0. */
   ok: boolean;
-  /**
-   * True when the process never started at all — a spawn-level failure such
-   * as `ENOENT` (the resolved path went stale), `EACCES`, or the `.cmd` EINVAL
-   * trap this file exists to avoid. False whenever the process DID start,
-   * including a non-zero exit: that is a normal CLI-reported failure, and its
-   * `stderr` is what should reach the agent, not a re-resolve.
-   *
-   * These are opposite reactions to the same `!ok` and must not be conflated:
-   * a caller that sees `spawnFailed` should re-resolve the binary (the cached
-   * path is probably wrong); a caller that sees `!spawnFailed` should show the
-   * agent `stderr` (the CLI ran and has something to say).
-   */
+  /** A spawn failure is distinct from a CLI error returned by a running process. */
   spawnFailed: boolean;
   /** Killing the CLI does not cancel work already accepted by its daemon. */
   timedOut?: boolean;
@@ -408,46 +266,16 @@ const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const STDIO_DRAIN_MS = 50;
 
 /**
- * Run one agent-browser invocation.
- *
- * ── Why `spawn`, and why `'exit'` rather than `'close'` ────────────────────
- * This used `execFile`, and it hung forever on the commands that matter most.
- * Measured against agent-browser 0.35.0, `open`ing a session cold:
- *
- *     execFile → callback never fires (killed at 3 min)
- *     spawn    → 'exit' at 787 ms, code 0, full stdout captured
- *
- * `execFile`'s callback fires on stdio CLOSE, not on process exit. Any
- * agent-browser command that starts a long-lived background process — the
- * first `open` of a session (starts the daemon), `dashboard start` — leaves
- * that daemon holding the inherited stdout pipe open for as long as it lives.
- * The child exits; the pipe does not close; the callback never runs. The verb
- * would burn its whole timeout and then be reported as a FAILURE despite
- * having succeeded, which is the worst of both outcomes.
- *
- * So: `spawn`, and resolve on `'exit'` — the event that actually means "this
- * process is done". `'error'` is where a spawn-level failure surfaces under
- * `spawn` (there is no callback `err` to inspect), which is what now drives
- * `spawnFailed`. The timeout is reimplemented here because `spawn` has no
- * `timeout` option with `execFile`'s semantics. Anyone "simplifying" this
- * back to `execFile` breaks agent mode completely and silently.
- *
- * Argv stays an ARRAY and `shell` is deliberately never set. Resolution above
- * only ever returns a real executable (a native `.exe`/extensionless binary,
- * never a `.cmd`/`.bat` shim), so no shell is needed — and `shell: true` would
- * route argv (which can carry agent-controlled URLs and `eval` JS) through the
- * platform shell's parser, undoing the whole point of resolving past the shim.
- *
- * `env` is merged over `process.env` rather than replacing it: the child still
- * needs PATH, APPDATA and the rest to find its own runtime. It exists for
- * `AGENT_BROWSER_STREAM_PORT`, which is the only supported way to pin a
- * session's stream port (see `enableAgentBrowser`).
+ * Keep argv out of the shell and finish on process exit with a short stdio drain.
+ * A daemon may inherit the pipes, so waiting indefinitely for close would hang.
+ * The driver supplies an isolated environment and working directory via options.
  */
 export function runAgentBrowser(
   binary: string,
   argv: string[],
   timeoutMs = 60_000,
   env?: NodeJS.ProcessEnv,
+  options: { replaceEnv?: boolean; cwd?: string } = {},
 ): Promise<RunResult> {
   return new Promise((resolve) => {
     let stdout = '';
@@ -458,7 +286,8 @@ export function runAgentBrowser(
     const child = spawn(binary, argv, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-      env: env ? { ...process.env, ...env } : process.env,
+      env: options.replaceEnv ? (env ?? {}) : env ? { ...process.env, ...env } : process.env,
+      cwd: options.cwd,
     });
 
     const finish = (result: Omit<RunResult, 'data'>): void => {
@@ -482,11 +311,9 @@ export function runAgentBrowser(
       });
     }, timeoutMs);
 
-    const capture = (stream: NodeJS.ReadableStream | null, onChunk: (s: string) => void): void => {
-      stream?.on('data', (chunk: Buffer) => onChunk(chunk.toString()));
-    };
-    capture(child.stdout, (s) => { if (stdout.length < MAX_OUTPUT_BYTES) stdout += s; });
-    capture(child.stderr, (s) => { if (stderr.length < MAX_OUTPUT_BYTES) stderr += s; });
+    // Decode incrementally: a UTF-8 code point can span pipe chunks.
+    child.stdout?.setEncoding('utf8').on('data', (s: string) => { if (stdout.length < MAX_OUTPUT_BYTES) stdout += s; });
+    child.stderr?.setEncoding('utf8').on('data', (s: string) => { if (stderr.length < MAX_OUTPUT_BYTES) stderr += s; });
 
     // A spawn-level failure (ENOENT on a stale path, EACCES, the .cmd EINVAL
     // trap this file exists to avoid) arrives here and nowhere else.
@@ -504,27 +331,11 @@ export function runAgentBrowser(
   });
 }
 
-/**
- * The payload out of an agent-browser result, with its envelope removed.
- *
- * `--json` wraps every verb's payload in `{success, data, error}` — verified
- * against 0.35.0 for snapshot, screenshot, eval, read, get url and get text,
- * including the failure form `{success:false, data:null, error:"Unknown ref: e1"}`.
- * Without `--json` the same verbs print bare text and there is no envelope at
- * all. Both forms reach us depending on the verb, so unwrapping happens in ONE
- * place and every consumer reads the inner payload without caring which it got.
- */
+/** Accept both the native --json envelope and bare payloads. */
 export function unwrapAgentData(res: Pick<RunResult, 'data'>): unknown {
   const d = res.data;
   if (d && typeof d === 'object' && 'success' in d && 'data' in d) {
     return (d as { data: unknown }).data;
   }
   return d;
-}
-
-/** Operation flags prove a relaunch; effectiveLaunch only describes the current browser. */
-export function observedBrowserReplacement(res: Pick<RunResult, 'data'>): boolean {
-  const data = unwrapAgentData(res) as { lifecycle?: { launched?: unknown; relaunchedBrowser?: unknown; restartedBackground?: unknown } } | null;
-  const lifecycle = data?.lifecycle;
-  return lifecycle?.launched === true || lifecycle?.relaunchedBrowser === true || lifecycle?.restartedBackground === true;
 }

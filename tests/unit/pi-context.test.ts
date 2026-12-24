@@ -72,7 +72,7 @@ describe('Pi scoped instruction installation', () => {
   it('installs compact rules and a separate detailed reference, without a presence probe or global context', async () => {
     ensurePiExtension(BOTH);
     const guide = read(reference());
-    expect(guide).toContain('wmux browser snapshot');
+    expect(guide).toContain('wmux browser --surface <full-surf-ID> snapshot');
     expect(guide).toContain('wmux markdown set');
     expect(guide).toContain('wmux report-agent');
     expect(guide).not.toContain('wmux ping');

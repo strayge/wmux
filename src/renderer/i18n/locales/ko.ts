@@ -513,7 +513,7 @@ export const ko: Translation = {
   'settings.browser.openOnStartup': '새 작업 공간에서 브라우저 패널 열기',
   'settings.browser.defaultUrl': '시작 페이지',
   'settings.browser.defaultUrlHint':
-    '작업 공간의 브라우저 패널이 처음 열릴 때 표시할 페이지입니다.\n스킴(http:// 또는 https://)이 필요합니다.\n비워 두면 wmux 자체 페이지를 엽니다.\n~/.wmux/config.toml의 [browser] default-url로도 설정할 수 있습니다.',
+    '작업 공간의 브라우저 패널이 처음 열릴 때 표시할 페이지입니다.\n스킴(http:// 또는 https://)이 필요합니다.\n비워 두면 빈 페이지를 표시합니다.\n~/.wmux/config.toml의 [browser] default-url로도 설정할 수 있습니다.',
   'settings.browser.autoOpenDevServer': '개발 서버를 브라우저 패널에서 자동으로 열기',
   'settings.browser.autoOpenDevServerHint':
     '켜면 개발 서버(Vite, Next 등)가 시작되는 즉시 브라우저 패널이 그 주소로 이동합니다.\n기본값은 켜짐입니다.\n끄면 감지된 포트는 작업 공간 행에 계속 표시되지만 직접 열기 전에는 아무것도 열리지 않습니다.\n~/.wmux/config.toml의 [browser] auto-open으로도 설정할 수 있습니다.',
@@ -525,7 +525,7 @@ export const ko: Translation = {
   'settings.browser.memorySection': '메모리',
   'settings.browser.hibernateAfter': '보이지 않는 브라우저를 절전 상태로 바꾸기까지 시간 (분)',
   'settings.browser.hibernateAfterHint':
-    '이 시간 동안 보지 않은 브라우저 탭이나 패널은 페이지 프로세스를 닫고, 다시 표시할 때 페이지를 새로 불러옵니다.\n뒤로/앞으로 기록은 유지되지만 스크롤 위치와 저장하지 않은 입력 내용은 사라집니다.\n절전 중에는 `wmux browser` 명령이 닿지 않습니다.\n0이면 모든 브라우저를 계속 불러온 상태로 둡니다.',
+    '이 시간 동안 보지 않은 브라우저 탭이나 패널은 페이지 프로세스를 닫고, 다시 표시할 때 페이지를 새로 불러옵니다.\n뒤로/앞으로 기록은 유지되지만 스크롤 위치와 저장하지 않은 입력 내용은 사라집니다.\n`wmux browser` 명령은 실행 전에 탭의 절전 상태를 해제합니다.\n0이면 모든 브라우저를 계속 불러온 상태로 둡니다.',
   'settings.browser.devToolsSection': '개발자 도구',
   'settings.browser.devToolsIcon': '개발자 도구 아이콘',
   'settings.browser.devToolsIcon.default': '기본',
@@ -1100,28 +1100,7 @@ export const ko: Translation = {
   'addressBar.reload': '새로 고침',
   'addressBar.openDevTools': '이 페이지의 개발자 도구 열기',
   'addressBar.devTools': '개발자 도구',
-  'addressBar.engineGroup': '브라우저 엔진',
-  'addressBar.engineWeb': 'web',
-  'addressBar.engineAgent': 'agent',
-  'addressBar.engineWebTitle': '이 패널에서 탐색합니다. wmux가 페이지를 직접 제어하며 추가 설치가 필요 없습니다.',
-  'addressBar.engineAgentTitle':
-    '이 탭을 wmux 밖의 실제 Chrome에 맡기고, 에이전트가 하는 일을 여기서 지켜봅니다. 한 번 설치가 필요합니다.',
-  'browser.agent.connected': '페이지 연결됨',
-  'browser.agent.disconnected': '페이지 연결 끊김',
-  'browser.agent.connecting': '페이지에 연결하는 중…',
-  'browser.agent.waitingFrame': '페이지 화면을 기다리는 중…',
-  'browser.agent.decodeError': '페이지 스트림을 디코딩하지 못했습니다. 계속하려면 대시보드를 열거나 다시 연결하세요.',
-  'browser.agent.pageInput': '에이전트 브라우저 페이지 입력',
-  'browser.agent.menu': '브라우저 메뉴',
-  'browser.agent.newTab': '새 탭',
-  'browser.agent.closeTab': '탭 닫기',
-  'browser.agent.tabs': '브라우저 탭',
-  'browser.agent.showDashboard': '대시보드 표시',
-  'browser.agent.returnToPage': '페이지로 돌아가기',
-  'browser.agent.dismissError': '닫기',
-  'browser.agent.reconnect': '다시 연결 / 계속',
-  'browser.agent.startNew': '새 세션 시작',
-  'browser.agent.starting': '브라우저 세션 시작 중…',
+  'browser.profileError': '격리된 브라우저를 시작하지 못했습니다. 이 탭을 닫고 새 탭을 여세요.',
   'browser.blank.title': '열린 페이지 없음',
   'browser.blank.hint': '위에 URL을 입력하거나 설정 → 브라우저에서 시작 페이지를 지정하세요.',
   // 명령 팔레트 — 사이드바 모드 전환
@@ -1185,7 +1164,6 @@ export const ko: Translation = {
   'settings.integration.instructions': '에이전트 지침',
   'settings.integration.hooks': '상태 훅',
   'settings.integration.orchestrator': '오케스트레이터 플러그인',
-  'settings.integration.browserMcp': 'MCP용 브라우저 패널',
   // 사이드바 — 창 밖에서 대기 중인 에이전트에 응답 (issue #128)
   'workspaceRow.answerSent': '보냄, 응답 기다리는 중…',
   'workspaceRow.answerTitle': '이 창으로 전환하지 않고 답변하기',
@@ -1452,22 +1430,6 @@ export const ko: Translation = {
   'browser.menu.forward': "앞으로",
   'browser.menu.reload': '새로 고침',
   'browser.menu.inspect': "검사",
-  'agentBrowser.setupTitle': '에이전트가 실제 Chrome을 조작하게 하기',
-  'agentBrowser.setupBody':
-    'agent-browser는 이 탭에 내장 패널 대신 실제 Chrome을 제공합니다.\n실제 프로필과 확장 프로그램을 쓸 수 있고, 내장 브라우저를 거부하는 사이트도 열립니다.\n실시간 화면과 에이전트가 실행한 모든 명령을 시간순으로 볼 수 있습니다.',
-  'agentBrowser.setupCost': '약 240 MB를 한 번 내려받습니다 (도구와 전용 Chrome).',
-  'agentBrowser.installHint': '설치를 누르면 터미널 창을 열어 아래 명령을 실행하므로, 문제가 생기면 출력을 확인할 수 있습니다.',
-  'agentBrowser.installing': '아래 터미널 창에서 설치 중입니다. 진행 상황은 그곳에서 확인하세요. 끝나면 이 탭이 자동으로 전환됩니다.',
-  'agentBrowser.installFailed':
-    'wmux가 설치용 터미널 창을 열지 못했습니다. 위의 두 명령을 아무 터미널에서 실행한 뒤 agent로 다시 전환하세요.',
-  'agentBrowser.install': '설치',
-  'agentBrowser.waiting': '기다리는 중…',
-  'agentBrowser.cancel': '취소',
-  'agentBrowser.noDashTitle': '활동 뷰어가 시작되지 않았습니다',
-  'agentBrowser.noDashBody':
-    '에이전트는 여전히 이 탭에서 실제 Chrome을 조작하며 모든 브라우저 명령이 동작합니다.\nhttp://127.0.0.1:4848에서 실행되는 실시간 화면과 활동 피드만 사용할 수 없습니다.\n다른 프로그램이 그 포트를 쓰고 있을 수 있습니다.',
-  'agentBrowser.retry': '다시 시도',
-  'agentBrowser.backToWeb': '내장 브라우저로 돌아가기',
   // The password lock (issue #473).
   "appLock.title": "wmux가 잠겨 있습니다",
   "appLock.prompt": "계속하려면 암호를 입력하세요.",

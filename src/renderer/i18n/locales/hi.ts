@@ -146,6 +146,9 @@ export const hi: Translation = {
   'pi.error.launcherMissing': 'उपयोगकर्ता का इंस्टॉल किया हुआ Pi npm लॉन्चर PATH में नहीं मिला',
   'pi.error.directoryMissing': 'Native Pi की डायरेक्टरी मौजूद नहीं है',
   'pi.error.unsupportedInstallation': 'Pi का यह npm इंस्टॉलेशन समर्थित नहीं है',
+  'browser.blank.title': 'कोई पेज खुला नहीं है',
+  'browser.blank.hint': 'ऊपर URL डालें या सेटिंग्स → ब्राउज़र में शुरुआती पेज तय करें।',
+  'settings.browser.defaultUrlHint': 'किसी वर्कस्पेस का ब्राउज़र पैनल पहली बार कहाँ खुलेगा। स्कीम (http:// या https://) आवश्यक है। खाली पेज के लिए खाली छोड़ें। इसे ~/.wmux/config.toml में [browser] default-url के रूप में भी सेट कर सकते हैं।',
   // सेटिंग्स — विंडो की चौखट
   'settings.title': 'सेटिंग्स',
   'settings.tab.general': 'सामान्य',
@@ -400,6 +403,8 @@ export const hi: Translation = {
   'settings.browser.linksSection': 'लिंक',
   'settings.browser.openLinksExternally': 'लिंक सिस्टम ब्राउज़र में खोलें',
   'settings.browser.openLinksExternallyHint': 'टर्मिनल और मार्कडाउन में क्लिक किए गए लिंक wmux पैनल के बजाय आपके डिफ़ॉल्ट ब्राउज़र में खुलते हैं। Ctrl+क्लिक हमेशा इसका उल्टा करता है।',
+  'settings.browser.hibernateAfterHint':
+    'इतनी देर तक न देखे गए ब्राउज़र टैब या पैनल की पेज प्रक्रिया बंद हो जाती है। दोबारा दिखाने पर पेज फिर लोड होता है। पीछे/आगे का इतिहास बना रहता है; स्क्रॉल स्थिति और फ़ॉर्म में भरी गई बिना सहेजी जानकारी नहीं बचती। `wmux browser` कमांड चलने से पहले टैब को हाइबरनेशन से बाहर लाते हैं। 0 रखने पर सभी ब्राउज़र लोड रहते हैं।',
   'settings.browser.devToolsSection': 'डेवलपर टूल',
   'settings.browser.devToolsIcon': 'DevTools आइकन',
   'settings.browser.devToolsIcon.default': 'डिफ़ॉल्ट',
@@ -713,6 +718,7 @@ export const hi: Translation = {
   'addressBar.reload': 'पुनः लोड करें',
   'addressBar.openDevTools': 'इस पृष्ठ के लिए DevTools खोलें',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'आइसोलेटेड ब्राउज़र शुरू नहीं हो सका। यह टैब बंद करके नया टैब खोलें।',
   // कमांड पैलेट — साइडबार मोड टॉगल (छूटा हुआ)
   'palette.modeTrace': 'मोड: TRACE — लाइव सर्किट साइडबार',
   'palette.modeClassic': 'मोड: क्लासिक साइडबार',
@@ -774,7 +780,6 @@ export const hi: Translation = {
   'settings.integration.instructions': 'एजेंट निर्देश',
   'settings.integration.hooks': 'स्थिति हुक',
   'settings.integration.orchestrator': 'ऑर्केस्ट्रेटर प्लगइन',
-  'settings.integration.browserMcp': 'MCP के लिए ब्राउज़र पैनल',
   // साइडबार — किसी ब्लॉक किए गए एजेंट को उसके पैन से बाहर उत्तर देना (issue #128)
   'workspaceRow.answerSent': 'भेजा गया — प्रतीक्षा…',
   'workspaceRow.answerTitle': 'इस पैन पर स्विच किए बिना उत्तर दें',

@@ -146,6 +146,9 @@ export const zh: Translation = {
   'pi.error.launcherMissing': '在 PATH 中找不到用户通过 npm 安装的 Pi 启动器',
   'pi.error.directoryMissing': 'Native Pi 目录不存在',
   'pi.error.unsupportedInstallation': '不支持此 Pi npm 安装方式',
+  'browser.blank.title': '未打开网页',
+  'browser.blank.hint': '在上方输入网址，或在「设置 → 浏览器」中设置起始页。',
+  'settings.browser.defaultUrlHint': '工作区浏览器面板首次打开的地址。需包含协议（http:// 或 https://）。留空则显示空白页。也可在 ~/.wmux/config.toml 中通过 [browser] default-url 设置。',
   'settings.title': '设置',
   'settings.tab.general': '常规',
   'settings.tab.sidebar': '侧边栏',
@@ -385,6 +388,8 @@ export const zh: Translation = {
   'settings.browser.linksSection': '链接',
   'settings.browser.openLinksExternally': '在系统浏览器中打开链接',
   'settings.browser.openLinksExternallyHint': '在终端和 Markdown 中点击的链接将在默认浏览器中打开，而不是 wmux 面板。Ctrl+点击始终执行相反操作。',
+  'settings.browser.hibernateAfterHint':
+    '浏览器标签页或面板在这段时间内未被查看，就会关闭页面进程，再次显示时重新加载。前进和后退记录会保留，滚动位置和未保存的表单内容不会保留。`wmux browser` 命令会在执行前唤醒标签页。设为 0 可让所有浏览器保持加载。',
   'settings.browser.devToolsSection': '开发者工具',
   'settings.browser.devToolsIcon': 'DevTools 图标',
   'settings.browser.devToolsIcon.default': '默认',
@@ -700,6 +705,7 @@ export const zh: Translation = {
   'addressBar.reload': '刷新',
   'addressBar.openDevTools': '为此页面打开 DevTools',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': '无法启动隔离的浏览器。请关闭此标签页，再打开新标签页。',
   // 命令面板 — 侧边栏模式切换（遗漏项）
   'palette.modeTrace': '模式：TRACE — 实时电路',
   'palette.modeClassic': '模式：经典侧边栏',
@@ -761,7 +767,6 @@ export const zh: Translation = {
   'settings.integration.instructions': '代理指令',
   'settings.integration.hooks': '状态钩子',
   'settings.integration.orchestrator': '编排器插件',
-  'settings.integration.browserMcp': '用于 MCP 的浏览器面板',
   // 侧边栏 — 在面板之外回复被阻塞的代理 (issue #128)
   'workspaceRow.answerSent': '已发送 — 等待中…',
   'workspaceRow.answerTitle': '无需切换到该面板即可回复',

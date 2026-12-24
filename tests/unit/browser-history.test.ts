@@ -84,13 +84,12 @@ describe('the restore sentinel', () => {
     expect(decodeHistoryRestoreSrc(`${HISTORY_RESTORE_PREFIX}%7Bnot-json`)).toBeNull();
   });
 
-  it('is only used for a web pane with a real stack whose page is the one being opened', () => {
+  it('restores a real stack only when its active page is the one being opened', () => {
     const h = { entries: [e('a'), e('b')], index: 1 };
-    expect(historyRestoreSrc('web', e('b').url, h)).toBe(encodeHistoryRestoreSrc(h));
-    expect(historyRestoreSrc('agent', e('b').url, h)).toBeNull();
-    expect(historyRestoreSrc('web', e('a').url, h)).toBeNull(); // stale stack: the URL rules win
-    expect(historyRestoreSrc('web', e('a').url, { entries: [e('a')], index: 0 })).toBeNull();
-    expect(historyRestoreSrc('web', e('b').url, undefined)).toBeNull();
+    expect(historyRestoreSrc(e('b').url, h)).toBe(encodeHistoryRestoreSrc(h));
+    expect(historyRestoreSrc(e('a').url, h)).toBeNull(); // stale stack: the URL rules win
+    expect(historyRestoreSrc(e('a').url, { entries: [e('a')], index: 0 })).toBeNull();
+    expect(historyRestoreSrc(e('b').url, undefined)).toBeNull();
   });
 
   it('compares stacks by entries and position', () => {

@@ -28,7 +28,7 @@ function cwdFolderName(cwd: string): string | null {
 /**
  * What a browser tab reads while its page has no title: before the page has
  * loaded (the whole of a restart, since titles are not persisted), on a page that
- * never sets one, or in agent mode, where the page is in a Chrome outside wmux.
+ * never sets one, or while the browser is hibernating.
  *
  * The host keeps its port, which is what tells two dev servers apart, and stays
  * in the ASCII form `URL` gives it, so a look-alike domain does not read as the

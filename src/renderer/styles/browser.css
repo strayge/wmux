@@ -1,9 +1,5 @@
-/* The browser panel's header height, next to splitpane.css's --wmux-tab-bar-h
-   for the same reason: the resize handle beside it has to know where its
-   neighbour's opaque chrome ends. */
-:root {
-  --wmux-browser-bar-h: 34px;
-}
+/* The adjacent resize handle must know where the browser chrome ends. */
+:root { --wmux-browser-bar-h: 34px; }
 
 .browser-pane {
   display: flex;
@@ -18,8 +14,6 @@
   align-items: center;
   gap: 4px;
   padding: 4px 8px;
-  /* Declared rather than left to the 26px controls plus padding, so the resize
-     handle beside it has a height to match. */
   min-height: var(--wmux-browser-bar-h);
   background: var(--ui-bg-3);
   flex-shrink: 0;
@@ -38,22 +32,13 @@
   cursor: pointer;
   font-size: 14px;
 }
-
-.browser-address-bar__btn:hover {
-  background: rgba(var(--ui-overlay-rgb),0.08);
-}
-
-.browser-address-bar__btn:active {
-  background: rgba(var(--ui-overlay-rgb),0.16);
-}
-
-.browser-address-bar__btn:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
+.browser-address-bar__btn:hover { background: rgba(var(--ui-overlay-rgb),0.08); }
+.browser-address-bar__btn:active { background: rgba(var(--ui-overlay-rgb),0.16); }
+.browser-address-bar__btn:disabled { opacity: 0.3; cursor: default; }
 
 .browser-address-bar__url {
   flex: 1;
+  min-width: 0;
   height: 26px;
   background: rgba(var(--ui-overlay-rgb),0.06);
   border: none;
@@ -63,195 +48,17 @@
   font-size: 12px;
   outline: none;
 }
+.browser-address-bar__url:focus { background: rgba(var(--ui-overlay-rgb),0.1); color: white; }
 
-.browser-address-bar__url:focus {
-  background: rgba(var(--ui-overlay-rgb),0.1);
-  color: white;
-}
-
-/* The engine toggle. Two segments in one pill so it reads as one control with
-   two states rather than two independent buttons — the bar is already busy. */
-.browser-address-bar__engine {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-  height: 22px;
-  padding: 2px;
-  border-radius: 999px;
-  background: rgba(var(--ui-overlay-rgb),0.06);
-  flex-shrink: 0;
-}
-
-.browser-address-bar__engine-btn {
-  height: 18px;
-  padding: 0 8px;
-  border: none;
-  background: transparent;
-  color: rgba(var(--ui-overlay-rgb),0.5);
-  border-radius: 999px;
-  cursor: pointer;
-  font-size: 10px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-
-.browser-address-bar__engine-btn:hover {
-  color: rgba(var(--ui-overlay-rgb),0.8);
-}
-
-.browser-address-bar__engine-btn--active {
-  background: rgba(var(--ui-overlay-rgb),0.16);
-  color: rgba(var(--ui-overlay-rgb),0.95);
-}
-
-.browser-address-bar__url {
-  min-width: 0;
-}
-
-.browser-address-bar__connection {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: rgba(var(--ui-overlay-rgb), 0.25);
-}
-
-.browser-address-bar__connection--live {
-  background: var(--ui-accent, rgba(var(--ui-overlay-rgb), 0.85));
-}
-
-.browser-address-bar__menu {
-  position: relative;
-}
-
-.browser-address-bar__menu-items {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 10;
-  min-width: 160px;
-  padding: 4px;
-  background: var(--ui-bg-3);
-  border: 1px solid var(--ui-border);
-  border-radius: 8px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
-}
-
-.browser-address-bar__menu-items button {
-  display: block;
-  width: 100%;
-  padding: 7px 10px;
-  border: none;
-  border-radius: 4px;
-  text-align: left;
-  background: transparent;
-  color: rgba(var(--ui-overlay-rgb), 0.85);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.browser-address-bar__menu-items button:hover:not(:disabled) {
-  background: rgba(var(--ui-overlay-rgb), 0.08);
-}
-
-.browser-address-bar__menu-items button:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.browser-pane__chrome-tabs {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 8px;
-  flex-shrink: 0;
-  overflow-x: auto;
-  background: var(--ui-bg-3);
-  border-top: 1px solid var(--ui-border);
-}
-
-.browser-pane__chrome-tab {
-  display: flex;
-  align-items: center;
-  min-width: 90px;
-  max-width: 210px;
-  flex: 0 1 180px;
-  border-radius: 6px;
-}
-
-.browser-pane__chrome-tab--active {
-  background: rgba(var(--ui-overlay-rgb), 0.1);
-}
-
-.browser-pane__chrome-tab button {
-  border: none;
-  background: transparent;
-  color: rgba(var(--ui-overlay-rgb), 0.7);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.browser-pane__chrome-tab-select {
-  flex: 1;
-  min-width: 0;
-  padding: 5px 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-align: left;
-}
-
-.browser-pane__chrome-tab-close {
-  padding: 3px 7px;
-  border-radius: 4px;
-}
-
-.browser-pane__chrome-tab-close:hover {
-  background: rgba(var(--ui-overlay-rgb), 0.12);
-}
-
-.agent-browser-viewer__overlay {
-  color: rgba(var(--ui-overlay-rgb), 0.85);
-  overflow-wrap: anywhere;
-}
-
-.agent-browser-viewer__notice {
-  position: absolute;
-  bottom: 8px;
-  left: 8px;
-  right: 8px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  padding: 8px;
-  background: var(--ui-bg-3);
-  border: 1px solid var(--ui-border);
-  border-radius: 8px;
-}
-
-.agent-browser-viewer__notice .browser-pane__blank-title {
-  flex: 1 1 180px;
-}
-
-/* The webview and anything laid over it. Positioned so the setup card can cover
-   the viewport without unmounting the <webview> underneath it — unmounting
-   would destroy the guest page and its CDP registration. */
 .browser-pane__body {
   position: relative;
   flex: 1;
   display: flex;
   min-height: 0;
 }
+.browser-pane__webview { flex: 1; border: none; }
 
-.browser-pane__webview {
-  flex: 1;
-  border: none;
-}
-
-/* The hovered link's URL, bottom-left like Chrome's status bubble (#439).
-   Absolute over the page and click-through, so it never resizes the webview
-   or takes a click meant for the page under it. */
+/* The hovered URL overlays the page without resizing it or intercepting clicks. */
 .browser-pane__link-status {
   position: absolute;
   left: 0;
@@ -259,26 +66,20 @@
   z-index: 2;
   max-width: min(60%, 520px);
   padding: 3px 8px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 11px;
-  line-height: 16px;
-  color: rgba(var(--ui-overlay-rgb), 0.85);
-  background: var(--ui-bg-3);
   border: 1px solid var(--ui-border);
   border-left: none;
   border-bottom: none;
-  border-top-right-radius: 6px;
+  border-radius: 0 6px 0 0;
+  background: var(--ui-bg-3);
+  color: rgba(var(--ui-overlay-rgb),0.8);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
-  user-select: none;
 }
 
-/* A browser surface with no page (#232). Covers the webview rather than letting
-   `about:blank` through, because a blank guest page paints WHITE whatever the
-   app theme is, and a white rectangle where a dark pane should be reads as a
-   crash rather than as "empty". Same absolute-overlay shape as the setup card
-   below, so the webview keeps its size and its CDP registration. */
+/* Keep the guest mounted: about:blank otherwise paints a white rectangle. */
 .browser-pane__blank {
   position: absolute;
   inset: 0;
@@ -291,14 +92,12 @@
   text-align: center;
   background: var(--ui-bg-2);
 }
-
 .browser-pane__blank-title {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
   color: rgba(var(--ui-overlay-rgb),0.6);
 }
-
 .browser-pane__blank-hint {
   margin: 0;
   font-size: 12px;
@@ -306,119 +105,7 @@
   color: rgba(var(--ui-overlay-rgb),0.42);
 }
 
-.browser-pane__setup {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: auto;
-  padding: 24px;
-  background: var(--ui-bg-2);
-}
-
-.browser-pane__setup-card {
-  max-width: 460px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.browser-pane__setup-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: rgba(var(--ui-overlay-rgb),0.95);
-}
-
-.browser-pane__setup-body,
-.browser-pane__setup-cost,
-.browser-pane__setup-hint,
-.browser-pane__setup-status,
-.browser-pane__setup-error {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: rgba(var(--ui-overlay-rgb),0.7);
-  white-space: pre-line; /* a translation may break lines with \n */
-}
-
-.browser-pane__setup-cost {
-  color: rgba(var(--ui-overlay-rgb),0.55);
-}
-
-.browser-pane__setup-hint,
-.browser-pane__setup-status {
-  color: rgba(var(--ui-overlay-rgb),0.5);
-}
-
-/* theme-vars.css has no error token, and inventing a hard-coded red here would
-   be the one unthemed colour in the pane. Full-contrast overlay text is enough
-   to separate it from the 0.5/0.7 muted lines above it. */
-.browser-pane__setup-error {
-  color: rgba(var(--ui-overlay-rgb),0.95);
-}
-
-.browser-pane__setup-cmds {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(var(--ui-overlay-rgb),0.06);
-  color: rgba(var(--ui-overlay-rgb),0.85);
-  font-family: 'Cascadia Mono', 'Consolas', monospace;
-  font-size: 12px;
-  line-height: 1.6;
-  /* A long command must scroll inside its own box rather than widening the
-     pane, which in a narrow split would push the card off-screen. */
-  overflow-x: auto;
-  white-space: pre;
-}
-
-.browser-pane__setup-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.browser-pane__setup-btn {
-  height: 28px;
-  padding: 0 14px;
-  border: 1px solid rgba(var(--ui-overlay-rgb),0.16);
-  border-radius: 8px;
-  background: transparent;
-  color: rgba(var(--ui-overlay-rgb),0.8);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.browser-pane__setup-btn:hover:not(:disabled) {
-  background: rgba(var(--ui-overlay-rgb),0.08);
-}
-
-.browser-pane__setup-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.browser-pane__setup-btn--primary {
-  background: rgba(var(--ui-overlay-rgb),0.14);
-  color: rgba(var(--ui-overlay-rgb),0.95);
-}
-
-/* The browser panel is not part of the split tree. It is a separate right-hand
-   panel with its own hand-rolled 4px resize handle, and that handle had no
-   background at all — invisible over an opaque window, and a 4px hole straight
-   through a transparent one, showing the desktop between the terminals and the
-   browser. It is a gutter like any other, so it gets the shape the split
-   dividers get: opaque across the chrome at the top, the pane fill below it.
-
-   Same shape, different number, which is why this is not shared with the
-   .split-divider--horizontal rule in splitpane.css. A divider runs between two
-   surface tab bars and is opaque for their 28px; this handle runs between a tab
-   bar and the browser's own header, which is taller. It takes the taller of the
-   two, because the two sides disagree and only one of the wrong answers is
-   visible: too much chrome reads as the header extending 4px, too little reads
-   as a hole punched through the window beside it. */
+/* Match the opaque chrome and pane gutter rather than revealing the desktop. */
 html.wmux-transparent .browser-resize-handle {
   background: linear-gradient(
     to bottom,

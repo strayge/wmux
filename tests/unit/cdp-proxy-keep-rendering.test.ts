@@ -1,85 +1,82 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import WebSocket from 'ws';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../../src/main/browser-profiles', () => ({ browserProfiles: { partitionForGuest: () => 'test-partition' } }));
+import { withBrowserInputFocus } from '../../src/main/cdp-input-focus';
+import { browserKeyEvents, sendBrowserPageCommand } from '../../src/main/cdp-input';
 
-/**
- * A CDP client attached through the proxy (chrome-devtools-mcp, Playwright) is
- * an agent driving the pane as surely as `wmux browser` is. While the user was
- * on another workspace its commands hung on a pane that had stopped painting;
- * the proxy now renews the pane's lease to keep painting before each command
- * it forwards (browser-keep-rendering.ts).
- */
-
-const fake = vi.hoisted(() => {
-  const order: string[] = [];
-  const wc = {
-    id: 42,
-    isDestroyed: () => false,
-    getTitle: () => 'page',
-    getURL: () => 'https://example.test/',
-    debugger: {
-      isAttached: () => true,
-      sendCommand: async (method: string) => { order.push(`send ${method}`); return { value: 1 }; },
-      on: () => {},
-      removeListener: () => {},
-    },
-  };
-  return { order, wc };
-});
-
-vi.mock('electron', () => ({
-  webContents: { fromId: (id: number) => (id === fake.wc.id ? fake.wc : undefined) },
-}));
-
-import { CDPProxy } from '../../src/main/cdp-proxy';
-
-async function roundTrip(port: number, message: object): Promise<any> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/1`);
-  try {
-    await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject); });
-    const reply = new Promise<any>((resolve) => ws.once('message', (data) => resolve(JSON.parse(data.toString()))));
-    ws.send(JSON.stringify(message));
-    return await reply;
-  } finally {
-    ws.close();
-  }
+function guest(host?: Record<string, unknown>) {
+  return {
+    id: 1, isDestroyed: () => false,
+    hostWebContents: host ?? { isDestroyed: () => false, executeJavaScriptInIsolatedWorld: vi.fn(async () => 'epoch') },
+    debugger: { sendCommand: vi.fn(async () => ({})) },
+    executeJavaScriptInIsolatedWorld: vi.fn(async () => undefined),
+  } as unknown as Electron.WebContents;
 }
 
-describe('CDPProxy keeps the pane it drives painting', () => {
-  beforeEach(() => { fake.order.length = 0; });
-
-  async function withProxy(fn: (proxy: CDPProxy, port: number) => Promise<void>): Promise<void> {
-    const proxy = new CDPProxy();
-    await proxy.start();
-    const port = proxy.getPort();
-    if (port === null) {
-      // Same contract as cdp-proxy.test.ts: say so rather than fail on the environment.
-      console.warn('[test] skipped: CDP proxy bound no port');
-      proxy.stop();
-      return;
-    }
-    proxy.setWebContentsId(fake.wc.id);
-    try {
-      await fn(proxy, port);
-    } finally {
-      proxy.stop();
-    }
-  }
-
-  it('renews the lease before it forwards a command', async () => {
-    await withProxy(async (proxy, port) => {
-      proxy.onBeforeCommand(async (wcId) => { fake.order.push(`lease ${wcId}`); });
-      const reply = await roundTrip(port, { id: 1, method: 'Page.captureScreenshot', params: {} });
-      expect(reply).toEqual({ id: 1, result: { value: 1 } });
-      expect(fake.order).toEqual(['lease 42', 'send Page.captureScreenshot']);
-    });
+describe('guest input admission', () => {
+  it('does not block a sibling on a stalled guest and refuses a changed composition epoch', async () => {
+    const check = vi.fn(async () => 'epoch');
+    const host = { isDestroyed: () => false, executeJavaScriptInIsolatedWorld: check };
+    const a = guest(host), b = guest(host);
+    let release!: () => void;
+    const stalled = withBrowserInputFocus(a, () => new Promise<void>(resolve => { release = resolve; }));
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await expect(withBrowserInputFocus(b, async () => 'sent')).resolves.toBe('sent');
+    release();
+    await stalled;
+    check.mockResolvedValueOnce('previous');
+    const send = vi.fn();
+    await expect(withBrowserInputFocus(b, send)).rejects.toThrow(/composing/);
+    expect(send).not.toHaveBeenCalled();
   });
-
-  it('forwards the command anyway when the lease cannot be granted', async () => {
-    await withProxy(async (proxy, port) => {
-      proxy.onBeforeCommand(async () => { throw new Error('renderer went away'); });
-      const reply = await roundTrip(port, { id: 2, method: 'Runtime.evaluate', params: { expression: '1' } });
-      expect(reply).toEqual({ id: 2, result: { value: 1 } });
-      expect(fake.order).toEqual(['send Runtime.evaluate']);
-    });
+  it('does not send if the guard is absent, composing, destroyed, or hung', async () => {
+    const send = vi.fn(async () => {});
+    const host = { isDestroyed: () => false, executeJavaScriptInIsolatedWorld: vi.fn(async () => false) };
+    await expect(withBrowserInputFocus(guest(host), send)).rejects.toThrow(/refused/);
+    expect(send).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      host.executeJavaScriptInIsolatedWorld.mockImplementation(() => new Promise(() => {}));
+      const pending = withBrowserInputFocus(guest(host), send);
+      const rejected = expect(pending).rejects.toThrow(/unavailable/);
+      await vi.advanceTimersByTimeAsync(4001);
+      await rejected;
+      expect(send).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+  it('completes one DOM action on press and acknowledges release without raw mouse delivery', async () => {
+    const wc = guest();
+    const state = {};
+    const point = { button: 'left', clickCount: 1, x: 1, y: 1 };
+    await sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', { ...point, type: 'mousePressed' }, () => {}, state);
+    await sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' }, () => {}, state);
+    expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
+    expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledWith(1001, [{ code: expect.any(String) }], false);
+    expect(wc.debugger.sendCommand).not.toHaveBeenCalled();
+    await expect(sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' }, () => {}, state)).rejects.toThrow(/matching/);
+  });
+  it('refuses gestures, overlap and uncertain replay instead of falling back', async () => {
+    const wc = guest();
+    const state = {};
+    const point = { button: 'left', clickCount: 1, x: 1, y: 1, type: 'mousePressed' };
+    for (const extra of [{ button: 'right' }, { clickCount: 2 }, { modifiers: 2 }, { pointerType: 'pen' }, { x: Infinity }]) {
+      await expect(sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', { ...point, ...extra }, () => {}, state)).rejects.toThrow();
+    }
+    vi.mocked(wc.executeJavaScriptInIsolatedWorld).mockRejectedValueOnce(new Error('uncertain delivery'));
+    await expect(sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', point, () => {}, state)).rejects.toThrow(/uncertain/);
+    await expect(sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', point, () => {}, state)).rejects.toThrow(/already active or failed/);
+    await expect(sendBrowserPageCommand(wc, 'Input.dispatchMouseEvent', { ...point, type: 'mouseReleased' }, () => {}, state)).rejects.toThrow(/matching/);
+    expect(wc.executeJavaScriptInIsolatedWorld).toHaveBeenCalledOnce();
+    expect(wc.debugger.sendCommand).not.toHaveBeenCalled();
+  });
+  it('rejects shortcut, focus escape, and IME keys before delivery', () => {
+    for (const key of ['Tab', 'Escape', 'F1', 'Process', 'Dead']) {
+      expect(() => browserKeyEvents({ type: 'keyDown', key })).toThrow();
+    }
+    for (const modifiers of [1, 2, 4, 16, -1, NaN]) {
+      expect(() => browserKeyEvents({ type: 'keyDown', key: 'a', modifiers })).toThrow();
+    }
+    expect(browserKeyEvents({ type: 'keyDown', key: 'A', text: 'A', modifiers: 8 })).toEqual([
+      { type: 'keyDown', keyCode: 'A', modifiers: ['shift'] }, { type: 'char', keyCode: 'A', modifiers: ['shift'] },
+    ]);
   });
 });

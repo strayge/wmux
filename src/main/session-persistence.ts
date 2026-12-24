@@ -8,7 +8,7 @@ import { createHash } from 'crypto';
 import path from 'path';
 import { getAppDataDir } from '../shared/instance';
 import type { BrowserHistory } from '../shared/browser-history';
-import type { WorktreeMetadata } from '../shared/types';
+import type { SurfaceId, WorktreeMetadata } from '../shared/types';
 import type { TerminalHistoryReference } from '../shared/terminal-history';
 import { terminalSurfaceIds, withoutTerminalHistory } from './session-windows';
 import { isTerminalHistoryReference } from './terminal-history';
@@ -47,6 +47,7 @@ export interface SessionData {
       // The renderer has always written these two; the interface omitting them
       // is what let backupAutoSession drop them without tsc noticing (#145).
       browserUrl?: string;
+      browserSurfaceId?: SurfaceId;
       browserHistory?: BrowserHistory;
       browserWidth?: number;
       browserOpen?: boolean;
@@ -67,6 +68,32 @@ export interface SessionData {
       worktree?: WorktreeMetadata;
     }>;
   }>;
+}
+
+/** Auto-backups and periodic snapshots must preserve the same logical browser identities. */
+function namedWorkspace(w: SessionData['windows'][number]['workspaces'][number]) {
+  return {
+    title: w.title,
+    titleIsDefault: w.titleIsDefault,
+    customColor: w.customColor,
+    pinned: !!w.pinned,
+    shell: w.shell,
+    cwd: w.cwd || '',
+    posixCwd: w.posixCwd || '',
+    splitTree: w.splitTree,
+    browserUrl: w.browserUrl || '',
+    browserSurfaceId: w.browserSurfaceId,
+    browserHistory: w.browserHistory,
+    browserWidth: w.browserWidth,
+    browserOpen: w.browserOpen,
+    browserPanelDocked: w.browserPanelDocked,
+    explorerOpen: w.explorerOpen,
+    explorerDismissed: w.explorerDismissed,
+    explorerWidth: w.explorerWidth,
+    explorerExpanded: w.explorerExpanded,
+    explorerShowHidden: w.explorerShowHidden,
+    worktree: w.worktree,
+  };
 }
 
 export function ensureDirectories(): void {
@@ -165,27 +192,7 @@ export function backupAutoSession(previousVersion: string): AutoSessionBackup | 
     const backup = {
       name: previousVersion ? `${AUTO_BACKUP_PREFIX} v${previousVersion}` : AUTO_BACKUP_PREFIX,
       savedAt: Date.now(),
-      workspaces: workspaces.map(w => ({
-        title: w.title,
-        titleIsDefault: w.titleIsDefault,
-        customColor: w.customColor,
-        pinned: !!w.pinned,
-        shell: w.shell,
-        cwd: w.cwd || '',
-        posixCwd: w.posixCwd || '',
-        splitTree: w.splitTree,
-        browserUrl: w.browserUrl || '',
-        browserHistory: w.browserHistory,
-        browserWidth: w.browserWidth,
-        browserOpen: w.browserOpen,
-        browserPanelDocked: w.browserPanelDocked,
-        explorerOpen: w.explorerOpen,
-        explorerDismissed: w.explorerDismissed,
-        explorerWidth: w.explorerWidth,
-        explorerExpanded: w.explorerExpanded,
-        explorerShowHidden: w.explorerShowHidden,
-        worktree: w.worktree,
-      })),
+      workspaces: workspaces.map(namedWorkspace),
       sidebarWidth: windows[0]?.sidebarWidth ?? 260,
     };
 
@@ -487,27 +494,7 @@ export function writeSessionSnapshot(data: SessionData, at: number = Date.now())
     const snapshot = {
       name,
       savedAt: at,
-      workspaces: workspaces.map(w => ({
-        title: w.title,
-        titleIsDefault: w.titleIsDefault,
-        customColor: w.customColor,
-        pinned: !!w.pinned,
-        shell: w.shell,
-        cwd: w.cwd || '',
-        posixCwd: w.posixCwd || '',
-        splitTree: w.splitTree,
-        browserUrl: w.browserUrl || '',
-        browserHistory: w.browserHistory,
-        browserWidth: w.browserWidth,
-        browserOpen: w.browserOpen,
-        browserPanelDocked: w.browserPanelDocked,
-        explorerOpen: w.explorerOpen,
-        explorerDismissed: w.explorerDismissed,
-        explorerWidth: w.explorerWidth,
-        explorerExpanded: w.explorerExpanded,
-        explorerShowHidden: w.explorerShowHidden,
-        worktree: w.worktree,
-      })),
+      workspaces: workspaces.map(namedWorkspace),
       sidebarWidth: windows[0]?.sidebarWidth ?? 260,
     };
 

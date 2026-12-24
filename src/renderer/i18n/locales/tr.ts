@@ -146,6 +146,9 @@ export const tr: Translation = {
   'pi.error.launcherMissing': 'Kullanıcının yüklediği Pi npm başlatıcısı PATH içinde bulunamadı',
   'pi.error.directoryMissing': 'Native Pi dizini yok',
   'pi.error.unsupportedInstallation': 'Desteklenmeyen Pi npm kurulumu',
+  'browser.blank.title': 'Açık sayfa yok',
+  'browser.blank.hint': 'Yukarıya bir URL girin veya Ayarlar → Tarayıcı bölümünden bir başlangıç sayfası belirleyin.',
+  'settings.browser.defaultUrlHint': 'Çalışma alanının tarayıcı panelinin ilk açıldığı adres. Şema gerektirir (http:// veya https://). Boş sayfa için boş bırakın. Ayrıca ~/.wmux/config.toml içinde [browser] default-url olarak ayarlanabilir.',
   // Ayarlar — pencere çerçevesi
   'settings.title': 'Ayarlar',
   'settings.tab.general': 'Genel',
@@ -400,6 +403,8 @@ export const tr: Translation = {
   'settings.browser.linksSection': 'Bağlantılar',
   'settings.browser.openLinksExternally': 'Bağlantıları sistem tarayıcısında aç',
   'settings.browser.openLinksExternallyHint': 'Terminallerde ve markdown içinde tıklanan bağlantılar wmux paneli yerine varsayılan tarayıcınızda açılır. Ctrl+tıklama her zaman tersini yapar.',
+  'settings.browser.hibernateAfterHint':
+    'Bu süre boyunca görüntülemediğiniz tarayıcı sekmesi veya panelinin sayfa işlemi kapatılır; tekrar görüntülediğinizde sayfa yeniden yüklenir. Geri/İleri geçmişi korunur; kaydırma konumu ve kaydedilmemiş form girişleri korunmaz. `wmux browser` komutları çalışmadan önce sekmeyi uyandırır. 0, tüm tarayıcıları yüklü tutar.',
   'settings.browser.devToolsSection': 'Geliştirici Araçları',
   'settings.browser.devToolsIcon': 'DevTools simgesi',
   'settings.browser.devToolsIcon.default': 'Varsayılan',
@@ -713,6 +718,7 @@ export const tr: Translation = {
   'addressBar.reload': 'Yenile',
   'addressBar.openDevTools': 'Bu sayfa için DevTools\'u aç',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Yalıtılmış tarayıcı başlatılamadı. Bu sekmeyi kapatıp yeni bir sekme açın.',
   // Komut paleti — kenar çubuğu modu değiştirici (kaçırılan metin)
   'palette.modeTrace': 'Mod: TRACE — canlı devre kenar çubuğu',
   'palette.modeClassic': 'Mod: Klasik kenar çubuğu',
@@ -774,7 +780,6 @@ export const tr: Translation = {
   'settings.integration.instructions': 'Aracı talimatları',
   'settings.integration.hooks': 'Durum kancaları',
   'settings.integration.orchestrator': 'Orkestratör eklentisi',
-  'settings.integration.browserMcp': 'MCP için tarayıcı paneli',
   // Kenar çubuğu — kilitli bir aracıya panel dışından yanıt verme (issue #128)
   'workspaceRow.answerSent': 'Gönderildi — bekleniyor…',
   'workspaceRow.answerTitle': 'Bu panele geçmeden yanıtla',

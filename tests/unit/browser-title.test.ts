@@ -6,20 +6,6 @@ import {
   type BrowserTitleSlice,
 } from '../../src/renderer/store/browser-title-slice';
 import { MAX_OSC_TITLE_SURFACES } from '../../src/renderer/store/osc-title-slice';
-import { explicitPageTitle } from '../../src/renderer/components/Browser/BrowserPane';
-
-describe('explicitPageTitle', () => {
-  it('keeps a title the page set', () => {
-    expect(explicitPageTitle('Page A', 'http://127.0.0.1:5208/a')).toBe('Page A');
-  });
-
-  it("drops the title Chromium makes up from an untitled page's URL", () => {
-    expect(explicitPageTitle('127.0.0.1:5208/b', 'http://127.0.0.1:5208/b')).toBe('');
-    expect(explicitPageTitle('example.com', 'https://example.com/')).toBe('');
-    expect(explicitPageTitle('about:blank', 'about:blank')).toBe('');
-  });
-});
-
 function harness() {
   let state = { browserTitles: {} } as BrowserTitleSlice;
   let writes = 0;

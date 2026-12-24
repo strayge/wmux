@@ -103,7 +103,13 @@ Saved native conversations auto-resume independently of terminal restore setting
 
 Open a local dev server or the docs in the browser panel with **Ctrl+Shift+I**. Agents drive it from the CLI: navigate, read the page, click elements and take screenshots, while you watch it happen. Links open in wmux or in your system browser, as set in **Settings → Browser**.
 
-In a browser tab, **Agent** mode shows the Chrome page your agent drives, and you can click and type in it too. The **…** menu opens a new tab or the agent-browser dashboard. If the page pauses, **Reconnect / Continue** checks the session before resuming, without replaying the interrupted command; **Start new session** replaces it with a blank page.
+Each tab and side panel has its own cookies and site storage. Closing it or quitting wmux clears that data. Restoring a tab restores its URL and surface ID, not its login. Authenticated local agents can operate **any** open wmux browser, including tabs in other workspaces.
+
+Install `agent-browser` for automation (`npm install -g agent-browser@0.45.1`). It drives the page you see, not another Chrome instance. Agent clicks are synthetic; some sites require a manual click.
+
+Use `wmux browser list` to find the full `surfaceId`. Pass it with `--surface` for changes to an existing tab, including `eval`. `open` creates a fresh tab and rejects `--surface`. Reads can omit it only if the caller's workspace has one browser. Take a new snapshot after navigation, another snapshot or an idle disconnect. A page can replace a control with another of the same name and role, so check the page before repeating an action.
+
+**Upgrading:** `--panel` and engine selection are gone. Remove any old wmux DevTools MCP entry pointing to `localhost:9222` from your agent settings. wmux no longer serves that endpoint and another application may use it.
 
 ### Review without leaving the terminal
 
@@ -189,8 +195,10 @@ wmux read-screen --lines 50
 
 # Open a plan or a local preview
 wmux markdown docs/plan.md
-wmux browser open http://localhost:3000
-wmux browser snapshot
+wmux browser open http://localhost:3000  # new tab, returns surfaceId
+wmux browser list
+wmux browser --surface <surfaceId> snapshot
+wmux browser --surface <surfaceId> click <ref>  # copy the entire ref from the latest snapshot
 
 # Notify yourself when a script finishes
 wmux notify "Tests finished"
@@ -243,7 +251,7 @@ The main process lives in `src/main`, the UI in `src/renderer` and the CLI in `s
 
 ### Local macOS build (Apple Silicon, experimental)
 
-Use Git, Node.js 22.12 or newer, npm and Xcode Command Line Tools. macOS includes zsh. Install fish and any agent CLIs separately. Pi can run in a terminal or a Native Pi pane. Only **Agent** browser mode needs `agent-browser` and its browser dependencies.
+Use Git, Node.js 22.12 or newer, npm and Xcode Command Line Tools. macOS includes zsh. Install fish and any agent CLIs separately. Pi can run in a terminal or a Native Pi pane. Manual browsing and tab management work without `agent-browser`.
 
 ```sh
 npm ci

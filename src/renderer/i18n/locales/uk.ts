@@ -146,6 +146,9 @@ export const uk: Translation = {
   'pi.error.launcherMissing': 'Установлений користувачем скрипт запуску Pi з npm не знайдено в PATH',
   'pi.error.directoryMissing': 'Каталог Native Pi не існує',
   'pi.error.unsupportedInstallation': 'Непідтримуване встановлення Pi через npm',
+  'browser.blank.title': 'Немає відкритої сторінки',
+  'browser.blank.hint': 'Введіть адресу вгорі або задайте початкову сторінку в розділі «Параметри → Браузер».',
+  'settings.browser.defaultUrlHint': 'Адреса, яку відкриває панель браузера робочого простору до першого переходу. Потрібна схема (http:// або https://). Залиште порожнім для порожньої сторінки. Також задається в ~/.wmux/config.toml як [browser] default-url.',
   // Налаштування — вікно застосунку
   'settings.title': 'Параметри',
   'settings.tab.general': 'Загальні',
@@ -400,6 +403,7 @@ export const uk: Translation = {
   'settings.browser.linksSection': 'Посилання',
   'settings.browser.openLinksExternally': 'Відкривати посилання в системному браузері',
   'settings.browser.openLinksExternallyHint': 'Натиснуті посилання в терміналах і markdown відкриваються у браузері за умовчанням замість панелі wmux. Ctrl+клац завжди робить навпаки.',
+  'settings.browser.hibernateAfterHint': 'Якщо вкладка або панель браузера прихована впродовж указаного часу, процес сторінки завершується. За наступного показу сторінка завантажується знову. Історія переходів назад/уперед зберігається, позиція прокручування та незбережені дані форм — ні. Команди `wmux browser` пробуджують вкладку перед виконанням. 0 залишає всі сторінки завантаженими.',
   'settings.browser.devToolsSection': 'Інструменти розробника',
   'settings.browser.devToolsIcon': 'Значок DevTools',
   'settings.browser.devToolsIcon.default': 'За замовчуванням',
@@ -713,6 +717,7 @@ export const uk: Translation = {
   'addressBar.reload': 'Перезавантажити',
   'addressBar.openDevTools': 'Відкрити DevTools для цієї сторінки',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Не вдалося запустити ізольований браузер. Закрийте цю вкладку та відкрийте нову.',
   // Палітра команд — перемикання режиму бічної панелі (пропущений текст)
   'palette.modeTrace': 'Режим: TRACE — бічна панель «жива схема»',
   'palette.modeClassic': 'Режим: класична бічна панель',
@@ -774,7 +779,6 @@ export const uk: Translation = {
   'settings.integration.instructions': 'Інструкції для агентів',
   'settings.integration.hooks': 'Хуки стану',
   'settings.integration.orchestrator': 'Плагін оркестратора',
-  'settings.integration.browserMcp': 'Панель браузера для MCP',
   // Бічна панель — відповідь заблокованому агенту поза його панеллю (issue #128)
   'workspaceRow.answerSent': 'Надіслано — очікування…',
   'workspaceRow.answerTitle': 'Відповісти, не перемикаючись на цю панель',

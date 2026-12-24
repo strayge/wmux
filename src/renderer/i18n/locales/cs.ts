@@ -408,6 +408,7 @@ export const cs: Translation = {
   'settings.browser.linksSection': 'Odkazy',
   'settings.browser.openLinksExternally': 'Otevírat odkazy v systémovém prohlížeči',
   'settings.browser.openLinksExternallyHint': 'Kliknuté odkazy v terminálech a markdownu se otevřou ve výchozím prohlížeči místo panelu wmux. Ctrl+kliknutí vždy udělá opak.',
+  'settings.browser.hibernateAfterHint': 'Karta nebo panel prohlížeče, který po tuto dobu nevidíte, ukončí proces stránky a při dalším zobrazení ji znovu načte. Historie Zpět/Vpřed se zachová, pozice posunu a neuložené údaje formulářů ne. Příkazy `wmux browser` kartu před spuštěním probudí. 0 ponechá všechny stránky načtené.',
   'settings.browser.devToolsSection': 'Nástroje pro vývojáře',
   'settings.browser.devToolsIcon': 'Ikona DevTools',
   'settings.browser.devToolsIcon.default': 'Výchozí',
@@ -777,6 +778,7 @@ export const cs: Translation = {
   'addressBar.reload': 'Obnovit',
   'addressBar.openDevTools': 'Otevřít DevTools pro tuto stránku',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Izolovaný prohlížeč se nepodařilo spustit. Zavřete tuto kartu a otevřete novou.',
   // Paleta příkazů — přepínač režimu postranního panelu (dodatečný text)
   'palette.modeTrace': 'Režim: TRACE — živý obvod postranního panelu',
   'palette.modeClassic': 'Režim: klasický postranní panel',
@@ -838,7 +840,6 @@ export const cs: Translation = {
   'settings.integration.instructions': 'Instrukce pro agenty',
   'settings.integration.hooks': 'Stavové hooky',
   'settings.integration.orchestrator': 'Plugin orchestrátoru',
-  'settings.integration.browserMcp': 'Panel prohlížeče pro MCP',
   // Postranní panel — odpověď zablokovanému agentovi mimo jeho panel (issue #128)
   'workspaceRow.answerSent': 'Odesláno — čeká se…',
   'workspaceRow.answerTitle': 'Odpovědět bez přepnutí na tento panel',
@@ -993,7 +994,7 @@ export const cs: Translation = {
   // Prohlížeč — úvodní stránka a vývojové servery
   'settings.browser.defaultUrl': 'Úvodní stránka',
   'settings.browser.defaultUrlHint':
-    'Stránka, kterou panel prohlížeče otevře v pracovním prostoru před první navigací. Adresa musí začínat http:// nebo https://. Prázdná hodnota použije úvodní stránku wmux. Lze nastavit také v ~/.wmux/config.toml jako [browser] default-url.',
+    'Stránka, kterou panel prohlížeče otevře v pracovním prostoru před první navigací. Adresa musí začínat http:// nebo https://. Pokud pole nevyplníte, zobrazí se prázdná stránka. Lze nastavit také v ~/.wmux/config.toml jako [browser] default-url.',
   'settings.browser.autoOpenDevServer': 'Automaticky otevírat vývojové servery v panelu prohlížeče',
   'settings.browser.autoOpenDevServerHint':
     'Panel prohlížeče automaticky přejde na vývojový server (Vite, Next, …), jakmile se spustí. Ve výchozím stavu zapnuto. Po vypnutí se nalezené porty nadále zobrazují u pracovního prostoru, ale žádná stránka se sama neotevře. Lze nastavit také v ~/.wmux/config.toml jako [browser] auto-open.',
@@ -1106,33 +1107,8 @@ export const cs: Translation = {
   'settings.workspacePanel.removeCommandLine': 'Odstranit tento řádek',
   'settings.workspacePanel.addCommandLine': 'Přidat řádek',
   'settings.workspacePanel.restoreAppDefault': 'Obnovit výchozí nastavení aplikace',
-  // Prohlížeč — režim webu a ovládání agentem
-  'addressBar.engineGroup': 'Režim prohlížeče',
-  'addressBar.engineWeb': 'web',
-  'addressBar.engineAgent': 'agent',
-  'addressBar.engineWebTitle': 'Procházejte web v tomto panelu. wmux ovládá stránku přímo — nic dalšího se neinstaluje.',
-  'addressBar.engineAgentTitle':
-    'Předejte tuto kartu skutečnému Chromu mimo wmux a zde sledujte, co v něm agent dělá. Vyžaduje jednorázovou instalaci.',
   'browser.blank.title': 'Není otevřená žádná stránka',
   'browser.blank.hint': 'Zadejte adresu URL nahoře nebo nastavte úvodní stránku v Nastavení → Prohlížeč.',
-  'agentBrowser.setupTitle': 'Nechte agenta ovládat skutečný Chrome',
-  'agentBrowser.setupBody':
-    'agent-browser přidělí této kartě skutečný Chrome místo vestavěného panelu: vlastní profily, rozšíření i přístup k webům, které vložený prohlížeč odmítají. Uvidíte živý náhled a chronologický přehled všech příkazů, které agent spouští.',
-  'agentBrowser.setupCost': 'Jednorázové stažení přibližně 240 MB (nástroj a jeho vlastní Chrome).',
-  'agentBrowser.installHint':
-    'Instalace otevře terminálový panel a spustí v něm tyto příkazy, abyste při případných potížích mohli sledovat výstup.',
-  'agentBrowser.installing':
-    'Instalace probíhá v terminálovém panelu níže — sledujte její průběh. Tato karta se po dokončení sama přepne.',
-  'agentBrowser.installFailed':
-    'wmux nemohl otevřít terminálový panel pro instalaci. Spusťte oba výše uvedené příkazy v libovolném terminálu a poté znovu vyberte režim agent.',
-  'agentBrowser.install': 'Nainstalovat',
-  'agentBrowser.waiting': 'Čekání…',
-  'agentBrowser.cancel': 'Zrušit',
-  'agentBrowser.noDashTitle': 'Přehled aktivity se nespustil',
-  'agentBrowser.noDashBody':
-    'Agent z této karty nadále ovládá skutečný Chrome — všechny příkazy prohlížeče fungují. Nedostupný je pouze živý náhled a přehled aktivity na http://127.0.0.1:4848. Tento port může používat jiný program.',
-  'agentBrowser.retry': 'Zkusit znovu',
-  'agentBrowser.backToWeb': 'Zpět do vestavěného prohlížeče',
   // Přehled a navigace agentů — počty bez závislosti na skloňování
   'agentRoster.needYou': 'Čeká na vás: {count}',
   'agentRoster.allBusy': 'Pracuje: {count}',

@@ -1,5 +1,3 @@
-import type { BrowserEngine } from '../../shared/types';
-
 /**
  * Hibernate a browser surface nobody is looking at.
  *
@@ -18,11 +16,8 @@ import type { BrowserEngine } from '../../shared/types';
  * remounting restores them the way a restart does. What is lost is what a
  * restart loses too: scroll position, unsaved form input, a running page.
  *
- * Off by default, because a hibernated surface has no webContents for
- * `wmux browser --surface <id>` or a CDP client to drive until the user shows
- * it again. Never applied while an agent holds a keep-rendering lease on the
- * surface (utils/browser-keep-rendering.ts), and never in agent mode, whose
- * webview is the agent-browser dashboard and owns a remote session.
+ * Off by default. An automation command wakes a sleeping browser without
+ * selecting it. Leases and auth popups keep the guest alive until they finish.
  */
 
 /** Upper bound for the setting, in minutes (one day). */
@@ -44,14 +39,12 @@ export function hibernationDelayMs(s: {
   /** The setting; 0 means off. */
   minutes: number;
   visible: boolean;
-  engine: BrowserEngine;
-  /** An agent is driving this surface (keep-rendering lease). */
+  /** Automation or an auth popup needs this guest to remain alive. */
   keepRendering: boolean;
 }): number | null {
   const minutes = clampHibernateMinutes(s.minutes);
   if (minutes === 0) return null;
   if (s.visible) return null;
-  if (s.engine === 'agent') return null;
   if (s.keepRendering) return null;
   return minutes * 60_000;
 }

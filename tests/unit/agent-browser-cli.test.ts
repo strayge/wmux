@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -7,11 +7,8 @@ import {
   AGENT_BROWSER_NAMES,
   platformBinaryName,
   agentBrowserPath,
-  resetAgentBrowserCache,
   runAgentBrowser,
   unwrapAgentData,
-  observedBrowserReplacement,
-  NEGATIVE_TTL_MS,
 } from '../../src/main/agent-browser-cli';
 
 /** A fake filesystem probe: only the listed absolute paths "exist". */
@@ -114,6 +111,7 @@ describe('resolveAgentBrowserBinary', () => {
 
   it.each([
     '/opt/homebrew/lib/node_modules/agent-browser/bin/agent-browser-darwin-arm64',
+    '/opt/homebrew/lib/node_modules/agent-browser/node_modules/@agent-browser/cli-darwin-arm64/bin/agent-browser',
     '/opt/homebrew/bin/agent-browser',
   ])('finds %s without a shell-provided PATH', (binary) => {
     expect(resolveAgentBrowserBinary({ env: {}, platform: 'darwin', arch: 'arm64', exists: existsIn([binary]) })).toBe(binary);
@@ -243,122 +241,26 @@ describe('resolveAgentBrowserBinary', () => {
   });
 });
 
-describe('agentBrowserPath (memoisation)', () => {
-  beforeEach(() => resetAgentBrowserCache());
-
-  it('does not re-probe on a second call with the same configured value', () => {
-    let calls = 0;
-    const exists = (p: string) => { calls++; return p === 'C:/tools/agent-browser.cmd'; };
-    const deps = { env: {}, platform: 'win32', arch: 'x64', exists };
-
-    const first = agentBrowserPath('C:/tools/agent-browser.cmd', false, deps);
-    const callsAfterFirst = calls;
-    const second = agentBrowserPath('C:/tools/agent-browser.cmd', false, deps);
-
-    expect(second).toBe(first);
-    expect(calls).toBe(callsAfterFirst); // no additional probes on the cache hit
-  });
-
-  it('re-resolves — no `force` needed — when `configured` changes', () => {
-    const exists = (p: string) => p === 'C:/a/agent-browser.cmd' || p === 'C:/b/agent-browser.cmd';
-    const deps = { env: {}, platform: 'win32', arch: 'x64', exists };
-
-    const first = agentBrowserPath('C:/a/agent-browser.cmd', false, deps);
-    expect(norm(first)).toBe('C:/a/agent-browser.cmd');
-
-    // A different `configured` must win even though the caller never asked
-    // for a `force` re-probe — the cache key itself moved.
-    const second = agentBrowserPath('C:/b/agent-browser.cmd', false, deps);
-    expect(norm(second)).toBe('C:/b/agent-browser.cmd');
-  });
-
-  it('force re-probes even when `configured` is unchanged', () => {
-    let installed = false;
-    const exists = (p: string) => installed && p === 'C:/tools/agent-browser.cmd';
-    const deps = { env: {}, platform: 'win32', arch: 'x64', exists };
-
-    const beforeInstall = agentBrowserPath('C:/tools/agent-browser.cmd', false, deps);
-    expect(beforeInstall).toBeNull();
-
-    installed = true; // binary appears at the SAME configured location
-    const stillCached = agentBrowserPath('C:/tools/agent-browser.cmd', false, deps);
-    expect(stillCached).toBeNull(); // cache hit — same key, no force, no re-probe
-
-    const forced = agentBrowserPath('C:/tools/agent-browser.cmd', true, deps);
-    expect(norm(forced)).toBe('C:/tools/agent-browser.cmd');
-  });
-
-  it('a cached "not installed" lapses after the negative TTL — the install-poll case', () => {
-    // The setup card polls status() every 2s while `npm i -g agent-browser`
-    // runs in a pane. If the memoised null never lapsed, the poll never
-    // flipped, timed out at 15 minutes and offered Install again.
-    let installed = false;
-    let calls = 0;
-    const exists = (p: string) => { calls++; return installed && p === 'C:/tools/agent-browser.cmd'; };
-    const deps = { env: {}, platform: 'win32', arch: 'x64', exists };
-
-    const t0 = 1_000_000;
-    expect(agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 })).toBeNull();
-    const callsAfterFirst = calls;
-
-    // Still inside the TTL: served from cache, the filesystem untouched.
-    agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 + NEGATIVE_TTL_MS - 1 });
-    expect(calls).toBe(callsAfterFirst);
-
-    // The install lands; once the TTL lapses the SAME caller — no `force` —
-    // must see the binary.
-    installed = true;
-    const found = agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 + NEGATIVE_TTL_MS + 1 });
-    expect(norm(found)).toBe('C:/tools/agent-browser.cmd');
-  });
-
-  it('a found path is never re-probed — positive answers do not expire', () => {
-    let gone = false;
-    let calls = 0;
-    const exists = (p: string) => { calls++; return !gone && p === 'C:/tools/agent-browser.cmd'; };
-    const deps = { env: {}, platform: 'win32', arch: 'x64', exists };
-
-    const t0 = 1_000_000;
-    expect(norm(agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 }))).toBe('C:/tools/agent-browser.cmd');
-    const callsAfterFirst = calls;
-
-    // Even a binary that vanished later keeps answering from cache; a
-    // disappearance shows up as spawnFailed on the next RUN, not as a probe.
-    gone = true;
-    const still = agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 + 60_000 });
-    expect(calls).toBe(callsAfterFirst);
-    expect(norm(still)).toBe('C:/tools/agent-browser.cmd');
-  });
-
-  it('resetAgentBrowserCache expires a negative answer immediately, without waiting out the TTL', () => {
-    let installed = false;
-    const exists = (p: string) => installed && p === 'C:/tools/agent-browser.cmd';
-    const deps = { env: {}, platform: 'win32', arch: 'x64', exists };
-
-    const t0 = 1_000_000;
-    expect(agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 })).toBeNull();
-
-    installed = true;
-    resetAgentBrowserCache();
-    const found = agentBrowserPath('C:/tools/agent-browser.cmd', false, { ...deps, now: t0 + 1 });
-    expect(norm(found)).toBe('C:/tools/agent-browser.cmd');
-  });
+it.each([
+  'C:/npm/node_modules/agent-browser/node_modules/@agent-browser/cli-win32-x64-msvc/bin/agent-browser.exe',
+  'C:/npm/node_modules/@agent-browser/cli-win32-x64-msvc/bin/agent-browser.exe',
+])('finds current Windows npm installs without a .cmd shim: %s', file => {
+  const binary = resolveAgentBrowserBinary({ platform: 'win32', arch: 'x64', env: { Path: 'C:/npm' }, exists: existsIn([file]) });
+  expect(norm(binary)).toBe(file);
 });
 
 describe.skipIf(process.platform === 'win32')('configured native executable permissions', () => {
   it('requires an executable regular file without launching it or falling back', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-ab-perms-'));
     const file = path.join(dir, 'agent-browser');
-    const deps = { env: { HOME: dir }, platform: 'darwin', arch: 'arm64' };
     try {
       fs.writeFileSync(file, 'fixture', { mode: 0o600 });
-      expect(agentBrowserPath(file, true, deps)).toBeNull();
+      expect(agentBrowserPath(file)).toBeNull();
       fs.chmodSync(file, 0o700);
-      expect(agentBrowserPath(file, true, deps)).toBe(file);
-      expect(agentBrowserPath(dir, true, deps)).toBeNull();
-      expect(agentBrowserPath(path.join(dir, 'missing'), true, deps)).toBeNull();
+      expect(agentBrowserPath(file)).toBe(file);
+      expect(agentBrowserPath(dir)).toBeNull();
+      expect(agentBrowserPath(path.join(dir, 'missing'))).toBeNull();
     } finally {
-      resetAgentBrowserCache();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -375,7 +277,7 @@ describe('runAgentBrowser', () => {
   });
 
   it('a binary path that does not exist is ok:false, spawnFailed:true', async () => {
-    const result = await runAgentBrowser('C:/definitely/does/not/exist/agent-browser-win32-x64.exe', ['status']);
+    const result = await runAgentBrowser('C:/definitely/does/not/exist/agent-browser-win32-x64.exe', ['--version']);
     expect(result.ok).toBe(false);
     expect(result.spawnFailed).toBe(true);
   });
@@ -442,29 +344,47 @@ describe('runAgentBrowser', () => {
     expect(Date.now() - started).toBeLessThan(5000);
   });
 
-  it('merges an env override over the inherited environment', async () => {
+  it('can replace inherited configuration and pin an isolated working directory', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-ab-env-'));
+    process.env.WMUX_DRIVER_ENV_SENTINEL = 'must-not-inherit';
+    try {
+      const result = await runAgentBrowser(process.execPath,
+        ['-e', 'process.stdout.write(JSON.stringify({ value: process.env.ONLY_EXPLICIT, leaked: process.env.WMUX_DRIVER_ENV_SENTINEL, cwd: process.cwd() }))'],
+        10000, { ONLY_EXPLICIT: 'yes' }, { replaceEnv: true, cwd: dir });
+      expect(result.data).toEqual({ value: 'yes', cwd: fs.realpathSync(dir) });
+    } finally {
+      delete process.env.WMUX_DRIVER_ENV_SENTINEL;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('merges explicit env overrides when replacement is not requested', async () => {
     const result = await runAgentBrowser(
       process.execPath,
-      ['-e', 'process.stdout.write(JSON.stringify({ port: process.env.AGENT_BROWSER_STREAM_PORT, hasPath: !!(process.env.PATH || process.env.Path) }))'],
+      ['-e', 'process.stdout.write(JSON.stringify({ value: process.env.WMUX_TEST_VALUE, hasPath: !!(process.env.PATH || process.env.Path) }))'],
       10000,
-      { AGENT_BROWSER_STREAM_PORT: '9300' },
+      { WMUX_TEST_VALUE: 'override' },
     );
-    // The child still needs the inherited environment to find its own runtime,
-    // so the override must MERGE rather than replace.
-    expect(result.data).toEqual({ port: '9300', hasPath: true });
+    expect(result.data).toEqual({ value: 'override', hasPath: true });
   });
-});
 
-describe('observedBrowserReplacement', () => {
-  it('uses only explicit operation flags in the unwrapped native payload', () => {
-    for (const flag of ['launched', 'relaunchedBrowser', 'restartedBackground']) {
-      expect(observedBrowserReplacement({ data: { success: true, data: { lifecycle: { [flag]: true } } } })).toBe(true);
-    }
-    for (const data of [null, {}, { lifecycle: { launched: 'true' } },
-      { lifecycle: { launched: false }, effectiveLaunch: { browserLaunched: true } },
-      { effectiveLaunch: { browserLaunched: true }, browserId: 18446744073709551615 }]) {
-      expect(observedBrowserReplacement({ data })).toBe(false);
-    }
+  it('decodes UTF-8 bytes split across stdout and stderr chunks independently', async () => {
+    const script = [
+      'const out = Buffer.from(JSON.stringify({ text: "😀 café" }));',
+      'const err = Buffer.from("错误 😀");',
+      'process.stdout.write(out.subarray(0, 11));',
+      'process.stderr.write(err.subarray(0, 1));',
+      'setTimeout(() => {',
+      '  process.stdout.write(out.subarray(11, 12));',
+      '  process.stderr.write(err.subarray(1, 2));',
+      '  setTimeout(() => { process.stdout.end(out.subarray(12)); process.stderr.end(err.subarray(2)); }, 40);',
+      '}, 40);',
+    ].join('\n');
+    const result = await runAgentBrowser(process.execPath, ['-e', script]);
+    expect(result.ok).toBe(true);
+    expect(result.stdout).toBe(JSON.stringify({ text: '😀 café' }));
+    expect(result.data).toEqual({ text: '😀 café' });
+    expect(result.stderr).toBe('错误 😀');
   });
 });
 

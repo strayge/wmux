@@ -146,6 +146,9 @@ export const pt: Translation = {
   'pi.error.launcherMissing': 'O inicializador npm do Pi instalado pelo usuário não foi encontrado no PATH',
   'pi.error.directoryMissing': 'O diretório do Native Pi não existe',
   'pi.error.unsupportedInstallation': 'Instalação do Pi via npm não compatível',
+  'browser.blank.title': 'Nenhuma página aberta',
+  'browser.blank.hint': 'Digite um URL acima ou defina uma página inicial em Configurações → Navegador.',
+  'settings.browser.defaultUrlHint': 'Página que o painel do navegador de um espaço de trabalho abre antes de visitar qualquer site. Exige um esquema (http:// ou https://). Deixe vazio para uma página em branco. Também pode ser definido em ~/.wmux/config.toml como [browser] default-url.',
   'voice.starting': 'Verificando ChatGPT e iniciando o microfone…',
   'settings.tab.voice': 'Voz',
   'voice.enable': "Ativar o ditado do ChatGPT",
@@ -426,6 +429,9 @@ export const pt: Translation = {
   'settings.browser.linksSection': 'Ligações',
   'settings.browser.openLinksExternally': 'Abrir ligações no navegador do sistema',
   'settings.browser.openLinksExternallyHint': 'As ligações clicadas em terminais e markdown abrem no seu navegador predefinido em vez do painel do wmux. Ctrl+clique faz sempre o contrário.',
+  'settings.browser.hibernateAfterHint':
+    'Após esse tempo sem visualizar uma aba ou painel do navegador, o processo da página é encerrado e a página é recarregada quando você a exibe novamente. O histórico Voltar/Avançar é mantido, mas a posição de rolagem e os dados de formulários não salvos são perdidos. Os comandos `wmux browser` reativam a aba antes de executar. 0 mantém todos os navegadores carregados.',
+  'browser.profileError': 'Não foi possível iniciar um navegador isolado. Feche esta aba e abra uma nova.',
   'settings.browser.devToolsSection': 'Ferramentas de desenvolvedor',
   'settings.browser.devToolsIcon': 'Ícone do DevTools',
   'settings.browser.devToolsIcon.default': 'Padrão',
@@ -800,7 +806,6 @@ export const pt: Translation = {
   'settings.integration.instructions': 'Instruções para agentes',
   'settings.integration.hooks': 'Hooks de status',
   'settings.integration.orchestrator': 'Plugin orquestrador',
-  'settings.integration.browserMcp': 'Painel do navegador para MCP',
   // Sidebar — responder a um agente bloqueado sem sair do seu painel (issue #128)
   'workspaceRow.answerSent': 'Enviado — aguardando…',
   'workspaceRow.answerTitle': 'Responder sem alternar para este painel',

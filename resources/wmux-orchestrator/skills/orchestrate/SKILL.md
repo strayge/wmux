@@ -379,7 +379,8 @@ Use this format:
 If an agent's mission involves driving the wmux **browser panel** (web testing, SPA interaction,
 form filling), append the contents of
 `$PLUGIN_ROOT/skills/orchestrate/references/browser-driving.md` to its prompt — it documents the
-CLI's sharp edges (eval scoping, ref format, framework-specific input recipes).
+CLI's sharp edges (full surface IDs, isolated embedded tabs, expiring refs and
+unknown-outcome safety). No browser MCP/global CDP setup is needed.
 
 ### 6d. Create wmux layout (if available)
 

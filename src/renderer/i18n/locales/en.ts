@@ -515,7 +515,7 @@ export const en = {
   // Start page (issue #212)
   'settings.browser.defaultUrl': 'Start page',
   'settings.browser.defaultUrlHint':
-    'Where a workspace\'s browser panel opens before it has been anywhere. Needs a scheme (http:// or https://). Leave empty for wmux\'s own page. Also settable in ~/.wmux/config.toml as [browser] default-url.',
+    'Where a workspace\'s browser panel opens before it has been anywhere. Needs a scheme (http:// or https://). Leave empty for a blank page. Also settable in ~/.wmux/config.toml as [browser] default-url.',
   'settings.browser.autoOpenDevServer': 'Auto-open dev servers in the browser panel',
   'settings.browser.autoOpenDevServerHint':
     'When on, the browser panel navigates to a dev server (Vite, Next, …) on its own the moment one starts. On by default — turn it off and detected ports are still shown on the workspace row, but nothing opens without you. Also settable in ~/.wmux/config.toml as [browser] auto-open.',
@@ -526,7 +526,7 @@ export const en = {
   'settings.browser.memorySection': 'Memory',
   'settings.browser.hibernateAfter': 'Hibernate hidden browsers after (minutes)',
   'settings.browser.hibernateAfterHint':
-    'A browser tab or panel you have not looked at for this long closes its page process, and reloads its page when you show it again. Back/Forward survive; scroll position and unsaved form input do not. While hibernated, `wmux browser` commands cannot reach it. 0 keeps every browser loaded.',
+    'A browser tab or panel you have not looked at for this long closes its page process, and reloads its page when you show it again. Back/Forward survive; scroll position and unsaved form input do not. `wmux browser` commands wake the tab before running. 0 keeps every browser loaded.',
   'settings.browser.devToolsSection': 'Developer Tools',
   'settings.browser.devToolsIcon': 'DevTools icon',
   'settings.browser.devToolsIcon.default': 'Default',
@@ -1088,32 +1088,9 @@ export const en = {
   'addressBar.reload': 'Reload',
   'addressBar.openDevTools': 'Open DevTools for this page',
   'addressBar.devTools': 'DevTools',
-  // Browser panel — engine toggle and the agent-browser setup card.
-  // Most users have never heard of agent-browser, so every string here says
-  // what it does rather than what it is called.
-  'addressBar.engineGroup': 'Browser engine',
-  'addressBar.engineWeb': 'web',
-  'addressBar.engineAgent': 'agent',
-  'addressBar.engineWebTitle': 'Browse in this panel. wmux drives the page itself — no extra install.',
-  'addressBar.engineAgentTitle': 'Hand this tab to a real Chrome outside wmux, and watch what your agent does to it here. Needs a one-time install.',
-  'browser.agent.connected': 'Page connected',
-  'browser.agent.disconnected': 'Page disconnected',
-  'browser.agent.connecting': 'Connecting to page…',
-  'browser.agent.waitingFrame': 'Waiting for page frame…',
-  'browser.agent.decodeError': 'Could not decode the page stream. Open dashboard or reconnect to continue.',
-  'browser.agent.pageInput': 'Agent browser page input',
-  'browser.agent.menu': 'Browser menu',
-  'browser.agent.newTab': 'New tab',
-  'browser.agent.closeTab': 'Close tab',
-  'browser.agent.tabs': 'Browser tabs',
-  'browser.agent.showDashboard': 'Show dashboard',
-  'browser.agent.returnToPage': 'Return to page',
-  'browser.agent.dismissError': 'Dismiss',
-  'browser.agent.reconnect': 'Reconnect / Continue',
-  'browser.agent.startNew': 'Start new session',
-  'browser.agent.starting': 'Starting browser session…',
   // A browser surface with no page yet (#232). wmux used to answer this with its
   // own GitHub repo, which it then remembered as if the user had chosen it.
+  'browser.profileError': 'Could not start an isolated browser. Close this tab and open a new one.',
   'browser.blank.title': 'No page open',
   'browser.blank.hint': 'Type a URL above, or set a start page in Settings → Browser.',
   // The browser panel's right-click menu (#439). Chrome's wording, so the
@@ -1132,19 +1109,6 @@ export const en = {
   'browser.menu.forward': "Forward",
   'browser.menu.reload': "Reload",
   'browser.menu.inspect': "Inspect",
-  'agentBrowser.setupTitle': 'Let your agent drive a real Chrome',
-  'agentBrowser.setupBody': 'agent-browser gives this tab a real Chrome instead of the built-in panel: real profiles, real extensions, sites that refuse an embedded browser. You watch a live viewport and a chronological feed of every command your agent runs.',
-  'agentBrowser.setupCost': 'One-time download of about 240 MB (the tool plus its own Chrome).',
-  'agentBrowser.installHint': 'Install opens a terminal pane and runs these there, so you can read the output if anything goes wrong.',
-  'agentBrowser.installing': 'Installing in the terminal pane below — watch it there. This tab switches over on its own when it finishes.',
-  'agentBrowser.installFailed': 'wmux could not open a terminal pane for the install. Run the two commands above in any terminal, then switch back to agent.',
-  'agentBrowser.install': 'Install',
-  'agentBrowser.waiting': 'Waiting…',
-  'agentBrowser.cancel': 'Cancel',
-  'agentBrowser.noDashTitle': 'The activity viewer did not start',
-  'agentBrowser.noDashBody': 'Your agent still drives a real Chrome from this tab — every browser command works. Only the live viewport and activity feed, which run on http://127.0.0.1:4848, are unavailable. Something else may be using that port.',
-  'agentBrowser.retry': 'Try again',
-  'agentBrowser.backToWeb': 'Back to the built-in browser',
   // Command palette — sidebar-mode toggle (stray miss)
   'palette.modeTrace': 'Mode: TRACE — live circuit sidebar',
   'palette.modeClassic': 'Mode: Classic sidebar',
@@ -1206,7 +1170,6 @@ export const en = {
   'settings.integration.instructions': 'Agent instructions',
   'settings.integration.hooks': 'Status hooks',
   'settings.integration.orchestrator': 'Orchestrator plugin',
-  'settings.integration.browserMcp': 'Browser panel for MCP',
   // Sidebar — answering a blocked agent from outside its pane (issue #128)
   'workspaceRow.answerSent': 'Sent — waiting…',
   'workspaceRow.answerTitle': 'Answer without switching to this pane',

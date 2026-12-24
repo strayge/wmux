@@ -58,7 +58,7 @@ export default function BrowserSettings() {
       <p className="settings-hint">
         {t(
           'settings.browser.defaultUrlHint',
-          'Where a workspace\'s browser panel opens before it has been anywhere. Needs a scheme (http:// or https://). Leave empty for wmux\'s own page. Also settable in ~/.wmux/config.toml as [browser] default-url.',
+          'Where a workspace\'s browser panel opens before it has been anywhere. Needs a scheme (http:// or https://). Leave empty for a blank page. Also settable in ~/.wmux/config.toml as [browser] default-url.',
         )}
       </p>
 

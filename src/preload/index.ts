@@ -1,9 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import * as os from 'os';
+import { installBrowserInputFocusGuard } from './browser-input-focus';
 import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, type UpdateTriggerResult,
   type KeepAwakeMode, type KeepAwakeState, type AppLockResult, type AppLockState, type SessionSaveRequest,
   type WorktreeCloseMode, type WorktreeInspectResult, type WorktreeRemoveResult,
-  type AgentViewerBridge, type AgentViewerEvent, type AgentInventory,
+  type AgentInventory,
   type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
 import { createIdDispatcher } from '../shared/id-dispatcher';
@@ -18,6 +19,8 @@ import type {
   RemoteConsoleStatus,
   RemoteRendererRequest,
 } from '../shared/remote-console-config';
+
+if (typeof window !== 'undefined') installBrowserInputFocusGuard();
 
 const remoteConsole: RemoteConsoleBridge = {
   getState: () => ipcRenderer.invoke(IPC_CHANNELS.REMOTE_CONSOLE_GET_STATE),
@@ -195,6 +198,13 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   },
   browser: {
+    onProfilePin: (callback: (surfaceId: string, pinned: boolean) => void) => {
+      const listener = (_event: unknown, surfaceId: string, pinned: boolean) => callback(surfaceId, pinned);
+      ipcRenderer.on(IPC_CHANNELS.BROWSER_PROFILE_PIN, listener);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.BROWSER_PROFILE_PIN, listener); };
+    },
+    prepareProfile: (surfaceId: string): Promise<string> => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_PREPARE_PROFILE, surfaceId),
+    retireProfile: (surfaceId: string): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_RETIRE_PROFILE, surfaceId),
     navigate: (surfaceId: string, url: string) => {
       // Dispatch a custom event that BrowserPane listens for
       window.dispatchEvent(new CustomEvent('wmux:browser-navigate', { detail: { url, surfaceId: surfaceId || undefined } }));
@@ -643,50 +653,6 @@ contextBridge.exposeInMainWorld('wmux', {
   // main; the renderer never names a git sub-command or an argument.
   git: {
     view: (request: unknown) => ipcRenderer.invoke(IPC_CHANNELS.GIT_VIEW, request),
-  },
-  cdp: {
-    attach: (webContentsId: number, surfaceId?: string | null, workspaceId?: string | null) =>
-      ipcRenderer.send(IPC_CHANNELS.CDP_ATTACH, webContentsId, surfaceId, workspaceId),
-    detach: (webContentsId?: number) => ipcRenderer.send(IPC_CHANNELS.CDP_DETACH, webContentsId),
-  },
-  // Which engine backs a browser surface, and the setup flow for the one that
-  // needs an external binary. Separate from `cdp` above: those verbs act on a
-  // surface's engine, these change it.
-  agentViewer: {
-    attach: (surfaceId, token) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_VIEWER_ATTACH, surfaceId, token),
-    reconnect: (surfaceId, previousToken, token) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_VIEWER_RECONNECT, surfaceId, previousToken, token),
-    reportFailure: (surfaceId, token, revision, failure) => ipcRenderer.send(IPC_CHANNELS.AGENT_VIEWER_FAILURE, surfaceId, token, revision, failure),
-    detach: (surfaceId, token) => ipcRenderer.send(IPC_CHANNELS.AGENT_VIEWER_DETACH, surfaceId, token),
-    ack: (surfaceId, token, id, drawn) => ipcRenderer.send(IPC_CHANNELS.AGENT_VIEWER_ACK, surfaceId, token, id, drawn),
-    input: (surfaceId, token, revision, input) => ipcRenderer.send(IPC_CHANNELS.AGENT_VIEWER_INPUT, surfaceId, token, revision, input),
-    action: (surfaceId, token, revision, action) => ipcRenderer.invoke(IPC_CHANNELS.AGENT_VIEWER_ACTION, surfaceId, token, revision, action),
-    onEvent: (callback) => {
-      const handler = (_event: Electron.IpcRendererEvent, event: AgentViewerEvent) => callback(event);
-      ipcRenderer.on(IPC_CHANNELS.AGENT_VIEWER_EVENT, handler);
-      return () => { ipcRenderer.removeListener(IPC_CHANNELS.AGENT_VIEWER_EVENT, handler); };
-    },
-  } satisfies AgentViewerBridge,
-  agentBrowser: {
-    /** `{ installed, dashboardAvailable }` — asked whenever a pane enters agent mode. */
-    status: (): Promise<{ installed: boolean; dashboardAvailable: boolean }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_BROWSER_STATUS),
-    /**
-     * Start this surface's session. `currentUrl` carries the page the <webview>
-     * was showing so the flip is not a navigation back to nothing.
-     * `{ installed: false }` is a normal answer, not a failure — it is the
-     * renderer's cue to show the setup card.
-     */
-    enable: (
-      surfaceId: string,
-      currentUrl?: string,
-    ): Promise<{ installed: boolean; dashboardUrl?: string; sessionName?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_BROWSER_ENABLE, surfaceId, currentUrl),
-    /** Web teardown returns the URL; explicit restart skips readback and rejects a failed close so it can be retried. */
-    disable: (surfaceId: string, forRestart?: boolean): Promise<{ url?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_BROWSER_DISABLE, surfaceId, forRestart),
-    /** Open a terminal pane running the install, so its output is readable. */
-    install: (): Promise<{ started: boolean }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_BROWSER_INSTALL),
   },
   window: {
     create: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_CREATE),

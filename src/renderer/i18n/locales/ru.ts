@@ -146,6 +146,9 @@ export const ru: Translation = {
   'pi.error.launcherMissing': 'Установленный пользователем скрипт запуска Pi из npm не найден в PATH',
   'pi.error.directoryMissing': 'Каталог Native Pi не существует',
   'pi.error.unsupportedInstallation': 'Неподдерживаемая установка Pi через npm',
+  'browser.blank.title': 'Нет открытой страницы',
+  'browser.blank.hint': 'Введите адрес вверху или задайте начальную страницу в разделе «Настройки → Браузер».',
+  'settings.browser.defaultUrlHint': 'Адрес, который открывает панель браузера рабочей области до первого перехода. Нужна схема (http:// или https://). Оставьте пустым для пустой страницы. Также задаётся в ~/.wmux/config.toml как [browser] default-url.',
   // Настройки — окно приложения
   'settings.title': 'Настройки',
   'settings.tab.general': 'Основные',
@@ -400,6 +403,7 @@ export const ru: Translation = {
   'settings.browser.linksSection': 'Ссылки',
   'settings.browser.openLinksExternally': 'Открывать ссылки в системном браузере',
   'settings.browser.openLinksExternallyHint': 'Ссылки, нажатые в терминалах и markdown, открываются в браузере по умолчанию вместо панели wmux. Ctrl+щелчок всегда делает наоборот.',
+  'settings.browser.hibernateAfterHint': 'Если вкладка или панель браузера скрыта указанное время, процесс страницы завершается. При следующем показе страница загружается заново. История переходов назад/вперёд сохраняется, позиция прокрутки и несохранённые данные форм — нет. Команды `wmux browser` пробуждают вкладку перед выполнением. 0 оставляет все страницы загруженными.',
   'settings.browser.devToolsSection': 'Инструменты разработчика',
   'settings.browser.devToolsIcon': 'Значок DevTools',
   'settings.browser.devToolsIcon.default': 'По умолчанию',
@@ -713,6 +717,7 @@ export const ru: Translation = {
   'addressBar.reload': 'Перезагрузить',
   'addressBar.openDevTools': 'Открыть DevTools для этой страницы',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Не удалось запустить изолированный браузер. Закройте эту вкладку и откройте новую.',
   // Палитра команд — переключение режима боковой панели (пропущенный текст)
   'palette.modeTrace': 'Режим: TRACE — боковая панель «живая схема»',
   'palette.modeClassic': 'Режим: классическая боковая панель',
@@ -774,7 +779,6 @@ export const ru: Translation = {
   'settings.integration.instructions': 'Инструкции для агентов',
   'settings.integration.hooks': 'Хуки состояния',
   'settings.integration.orchestrator': 'Плагин оркестратора',
-  'settings.integration.browserMcp': 'Панель браузера для MCP',
   // Боковая панель — ответ агенту извне его панели (issue #128)
   'workspaceRow.answerSent': 'Отправлено — ожидание…',
   'workspaceRow.answerTitle': 'Ответить, не переключаясь на эту панель',

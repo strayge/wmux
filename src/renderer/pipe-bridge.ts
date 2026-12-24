@@ -13,7 +13,8 @@ import { selectWorkspaceLabels } from './components/SplitPane/use-osc-title';
 import { openLinkFromBridge } from './utils/open-link';
 import { readScreenReport } from './utils/screen-report';
 import { grantKeepRendering } from './utils/browser-keep-rendering';
-import { PaneId, SurfaceId, WorkspaceId, SurfaceType, engineOf, type BrowserEngine, type WorkspaceLayout, type WorktreeMetadata } from '../shared/types';
+import { newBrowserTabPane } from './utils/open-in-browser';
+import { PaneId, SurfaceId, WorkspaceId, SurfaceType, type WorkspaceLayout, type WorktreeMetadata } from '../shared/types';
 import { promptSummary, type PromptEntry, type PromptSource } from './store/prompt-slice';
 import { v4 as uuid } from 'uuid';
 import { buildManifestTree, describeWorkspaceTree, type ManifestWorkspaceSpec } from './store/manifest-tree';
@@ -22,6 +23,7 @@ import { isPosixPath } from '../shared/paths';
 import { normalizeIndicator } from '../shared/workspace-indicator';
 import { currentWorkspace, listPanes, listSurfaces, listWorkspaces, locateSurface } from '../shared/topology';
 import { startTopologyPublisher } from './topology-publisher';
+import { getSurfaceLabel } from './components/SplitPane/surface-label';
 
 /** Non-hook context (bridges the main process to the store) — reads the current language directly. */
 const bridgeT = (key: TranslationKey, fallback?: string): string =>
@@ -168,20 +170,6 @@ export function initPipeBridge(): void {
 
   w.__wmux_listWorkspaces = () => listWorkspaces(useStore.getState());
 
-  // Which workspace owns a given surface? Used by main to route browser commands
-  // to a browser pane in the *caller agent's* workspace (issue #62). Returns the
-  // active workspace id as a fallback when the surface isn't found.
-  w.__wmux_getWorkspaceIdForSurface = (surfaceId: string) => {
-    const store = useStore.getState();
-    for (const ws of store.workspaces) {
-      for (const paneId of getAllPaneIds(ws.splitTree)) {
-        const leaf = findLeaf(ws.splitTree, paneId);
-        if (leaf?.surfaces?.some(s => s.id === surfaceId)) return ws.id;
-      }
-    }
-    return store.activeWorkspaceId ?? null;
-  };
-
   // The caller's OWN workspace, identity included. Main injects the workspace
   // id it resolved from the caller's WMUX_SURFACE_ID (callerScoped), so there
   // is deliberately NO fallback to the active workspace here: an agent in a
@@ -191,100 +179,49 @@ export function initPipeBridge(): void {
   w.__wmux_currentWorkspace = (workspaceId: string, surfaceId: string) =>
     currentWorkspace(useStore.getState(), workspaceId, surfaceId);
 
-  // Panel guests are not split-tree surfaces. Reveal only on an explicit open;
-  // revealing a background workspace's panel must not select that workspace.
-  w.__wmux_browserPanelTarget = (workspaceId: string | undefined, reveal: boolean, caller?: string) => {
-    // A terminal may have moved or closed since main located its window.
-    if (caller && (!workspaceId || w.__wmux_locateSurface(caller)?.workspaceId !== workspaceId)) {
-      return { error: 'The caller no longer belongs to this workspace.' };
-    }
+  /** Read logical tabs, including sleeping tabs, without waking or selecting them. */
+  w.__wmux_listBrowsers = () => {
     const store = useStore.getState();
-    const ws = store.workspaces.find((item) => item.id === (workspaceId ?? store.activeWorkspaceId));
-    if (!ws) return { error: 'No workspace is available for the browser panel.' };
-    if (ws.browserPanelDocked) return { error: 'The browser panel is docked. Target its pane with --surface instead.' };
-    if (!ws.browserOpen) {
-      if (!reveal) return { error: 'The browser panel is closed. Use wmux browser --panel open <url> first.' };
-      // CDP attaches on dom-ready. Don't wait for an old page or its saved
-      // history to load before the requested navigation can even start.
-      store.updateWorkspaceMetadata(ws.id, { browserOpen: true, browserPanelStartBlank: true });
-    }
-    return { surfaceId: `browser-${ws.id}` };
-  };
-
-  // All browser surface ids in a workspace. Main adopts an unbound one for a
-  // caller (or creates a fresh pane) so each agent gets its own browser (#62).
-  w.__wmux_listBrowserSurfaces = (workspaceId: string) => {
-    const store = useStore.getState();
-    const ws = store.workspaces.find(x => x.id === workspaceId);
-    if (!ws) return [];
-    const ids: string[] = [];
-    for (const paneId of getAllPaneIds(ws.splitTree)) {
-      const leaf = findLeaf(ws.splitTree, paneId);
-      for (const s of leaf?.surfaces ?? []) {
-        if (s.type === 'browser') ids.push(s.id);
-      }
-    }
-    return ids;
-  };
-
-  /**
-   * Which engine backs a browser surface — `web` (the Electron <webview>) or
-   * `agent` (vercel-labs agent-browser driving a real Chrome).
-   *
-   * The split tree lives here, in the Zustand store, and main has no copy of
-   * it, so main asks this before routing any `browser.*` verb (see
-   * `engineForSurface` in v2-browser.ts).
-   *
-   * An UNKNOWN surface answers `web`, and that is the safe answer rather than a
-   * lazy one: `web` needs no external binary and can always render, so a stale
-   * id, a surface on another window, or a race against a pane being created can
-   * only ever degrade to today's behaviour. Read through `engineOf` rather than
-   * off the raw field so a corrupt persisted value (the session file is
-   * user-editable) degrades identically here and in main.
-   */
-  w.__wmux_getBrowserEngine = (surfaceId: string): BrowserEngine => {
-    const store = useStore.getState();
+    const rows: Array<{ surfaceId: string; title: string; url: string; workspaceId: string; workspaceName: string; panel?: boolean }> = [];
     for (const ws of store.workspaces) {
       for (const paneId of getAllPaneIds(ws.splitTree)) {
         const leaf = findLeaf(ws.splitTree, paneId);
-        const surface = leaf?.surfaces?.find(s => s.id === surfaceId);
-        if (surface) return engineOf(surface);
+        for (const surface of leaf?.surfaces ?? []) {
+          if (surface.type !== 'browser') continue;
+          rows.push({ surfaceId: surface.id, title: getSurfaceLabel(surface, undefined, ws.shell, bridgeT, undefined, store.browserTitles[surface.id]?.title), url: surface.url ?? 'about:blank', workspaceId: ws.id, workspaceName: ws.title });
+        }
+      }
+      if (ws.browserSurfaceId && !ws.browserPanelDocked) {
+        const surface = { id: ws.browserSurfaceId, type: 'browser' as const, url: ws.browserUrl };
+        rows.push({ surfaceId: surface.id, title: getSurfaceLabel(surface, undefined, ws.shell, bridgeT, undefined, store.browserTitles[surface.id]?.title), url: surface.url ?? 'about:blank', workspaceId: ws.id, workspaceName: ws.title, panel: true });
       }
     }
-    return 'web';
+    return rows;
   };
 
-  /**
-   * Flip a browser surface's engine. Returns whether it took.
-   *
-   * Refuses a non-browser surface outright instead of writing the field
-   * anyway: `engineOf` would ignore `browserEngine` on a terminal surface, so
-   * the write would persist a value that reads back as `web` forever — a
-   * mutation that "succeeds" while changing nothing, which is the #143 failure
-   * mode.
-   */
-  w.__wmux_setBrowserEngine = (surfaceId: string, engine: BrowserEngine): boolean => {
+  /** A stale caller never inherits the active workspace. */
+  w.__wmux_browserWorkspace = (caller?: string, workspaceId?: string) => {
     const store = useStore.getState();
-    for (const ws of store.workspaces) {
-      for (const paneId of getAllPaneIds(ws.splitTree)) {
-        const leaf = findLeaf(ws.splitTree, paneId);
-        const surface = leaf?.surfaces?.find(s => s.id === surfaceId);
-        if (!surface) continue;
-        if (surface.type !== 'browser') return false;
-        store.updateSurface(ws.id, paneId, surfaceId as SurfaceId, { browserEngine: engine });
-        return true;
-      }
-    }
-    return false;
+    const id = workspaceId ?? (caller ? w.__wmux_locateSurface(caller)?.workspaceId : store.activeWorkspaceId);
+    const ws = store.workspaces.find(item => item.id === id);
+    return ws ? { workspaceId: ws.id } : null;
   };
 
-  /**
-   * An agent just drove this browser surface: keep it painting for `ms` even
-   * while it is hidden (utils/browser-keep-rendering.ts). Answers true so main
-   * knows the lease was taken; any id is accepted, because the browser panel's
-   * `browser-<workspace>` surfaces are not in the split tree.
-   */
+  /** Open always creates a fresh browser, even when the same URL is already visible. */
+  w.__wmux_openBrowser = (workspaceId: string, url: string, caller?: string) => {
+    const store = useStore.getState();
+    const ws = store.workspaces.find(item => item.id === workspaceId);
+    if (!ws) return { error: 'Workspace no longer exists' };
+    if (caller && w.__wmux_locateSurface(caller)?.workspaceId !== ws.id) return { error: 'Caller no longer belongs to this workspace' };
+    const paneId = newBrowserTabPane(ws.splitTree);
+    if (!paneId) return { error: 'No unlocked pane in workspace' };
+    const surfaceId = store.addSurface(ws.id, paneId, 'browser', { url });
+    return surfaceId ? { surfaceId, workspaceId: ws.id } : { error: 'Could not create browser tab' };
+  };
+
+  /** A stale request must not revive a closed browser. */
   w.__wmux_keepBrowserRendering = (surfaceId: string, ms: number): boolean => {
+    if (!w.__wmux_listBrowsers().some((row: { surfaceId: string }) => row.surfaceId === surfaceId)) return false;
     grantKeepRendering(surfaceId, ms);
     return true;
   };

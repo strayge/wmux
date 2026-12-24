@@ -323,11 +323,7 @@ function sendV2(
   params: Record<string, any> = {},
   timeoutMs: number = DEFAULT_V2_TIMEOUT_MS,
 ): Promise<any> {
-  // Every command carries the caller's surface (WMUX_SURFACE_ID). Browser
-  // commands use it to route each agent to its OWN browser pane, so concurrent
-  // agents no longer share and clobber one browser window (issue #62); the
-  // workspace/pane/surface commands use it to answer about the window the
-  // calling shell actually lives in rather than an arbitrary one (issue #141).
+  // Caller identifies workspace context, never an implicit mutation target.
   if (params.caller === undefined && process.env.WMUX_SURFACE_ID) {
     params = { ...params, caller: process.env.WMUX_SURFACE_ID };
   }
@@ -342,8 +338,10 @@ function sendV2(
       client.destroy();
       reject(new Error(timeoutMessage(method, deadlineMs)));
     }, deadlineMs);
+    // Long browser snapshots and evaluation results can split UTF-8 characters across reads.
+    client.setEncoding('utf8');
     client.on('data', (chunk) => {
-      data += chunk.toString();
+      data += chunk;
       if (data.includes('\n')) {
         clearTimeout(timer);
         // destroy(), not end() — see sendV1 for the libuv eof_timeout this dodges.
@@ -404,29 +402,16 @@ function stripFlag(args: string[], name: string): string[] {
 
 const print = (v: any) => console.log(JSON.stringify(v, null, 2));
 
-/**
- * Server-side budgets a browser command can legitimately spend before it is even
- * able to reply. Mirrored from the main process so the CLI can outwait it:
- *
- *   BROWSER_READY_MS   v2-browser.ts readies a browser first — it splits a pane
- *                      and then polls up to 5s for CDP to attach.
- *   CDP_NAVIGATE_MS    cdp-bridge.ts navigate() waits for did-finish-load.
- *   CDP_WAIT_MS        cdp-bridge.ts wait() polls for a ref.
- *
- * Both cdp-bridge budgets already exceeded the old flat 5s CLI deadline on their
- * own, so `browser open` on any slow page and `browser wait` on any absent ref
- * could not report anything but 'timeout' — including when they went on to
- * succeed. Keep these in step if the main-process defaults change.
- */
+/** Outwait guest wake-up and the native browser driver's own action budget. */
 const BROWSER_READY_MS = 5000;
 const CDP_NAVIGATE_MS = 30000;
 const CDP_WAIT_MS = 10000;
-/** Outwait the native engine's hard watchdog, not just web-engine action budgets. */
+/** Outwait the private driver's hard watchdog as well as action-specific waits. */
 const AGENT_BROWSER_COMMAND_TIMEOUT_MS = 35000;
-/** Pane split plus the executeJavaScript round-trips around it. */
+/** Host renderer round-trips and result encoding. */
 const BROWSER_SLACK_MS = 5000;
 
-/** The engine is resolved in main, so either engine must fit inside this deadline. */
+/** An explicit longer wait must fit inside the client transport deadline. */
 const browserDeadline = (verbMs: number): number => BROWSER_READY_MS + Math.max(verbMs, AGENT_BROWSER_COMMAND_TIMEOUT_MS) + BROWSER_SLACK_MS;
 
 export interface BrowserRequest {
@@ -437,7 +422,13 @@ export interface BrowserRequest {
 
 // Each browser subcommand maps to the V2 request it issues.
 const BROWSER_CMDS: Record<string, (args: string[]) => BrowserRequest> = {
+  list: () => ({ method: 'browser.list', params: {}, timeoutMs: 10000 }),
   open: (args) => ({
+    method: 'browser.open',
+    params: { url: args[2] },
+    timeoutMs: browserDeadline(CDP_NAVIGATE_MS),
+  }),
+  navigate: (args) => ({
     method: 'browser.navigate',
     params: { url: args[2] },
     timeoutMs: browserDeadline(CDP_NAVIGATE_MS),
@@ -462,7 +453,10 @@ const BROWSER_CMDS: Record<string, (args: string[]) => BrowserRequest> = {
   'get-text': (args) => ({ method: 'browser.get_text', params: { ref: args[2] }, timeoutMs: browserDeadline(0) }),
   eval: (args) => ({ method: 'browser.eval', params: { js: args.slice(2).join(' ') }, timeoutMs: browserDeadline(0) }),
   wait: (args) => {
-    const explicit = parseInt(args[3]) || undefined;
+    const explicit = args[3] === undefined ? undefined : Number(args[3]);
+    if (args.length > 4 || (explicit !== undefined && (!/^\d+$/.test(args[3]) || explicit > 300_000))) {
+      throw new Error('browser wait timeout must be an integer between 0 and 300000ms');
+    }
     return {
       method: 'browser.wait',
       params: { ref: args[2], timeout: explicit },
@@ -473,76 +467,36 @@ const BROWSER_CMDS: Record<string, (args: string[]) => BrowserRequest> = {
   back: () => ({ method: 'browser.back', params: {}, timeoutMs: browserDeadline(0) }),
   forward: () => ({ method: 'browser.forward', params: {}, timeoutMs: browserDeadline(0) }),
   reload: () => ({ method: 'browser.reload', params: {}, timeoutMs: browserDeadline(0) }),
-  // `wmux browser engine [web|agent]` — get or flip which engine a browser
-  // surface runs on. Unlike every verb above, this is two distinct V2 methods
-  // (get vs set) rather than one passthrough shape, and the value is validated
-  // HERE rather than left to the server: rejecting a typo before a single byte
-  // reaches the pipe matches `checkFlags`'s reasoning elsewhere in this file
-  // (issue #143) and names both valid values in one place instead of two.
-  // `--surface`/`$WMUX_SURFACE_ID` reaches this like any other browser verb —
-  // via `caller`, merged in by `browserRequest` below — so the routing
-  // subtlety (a terminal surface is not a browser surface) is main's problem
-  // to resolve, not the CLI's; see `resolveCallerBrowserSurface` in index.ts.
-  engine: (args) => {
-    const value = args[2];
-    if (value === undefined) {
-      return { method: 'browser.get_engine', params: {}, timeoutMs: browserDeadline(0) };
-    }
-    if (value !== 'web' && value !== 'agent') {
-      throw new Error(`wmux browser engine: engine must be "web" or "agent" (got "${value}")`);
-    }
-    return { method: 'browser.set_engine', params: { engine: value }, timeoutMs: browserDeadline(0) };
-  },
 };
 
-/** The `--surface` value of a `wmux browser` argv, checked; undefined when the flag is not given. */
-function browserSurfaceFlag(args: string[]): string | undefined {
-  // Once a prefixed text command reaches its payload, even `--surface` is data.
-  // Scan only the selector/verb/ref portion; leave legacy non-panel syntax alone.
-  const literalPanel = args[1] === '--panel' && ['type', 'fill', 'eval'].includes(args[2]);
-  const selectorEnd = args[2] === 'eval' ? 3 : 4;
-  const selectorArgs = literalPanel ? args.slice(0, selectorEnd) : args;
-  const surface = getFlag(selectorArgs, '--surface');
-  if (selectorArgs.includes('--surface') && (!surface?.trim() || surface.startsWith('-'))) {
-    throw new Error('--surface requires a surface ID');
-  }
-  if (selectorArgs.indexOf('--surface') !== selectorArgs.lastIndexOf('--surface')) throw new Error('Specify --surface only once');
-  return surface;
-}
-
-/** `browser open --panel` takes exactly one http(s) URL. */
-function assertPanelOpenUrl(params: string[], url: string): void {
-  const ok = params.length === 1 && URL.canParse(url) && ['http:', 'https:'].includes(new URL(url).protocol);
-  if (!ok) throw new Error('browser open --panel requires an http(s) URL');
-}
-
-/**
- * Resolve `wmux browser <verb> …` to the request it issues. Null for an unknown
- * verb. Pure, so the deadlines and the caller wiring are testable without a
- * running app.
- *
- * `caller` normally comes from $WMUX_SURFACE_ID; --surface overrides it. Panel
- * requests keep the ambient caller so main can locate its workspace.
- */
+/** Selectors are explicit; `--` protects free-form text containing flag names. */
 export function browserRequest(args: string[], caller?: string): BrowserRequest | null {
-  const surface = browserSurfaceFlag(args);
-  const rest = surface ? stripFlag(args, '--surface') : args;
-  // Prefix form always selects the panel. Keep `--panel` literal in free-form
-  // text and JavaScript after the verb, as it was before this selector existed.
-  const prefix = rest[1] === '--panel';
-  const verb = rest[prefix ? 2 : 1];
+  const selectors: string[] = [];
+  const rest: string[] = [args[0]];
+  for (let i = 1; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--') { rest.push(...args.slice(i + 1)); break; }
+    if (token === '--surface' || token === '--workspace') {
+      const value = args[++i];
+      if (!value?.trim() || value.startsWith('-')) throw new Error(`${token} requires an ID`);
+      selectors.push(token, value);
+    } else if (token === '--panel') {
+      throw new Error('--panel was removed. Use wmux browser list and --surface <surfaceId>.');
+    } else rest.push(token);
+  }
+  const parsed = parseFlagArgs(selectors, { value: ['--surface', '--workspace'] });
+  const surfaceId = parsed.values['--surface'];
+  const workspaceId = parsed.values['--workspace'];
+  const verb = rest[1];
   if (!Object.hasOwn(BROWSER_CMDS, verb)) return null;
-  const build = BROWSER_CMDS[verb];
-  const payload = rest.slice(prefix ? 3 : 2);
-  const suffix = !['type', 'fill', 'eval'].includes(verb) && payload.includes('--panel');
-  const panel = prefix || suffix;
-  if (panel && surface) throw new Error('--panel cannot be combined with --surface');
-  const params = suffix ? payload.filter((arg) => arg !== '--panel') : payload;
-  if (suffix && (prefix || params.length !== payload.length - 1)) throw new Error('Specify --panel only once');
-  const req = build([rest[0], verb, ...params]);
-  if (panel && verb === 'open') assertPanelOpenUrl(params, req.params.url);
-  const target = surface || caller;
-  return { ...req, params: { ...req.params, ...(target ? { caller: target } : {}), ...(panel ? { panel: true } : {}) } };
+  const readOnly = ['snapshot', 'get-text', 'wait', 'screenshot'].includes(verb);
+  if (surfaceId && !/^surf-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(surfaceId)) throw new Error('--surface requires a full surf-UUID');
+  if (workspaceId && verb !== 'open') throw new Error('--workspace is supported only for browser open');
+  if (verb === 'open' && surfaceId) throw new Error('browser open creates a fresh tab; use browser navigate --surface instead');
+  if (!readOnly && !['list', 'open'].includes(verb) && !surfaceId) throw new Error('This browser command requires --surface <surfaceId>');
+  if (['open', 'navigate'].includes(verb) && (rest.length !== 3 || !URL.canParse(rest[2]) || !['http:', 'https:'].includes(new URL(rest[2]).protocol))) throw new Error(`browser ${verb} requires one http(s) URL`);
+  const req = BROWSER_CMDS[verb](rest);
+  return { ...req, params: { ...req.params, ...(caller ? { caller } : {}), ...(surfaceId ? { surfaceId } : {}), ...(workspaceId ? { workspaceId } : {}) } };
 }
 
 /** How long `wmux open` waits for the renderer to accept the URL. */
@@ -639,7 +593,7 @@ async function cmdBrowser(args: string[]): Promise<void> {
   }
   if (!req) {
     const rest = stripFlag(args, '--surface');
-    failSubcommand('browser', rest[1] === '--panel' ? rest[2] : rest[1]);
+    failSubcommand('browser', rest[1]);
   }
   print(await sendV2(req.method, req.params, req.timeoutMs));
 }
@@ -2626,16 +2580,17 @@ export const COMMAND_SPECS = {
   // Browser (free-form text for type/fill/eval)
   browser: {
     usage: [
-      'wmux browser open <url> | snapshot | click <ref> | type <ref> <text> | fill <ref> <value>',
-      'wmux browser screenshot [--full] | get-text [ref] | eval <js> | wait <ref> [ms]',
+      'wmux browser list   # all open web tabs and panels, including sleeping tabs',
+      'wmux browser open <http(s)-url> [--workspace <id>]   # always creates a fresh tab',
+      'wmux browser navigate <http(s)-url> --surface <surfaceId>',
+      'wmux browser snapshot | screenshot [--full] | get-text [ref] | wait <ref> [ms]',
+      'wmux browser click <ref> | type <ref> <text> | fill <ref> <value> | eval <js>',
       'wmux browser back | forward | reload',
-      'wmux browser engine [web|agent]   # print, or switch, this surface\'s engine',
-      `  [--surface <id>]   ${SURFACE_NOTE}`,
-      'wmux browser --panel <verb> …   # target the workspace side panel instead (Web engine only)',
-      '  Repeat --panel on each command. Outside a wmux pane, it targets the focused window\'s active workspace.',
-      '  Only open <http(s)-url> reveals a closed panel. A docked panel stays docked.',
-      '  With no caller or selector, existing shared routing may use the last attached browser, including a panel.',
-      '  For type, fill and eval put --panel before the verb to keep --panel and --surface literal in the payload.',
+      '  Existing-tab changes (including eval) require --surface <full surf-UUID>. open rejects --surface.',
+      '  Reads may infer only the sole browser in the caller workspace.',
+      '  Copy complete refs from the latest snapshot. Clicks are synthetic, not trusted gestures.',
+      '  Use -- before literal --surface, --workspace or --panel. Global --remote and --token',
+      '  are still parsed even after --; do not pass them as separate data arguments.',
     ].join('\n'),
     passthrough: true,
   },
@@ -3091,10 +3046,9 @@ Terminal:   send <text>, send-key <key>, read-screen [--lines N] [--surface <id>
             prompts [--surface <id>] [--limit N] [--json]
             (the prompts this pane was given — the one thing read-screen cannot
              recover, since an agent TUI repaints over its own scrollback)
-Browser:    browser open|snapshot|click|type|fill|screenshot|get-text|eval|wait|back|forward|reload
-            browser engine [web|agent]   (print, or switch, which engine drives this browser surface)
-            browser <verb> [--surface <id>]   # which pane's browser to drive
-            browser --panel <verb> …   # drive the workspace's Web side panel
+Browser:    browser list|open|navigate|snapshot|click|type|fill|screenshot|get-text|eval|wait|back|forward|reload
+            Existing-tab changes require --surface <surf-UUID>; open creates a fresh tab and rejects --surface.
+            browser --surface <surfaceId> <verb> …   # use the ID from browser list
 Agent:      agent spawn [--cmd C] [--label L] [--cwd D] [--pane P] [--replace-tab] | spawn-batch|status|list|kill
 Markdown:   markdown <file>   (open a file in a new markdown view)
             markdown set <id> --content <text> | --file <path>

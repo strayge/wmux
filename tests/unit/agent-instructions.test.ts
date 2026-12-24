@@ -64,6 +64,23 @@ describe('agent instruction block (issue #158)', () => {
   });
 });
 
+describe('private browser CLI instructions', () => {
+  const raw = fs.readFileSync(getInstructionsPath(), 'utf-8');
+
+  it('discovers and explicitly targets browser surfaces without a global endpoint', () => {
+    expect(raw).toContain('wmux browser list');
+    expect(raw).toContain('{browsers:[{surfaceId,workspaceId,workspaceName,title,url}]}');
+    expect(raw).toContain('always create a fresh web tab; returns surfaceId');
+    for (const verb of ['snapshot', 'click <ref>', 'fill <ref> <value>', 'navigate <url>']) {
+      expect(raw).toContain(`wmux browser --surface <full-surf-ID> ${verb}`);
+    }
+    expect(raw).toContain('exactly one browser in the caller workspace');
+    expect(raw).toContain('writes always need an explicit target');
+    expect(raw).not.toMatch(/9222|chrome-devtools|--panel/);
+    expect(raw).toContain('Copy the entire `ref=` value');
+  });
+});
+
 describe('locked panes in the on-demand instruction text', () => {
   const raw = fs.readFileSync(getInstructionsPath(), 'utf-8');
 

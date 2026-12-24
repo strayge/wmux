@@ -81,7 +81,7 @@ export interface QuitPlan {
 export function planQuit(input: {
   /** Live PTYs at the moment `will-quit` was entered — BEFORE `killAll()`. */
   ptysAtQuit: number;
-  /** Are there agent-browser sessions or a dashboard still to close? */
+  /** Are there embedded browser driver sessions still to close? */
   agentBrowserPending: boolean;
   /** Includes reserved launches before authorization/discovery completes. */
   nativePending?: boolean;

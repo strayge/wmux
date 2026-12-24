@@ -41,9 +41,7 @@ import { loadUserConfig, getConfigPath, resetConfigWarnings } from './user-confi
 import { loadUserLocales } from './user-locales';
 import { WindowManager, getAppIcon, supportsBackdropMaterial, supportsTransparency, toWindowMaterial } from './window-manager';
 import { refreshShellIconCache, takeIconChangeNotice } from './icon-cache';
-import { CDPBridge } from './cdp-bridge';
-import { CDPProxy } from './cdp-proxy';
-import { keepRenderingLeases } from './browser-keep-rendering';
+import { browserProfiles } from './browser-profiles';
 import { AgentManager } from './agent-manager';
 import { saveNamedSession, loadNamedSession, listNamedSessions, deleteNamedSession, loadSession } from './session-persistence';
 import { listDir, resolveInRoot, isExecutablePath } from './explorer-fs';
@@ -115,28 +113,7 @@ import { grantFilePath, isFilePathGranted } from './file-grants';
 import { readMarkdownImage } from './markdown-image';
 import { getAwakeManager, isKeepAwakeMode } from './awake-manager';
 import { getAppLock } from './app-lock';
-import { agentBrowserPath, unwrapAgentData, observedBrowserReplacement, type RunResult } from './agent-browser-cli';
-// The process-wide singletons. Constructing a second SessionRegistry or
-// DashboardDaemon here would hand the same stream port to two surfaces and let
-// either daemon stop the dashboard out from under the other — see the header of
-// agent-browser-runtime.ts.
-import {
-  acquireDashboardFor,
-  agentBrowserTeardownDeps,
-  closeSessionFor,
-  dashboardDaemon,
-  ensureBindableSession,
-  ensureStartedSession,
-  initializeAgentBrowserControl,
-  prepareAgentBrowserLaunch,
-  runManagedAgentBrowser,
-  withAgentSessionTeardown,
-  SESSION_CLOSE_TIMEOUT_MS,
-  releaseDashboardFor,
-  sessionRegistry,
-} from './agent-browser-runtime';
-import { SURFACE_ID_RE, type AgentSession } from './agent-browser-session';
-import { createAgentBrowserViewer } from './agent-browser-viewer';
+import { SURFACE_ID_RE } from '../shared/types';
 import { resolveSurfaceEnv } from './surface-env';
 import { readGuestHistory } from './browser-history-restore';
 import { recordTopology } from './topology-mirror';
@@ -149,7 +126,6 @@ const orphanCandidates = ptyLedger.takeOver();
 
 const ptyManager = new PtyManager(ptyLedger);
 const notificationManager = new NotificationManager();
-const cdpBridge = new CDPBridge();
 const agentManager = new AgentManager(ptyManager);
 const insertionQueue = new SurfaceInsertionQueue();
 const surfaceOwners = new Map<SurfaceId, number>();
@@ -288,27 +264,6 @@ function ownSurface(surfaceId: SurfaceId, webContents: Electron.WebContents): vo
   });
 }
 
-/**
- * Close this surface's agent-browser session, if it has one. Fire-and-forget.
- *
- * Every caller is a teardown path — a PTY exiting, a pane closing, a renderer
- * being destroyed — so this must never throw into one and must never make one
- * wait. `closeSessionFor` drops the registry entry before it spawns anything,
- * so calling this twice for one surface closes once.
- *
- * A session is a real Chrome. Sessions are ephemeral by design (see
- * agent-browser-session.ts), which is exactly what makes NOT closing one here a
- * leak rather than a cache: nothing will ever legitimately reattach to it, and
- * on Windows it does not die with wmux either (issue #139).
- */
-export function closeAgentBrowserSession(surfaceId: SurfaceId): void {
-  agentViewer.forget(surfaceId);
-  void releaseDashboardFor(surfaceId).catch(() => {});
-  closeSessionFor(surfaceId, agentBrowserTeardownDeps).catch(() => {
-    /* teardown is best-effort by construction; see closeSessionByName */
-  });
-}
-
 function forgetSurface(surfaceId: SurfaceId): void {
   surfaceOwners.delete(surfaceId);
   insertionQueue.cancel(surfaceId);
@@ -316,39 +271,6 @@ function forgetSurface(surfaceId: SurfaceId): void {
   forgetExplorerRoot(surfaceId);
   agentIdentity.forget(surfaceId);
   forgetDetection(surfaceId);
-  // Same teardown moment, same reasoning as clearing the ssh/agent state above:
-  // whatever this surface owned outside the renderer is now unreachable.
-  closeAgentBrowserSession(surfaceId);
-}
-
-/**
- * Surfaces with a live agent session, and which renderer they belong to.
- *
- * Browser surfaces never reach `ownSurface` — that is the PTY create path — so
- * without this a window closed while a pane sat in agent mode leaks its Chrome:
- * the renderer is killed outright, and `BrowserPane`'s unmount effect (the
- * renderer-side `disable`) does not get to run. `webContents 'destroyed'` is
- * the only teardown signal main receives for that case.
- */
-const agentViewer = createAgentBrowserViewer({
-  readClipboard: () => clipboard.readText(),
-  writeClipboard: (text) => clipboard.writeText(text),
-});
-const agentBrowserOwners = new Map<SurfaceId, number>();
-const observedAgentWebContents = new Set<number>();
-
-function ownAgentBrowserSurface(surfaceId: SurfaceId, webContents: Electron.WebContents): void {
-  agentBrowserOwners.set(surfaceId, webContents.id);
-  if (observedAgentWebContents.has(webContents.id)) return;
-  observedAgentWebContents.add(webContents.id);
-  webContents.once('destroyed', () => {
-    observedAgentWebContents.delete(webContents.id);
-    for (const [ownedSurfaceId, ownerId] of agentBrowserOwners) {
-      if (ownerId !== webContents.id) continue;
-      agentBrowserOwners.delete(ownedSurfaceId);
-      closeAgentBrowserSession(ownedSurfaceId);
-    }
-  });
 }
 
 function ownsLiveSurface(surfaceId: unknown, webContents: Electron.WebContents): surfaceId is SurfaceId {
@@ -403,179 +325,6 @@ export function reapOrphanedPtys(): void {
   );
 }
 
-// ─── agent-browser engine control ──────────────────────────────────────────
-//
-// Flipping one browser surface between the `web` <webview> and the `agent`
-// engine. The renderer owns the decision (it is a per-surface toggle in the
-// pane) but owns none of the machinery: the binary, the session registry and
-// the dashboard refcount all live here.
-//
-// Everything below the argv builders is dependency-INJECTED rather than reading
-// the module singletons directly, for the same reason `agent-browser-verbs.ts`
-// is pure: the sequencing (acquire, ensure, open, bind stream / read-back,
-// close, release) is the part most likely to be wrong, and it must be testable
-// with no Chrome, no dashboard and no ports.
-
-export function agentBrowserCloseArgv(sessionName: string): string[] {
-  return ['--session', sessionName, 'close'];
-}
-
-/**
- * Schemes the read-back url may carry into the webview.
- *
- * This value comes from whatever page the agent navigated to, and its only
- * consumer sets it as a `<webview>` src — so `javascript:` (and `data:`) would
- * be script execution inside the pane chrome, sourced from a page nobody
- * audited. Anything unrecognised is dropped and the pane falls back to its own
- * default, which is a worse handoff but never an exploit.
- */
-const READBACK_SCHEMES = /^(https?|file|about):/i;
-
-/**
- * The url from a `get url` invocation, or undefined.
- *
- * Reads through `unwrapAgentData` rather than off `res.data` directly. The argv
- * wmux sends carries no `--json`, so what arrives today is the bare line
- * `https://example.com/` and stdout is the whole answer — but with `--json` the
- * url sits at `data.url` INSIDE a `{success, data, error}` envelope, where a
- * direct `res.data.url` finds nothing and the stdout fallback then hands the
- * scheme test an entire JSON blob. Unwrapping first makes both forms work, so
- * adding `--json` later cannot silently break the web handoff.
- */
-export function readBackUrl(res: RunResult): string | undefined {
-  if (!res.ok) return undefined;
-  const payload = unwrapAgentData(res) as { url?: unknown } | null;
-  const raw = (typeof payload?.url === 'string' ? payload.url : res.stdout).trim();
-  return raw && READBACK_SCHEMES.test(raw) ? raw : undefined;
-}
-
-export interface AgentBrowserEnableResult {
-  installed: boolean;
-  dashboardUrl?: string;
-  sessionName?: string;
-}
-
-export interface AgentBrowserDisableResult {
-  url?: string;
-}
-
-/**
- * Everything enable/disable touch that is not pure.
- *
- * `acquireDashboard`/`releaseDashboard` take a surfaceId because the daemon is
- * refcounted per LIVE AGENT-MODE SURFACE, and the renderer may legitimately
- * call enable twice for one pane (a re-enable, a remount) or disable a pane
- * that was never enabled. Making the pair surface-scoped is what keeps the
- * refcount balanced regardless.
- */
-export interface AgentBrowserDeps {
-  binary: () => string | null;
-  run: (binary: string, argv: string[], env?: NodeJS.ProcessEnv) => Promise<RunResult>;
-  acquireDashboard: (surfaceId: SurfaceId) => Promise<void>;
-  releaseDashboard: (surfaceId: SurfaceId) => Promise<void>;
-  /**
-   * Awaited, because the real one is async: it probes the stream port before
-   * committing to it (`SessionRegistry.ensureBindable`). A synchronous stub is
-   * still a valid implementation, which is what keeps the tests port-free.
-   */
-  ensureSession: (surfaceId: SurfaceId) => AgentSession | Promise<AgentSession>;
-  getSession: (surfaceId: SurfaceId) => AgentSession | undefined;
-  releaseSession: (surfaceId: SurfaceId) => AgentSession | undefined;
-  initializeControl?: (session: AgentSession, binary: string) => Promise<void>;
-  prepareLaunch?: (binary: string, sessionName: string) => Promise<void>;
-}
-
-export async function enableAgentBrowser(
-  surfaceId: SurfaceId,
-  currentUrl: string | undefined,
-  deps: AgentBrowserDeps,
-): Promise<AgentBrowserEnableResult> {
-  const binary = deps.binary();
-  // Not an error: the renderer answers a missing binary with the setup card,
-  // and throwing here would turn an offer to install into a broken pane.
-  if (!binary) return { installed: false };
-
-  void deps.acquireDashboard(surfaceId).catch((err: Error) => {
-    console.warn('[wmux] agent-browser dashboard did not start:', err?.message);
-  });
-  const session = await ensureStartedSession(surfaceId, currentUrl, deps);
-  return { installed: true, dashboardUrl: session.dashboardUrl, sessionName: session.sessionName };
-}
-
-export async function disableAgentBrowser(
-  surfaceId: SurfaceId,
-  deps: AgentBrowserDeps,
-  forRestart = false,
-  skipReadback = false,
-): Promise<AgentBrowserDisableResult> {
-  return withAgentSessionTeardown(surfaceId, async (startup) => {
-    if (forRestart && startup?.closeError) throw new Error(startup.closeError);
-    // Explicit fresh-start retries must not lose the close target on failure.
-    const session = forRestart ? deps.getSession(surfaceId) : deps.releaseSession(surfaceId);
-    if (!session) {
-      if (startup) await deps.releaseDashboard(surfaceId);
-      return {};
-    }
-
-    const binary = deps.binary();
-    if (forRestart) {
-      if (!binary) throw new Error('agent-browser is not installed; the existing session could not be closed.');
-      if (!startup?.closed) {
-        const result = await deps.run(binary, agentBrowserCloseArgv(session.sessionName));
-        if (!result.ok) throw new Error(result.stderr.trim() || 'Could not close the existing browser session. Retry Start new session.');
-      }
-      deps.releaseSession(surfaceId);
-      await deps.releaseDashboard(surfaceId);
-      return {};
-    }
-    let url: string | undefined;
-    // A cancelled startup already closed Chrome. Reading its URL now can
-    // launch another browser; the renderer's known URL is the safe fallback.
-    if (binary && !startup?.closed) {
-      let replaced = false;
-      if (!startup && !skipReadback) {
-        try {
-          const result = await deps.run(binary, ['--session', session.sessionName, '--json', 'get', 'url']);
-          replaced = observedBrowserReplacement(result);
-          url = readBackUrl(result);
-        } catch { /* Readback must not prevent the close. */ }
-      }
-      // A read may itself relaunch Chrome. Never chain a close of that replacement.
-      if (!replaced) {
-        try {
-          await deps.run(binary, agentBrowserCloseArgv(session.sessionName));
-        } catch { /* Teardown remains best-effort. */ }
-      }
-    }
-
-    await deps.releaseDashboard(surfaceId);
-    return url ? { url } : {};
-  });
-}
-
-/**
- * The real machine behind `AgentBrowserDeps`. Every production call uses this.
- *
- * The per-surface dashboard reference is NOT tracked here. It used to be, in a
- * Set local to this module — but `v2-browser.ts` independently kept its own for
- * the same surfaces, and a pane enabled from the UI and then driven by
- * `wmux browser open` took two references and gave back one, so the dashboard
- * outlived every agent pane. `acquireDashboardFor`/`releaseDashboardFor` own
- * that bookkeeping for the whole process; both call paths go through them.
- */
-const agentBrowserDeps: AgentBrowserDeps = {
-  binary: () => agentBrowserPath(),
-  run: (binary, argv, env) => runManagedAgentBrowser(binary, argv, argv.at(-1) === 'close' ? SESSION_CLOSE_TIMEOUT_MS : undefined, env),
-  initializeControl: initializeAgentBrowserControl,
-  prepareLaunch: (binary, sessionName) => prepareAgentBrowserLaunch(binary, sessionName),
-  acquireDashboard: (surfaceId) => acquireDashboardFor(surfaceId),
-  releaseDashboard: (surfaceId) => releaseDashboardFor(surfaceId),
-  // UI enable joins the same bindable startup as CLI-first routing.
-  ensureSession: (surfaceId) => ensureBindableSession(surfaceId),
-  getSession: (surfaceId) => sessionRegistry.get(surfaceId),
-  releaseSession: (surfaceId) => sessionRegistry.release(surfaceId),
-};
-
 export function isAgentDesktopSender(
   event: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
   manager: WindowManager,
@@ -584,19 +333,6 @@ export function isAgentDesktopSender(
   const win = id ? manager.getWindow(id) : null;
   return !!win && !win.isDestroyed() && win.webContents === event.sender
     && event.senderFrame === event.sender.mainFrame && !event.sender.isDestroyed();
-}
-
-/** The renderer owns the split tree; an affirmative engine lookup also proves surface ownership. */
-export async function authorizeAgentBrowserSurface(
-  event: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>,
-  manager: WindowManager,
-  id: unknown,
-): Promise<void> {
-  if (!isAgentDesktopSender(event, manager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) {
-    throw new Error('Unauthorized browser owner');
-  }
-  const engine = await event.sender.executeJavaScript(`window.__wmux_getBrowserEngine?.(${JSON.stringify(id)}) ?? 'web'`);
-  if (engine !== 'agent' || !isAgentDesktopSender(event, manager)) throw new Error('Unauthorized browser owner');
 }
 
 // PTY killAll must never clear ownership of a native Pi subprocess.
@@ -620,7 +356,7 @@ export function reapOrphanedNativePi(): void {
   void reapOrphans(nativeLedger.takeOver());
 }
 
-export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstance?: CDPProxy): void {
+export function registerIpcHandlers(windowManager: WindowManager): void {
   const nativeOwner = (event: Electron.IpcMainInvokeEvent, id: unknown): PiNativeOwner => {
     if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) throw new Error('Unauthorized native Pi owner');
     return { windowId: windowManager.idForWebContents(event.sender)!, webContentsId: event.sender.id };
@@ -1106,124 +842,13 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     else notificationManager.stopFlash(win);
   });
 
-  ipcMain.on(
-    IPC_CHANNELS.CDP_ATTACH,
-    (event, webContentsId: number, surfaceId?: string | null, workspaceId?: string | null) => {
-      // surfaceId/workspaceId let main route per-caller browser commands to the
-      // right pane so concurrent agents don't collide (issue #62).
-      if (!Number.isInteger(webContentsId) || webContentsId <= 0) return;
-      const guest = webContents.fromId(webContentsId);
-      if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return;
-      cdpBridge.attach(webContentsId, surfaceId, workspaceId);
-      cdpProxyInstance?.setWebContentsId(webContentsId);
-    },
-  );
-  ipcMain.on(IPC_CHANNELS.CDP_DETACH, (_event, webContentsId?: number) => {
-    // Detach only this pane's own target — other open browsers keep their
-    // independent connections (issues #27, #62).
-    cdpBridge.detach(webContentsId);
-    if (webContentsId === undefined || cdpProxyInstance?.currentWebContentsId === webContentsId) {
-      cdpProxyInstance?.setWebContentsId(null);
-    }
+  ipcMain.handle(IPC_CHANNELS.BROWSER_PREPARE_PROFILE, (event, id: string) => {
+    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string') throw new Error('Unauthorized browser owner');
+    return browserProfiles.prepare(event.sender, id);
   });
-  // A CDP client driving a hidden pane keeps it painting, as `wmux browser`
-  // does (browser-keep-rendering.ts).
-  cdpProxyInstance?.onBeforeCommand((wcId) => keepRenderingLeases.touch(wcId, cdpBridge.surfaceIdFor(wcId)));
-
-  /**
-   * Cheap enough to call on every entry into agent mode and from the setup
-   * card's 2s install poll — `agentBrowserPath()` is memoised (#176) with a
-   * short TTL on "not installed", so a pane-side install finishing mid-run is
-   * noticed without a restart (and without a sweep per tick), and
-   * `isAvailable` is a boolean field.
-   */
-  ipcMain.handle(IPC_CHANNELS.AGENT_BROWSER_STATUS, () => ({
-    installed: agentBrowserPath() !== null,
-    dashboardAvailable: dashboardDaemon.isAvailable,
-  }));
-
-  ipcMain.handle(
-    IPC_CHANNELS.AGENT_BROWSER_ENABLE,
-    async (event, surfaceId: string, currentUrl?: string) => {
-      await authorizeAgentBrowserSurface(event, windowManager, surfaceId);
-      if (!agentViewer.canEnable(surfaceId as SurfaceId)) {
-        throw new Error('Browser session is paused. Retry Start new session before enabling it.');
-      }
-      ownAgentBrowserSurface(surfaceId as SurfaceId, event.sender);
-      const result = await enableAgentBrowser(surfaceId as SurfaceId, currentUrl, agentBrowserDeps);
-      try { await authorizeAgentBrowserSurface(event, windowManager, surfaceId); }
-      catch (err) { closeAgentBrowserSession(surfaceId as SurfaceId); throw err; }
-      return result;
-    },
-  );
-
-  ipcMain.handle(IPC_CHANNELS.AGENT_BROWSER_DISABLE, async (event, surfaceId: string, forRestart?: boolean) => {
-    if (!isAgentDesktopSender(event, windowManager) || agentBrowserOwners.get(surfaceId as SurfaceId) !== event.sender.id) {
-      throw new Error('Unauthorized browser owner');
-    }
-    if (forRestart !== undefined && typeof forRestart !== 'boolean') throw new Error('Invalid restart request');
-    if (forRestart) {
-      const session = sessionRegistry.get(surfaceId as SurfaceId);
-      await authorizeAgentBrowserSurface(event, windowManager, surfaceId);
-      if (agentBrowserOwners.get(surfaceId as SurfaceId) !== event.sender.id || sessionRegistry.get(surfaceId as SurfaceId) !== session) {
-        throw new Error('Browser session changed before restart. Retry Start new session.');
-      }
-    }
-    // Loss evidence must survive forgetting the viewer: native URL reads can launch Chrome.
-    const skipReadback = !agentViewer.canAct(surfaceId as SurfaceId);
-    if (forRestart) {
-      const completeRestart = agentViewer.pauseForRestart(surfaceId as SurfaceId);
-      const result = await disableAgentBrowser(surfaceId as SurfaceId, agentBrowserDeps, true, skipReadback);
-      completeRestart();
-      return result;
-    }
-    agentViewer.forget(surfaceId as SurfaceId);
-    agentBrowserOwners.delete(surfaceId as SurfaceId);
-    return disableAgentBrowser(surfaceId as SurfaceId, agentBrowserDeps, false, skipReadback);
-  });
-
-  ipcMain.handle(IPC_CHANNELS.AGENT_VIEWER_ATTACH, async (event, id: string, token: string) => {
-    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) {
-      throw new Error('Unauthorized browser owner');
-    }
-    await agentViewer.attachAuthorized(id as SurfaceId, event.sender.id, token, async () => {
-      await authorizeAgentBrowserSurface(event, windowManager, id);
-      ownAgentBrowserSurface(id as SurfaceId, event.sender);
-    }, (message) => {
-      if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.AGENT_VIEWER_EVENT, message);
-    });
-  });
-  ipcMain.handle(IPC_CHANNELS.AGENT_VIEWER_RECONNECT, async (event, id: SurfaceId, previousToken: string, token: string) => {
-    if (!isAgentDesktopSender(event, windowManager) || agentBrowserOwners.get(id) !== event.sender.id) {
-      throw new Error('Unauthorized browser owner');
-    }
-    if (typeof previousToken !== 'string') throw new Error('Invalid viewer recovery');
-    await agentViewer.attachAuthorized(id, event.sender.id, token, async () => {
-      await authorizeAgentBrowserSurface(event, windowManager, id);
-      if (agentBrowserOwners.get(id) !== event.sender.id) throw new Error('Unauthorized browser owner');
-    }, (message) => {
-      if (!event.sender.isDestroyed()) event.sender.send(IPC_CHANNELS.AGENT_VIEWER_EVENT, message);
-    }, previousToken);
-  });
-  const viewerSender = (event: Pick<Electron.IpcMainEvent, 'sender' | 'senderFrame'>, id: SurfaceId): boolean =>
-    isAgentDesktopSender(event, windowManager) && agentBrowserOwners.get(id) === event.sender.id;
-  ipcMain.on(IPC_CHANNELS.AGENT_VIEWER_DETACH, (event, id: SurfaceId, token: string) => {
-    if (isAgentDesktopSender(event, windowManager)) agentViewer.detach(id, event.sender.id, token);
-  });
-  ipcMain.on(IPC_CHANNELS.AGENT_VIEWER_FAILURE, (event, id: SurfaceId, token: string, revision: number, failure: unknown) => {
-    if (viewerSender(event, id)) agentViewer.reportFailure(id, event.sender.id, token, revision, failure);
-  });
-  ipcMain.on(IPC_CHANNELS.AGENT_VIEWER_ACK, (event, id: SurfaceId, token: string, frame: number, drawn: boolean) => {
-    if (viewerSender(event, id)) agentViewer.ack(id, event.sender.id, token, frame, drawn);
-  });
-  ipcMain.on(IPC_CHANNELS.AGENT_VIEWER_INPUT, (event, id: SurfaceId, token: string, revision: number, input: unknown) => {
-    if (viewerSender(event, id)) agentViewer.input(id, event.sender.id, token, revision, input);
-  });
-  ipcMain.handle(IPC_CHANNELS.AGENT_VIEWER_ACTION, (event, id: SurfaceId, token: string, revision: number, action: unknown) => {
-    // Attach already verified the live surface. Keep actions in the same IPC
-    // receive order as input, then recheck subscription/session at dispatch.
-    if (!viewerSender(event, id)) throw new Error('Unauthorized browser owner');
-    return agentViewer.action(id, event.sender.id, token, revision, action);
+  ipcMain.handle(IPC_CHANNELS.BROWSER_RETIRE_PROFILE, (event, id: string) => {
+    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string') throw new Error('Unauthorized browser owner');
+    return browserProfiles.retire(event.sender, id);
   });
 
   /**
@@ -1256,29 +881,6 @@ export function registerIpcHandlers(windowManager: WindowManager, cdpProxyInstan
     } catch {
       return false;
     }
-  });
-
-  /**
-   * Install agent-browser in a REAL terminal pane, not a hidden child process.
-   *
-   * This is ~240 MB of npm plus a Chrome-for-Testing download, and every way it
-   * fails — a corporate proxy, EACCES on the global prefix, no network — is
-   * only diagnosable from the output. A spinner that ends in "install failed"
-   * would be strictly less useful than the scrollback the user can read, paste
-   * into an issue, and retry from.
-   */
-  ipcMain.handle(IPC_CHANNELS.AGENT_BROWSER_INSTALL, async (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win || win.isDestroyed()) return { started: false };
-    const created = await win.webContents.executeJavaScript(`
-      window.__wmux_splitPane?.({
-        direction: 'vertical',
-        type: 'terminal',
-        startupCommands: ['npm i -g agent-browser', 'agent-browser install'],
-      }) ?? null
-    `);
-    // `{ error }` when every pane has a locked size (#481): nothing was started.
-    return { started: Boolean(created?.surfaceId) };
   });
 
   ipcMain.handle(IPC_CHANNELS.AGENT_LIST, async (_event, workspaceId?: string) => {
@@ -2461,4 +2063,4 @@ export function setupAgentPtyForwarding(surfaceId: string, window: BrowserWindow
   });
 }
 
-export { ptyManager, cdpBridge, agentManager };
+export { ptyManager, agentManager };

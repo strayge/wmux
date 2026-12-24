@@ -466,9 +466,8 @@ export function useKeyboardShortcuts(
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent): void {
       const overTerminal = !!(e.target as HTMLElement | null)?.closest?.('.xterm');
-      const inPage = !!(e.target as HTMLElement | null)?.closest?.('.agent-browser-viewer');
       if (e.defaultPrevented || !claimsKeyEvent(e, shortcuts, keyboardPrefs, {
-        terminal: overTerminal, target: e.target as HTMLElement | null, inPage,
+        terminal: overTerminal, target: e.target as HTMLElement | null,
       })) return;
       // Numeric families have priority, even when their target is empty.
       if (runIndexKey(e)) {
@@ -489,7 +488,7 @@ export function useKeyboardShortcuts(
         // Found a matching action — prevent default and handle it. A repeat of
         // a run-once action is still claimed, so the held chord reaches nothing.
         e.preventDefault();
-        if (e.repeat && (inPage || (shortcutPlatform() === 'darwin' && action === 'closeSurfaceOrPane')
+        if (e.repeat && ((shortcutPlatform() === 'darwin' && action === 'closeSurfaceOrPane')
           || IGNORES_KEY_REPEAT.has(action))) return;
         handler();
         return;

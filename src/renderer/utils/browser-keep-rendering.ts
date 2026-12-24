@@ -3,8 +3,7 @@
  * while the user looks at another workspace or tab.
  *
  * Main grants a lease through `window.__wmux_keepBrowserRendering` each time an
- * agent's command reaches a web pane (src/main/browser-keep-rendering.ts has
- * the why and the measurements). BrowserPane reads it with `useKeepRendering`
+ * agent's command reaches a browser. BrowserPane reads it with `useKeepRendering`
  * and, while it runs, keeps a hidden webview on the visible-but-transparent
  * path instead of letting it inherit `visibility: hidden`.
  *
@@ -17,6 +16,15 @@ export const KEEP_RENDERING_EVENT = 'wmux:browser-keep-rendering';
 
 /** surface id → epoch ms at which its lease ends. */
 const leases = new Map<string, number>();
+const profilePins = new Map<string, number>();
+
+/** Auth popups keep their opener alive until main reports the popup closed. */
+export function pinBrowserProfile(surfaceId: string, pinned: boolean): void {
+  const count = Math.max(0, (profilePins.get(surfaceId) ?? 0) + (pinned ? 1 : -1));
+  if (count) profilePins.set(surfaceId, count);
+  else profilePins.delete(surfaceId);
+  window.dispatchEvent(new CustomEvent(KEEP_RENDERING_EVENT, { detail: { surfaceId } }));
+}
 
 /** Keep `surfaceId` painting for `ms` from `now`. A shorter grant never cuts a
  *  longer one short. */
@@ -38,13 +46,13 @@ export function keepRenderingLeft(surfaceId: string, now = Date.now()): number {
 
 /** True while `surfaceId` holds a lease. Re-renders when one starts and when it ends. */
 export function useKeepRendering(surfaceId: string): boolean {
-  const [active, setActive] = useState(() => keepRenderingLeft(surfaceId) > 0);
+  const [active, setActive] = useState(() => profilePins.has(surfaceId) || keepRenderingLeft(surfaceId) > 0);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const sync = (): void => {
       clearTimeout(timer);
       const left = keepRenderingLeft(surfaceId);
-      setActive(left > 0);
+      setActive(profilePins.has(surfaceId) || left > 0);
       if (left > 0) timer = setTimeout(sync, left);
     };
     const onGrant = (e: Event): void => {

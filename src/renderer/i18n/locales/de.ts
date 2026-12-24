@@ -146,6 +146,9 @@ export const de: Translation = {
   'pi.error.launcherMissing': 'Der vom Benutzer installierte npm-Starter für Pi wurde im PATH nicht gefunden',
   'pi.error.directoryMissing': 'Das Verzeichnis für Native Pi existiert nicht',
   'pi.error.unsupportedInstallation': 'Nicht unterstützte npm-Installation von Pi',
+  'browser.blank.title': 'Keine Seite geöffnet',
+  'browser.blank.hint': 'Oben eine URL eingeben oder unter Einstellungen → Browser eine Startseite festlegen.',
+  'settings.browser.defaultUrlHint': 'Startadresse des Browserbereichs eines Arbeitsbereichs vor dem ersten Seitenaufruf. Erfordert ein Schema (http:// oder https://). Für eine leere Seite leer lassen. Auch in ~/.wmux/config.toml als [browser] default-url einstellbar.',
   'settings.title': 'Einstellungen',
   'settings.tab.general': 'Allgemein',
   'settings.tab.sidebar': 'Seitenleiste',
@@ -389,6 +392,8 @@ export const de: Translation = {
   'settings.browser.linksSection': 'Links',
   'settings.browser.openLinksExternally': 'Links im Systembrowser öffnen',
   'settings.browser.openLinksExternallyHint': 'Angeklickte Links in Terminals und Markdown werden im Standardbrowser statt im wmux-Panel geöffnet. Strg+Klick bewirkt immer das Gegenteil.',
+  'settings.browser.hibernateAfterHint':
+    'Bei Browser-Tabs oder -Panels, die so lange nicht angezeigt wurden, wird der Seitenprozess beendet. Beim erneuten Anzeigen wird die Seite neu geladen. Vor-/Zurück-Verlauf bleibt erhalten; Scrollposition und ungespeicherte Formulareingaben gehen verloren. `wmux browser`-Befehle holen den Tab vor der Ausführung aus dem Ruhezustand. Mit 0 bleiben alle Browser geladen.',
   'settings.browser.devToolsSection': 'Entwicklertools',
   'settings.browser.devToolsIcon': 'DevTools-Symbol',
   'settings.browser.devToolsIcon.default': 'Standard',
@@ -702,6 +707,7 @@ export const de: Translation = {
   'addressBar.reload': 'Neu laden',
   'addressBar.openDevTools': 'DevTools für diese Seite öffnen',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Ein isolierter Browser konnte nicht gestartet werden. Schließen Sie diesen Tab und öffnen Sie einen neuen.',
   // Befehlspalette — Umschalten des Seitenleisten-Modus (isolierte Ergänzung)
   'palette.modeTrace': 'Modus: TRACE — Live-Schaltkreis',
   'palette.modeClassic': 'Modus: klassische Seitenleiste',
@@ -763,7 +769,6 @@ export const de: Translation = {
   'settings.integration.instructions': 'Anweisungen für Agenten',
   'settings.integration.hooks': 'Status-Hooks',
   'settings.integration.orchestrator': 'Orchestrator-Plugin',
-  'settings.integration.browserMcp': 'Browser-Panel für MCP',
   // Seitenleiste — einem blockierten Agenten antworten, ohne zu dessen Bereich zu wechseln (Issue #128)
   'workspaceRow.answerSent': 'Gesendet — wartet…',
   'workspaceRow.answerTitle': 'Antworten, ohne zu diesem Bereich zu wechseln',

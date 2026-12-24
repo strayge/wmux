@@ -18,7 +18,7 @@ import { DEFAULT_BROWSER_PREFS } from '../../src/renderer/store/settings-slice';
 const SRC = join(__dirname, '../../src');
 const read = (rel: string) => readFileSync(join(SRC, rel), 'utf8');
 
-const hidden = { minutes: 10, visible: false, engine: 'web' as const, keepRendering: false };
+const hidden = { minutes: 10, visible: false, keepRendering: false };
 
 describe('hibernationDelayMs', () => {
   it('hibernates a hidden web surface after the configured minutes', () => {
@@ -36,10 +36,6 @@ describe('hibernationDelayMs', () => {
 
   it('never hibernates while an agent holds a keep-rendering lease', () => {
     expect(hibernationDelayMs({ ...hidden, keepRendering: true })).toBeNull();
-  });
-
-  it('never hibernates agent mode, whose webview owns a remote session', () => {
-    expect(hibernationDelayMs({ ...hidden, engine: 'agent' })).toBeNull();
   });
 
   it('treats a corrupt stored value as off rather than as zero delay', () => {

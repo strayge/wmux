@@ -172,6 +172,7 @@ describe('handleVersionChange (issue #35)', () => {
             id: 'ws-1', title: 'Docs', pinned: true, shell: 'pwsh.exe', cwd: 'C:\\proj',
             splitTree: { type: 'leaf' },
             browserUrl: 'https://example.com/dashboard',
+            browserSurfaceId: 'surf-00000000-0000-4000-8000-000000000001',
             browserHistory: { entries: [{ url: 'https://example.com/', title: 'Home' }, { url: 'https://example.com/dashboard', title: 'Dash' }], index: 1 },
             browserWidth: 640,
             browserOpen: false,
@@ -189,6 +190,8 @@ describe('handleVersionChange (issue #35)', () => {
 
     const ws = mod.loadNamedSession('Auto-backup v1.1.0')!.workspaces[0];
     expect(ws.browserUrl).toBe('https://example.com/dashboard');
+    expect(ws.browserSurfaceId).toBe('surf-00000000-0000-4000-8000-000000000001');
+    expect(mod.loadNamedSession(snapshot)!.workspaces[0].browserSurfaceId).toBe(ws.browserSurfaceId);
     expect(ws.browserWidth).toBe(640);
     expect(ws.browserOpen).toBe(false);
     expect(ws.browserPanelDocked).toBe(true);

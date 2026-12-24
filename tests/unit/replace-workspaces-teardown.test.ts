@@ -67,7 +67,7 @@ describe('replaceAllWorkspaces reaps the surfaces it drops (#361)', () => {
   it('announces a dropped non-terminal surface without a PTY kill', () => {
     const store = makeStore();
     store.getState().replaceAllWorkspaces([
-      { title: 'old', splitTree: leaf('pane-a', [{ id: 'surf-web' as SurfaceId, type: 'browser' }]) },
+      { title: 'old', splitTree: leaf('pane-a', [{ id: 'surf-12345678-1234-4234-8234-123456789abc' as SurfaceId, type: 'browser' }]) },
     ]);
     kill.mockClear();
     closed.length = 0;
@@ -75,7 +75,7 @@ describe('replaceAllWorkspaces reaps the surfaces it drops (#361)', () => {
     store.getState().replaceAllWorkspaces([{ title: 'new', splitTree: leaf('pane-b', [term('surf-x')]) }]);
 
     expect(kill).not.toHaveBeenCalled();
-    expect(closed).toEqual(['surf-web']);
+    expect(closed).toEqual(['surf-12345678-1234-4234-8234-123456789abc']);
   });
 
   it('kills nothing on a startup restore, where the store starts empty', () => {

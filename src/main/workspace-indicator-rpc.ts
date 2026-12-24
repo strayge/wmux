@@ -4,7 +4,7 @@
  *
  * Not a `v2-bridge.ts` entry: the bridge answers from ONE window (the caller's,
  * or the focused one), and an explicit `--workspace` may live in another
- * (#143). So every window is asked in turn, as `writeBrowserEngine` does, and
+ * (#143). So every window is asked in turn, and
  * the first that holds the workspace answers.
  *
  * A miss is an error, never `{ ok: true }`. The commands exist for tools

@@ -8,6 +8,7 @@ import { killDroppedSurfaces, killTreeTerminalPtys, notifyWorkspaceClosed } from
 // store importing it pulls in nothing but the label helpers.
 import { deriveWorkspaceTitle } from '../components/SplitPane/surface-label';
 import type { TranslationKey } from '../i18n/core';
+import { surfaceIds, newBrowserSurfaceId, uniqueBrowserTree, uniquePanelId } from './browser-identity';
 
 /** Defaults to returning the fallback verbatim so callers that omit `t` still see English. */
 type T = (key: TranslationKey, fallback?: string) => string;
@@ -175,7 +176,10 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
   createWorkspace(options = {}, t = identityT): WorkspaceId {
     const id: WorkspaceId = `ws-${uuid()}`;
     const resolved = options.splitTree ? { splitTree: options.splitTree } : resolveDefaultLayout(get);
-    const splitTree = resolved.splitTree;
+    const used = surfaceIds(get().workspaces, 'all');
+    for (const reserved of surfaceIds([resolved], 'other')) used.add(reserved);
+    const splitTree = uniqueBrowserTree(resolved.splitTree, used);
+    const browserOpen = options.browserOpen ?? (get() as SettingsReach).browserPrefs?.openOnStartup ?? true;
     const workspace: WorkspaceInfo = {
       id,
       // `??`, not `||`: an explicit title — even `--title ""` — is kept as given.
@@ -214,7 +218,10 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
       ports: options.ports,
       notificationText: options.notificationText,
       shellState: options.shellState,
-      browserOpen: options.browserOpen ?? (get() as SettingsReach).browserPrefs?.openOnStartup ?? true,
+      browserOpen,
+      browserSurfaceId: browserOpen ? newBrowserSurfaceId() : undefined,
+      browserUrl: options.browserUrl,
+      browserHistory: options.browserHistory,
       worktree: options.worktree,
     };
 
@@ -343,7 +350,12 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
 
   updateWorkspaceMetadata(id: WorkspaceId, partial: Partial<WorkspaceInfo>): void {
     set((state) => ({
-      workspaces: state.workspaces.map((w) => (w.id === id ? { ...w, ...partial } : w)),
+      workspaces: state.workspaces.map((w) => {
+        if (w.id !== id) return w;
+        const next = { ...w, ...partial };
+        if (next.browserOpen && !next.browserPanelDocked && !next.browserSurfaceId) next.browserSurfaceId = newBrowserSurfaceId();
+        return next;
+      }),
     }));
   },
 
@@ -354,13 +366,19 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
   },
 
   replaceAllWorkspaces(workspaceConfigs: Array<Partial<WorkspaceInfo>>, activeIndex?: number, t = identityT): void {
+    // Reserve non-browser IDs before walking the trees: a later terminal must
+    // never inherit the ID of an earlier browser. Panels claim their IDs last.
+    const used = surfaceIds(workspaceConfigs, 'other');
+    const trees = workspaceConfigs.map((config) => uniqueBrowserTree(config.splitTree ?? resolveDefaultSplitTree(get), used));
     const newWorkspaces: WorkspaceInfo[] = workspaceConfigs.map((config, i) => ({
       id: `ws-${uuid()}` as WorkspaceId,
       title: config.title ?? t('workspace.defaultTitle', 'Workspace {n}').replace('{n}', String(i + 1)),
       titleIsDefault: config.title === undefined ? true : config.titleIsDefault,
       pinned: config.pinned ?? false,
       shell: config.shell || '',
-      splitTree: config.splitTree ?? resolveDefaultSplitTree(get),
+      splitTree: trees[i],
+      browserSurfaceId: config.browserPanelDocked || !(config.browserSurfaceId || (config.browserOpen ?? (get() as SettingsReach).browserPrefs?.openOnStartup ?? true))
+        ? undefined : uniquePanelId(config.browserSurfaceId, used),
       unreadCount: 0,
       customColor: config.customColor,
       cwd: config.cwd,

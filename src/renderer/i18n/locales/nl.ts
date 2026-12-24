@@ -146,6 +146,9 @@ export const nl: Translation = {
   'pi.error.launcherMissing': 'Het door de gebruiker geïnstalleerde npm-startprogramma voor Pi is niet gevonden in PATH',
   'pi.error.directoryMissing': 'De map van Native Pi bestaat niet',
   'pi.error.unsupportedInstallation': 'Niet-ondersteunde npm-installatie van Pi',
+  'browser.blank.title': 'Geen pagina geopend',
+  'browser.blank.hint': 'Voer hierboven een URL in of stel een startpagina in via Instellingen → Browser.',
+  'settings.browser.defaultUrlHint': 'Startadres van het browserpaneel van een werkruimte vóór het eerste paginabezoek. Vereist een schema (http:// of https://). Laat leeg voor een lege pagina. Ook in te stellen in ~/.wmux/config.toml als [browser] default-url.',
   'settings.title': 'Instellingen',
   'settings.tab.general': 'Algemeen',
   'settings.tab.sidebar': 'Zijbalk',
@@ -389,6 +392,8 @@ export const nl: Translation = {
   'settings.browser.linksSection': 'Links',
   'settings.browser.openLinksExternally': 'Links openen in de systeembrowser',
   'settings.browser.openLinksExternallyHint': 'Aangeklikte links in terminals en markdown openen in je standaardbrowser in plaats van het wmux-paneel. Ctrl+klik doet altijd het omgekeerde.',
+  'settings.browser.hibernateAfterHint':
+    'Een browsertabblad of -paneel dat je zo lang niet hebt bekeken, sluit het paginaproces en laadt de pagina opnieuw zodra je het weer toont. De geschiedenis voor terug/vooruit blijft behouden; de scrollpositie en niet-opgeslagen formulierinvoer niet. `wmux browser`-opdrachten halen het tabblad uit de slaapstand voordat ze worden uitgevoerd. Met 0 blijven alle browsers geladen.',
   'settings.browser.devToolsSection': 'Ontwikkelaarstools',
   'settings.browser.devToolsIcon': 'DevTools-pictogram',
   'settings.browser.devToolsIcon.default': 'Standaard',
@@ -702,6 +707,7 @@ export const nl: Translation = {
   'addressBar.reload': 'Vernieuwen',
   'addressBar.openDevTools': 'DevTools openen voor deze pagina',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Kon geen geïsoleerde browser starten. Sluit dit tabblad en open een nieuw tabblad.',
   // Opdrachtenpalet — zijbalkmodus omschakelen (losse toevoeging)
   'palette.modeTrace': 'Modus: TRACE — live circuit-zijbalk',
   'palette.modeClassic': 'Modus: klassieke zijbalk',
@@ -763,7 +769,6 @@ export const nl: Translation = {
   'settings.integration.instructions': 'Instructies voor agenten',
   'settings.integration.hooks': 'Statushooks',
   'settings.integration.orchestrator': 'Orchestrator-plugin',
-  'settings.integration.browserMcp': 'Browserpaneel voor MCP',
   // Zijbalk — een geblokkeerde agent beantwoorden zonder naar diens paneel te schakelen (issue #128)
   'workspaceRow.answerSent': 'Verzonden — wachten…',
   'workspaceRow.answerTitle': 'Antwoorden zonder naar dit paneel te schakelen',

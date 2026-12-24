@@ -146,6 +146,9 @@ export const es: Translation = {
   'pi.error.launcherMissing': 'No se encontró en PATH el lanzador npm de Pi instalado por el usuario',
   'pi.error.directoryMissing': 'El directorio de Native Pi no existe',
   'pi.error.unsupportedInstallation': 'Instalación npm de Pi no compatible',
+  'browser.blank.title': 'No hay ninguna página abierta',
+  'browser.blank.hint': 'Escribe una URL arriba o configura una página de inicio en Ajustes → Navegador.',
+  'settings.browser.defaultUrlHint': 'Página que abre el panel del navegador de un espacio de trabajo antes de haber visitado ningún sitio. Requiere un esquema (http:// o https://). Déjalo vacío para una página en blanco. También se puede configurar en ~/.wmux/config.toml como [browser] default-url.',
   'settings.title': 'Ajustes',
   'settings.tab.general': 'General',
   'settings.tab.sidebar': 'Barra lateral',
@@ -390,6 +393,9 @@ export const es: Translation = {
   'settings.browser.linksSection': 'Enlaces',
   'settings.browser.openLinksExternally': 'Abrir enlaces en el navegador del sistema',
   'settings.browser.openLinksExternallyHint': 'Los enlaces pulsados en terminales y markdown se abren en tu navegador predeterminado en lugar del panel de wmux. Ctrl+clic siempre hace lo contrario.',
+  'settings.browser.hibernateAfterHint':
+    'Tras este tiempo sin consultar una pestaña o panel del navegador, se cierra el proceso de su página y se recarga al volver a mostrarlo. Se conserva el historial Atrás/Adelante, pero no la posición de desplazamiento ni los datos de formularios sin guardar. Los comandos `wmux browser` reactivan la pestaña antes de ejecutarse. 0 mantiene todos los navegadores cargados.',
+  'browser.profileError': 'No se pudo iniciar un navegador aislado. Cierra esta pestaña y abre una nueva.',
   'settings.browser.devToolsSection': 'Herramientas de desarrollo',
   'settings.browser.devToolsIcon': 'Icono de DevTools',
   'settings.browser.devToolsIcon.default': 'Predeterminado',
@@ -764,7 +770,6 @@ export const es: Translation = {
   'settings.integration.instructions': 'Instrucciones para agentes',
   'settings.integration.hooks': 'Hooks de estado',
   'settings.integration.orchestrator': 'Complemento orquestador',
-  'settings.integration.browserMcp': 'Panel de navegador para MCP',
   // Barra lateral — responder a un agente bloqueado desde fuera de su panel (issue #128)
   'workspaceRow.answerSent': 'Enviado — esperando…',
   'workspaceRow.answerTitle': 'Responder sin cambiar a este panel',

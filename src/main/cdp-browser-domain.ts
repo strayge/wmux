@@ -1,54 +1,8 @@
-// src/main/cdp-browser-domain.ts
 /**
- * The browser-level half of the CDP protocol, answered by wmux itself
- * (issue #237, second blocker).
- *
- * `cdp-proxy.ts` was a pipe: every message went straight to
- * `webContents.debugger.sendCommand`. That is enough for a client that speaks
- * page protocol and knows it, and it is not enough for any real CDP client,
- * because puppeteer and Playwright do not connect to a page — they connect to a
- * BROWSER and then ask it for pages. The very first thing
- * `puppeteer.connect({browserURL})` sends is `Target.getBrowserContexts`, and
- * Electron refuses browser-level `Target.*` on a page-level debugger:
- *
- *     Could not connect to Chrome. Check if Chrome is running.
- *     Cause: Protocol error (Target.getBrowserContexts): Not allowed
- *
- * So chrome-devtools-mcp initialised, listed its 29 tools, and failed on the
- * first one that touched the page. Same wall as the `Target.createTarget: Not
- * supported` seen after #233. As #237 puts it: "the proxy has to be a browser,
- * not a pipe".
- *
- * wmux has exactly one page to offer — the browser panel's webContents — so
- * being a browser is mostly bookkeeping: one target, one session, one default
- * browser context, and a translation from the flattened session protocol every
- * modern client speaks down to the single unsessioned debugger Electron gives
- * us. That translation is what lives here.
- *
- * Pure on purpose, and for the same reason `agent-browser-verbs.ts` is: this is
- * the piece most likely to drift as clients evolve, and it must be exhaustively
- * testable with no Chrome, no Electron and no port. The impure half — the
- * socket, the debugger, the event plumbing — stays in `cdp-proxy.ts`.
- *
- * ── The two details that are easy to get wrong ──────────────────────────────
- *
- * Both were found by pointing real puppeteer at this, not by reading it.
- *
- * 1. **A response to a session-scoped command MUST echo its `sessionId`.**
- *    Puppeteer's connection dispatches an incoming message by looking at
- *    `sessionId` FIRST and only falls back to its own callback table when there
- *    is none. Drop the field and the reply is looked up in the wrong registry,
- *    resolves nothing, and the caller hangs until its timeout — a failure that
- *    looks like a slow page rather than a protocol bug.
- *
- * 2. **`Target.*` has to be intercepted on the PAGE session too**, not only on
- *    the browser connection. Puppeteer sends `Target.setAutoAttach` down each
- *    attached session to discover out-of-process iframes. Forwarding that to
- *    Electron's page debugger is the same "Not allowed" as before, one level
- *    down. wmux answers it with "nothing auto-attached", which is true: the
- *    panel is one webContents and exposes no child targets.
+ * A private connection exposes exactly one embedded page. Answer browser and
+ * target commands here: Electron only supports the page-level debugger. In
+ * particular, a page-session auto-attach must never re-announce its own target.
  */
-
 /** What the page looks like right now. Read fresh per command — it navigates. */
 export interface PageSnapshot {
   title: string;
@@ -61,7 +15,7 @@ export interface BrowserDomainContext {
   chromeVersion: string;
   v8Version: string;
   userAgent: string;
-  /** The single target wmux exposes. Matches the `id` in `/json/list`. */
+  /** The only target this endpoint exposes. */
   targetId: string;
   /** The single flattened session id wmux hands out for that target. */
   sessionId: string;
@@ -80,16 +34,6 @@ export type BrowserDomainAction =
   | {
       type: 'result';
       result: Record<string, unknown>;
-      /**
-       * A page-level command to run for effect after replying. Used by
-       * `Target.createTarget`, which cannot create anything here: wmux has one
-       * pane, so "open a new page at this URL" is honoured as "put this URL in
-       * the pane" and answered with the target that was there all along. A
-       * client that asked for a page gets a working page, which is a better
-       * answer than an error and a truer one than a second target that does not
-       * exist.
-       */
-      sideEffect?: { method: string; params: Record<string, unknown> };
     }
   /** Not ours — hand it to the page debugger unchanged. */
   | { type: 'forward' }
@@ -269,19 +213,8 @@ function handleTargetDomain(
     case 'Target.disposeBrowserContext':
       return ok();
 
-    case 'Target.createTarget': {
-      // One pane: honour this as a navigation and answer with the target that
-      // was already there. See `sideEffect` above.
-      const url = typeof params?.url === 'string' && params.url ? params.url : 'about:blank';
-      return {
-        events: [],
-        action: {
-          type: 'result',
-          result: { targetId: ctx.targetId },
-          sideEffect: { method: 'Page.navigate', params: { url } },
-        },
-      };
-    }
+    case 'Target.createTarget':
+      return fail('wmux exposes only the existing browser guest', -32601);
 
     case 'Target.closeTarget':
       // `success: false` rather than a lie or a silent no-op: the page is the
@@ -291,7 +224,7 @@ function handleTargetDomain(
       return ok({ success: false });
 
     case 'Target.createBrowserContext':
-      // Incognito. There is one webview and it has the app's session; pretending
+      // Incognito. There is one webview with its own partition; pretending
       // otherwise would hand a client a context that silently shares cookies
       // with the default one.
       return fail('wmux exposes a single browser context', -32601);
@@ -320,6 +253,15 @@ export function handleBrowserCommand(
   }
 
   const p = params ?? {};
+  if (p.targetId !== undefined && p.targetId !== ctx.targetId) {
+    return fail(`No target with given id found: ${p.targetId}`);
+  }
+  if (p.sessionId !== undefined && p.sessionId !== ctx.sessionId) {
+    return fail(`Session with given id not found: ${p.sessionId}`, -32001);
+  }
+  if (p.browserContextId !== undefined && p.browserContextId !== '') {
+    return fail('wmux exposes only this guest browser context');
+  }
 
   const browserDomain = handleBrowserDomain(method, ctx);
   if (browserDomain) return browserDomain;
@@ -336,39 +278,6 @@ export function handleBrowserCommand(
     return fail(`'${method}' wasn't found`, -32601);
   }
 
-  // Everything else is page protocol: `Page.*`, `Runtime.*`, `DOM.*`, `Input.*`
-  // and the rest go to the debugger exactly as they always did, whether they
-  // arrived on the page session or on a browser connection speaking page
-  // protocol directly (which is what every client of this proxy did before
-  // this module existed, and must keep working).
+  // The guest transport handles input and reload before forwarding page commands.
   return forward();
-}
-
-/**
- * Whether an event coming off the page debugger belongs to the page session.
- *
- * Everything Electron's debugger emits does — it is attached to exactly one
- * page — so on a browser connection every event is tagged with the page
- * session id, and on a page connection none of them are. Stated as a function
- * because the tagging decision is the part worth pinning, not the `if`.
- */
-export function tagEventSession(
-  connection: 'browser' | 'page',
-  sessionId: string,
-): string | undefined {
-  return connection === 'browser' ? sessionId : undefined;
-}
-
-/**
- * Which kind of connection a WebSocket path is.
- *
- * `/devtools/browser/…` is what `/json/version`'s `webSocketDebuggerUrl`
- * advertises and what every puppeteer/Playwright client opens;
- * `/devtools/page/…` is what `/json/list` advertises and what a client driving
- * one page directly opens. Anything else is treated as a page connection: that
- * is the behaviour this proxy has always had, and a client relying on it must
- * not start getting `Target.*` interception it never asked for.
- */
-export function connectionKind(urlPath: string | undefined): 'browser' | 'page' {
-  return (urlPath ?? '').startsWith('/devtools/browser') ? 'browser' : 'page';
 }

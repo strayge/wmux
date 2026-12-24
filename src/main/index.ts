@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session, shell } from 'electron';
+import { app, BrowserWindow, ipcMain, shell } from 'electron';
 import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, piNativeHost, reapOrphanedNativePi, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
 import { prepareAgentSpawn } from './agent-spawn-window';
 import { sequenceFrom, splitSequencedReport } from './ssh-detect';
@@ -9,7 +9,6 @@ import { armExitWatchdog } from './exit-watchdog';
 import { isChatGPTDictationContents } from './chatgpt-dictation-host';
 import { planQuit } from './quit-sequence';
 import { handleBrowserV2 } from './v2-browser';
-import { pickBrowserSurface } from './browser-engine-surface';
 import {
   windowOpenPolicy,
   willNavigatePolicy,
@@ -17,15 +16,6 @@ import {
   needsAppWindowNavigationLock,
   popupWindowTitle,
 } from './webview-navigation';
-import { correctedDashboardHeaders, DASHBOARD_HEADER_FILTER } from './dashboard-content-type';
-import {
-  agentBrowserNeedsTeardown,
-  agentBrowserTeardownDeps,
-  QUIT_TEARDOWN_BUDGET_MS,
-  reconcileOrphanSessions,
-  teardownAgentBrowser,
-  withDeadline,
-} from './agent-browser-runtime';
 import { verifyRestoredWorktrees } from './git-worktree';
 import { handleBridgeV2 } from './v2-bridge';
 import { handleSetIndicator } from './workspace-indicator-rpc';
@@ -45,8 +35,9 @@ import {
 } from './agent-spawn-target';
 import { PipeServer } from './pipe-server';
 import { PortScanner } from './port-scanner';
-import { CDPProxy } from './cdp-proxy';
-import { IPC_CHANNELS, SurfaceId, BrowserEngine, PaneId, WorkspaceId } from '../shared/types';
+import { browserProfiles } from './browser-profiles';
+import { browserDriversPending, stopBrowserDrivers } from './browser-driver';
+import { IPC_CHANNELS, SurfaceId, PaneId, WorkspaceId } from '../shared/types';
 import { getPipePath, getPipeSocketDir, ensurePrivateDirectory, getAppDataDir, ensurePipeToken, getAppUserModelId } from '../shared/instance';
 import { isFileEditTool } from '../shared/agent-tools';
 import { resolveUserDataDir } from './chromium-profile';
@@ -113,213 +104,6 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// ─── browser.get_engine / browser.set_engine ────────────────────────────────
-//
-// These are handled here rather than in v2-browser.ts's `handleBrowserV2`
-// (out of scope for this change) even though their names start with
-// `browser.` — `routeSpecialV2` below checks for them BEFORE the generic
-// `browser.*` delegation, or they would fall into `runBrowserCommandForTarget`'s
-// verb switch and be rejected as `Unknown: browser.get_engine`.
-
-/** What resolving a terminal `caller` to ITS bound browser surface found. */
-type CallerBrowserResolution =
-  | { kind: 'found'; surfaceId: string }
-  // No browser surface exists yet in the caller's workspace. Carries the
-  // window + workspaceId so a `set` can create one there; a `get` just
-  // answers 'web' without creating anything (see handleBrowserEngineV2).
-  | { kind: 'none'; win: BrowserWindow; workspaceId: string }
-  | { kind: 'ambiguous' }
-  | { kind: 'unresolved' };
-
-/**
- * Resolve which browser surface a terminal `caller` (e.g. $WMUX_SURFACE_ID) is
- * effectively bound to, for `browser.get_engine` / `browser.set_engine`.
- *
- * `wmux browser <verb>` already resolves a caller to ITS OWN browser surface
- * (issue #62) — but that binding (`callerBrowserSurface` in v2-browser.ts) is
- * a private module-level map in a file this change does not touch. So this
- * does NOT read or write that map; it re-derives an answer from the same
- * renderer bridge globals v2-browser.ts's `resolveBrowserWcId` uses
- * (`__wmux_getWorkspaceIdForSurface`, `__wmux_listBrowserSurfaces`,
- * `__wmux_splitPane`) — the ones that actually own the split-tree state.
- *
- * That is safe, not just convenient: a surface this creates is never added to
- * v2-browser.ts's private `boundBrowserSurfaces` set either, so it is still
- * "unowned" and gets adopted normally the first time the same caller runs a
- * REAL browser verb — the two paths agree without sharing state.
- *
- * More than one existing browser surface in the caller's workspace (e.g. two
- * agents that already each own one) is refused rather than guessed at:
- * silently picking one risks flipping the WRONG agent's browser, exactly the
- * cross-talk issue #62 exists to prevent.
- */
-async function resolveCallerBrowserSurface(caller: string): Promise<CallerBrowserResolution> {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    const workspaceId: string | null = await win.webContents.executeJavaScript(
-      `window.__wmux_getWorkspaceIdForSurface?.(${JSON.stringify(caller)}) ?? null`,
-    );
-    if (!workspaceId) continue;
-    const existing: string[] = await win.webContents.executeJavaScript(
-      `window.__wmux_listBrowserSurfaces?.(${JSON.stringify(workspaceId)}) ?? []`,
-    );
-    const picked = pickBrowserSurface(caller, existing);
-    if (picked.kind !== 'none') return picked;
-    return { kind: 'none', win, workspaceId };
-  }
-  return { kind: 'unresolved' };
-}
-
-/** Ask every window whether `surfaceId` is a browser surface, and its engine. */
-async function readBrowserEngine(surfaceId: string): Promise<BrowserEngine> {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    const engine = await win.webContents.executeJavaScript(
-      `window.__wmux_getBrowserEngine?.(${JSON.stringify(surfaceId)}) ?? 'web'`,
-    );
-    if (engine === 'agent') return 'agent';
-  }
-  return 'web';
-}
-
-/** Ask every window to flip `surfaceId`'s engine. True the moment one takes it. */
-async function writeBrowserEngine(surfaceId: string, engine: BrowserEngine): Promise<boolean> {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win.isDestroyed()) continue;
-    const ok = await win.webContents.executeJavaScript(
-      `window.__wmux_setBrowserEngine?.(${JSON.stringify(surfaceId)}, ${JSON.stringify(engine)}) ?? false`,
-    );
-    if (ok) return true;
-  }
-  return false;
-}
-
-/**
- * Failure branches shared by get/set once a `caller` (no explicit
- * `surfaceId`) needs resolving. Split out of the get/set handlers below
- * purely to keep each of THEIR cognitive complexity down — every branch here
- * ends in `respondError` and returns, so the caller only has to check for a
- * truthy return to know whether it already answered.
- */
-function respondResolutionFailure(
-  method: string,
-  caller: string,
-  resolution: Extract<CallerBrowserResolution, { kind: 'ambiguous' | 'unresolved' }>,
-  respondError: (code: number, message: string) => void,
-): void {
-  if (resolution.kind === 'ambiguous') {
-    respondError(-32000, `${method}: surface ${caller} has more than one browser pane in its workspace — pass --surface <id> to pick one`);
-  } else {
-    respondError(-32000, `${method}: no workspace found for surface ${caller} — is it a live terminal surface?`);
-  }
-}
-
-/** `browser.get_engine`. See `handleBrowserEngineV2` for the params contract. */
-async function handleGetEngine(
-  params: any,
-  respond: (result: any) => void,
-  respondError: (code: number, message: string) => void,
-): Promise<void> {
-  let surfaceId: string | undefined = params?.surfaceId;
-  if (!surfaceId) {
-    const caller: string | undefined = params?.caller;
-    if (!caller) {
-      respondError(-32602, 'browser.get_engine: surface required — pass --surface <id>, or run from inside a pane so $WMUX_SURFACE_ID is set');
-      return;
-    }
-    const resolution = await resolveCallerBrowserSurface(caller);
-    if (resolution.kind === 'found') {
-      surfaceId = resolution.surfaceId;
-    } else if (resolution.kind === 'none') {
-      // Nothing bound yet: the next REAL browser verb from this caller would
-      // create a 'web' pane by default, so that is the honest answer — no
-      // need to create anything just to answer a query.
-      respond({ engine: 'web' });
-      return;
-    } else {
-      respondResolutionFailure('browser.get_engine', caller, resolution, respondError);
-      return;
-    }
-  }
-  if (!surfaceId) { respondError(-32000, 'browser.get_engine: could not resolve a browser surface'); return; }
-  respond({ engine: await readBrowserEngine(surfaceId) });
-}
-
-/** `browser.set_engine`. See `handleBrowserEngineV2` for the params contract. */
-async function handleSetEngine(
-  params: any,
-  respond: (result: any) => void,
-  respondError: (code: number, message: string) => void,
-): Promise<void> {
-  const engine: BrowserEngine | undefined = params?.engine;
-  if (engine !== 'web' && engine !== 'agent') {
-    respondError(-32602, `browser.set_engine: engine must be "web" or "agent" (got ${JSON.stringify(params?.engine)})`);
-    return;
-  }
-
-  let surfaceId: string | undefined = params?.surfaceId;
-  if (!surfaceId) {
-    const caller: string | undefined = params?.caller;
-    if (!caller) {
-      respondError(-32602, 'browser.set_engine: surface required — pass --surface <id>, or run from inside a pane so $WMUX_SURFACE_ID is set');
-      return;
-    }
-    const resolution = await resolveCallerBrowserSurface(caller);
-    if (resolution.kind === 'found') {
-      surfaceId = resolution.surfaceId;
-    } else if (resolution.kind === 'none') {
-      const created = await resolution.win.webContents.executeJavaScript(
-        `window.__wmux_splitPane?.({ direction: 'horizontal', type: 'browser', workspaceId: ${JSON.stringify(resolution.workspaceId)} }) ?? null`,
-      );
-      if (!created?.surfaceId) {
-        respondError(-32000, `browser.set_engine: could not create a browser pane for surface ${caller}`);
-        return;
-      }
-      surfaceId = created.surfaceId;
-    } else {
-      respondResolutionFailure('browser.set_engine', caller, resolution, respondError);
-      return;
-    }
-  }
-  if (!surfaceId) { respondError(-32000, 'browser.set_engine: could not resolve a browser surface'); return; }
-
-  const ok = await writeBrowserEngine(surfaceId, engine);
-  if (!ok) {
-    respondError(-32000, `browser.set_engine: surface ${surfaceId} does not exist or is not a browser surface`);
-    return;
-  }
-  respond({ engine });
-}
-
-/**
- * `browser.get_engine` / `browser.set_engine`.
- *
- * Params carry either an explicit `surfaceId` (a known browser surface —
- * always used as-is) or a `caller` (a terminal surface, the shape every other
- * `browser.*` verb already accepts, forwarded here by `cmdBrowser`'s existing
- * `--surface`/`$WMUX_SURFACE_ID` handling with no CLI-side special-casing).
- * Neither present is the one case Part 2 asks for directly: -32602, since
- * there is nothing to resolve.
- */
-function handleBrowserEngineV2(
-  method: string,
-  params: any,
-  respond: (result: any) => void,
-  respondError: (code: number, message: string) => void,
-): void {
-  if (params?.panel !== undefined) {
-    handleBrowserV2(method, params, respond, respondError);
-    return;
-  }
-  const task = method === 'browser.set_engine'
-    ? handleSetEngine(params, respond, respondError)
-    : handleGetEngine(params, respond, respondError);
-  task.catch((err: any) => respondError(-32000, err?.message ?? String(err)));
-}
-
-// Route the V2 methods that live in their own modules: browser.* (per-caller
-// isolated routing, issue #62) and the uniform renderer-bridge methods. Returns
-// true when the method was handled here so the main switch can be skipped.
 // What workspace manifests (#284) need from main: the one typed-delivery path
 // into a live PTY (#251), and main.log.
 const manifestHost: ManifestHostDeps = {
@@ -363,15 +147,9 @@ function routeSpecialV2(
       .catch((err: Error) => respondError(-32000, err.message));
     return true;
   }
-  // get_engine/set_engine must be caught BEFORE the generic browser.*
-  // delegation just below, or they fall into handleBrowserV2's verb switch
-  // and are rejected as `Unknown: browser.get_engine` (-32601).
-  if (request.method === 'browser.get_engine' || request.method === 'browser.set_engine') {
-    handleBrowserEngineV2(request.method, request.params, respond, respondError);
-    return true;
-  }
   if (request.method.startsWith('browser.')) {
-    handleBrowserV2(request.method, request.params, respond, respondError);
+    // Never ask OAuth popups or DevTools to resolve a browser command.
+    handleBrowserV2(request.method, request.params, respond, respondError, windowManager.getAllWindows().map(w => w.window));
     return true;
   }
   if (request.method.startsWith('window.')) {
@@ -551,7 +329,6 @@ function handleWindowV2(
   }
 }
 const portScanner = new PortScanner();
-const cdpProxy = new CDPProxy();
 
 // Strip MOTW (Mark of the Web) Zone.Identifier ADS from app directory.
 // Windows blocks taskbar pinning and shows security warnings for downloaded files.
@@ -912,17 +689,18 @@ const REMOTE_ROSTER_WINDOW_MS = 1500;
  * whole roster; the runtime merges and dedupes.
  */
 function listRemoteRosters(): Promise<unknown[][]> {
-  const windows = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed());
-  return Promise.all(windows.map(win =>
-    withDeadline(
-      win.webContents
-        .executeJavaScript('window.__wmux_remoteRoster ? window.__wmux_remoteRoster() : []')
-        .then((list: unknown) => (Array.isArray(list) ? list : []))
-        .catch(() => [] as unknown[]),
-      REMOTE_ROSTER_WINDOW_MS,
-      [] as unknown[],
-    ),
-  ));
+  const windows = windowManager.getAllWindows().map(w => w.window).filter(w => !w.isDestroyed());
+  return Promise.all(windows.map(async win => {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const list = await Promise.race([
+        win.webContents.executeJavaScript('window.__wmux_remoteRoster?.()'),
+        new Promise(resolve => { timer = setTimeout(resolve, REMOTE_ROSTER_WINDOW_MS); }),
+      ]);
+      return Array.isArray(list) ? list : [];
+    } catch { return []; }
+    finally { clearTimeout(timer); }
+  }));
 }
 
 const remoteConsoleOps: ConsoleOps = {
@@ -1127,7 +905,14 @@ function hardenWebContents(): void {
     // plus Chrome's autoplay rule (#287). The event fires on the HOST — the
     // wmux window — so it must be registered there; see webview-prefs.ts.
     if (type === 'window' || type === 'webview') {
-      contents.on('will-attach-webview', (_e, webPreferences, params) => {
+      contents.on('will-attach-webview', (event, webPreferences, params) => {
+        if (type !== 'window' || !browserProfiles.allows(contents, params.partition)) {
+          event.preventDefault();
+          return;
+        }
+        // A webpreferences attribute must never override the authorized partition.
+        webPreferences.partition = params.partition;
+        webPreferences.sandbox = true;
         hardenWebviewPreferences(webPreferences as Record<string, unknown>, params as Record<string, unknown>);
         // A browser pane mounting on its saved back/forward stack (#315).
         // Order matters: see browser-history-restore.ts.
@@ -1135,7 +920,13 @@ function hardenWebContents(): void {
       });
     }
     if (type === 'window') {
-      contents.on('did-attach-webview', (_e, guest) => { applyHistoryRestore(guest); });
+      contents.on('did-attach-webview', (_e, guest) => {
+        if (!browserProfiles.attach(contents, guest)) {
+          guest.close({ waitForBeforeUnload: false });
+          return;
+        }
+        applyHistoryRestore(guest);
+      });
     }
     if (type === 'webview') {
       claimHistoryRestore(contents.id);
@@ -1151,13 +942,9 @@ function hardenWebContents(): void {
       contents.setWindowOpenHandler((details) => {
         const decision = webviewWindowOpenPolicy(details);
         if (decision.kind === 'new-tab') {
-          // The host window owns the tabs, and the pane hosting this guest
-          // adds one. With no host to ask, the link still opens, in place.
           const host = contents.hostWebContents;
           if (host && !host.isDestroyed()) {
             host.send(IPC_CHANNELS.BROWSER_OPEN_IN_NEW_TAB, contents.id, decision.url);
-          } else {
-            contents.loadURL(decision.url).catch(() => {});
           }
           return { action: 'deny' };
         }
@@ -1177,7 +964,7 @@ function hardenWebContents(): void {
             // A popup inherits the opener's webPreferences, which
             // will-attach-webview has already stripped; stated again rather
             // than trusted, because this window is outside the webview tag.
-            webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+            webPreferences: { session: contents.session, nodeIntegration: false, contextIsolation: true, sandbox: true },
           },
         };
       });
@@ -1192,9 +979,18 @@ function hardenWebContents(): void {
         // The popup exists for the page that opened it. When that page's
         // webview goes — the pane closed, the tab removed — the popup has
         // nobody left to hand its result to, so it goes too.
-        const closeChild = () => { if (!child.isDestroyed()) child.close(); };
+        const host = contents.hostWebContents;
+        const surfaceId = browserProfiles.surfaceForGuest(contents);
+        const pin = (active: boolean) => {
+          if (surfaceId && host && !host.isDestroyed()) host.send(IPC_CHANNELS.BROWSER_PROFILE_PIN, surfaceId, active);
+        };
+        pin(true);
+        const closeChild = () => { if (!child.isDestroyed()) child.destroy(); };
         contents.once('destroyed', closeChild);
-        child.once('closed', () => contents.removeListener('destroyed', closeChild));
+        child.once('closed', () => {
+          pin(false);
+          contents.removeListener('destroyed', closeChild);
+        });
       });
     } else if (dictation) {
       // Only the dedicated profile, created without a preload, may keep its
@@ -1238,16 +1034,6 @@ function hardenWebContents(): void {
         if (openExternal) shell.openExternal(url).catch(() => {});
       });
     }
-  });
-}
-
-// The agent-browser dashboard answers its own deep link as octet-stream, which
-// Chromium turns into a Save dialog over the window (#269). Webviews have no
-// partition, so they share the default session. See dashboard-content-type.ts.
-function fixDashboardContentType(): void {
-  session.defaultSession.webRequest.onHeadersReceived(DASHBOARD_HEADER_FILTER, (details, callback) => {
-    const responseHeaders = correctedDashboardHeaders(details.url, details.resourceType, details.responseHeaders);
-    callback(responseHeaders ? { responseHeaders } : {});
   });
 }
 
@@ -1653,7 +1439,6 @@ app.whenReady().then(async () => {
   hardenWebContents();
   // Electron's default menu without its zoom items (#493); see app-menu.ts.
   installAppMenu();
-  fixDashboardContentType();
 
   // Find out whether PowerShell will run the .ps1 shim before the renderer asks
   // for its first PTY (issue #154). Unawaited on purpose: the answer only
@@ -1700,7 +1485,7 @@ app.whenReady().then(async () => {
     sessionFlush.notifyHistory(event.sender.id, token, success);
   });
 
-  registerIpcHandlers(windowManager, cdpProxy);
+  registerIpcHandlers(windowManager);
   // Capture a new conversation promptly, rather than waiting for the 30s tick.
   let sessionSavePending: ReturnType<typeof setTimeout> | undefined;
   onAgentSessionChanged(() => {
@@ -1758,23 +1543,6 @@ app.whenReady().then(async () => {
     reapOrphanedPtys();
     reapOrphanedNativePi();
   }
-
-  // The agent-browser half of the same problem. A crashed wmux leaves its
-  // sessions' Chromes resident for exactly the reason its PTY subtrees survive
-  // above, and the in-memory SessionRegistry starts empty, so those survivors
-  // are invisible to this process — ground truth is `agent-browser session
-  // list`. Sessions are ephemeral by design, so every `wmux-` session with no
-  // live surface is garbage; nothing without that prefix is ever touched.
-  //
-  // Unawaited, and it exits immediately when agent-browser is not installed, so
-  // a machine that has never used the feature pays one function call. Ordered
-  // before the restore below for the same tidiness reason the PTY reap is —
-  // and `reconcileOrphanSessions` re-checks the registry immediately before
-  // each close, so a pane restored into agent mode while the list is in flight
-  // cannot be swept up by it.
-  reconcileOrphanSessions(agentBrowserTeardownDeps).catch((err: Error) => {
-    console.warn('[wmux] agent-browser session reconcile failed:', err?.message);
-  });
 
   // Clear stale session data on version change (clean start for upgrades/fresh installs)
   const previousVersion = savedVersion();
@@ -1908,7 +1676,6 @@ app.whenReady().then(async () => {
   const staleSocketDir = process.platform === 'darwin' ? getPipeSocketDir() : undefined;
   if (staleSocketDir) ensurePrivateDirectory(staleSocketDir);
   pipeServer.start({ allowStaleCleanup: gotInstanceLock, staleSocketDir });
-  cdpProxy.start().catch(() => {}); // CDP proxy is optional — don't crash if ports are busy
 
   // Remote Console (#254). After the pipe, so `remote.status` never answers for
   // a runtime that has not been created; off by default, in which case start()
@@ -2705,29 +2472,7 @@ app.on('browser-window-created', (_event, win) => {
   });
 });
 
-/**
- * Whether the agent-browser teardown pass has already been started.
- *
- * `will-quit` is SYNCHRONOUS, and closing an agent-browser session is not: it
- * is a child process per session plus a dashboard stop. The only way to do it
- * at quit is to `preventDefault()` the first pass, run the async teardown, and
- * call `app.quit()` again — so this flag is what keeps the second pass from
- * preventing the quit it was asked to complete. Everything else in the handler
- * is idempotent by inspection (`killAll` on an empty map; every `stop()` here
- * nulls what it closed), so the second pass repeating them is a no-op.
- */
-let agentBrowserTornDown = false;
-
-/**
- * Whether a `will-quit` pass has already taken charge of finishing the quit.
- *
- * Separate from `agentBrowserTornDown` since #214: the quit is now deferred for
- * PTY draining too, on machines that have never opened an agent-mode pane, so
- * "is a teardown in flight" and "have the browser sessions been closed" stopped
- * being the same question. Conflating them let a second pass — `app.quit()`
- * from `window-all-closed` arriving mid-drain — fall through to the normal exit
- * and end the drain early, which is the race this all exists to close.
- */
+const QUIT_TEARDOWN_BUDGET_MS = 5_000;
 let quitDeferred = false;
 
 app.on('will-quit', (event) => {
@@ -2758,7 +2503,6 @@ app.on('will-quit', (event) => {
   // them later than they happen today.
   ptyManager.killAll();
   pipeServer.stop();
-  cdpProxy.stop();
   portScanner.stop();
   sshDetector.stop();
   // The persistent ssh workers (wsl.exe -> ssh -> sh) must not outlive wmux: kill their trees now.
@@ -2766,11 +2510,7 @@ app.on('will-quit', (event) => {
   // And the ssh connection they shared in each distro (`ControlPersist` would keep it five more minutes).
   try { closeSshMasters(listSshTargets()); } catch { /* quit must go on */ }
 
-  // Sessions are ephemeral (agent-browser-session.ts): quit is the moment every
-  // one of them stops being legitimate. Not closing them here leaks a Chrome
-  // per agent pane — on Windows a dead parent does not take its descendants
-  // with it, which is the whole of issue #139.
-  const agentBrowserPending = !agentBrowserTornDown && agentBrowserNeedsTeardown();
+  const agentBrowserPending = browserDriversPending();
   const nativePending = piNativeHost.pendingCount > 0;
   const plan = planQuit({ ptysAtQuit, agentBrowserPending, nativePending, alreadyDeferred: quitDeferred });
 
@@ -2779,7 +2519,6 @@ app.on('will-quit', (event) => {
   if (!plan.hardExit) return;  // a sequence is already in flight; do not restart or shorten it
 
   quitDeferred = true;
-  if (agentBrowserPending) agentBrowserTornDown = true;
 
   // The one place the process is allowed to leave once quit has been deferred.
   // `app.exit()` rather than `app.quit()`: quit would re-enter this handler with
@@ -2791,9 +2530,6 @@ app.on('will-quit', (event) => {
     app.exit(0);
   };
 
-  // Bounded twice over. `teardownAgentBrowser` caps itself, and this timer caps
-  // IT — because the one outcome worse than leaking a browser is a wmux the
-  // user cannot quit.
   // stopAll synchronously cancels reserved starts and begins abort-before-EOF.
   const nativeShutdown = piNativeHost.stopAll().then(() => piNativeHost.forceAll());
   const forceNative = setTimeout(() => { void piNativeHost.forceAll(); }, QUIT_TEARDOWN_BUDGET_MS);
@@ -2808,7 +2544,7 @@ app.on('will-quit', (event) => {
   };
   void Promise.allSettled([
     nativeShutdown,
-    ...(agentBrowserPending ? [teardownAgentBrowser(agentBrowserTeardownDeps)] : []),
+    ...(agentBrowserPending ? [stopBrowserDrivers()] : []),
   ]).then(finish, finish);
 });
 

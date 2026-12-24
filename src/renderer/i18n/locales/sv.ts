@@ -146,6 +146,9 @@ export const sv: Translation = {
   'pi.error.launcherMissing': 'Användarens npm-installerade startprogram för Pi hittades inte i PATH',
   'pi.error.directoryMissing': 'Katalogen för Native Pi finns inte',
   'pi.error.unsupportedInstallation': 'Den här npm-installationen av Pi stöds inte',
+  'browser.blank.title': 'Ingen sida är öppen',
+  'browser.blank.hint': 'Ange en URL ovan eller välj en startsida under Inställningar → Webbläsare.',
+  'settings.browser.defaultUrlHint': 'Sidan som arbetsytans webbläsarpanel öppnar innan den har besökt något. Kräver ett schema (http:// eller https://). Lämna tomt för en tom sida. Kan också ställas in i ~/.wmux/config.toml som [browser] default-url.',
   'settings.title': 'Inställningar',
   'settings.tab.general': 'Allmänt',
   'settings.tab.sidebar': 'Sidopanel',
@@ -389,6 +392,8 @@ export const sv: Translation = {
   'settings.browser.linksSection': 'Länkar',
   'settings.browser.openLinksExternally': 'Öppna länkar i systemwebbläsaren',
   'settings.browser.openLinksExternallyHint': 'Klickade länkar i terminaler och markdown öppnas i din standardwebbläsare i stället för wmux-panelen. Ctrl+klick gör alltid tvärtom.',
+  'settings.browser.hibernateAfterHint':
+    'En webbläsarflik eller panel som du inte har tittat på under denna tid stänger sidans process och laddar om sidan när du visar den igen. Historiken för bakåt/framåt finns kvar; rullningsposition och osparade formulärinmatningar försvinner. `wmux browser`-kommandon väcker fliken innan de körs. 0 håller alla webbläsare inlästa.',
   'settings.browser.devToolsSection': 'Utvecklarverktyg',
   'settings.browser.devToolsIcon': 'DevTools-ikon',
   'settings.browser.devToolsIcon.default': 'Standard',
@@ -702,6 +707,7 @@ export const sv: Translation = {
   'addressBar.reload': 'Läs in igen',
   'addressBar.openDevTools': 'Öppna DevTools för den här sidan',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Kunde inte starta en isolerad webbläsare. Stäng den här fliken och öppna en ny.',
   // Kommandopalett — växling av sidopanelläge (missad sträng)
   'palette.modeTrace': 'Läge: TRACE — sidopanel med levande krets',
   'palette.modeClassic': 'Läge: klassisk sidopanel',
@@ -763,7 +769,6 @@ export const sv: Translation = {
   'settings.integration.instructions': 'Instruktioner för agenter',
   'settings.integration.hooks': 'Statuskrokar',
   'settings.integration.orchestrator': 'Orkestreringstillägg',
-  'settings.integration.browserMcp': 'Webbläsarpanel för MCP',
   // Sidopanel — svara en blockerad agent utan att lämna sin ruta (issue #128)
   'workspaceRow.answerSent': 'Skickat — väntar…',
   'workspaceRow.answerTitle': 'Svara utan att växla till den här rutan',

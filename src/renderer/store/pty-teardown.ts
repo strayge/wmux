@@ -19,7 +19,6 @@
  */
 import { SplitNode, SurfaceRef } from '../../shared/types';
 import { disposePiPresentation } from '../utils/pi-native-presentation';
-import { beginAgentBrowserHandoff, clearAgentBrowserHandoff, closeAgentBrowserHandoff, invalidateAgentBrowserReadback } from './agent-browser-handoff';
 
 /**
  * Announced for every surface that is destructively closed.
@@ -39,13 +38,9 @@ export const SURFACE_CLOSED_EVENT = 'wmux:surface-closed';
 /** Kill the PTY backing a single terminal surface. Idempotent — the main-process
  *  `PtyManager.kill` no-ops on an unknown/already-dead id, so double-calls (e.g.
  *  a legacy UI kill + the store kill) are harmless. */
-export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type' | 'browserEngine'>): void {
+export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type'>): void {
   disposePiPresentation(surface.id);
   announceSurfaceClosed(surface.id);
-  if (surface.type === 'browser') {
-    if (surface.browserEngine === 'agent') beginAgentBrowserHandoff(surface.id);
-    closeAgentBrowserHandoff(surface.id);
-  }
   if (surface.type === 'pi') {
     try {
       void (globalThis as { window?: { wmux?: { piNative?: { stop?: (id: string) => Promise<void> } } } }).window
@@ -98,7 +93,7 @@ export function killTreeTerminalPtys(tree: SplitNode): void {
   killTreeTerminalPtys(tree.children[1]);
 }
 
-/** Retained IDs keep resources only while their incoming engine still owns them. */
+/** Retained IDs keep their resources when a saved layout replaces the tree. */
 function collectSurfaces(tree: SplitNode, into: Map<string, SurfaceRef>): void {
   if (tree.type === 'leaf') {
     for (const surface of tree.surfaces) into.set(surface.id, surface);
@@ -120,10 +115,6 @@ export function killDroppedSurfaces(outgoing: SplitNode[], incoming: SplitNode[]
       for (const surface of tree.surfaces) {
         const next = kept.get(surface.id);
         if (!next || surface.type === 'pi' && next.type !== 'pi') killSurfacePty(surface);
-        else if (surface.type === 'browser' && surface.browserEngine === 'agent'
-          && (next.type !== 'browser' || next.browserEngine !== 'agent')) {
-          void beginAgentBrowserHandoff(surface.id);
-        }
       }
       return;
     }
@@ -131,10 +122,4 @@ export function killDroppedSurfaces(outgoing: SplitNode[], incoming: SplitNode[]
     visit(tree.children[1]);
   };
   for (const tree of outgoing) visit(tree);
-  // A restored URL is explicit intent, not a destination for outgoing readback.
-  // Agent re-entry must not reuse a previous Web lifetime's close promise.
-  for (const surface of kept.values()) {
-    if (surface.type === 'browser' && surface.browserEngine === 'agent') clearAgentBrowserHandoff(surface.id);
-    else invalidateAgentBrowserReadback(surface.id, surface.type === 'browser' ? surface.url || '' : undefined);
-  }
 }

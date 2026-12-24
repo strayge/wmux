@@ -234,10 +234,9 @@ default-url = "http://localhost:3000"
 ```
 
 Where a workspace's browser panel opens before it has been anywhere. A scheme is
-required — a bare `localhost:3000` is refused with an explanation, because a
-webview handed one loads nothing and says nothing. Leave it empty (or omit it)
-for wmux's own page. This is the start page, and is separate from the default
-search engine, which decides where a typed non-URL goes.
+required — a bare `localhost:3000` is refused with an explanation. Leave it empty
+(or omit it) for a blank page (`about:blank`). This is the start page, and is separate
+from the default search engine, which decides where a typed non-URL goes.
 
 ## Remote file upload
 

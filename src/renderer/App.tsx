@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { restoreNativePiSessions, subscribePiMetadata } from './components/PiNative/open-pi';
+import { pinBrowserProfile } from './utils/browser-keep-rendering';
 import { startGpuProbe } from './utils/gpu-watchdog';
 import { installWheelZoom, nextPaneZoom, paneIdAt } from './utils/wheel-zoom';
 import { useShallow } from 'zustand/react/shallow';
@@ -306,7 +307,8 @@ function handlePortsUpdate(cmd: any, updateWorkspaceMetadata: StoreAction): void
       const newPort = firstNewDevPort(devPorts, ws?.ports || []);
       const autoOpenDevPort = useStore.getState().browserPrefs.autoOpenDevServer;
       if (autoOpenDevPort && currentWs && newPort !== undefined) {
-        window.wmux?.browser?.navigate?.(`browser-${currentWs}`, `http://localhost:${newPort}`);
+        const panelId = useStore.getState().workspaces.find((ws) => ws.id === currentWs)?.browserSurfaceId;
+        if (panelId) window.wmux?.browser?.navigate?.(panelId, `http://localhost:${newPort}`);
       }
     }
     for (const ws of useStore.getState().workspaces) {
@@ -531,6 +533,7 @@ export function tryReplaceTabSpawn(event: any, ws: WorkspaceInfo, setAgentMeta: 
 let appliedUiColorVars: string[] = [];
 
 export default function App() {
+  useEffect(() => window.wmux.browser.onProfilePin(pinBrowserProfile), []);
   const [paneZooms, setPaneZooms] = useState<Record<string, number>>({});
   // Per-pane zoom, like Windows Terminal's per-pane font size (#420): Ctrl+wheel
   // and the font-size shortcuts change one pane, and a deltaY of 0 resets it.
@@ -785,7 +788,6 @@ export default function App() {
         action: 'commandPalette',
         terminal: !!(e.target as HTMLElement | null)?.closest?.('.xterm'),
         target: e.target as HTMLElement | null,
-        inPage: !!(e.target as HTMLElement | null)?.closest?.('.agent-browser-viewer'),
       })) {
         e.preventDefault();
         setCommandPaletteOpen((open) => !open);
@@ -884,9 +886,7 @@ export default function App() {
         };
       });
     };
-    // Which workspace owns this pane (#242). The split tree lives here and main
-    // has no copy, so this is the only thing that can answer it — the same
-    // reason `__wmux_getBrowserEngine` exists. Returns null rather than the
+    // Only the renderer owns the split tree. Returns null rather than the
     // active workspace when the pane is unknown: "I don't have it" and "it's
     // this one" must stay distinguishable, or main cannot tell a pane in
     // another window from a stale id.
@@ -1313,6 +1313,7 @@ export default function App() {
             // is a single value for the whole workspace, so on its own it sends
             // every restored terminal to the same place.
             splitTree: dropCodeContent(dropEphemeralSurfaces(freezeSurfaceCwds(ws.splitTree))),
+            browserSurfaceId: ws.browserSurfaceId,
             browserUrl: ws.browserUrl,
             browserHistory: ws.browserHistory,
             browserWidth: ws.browserWidth,
@@ -1352,7 +1353,7 @@ export default function App() {
   const dictationLeaf = activeWorkspace && focusedPaneId ? findLeaf(activeWorkspace.splitTree, focusedPaneId) : undefined;
   const dictationSurface = dictationLeaf?.surfaces[dictationLeaf.activeSurfaceIndex];
   const sideBrowserVisible = !!activeWorkspace?.browserOpen && !activeWorkspace.browserPanelDocked;
-  const openBrowserWorkspaces = workspaces.filter((ws) => ws.browserOpen && !ws.browserPanelDocked);
+  const openBrowserWorkspaces = workspaces.filter((ws) => ws.browserSurfaceId && !ws.browserPanelDocked);
   const toggleSideBrowser = () => {
     if (!activeWorkspace) return;
     updateWorkspaceMetadata(activeWorkspace.id, {
@@ -1530,6 +1531,7 @@ export default function App() {
         // reported, where losing a worktree's drive makes the session
         // unidentifiable after a restore.
         splitTree: dropCodeContent(dropEphemeralSurfaces(freezeSurfaceCwds(ws.splitTree))),
+        browserSurfaceId: ws.browserSurfaceId,
         browserUrl: ws.browserUrl || '',
         browserHistory: ws.browserHistory,
         browserWidth: ws.browserWidth,
@@ -1807,13 +1809,14 @@ export default function App() {
     const ws = st.workspaces.find((w) => w.id === workspaceId);
     if (!ws) return;
     const paneId = `pane-${uuid()}` as PaneId;
-    const surface: SurfaceRef = { id: `surf-${uuid()}`, type: 'browser',
+    const surface: SurfaceRef = { id: ws.browserSurfaceId ?? `surf-${uuid()}`, type: 'browser',
       url: rememberedPanelUrl(ws.browserUrl) || st.browserPrefs.defaultUrl || undefined,
       browserHistory: ws.browserHistory };
     st.updateWorkspaceMetadata(ws.id, {
       splitTree: dockPanelInWorkspace(ws.splitTree, surface, paneId),
       browserPanelDocked: true,
       browserOpen: false,
+      browserSurfaceId: undefined,
     });
     setZoomedPaneId(null);
     setFocusedPaneId(paneId);
@@ -2100,7 +2103,7 @@ export default function App() {
               {/* Browser close button */}
               <button
                 onClick={() => {
-                  if (activeWorkspaceId) updateWorkspaceMetadata(activeWorkspaceId, { browserOpen: false });
+                  if (activeWorkspaceId) updateWorkspaceMetadata(activeWorkspaceId, { browserOpen: false, browserSurfaceId: undefined });
                 }}
                 style={{
                   position: 'absolute', top: 6, right: 8, zIndex: 20,
@@ -2119,18 +2122,19 @@ export default function App() {
                   panel could not take a screenshot. */}
               {openBrowserWorkspaces.map((ws) => (
                 <div
-                  key={`browser-${ws.id}`}
+                  key={ws.browserSurfaceId}
                   style={{
                     position: 'absolute',
                     inset: 0,
-                    visibility: ws.id === activeWorkspaceId ? 'visible' : 'hidden',
+                    visibility: ws.id === activeWorkspaceId && ws.browserOpen ? 'visible' : 'hidden',
                   }}
                 >
                   <HibernatingBrowserPane
                     hibernateAfterMinutes={browserPrefs.hibernateHiddenAfterMinutes}
                     onMoveToWorkspace={() => dockBrowser(ws.id)}
-                    surfaceId={`browser-${ws.id}`}
-                    visible={ws.id === activeWorkspaceId}
+                    surfaceId={ws.browserSurfaceId!}
+                    workspaceId={ws.id}
+                    visible={ws.id === activeWorkspaceId && !!ws.browserOpen}
                     // `|| undefined`, not `??` (issue #212). A workspace that has
                     // never opened its browser is saved with `browserUrl: ''`,
                     // and `''` is a value — it satisfies `??` and defeats

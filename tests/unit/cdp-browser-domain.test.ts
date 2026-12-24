@@ -10,9 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   BrowserDomainContext,
-  connectionKind,
   handleBrowserCommand,
-  tagEventSession,
   targetInfo,
 } from '../../src/main/cdp-browser-domain';
 
@@ -35,38 +33,6 @@ const browserCmd = (method: string, params?: Record<string, unknown>) =>
 /** The same command arriving down the attached page session. */
 const sessionCmd = (method: string, params?: Record<string, unknown>) =>
   handleBrowserCommand(method, params, SESSION, ctx());
-
-describe('connectionKind', () => {
-  it('reads /devtools/browser/... as a browser connection', () => {
-    expect(connectionKind('/devtools/browser/1')).toBe('browser');
-    expect(connectionKind('/devtools/browser/abc-def')).toBe('browser');
-  });
-
-  it('reads /devtools/page/... as a page connection', () => {
-    expect(connectionKind('/devtools/page/1')).toBe('page');
-  });
-
-  it('defaults anything else to a page connection', () => {
-    // The proxy has always forwarded raw page protocol on whatever socket a
-    // client opened. A client relying on that must not suddenly start getting
-    // Target.* interception it never asked for.
-    expect(connectionKind('/')).toBe('page');
-    expect(connectionKind(undefined)).toBe('page');
-    expect(connectionKind('/devtools/inspector.html')).toBe('page');
-  });
-});
-
-describe('tagEventSession', () => {
-  it('tags debugger events with the page session on a browser connection', () => {
-    // A flattened-protocol client drops an untagged event as belonging to no
-    // session it knows about.
-    expect(tagEventSession('browser', SESSION)).toBe(SESSION);
-  });
-
-  it('leaves them untagged on a page connection', () => {
-    expect(tagEventSession('page', SESSION)).toBeUndefined();
-  });
-});
 
 describe('the handshake a real client performs (issue #237)', () => {
   it('answers Target.getBrowserContexts — the exact call the report died on', () => {
@@ -181,14 +147,15 @@ describe('what forwards and what does not', () => {
 });
 
 describe('the single-pane concessions', () => {
-  it('treats createTarget as "put this URL in the pane"', () => {
-    const { action } = browserCmd('Target.createTarget', { url: 'https://example.org' });
-    expect((action as any).result).toEqual({ targetId: '1' });
-    expect((action as any).sideEffect).toEqual({ method: 'Page.navigate', params: { url: 'https://example.org' } });
+  it('refuses target creation without navigating the existing guest', () => {
+    expect(browserCmd('Target.createTarget', { url: 'https://example.org' }).action.type).toBe('error');
+    expect(browserCmd('Target.createTarget', {}).action.type).toBe('error');
   });
 
-  it('defaults a target created with no url to about:blank', () => {
-    expect((browserCmd('Target.createTarget', {}).action as any).sideEffect.params.url).toBe('about:blank');
+  it('rejects foreign targets, sessions and browser contexts even for no-op commands', () => {
+    expect(browserCmd('Target.activateTarget', { targetId: 'other' }).action.type).toBe('error');
+    expect(browserCmd('Target.detachFromTarget', { sessionId: 'other' }).action.type).toBe('error');
+    expect(browserCmd('Browser.setDownloadBehavior', { browserContextId: 'other' }).action.type).toBe('error');
   });
 
   it('declines to close the target rather than lying about it', () => {
@@ -218,7 +185,7 @@ describe('targetInfo', () => {
     expect(targetInfo(ctx()).browserContextId).toBeUndefined();
   });
 
-  it('matches the id /json/list advertises', () => {
+  it('matches the ID advertised to this driver', () => {
     expect(targetInfo(ctx()).targetId).toBe('1');
   });
 });

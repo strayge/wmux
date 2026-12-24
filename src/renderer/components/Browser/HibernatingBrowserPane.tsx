@@ -13,11 +13,12 @@ export default function HibernatingBrowserPane({
   hibernateAfterMinutes,
   ...props
 }: BrowserPaneProps & { hibernateAfterMinutes: number }) {
+  // Main's auth-popup pins share this gate with automation leases: an opener
+  // must not disappear while its popup is returning a sign-in result.
   const keepRendering = useKeepRendering(props.surfaceId);
   const delay = hibernationDelayMs({
     minutes: hibernateAfterMinutes,
     visible: props.visible ?? true,
-    engine: props.engine ?? 'web',
     keepRendering,
   });
   const [asleep, setAsleep] = useState(false);

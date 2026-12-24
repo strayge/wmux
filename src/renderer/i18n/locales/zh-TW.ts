@@ -432,12 +432,13 @@ export const zhTW: Translation = {
   'settings.browser.openOnStartup': '在新工作區中開啟瀏覽器面板',
   // 起始頁面 (issue #212)
   'settings.browser.defaultUrl': '起始頁面',
-  'settings.browser.defaultUrlHint': '工作區的瀏覽器面板還沒開過任何頁面時，預設開啟的網址。必須包含通訊協定（http:// 或 https://）。留空則使用 wmux 自己的頁面。也可以在 ~/.wmux/config.toml 的 [browser] default-url 設定。',
+  'settings.browser.defaultUrlHint': '工作區的瀏覽器面板還沒開過任何頁面時，預設開啟的網址。必須包含通訊協定（http:// 或 https://）。留空則顯示空白頁面。也可以在 ~/.wmux/config.toml 的 [browser] default-url 設定。',
   'settings.browser.autoOpenDevServer': '在瀏覽器面板自動開啟開發伺服器',
   'settings.browser.autoOpenDevServerHint': '開啟時，只要有開發伺服器（Vite、Next…）啟動，瀏覽器面板就會自動前往。預設開啟——關掉後，偵測到的連接埠仍會顯示在工作區列上，但不會自動開啟網頁。也可以在 ~/.wmux/config.toml 的 [browser] auto-open 設定。',
   'settings.browser.linksSection': '連結',
   'settings.browser.openLinksExternally': '在系統瀏覽器中開啟連結',
   'settings.browser.openLinksExternallyHint': '在終端機和 Markdown 中點擊的連結會在預設瀏覽器開啟，而非 wmux 面板。Ctrl+點擊一律執行相反的動作。',
+  'settings.browser.hibernateAfterHint': '瀏覽器分頁或面板在這段時間內未被查看，就會關閉網頁處理程序，再次顯示時重新載入。上一頁與下一頁的紀錄會保留，捲動位置與未儲存的表單內容不會保留。`wmux browser` 指令會在執行前喚醒分頁。設為 0 可讓所有瀏覽器保持載入。',
   'settings.browser.devToolsSection': '開發者工具',
   'settings.browser.devToolsIcon': '開發者工具圖示',
   'settings.browser.devToolsIcon.default': '預設',
@@ -825,31 +826,11 @@ export const zhTW: Translation = {
   'addressBar.reload': '重新載入',
   'addressBar.openDevTools': '為這個頁面開啟開發者工具',
   'addressBar.devTools': '開發者工具',
-  // 瀏覽器面板 — 引擎切換與 agent-browser 設定卡。
-  // 大多數使用者沒聽過 agent-browser，所以這裡每個字串都說明
-  // 它做什麼，而不是它叫什麼。
-  'addressBar.engineGroup': '瀏覽器引擎',
-  'addressBar.engineWeb': 'web',
-  'addressBar.engineAgent': 'agent',
-  'addressBar.engineWebTitle': '在這個面板中瀏覽。由 wmux 自己操作頁面——不需要額外安裝。',
-  'addressBar.engineAgentTitle': '讓這個分頁改用 wmux 外部的完整 Chrome，並在這裡觀看 agent 的操作。首次使用需要安裝。',
+  'browser.profileError': '無法啟動隔離的瀏覽器。請關閉此分頁，再開啟新分頁。',
   // 還沒有頁面的瀏覽器分頁 (#232)。wmux 以前會開啟自己的
   // GitHub repo，之後還把它當成使用者自己選的網址記住。
   'browser.blank.title': '沒有開啟任何頁面',
   'browser.blank.hint': '在上方輸入網址，或到「設定 → 瀏覽器」設定起始頁面。',
-  'agentBrowser.setupTitle': '讓你的 agent 操作真正的 Chrome',
-  'agentBrowser.setupBody': 'agent-browser 讓這個分頁改用真正的 Chrome，而不是內建面板：可以使用 Chrome 的設定檔與擴充功能，也能開啟拒絕內嵌瀏覽器的網站。你會看到即時畫面，以及依時間順序列出的每一筆 agent 指令紀錄。',
-  'agentBrowser.setupCost': '需下載約 240 MB，只需下載一次（包含工具本身及隨附的 Chrome）。',
-  'agentBrowser.installHint': '按「安裝」會開一個終端機窗格並在裡面執行這些指令，萬一出錯你可以看輸出內容。',
-  'agentBrowser.installing': '正在下方的終端機窗格安裝——請在那裡查看進度。完成後這個分頁會自動切換。',
-  'agentBrowser.installFailed': 'wmux 無法開啟終端機窗格來安裝。請在任一終端機執行上面兩個指令，再切回 agent。',
-  'agentBrowser.install': '安裝',
-  'agentBrowser.waiting': '等待中…',
-  'agentBrowser.cancel': '取消',
-  'agentBrowser.noDashTitle': '活動檢視器沒有啟動',
-  'agentBrowser.noDashBody': '你的 agent 仍然可以從這個分頁操作真正的 Chrome——每個瀏覽器指令都能用。只有即時畫面和活動動態（執行於 http://127.0.0.1:4848）無法使用，可能有其他程式占用了這個連接埠。',
-  'agentBrowser.retry': '再試一次',
-  'agentBrowser.backToWeb': '回到內建瀏覽器',
   // 指令面板 — 側邊欄模式切換（先前漏掉的零星項）
   'palette.modeTrace': '模式：TRACE — 即時電路側邊欄',
   'palette.modeClassic': '模式：經典側邊欄',
@@ -910,7 +891,6 @@ export const zhTW: Translation = {
   'settings.integration.instructions': 'agent 指示檔',
   'settings.integration.hooks': '狀態 hook',
   'settings.integration.orchestrator': '編排器外掛',
-  'settings.integration.browserMcp': 'MCP 用的瀏覽器面板',
   // 側邊欄 — 在窗格之外回覆被卡住的 agent (issue #128)
   'workspaceRow.answerSent': '已送出——等待中…',
   'workspaceRow.answerTitle': '不切換到這個窗格也能回答',

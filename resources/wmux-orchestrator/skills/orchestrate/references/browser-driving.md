@@ -1,57 +1,59 @@
 # Driving the wmux browser panel from the CLI
 
-Field notes for agents that automate the wmux browser panel (`wmux browser …`). The panel is a real
-Chromium webview the user watches live — everything you do is visible, which is the point. These are
-the sharp edges that cost time when discovered by trial and error.
+`wmux browser` drives embedded Chromium tabs/panels, not external or streamed
+Chrome. Tabs have isolated, memory-only site data cleared on close/quit; docking
+keeps the same tab. Only automation needs `agent-browser`, installed on the wmux
+host (Windows for WSL callers), not a separate browser or browser MCP setup.
 
 ## Core workflow
 
 ```bash
-wmux browser open <url>      # navigate
-wmux browser snapshot        # accessibility tree with element refs (eN)
-wmux browser click e45       # click element by ref
-wmux browser type e3 "text"  # type into element
-wmux browser get-text        # page text
-wmux browser eval "<js>"     # run JavaScript in the page
-wmux browser screenshot      # capture PNG
+wmux browser list                                      # discover browser surfaces
+wmux browser open <url>                                # fresh web tab; returns surfaceId
+wmux browser --surface <full-surf-ID> snapshot          # accessibility tree with element refs
+wmux browser --surface <full-surf-ID> click <ref>
+wmux browser --surface <full-surf-ID> fill <ref> "text"
+wmux browser --surface <full-surf-ID> navigate <url>     # navigate the existing tab
+wmux browser --surface <full-surf-ID> get-text
+wmux browser --surface <full-surf-ID> eval "<js>"
+wmux browser --surface <full-surf-ID> screenshot
 ```
+
+`list` returns `{browsers:[{surfaceId,workspaceId,workspaceName,title,url}]}`.
+Keep the full `surfaceId` returned by `open`, or select the intended surface from
+`list`; URLs there redact credentials, query and fragment. Read-only commands
+may infer only the sole browser in the caller workspace. Existing-tab writes
+(including `eval`, back/forward/reload) require a full `surf-UUID`, never an alias,
+`here` or the caller's terminal ID. Without caller context, use
+`wmux browser open <url> --workspace <workspaceId>`; `open` cannot take `--surface`.
+Never choose another workspace implicitly. See `wmux help browser` for all verbs.
 
 ## Sharp edges
 
-- **Write refs bare: `wmux browser click e45`.** Both `e45` and `@e45` resolve since 0.36.0 (before
-  that, only the `@` form did — which is why every ref command used to fail, issue #121). Keep using
-  the bare form anyway: in PowerShell a leading `@` is the splatting operator, so `@e45` is mangled
-  by the shell before wmux ever sees it.
+- **Copy the complete `ref=` value, including its suffix.** A new snapshot, page change,
+  restart or idle disconnect invalidates previous references. Inspect the result of an
+  interrupted command before deciding whether another action is needed.
+- Clicks are synthetic. Ask the user to click manually for sites requiring a trusted gesture.
 
-- **Refs can go stale on SPAs.** Against client-rendered apps (React/Vue with re-renders), even a
-  fresh-from-snapshot ref may return `ref_not_found`. Reliable fallback: `wmux browser eval` with
-  DOM queries — `document.querySelectorAll('[role=radio]')[3].click()`. The user still sees every
-  action live in the panel.
+- Keep `eval` self-contained with an IIFE: `(() => { …; return 'result' })()`.
+  Do not depend on bindings surviving later calls, navigation or driver restarts.
 
-- **`eval` shares ONE persistent JS scope across calls.** A second `const x = …` throws
-  `Uncaught SyntaxError` (redeclaration). Always wrap snippets in an IIFE:
-  `(() => { …; return 'result' })()`.
+- **`snapshot` returns JSON `{tree,refCount}`**; parse `tree` with a JSON parser,
+  not raw grep. `get-text` returns `{text}`, `eval` returns `{result}` and
+  `screenshot` returns `{data}` (base64 PNG), not a saved image path.
 
-- **`reload` may be rejected by the app** even though CLI usage lists it — use
-  `wmux browser eval "location.reload()"` instead.
+- Bash expands unescaped `$` in double-quoted snippets; single-quote JS containing
+  dollar signs. Put `--` before literal text containing `--surface`, `--workspace`
+  or `--panel`, for example `wmux browser --surface <full-surf-ID> fill <ref> -- "--surface"`.
+  This does not escape global `--remote` or `--token`; never pass either as a separate data argument.
 
-- **`snapshot` prints JSON** with the whole accessibility tree as a single `\n`-escaped string.
-  Don't grep it raw — parse it with a real JSON parser (node/python/jq), and write it to a file
-  first if it's large.
-
-- **Shell quoting eats `$` in double-quoted eval one-liners.** `"…t.match(/\$611/)…"` gets `$6`
-  expanded as a positional parameter and silently matches nothing. Single-quote any eval snippet
-  containing `$` (money regexes!), or write the snippet to a file.
-
-- **wmux binds a CDP endpoint on port 9222.** Don't point other CDP clients (e.g. a chrome-devtools
-  MCP configured for `127.0.0.1:9222`) at it during a session — whoever binds 9222 first wins, the
-  attachment target is nondeterministic, and teardown from another client can disrupt the wmux
-  window. Use `wmux browser …` for panel automation.
+- **No global CDP or browser MCP.** Leave existing browser/MCP entries and
+  personal profiles untouched. Do not import cookies or launch Chrome as a workaround.
 
 ## Framework-specific input recipes
 
-- **React controlled inputs** ignore a plain `.value =` assignment. Use the native setter, then
-  dispatch an input event:
+- Prefer `fill` for inputs. If a React input requires `eval`, plain `.value =`
+  may not notify React; use the native setter and an input event:
   ```js
   (() => {
     const el = document.querySelector('#email');
@@ -61,23 +63,9 @@ wmux browser screenshot      # capture PNG
     return el.value;
   })()
   ```
-  A node's React handlers/props are reachable under its `__reactProps$…` key when you need them.
 
-- **Radix UI / shadcn primitives ignore synthetic `.click()` and `.focus()`.** Plain buttons and
-  links are fine with `.click()`; Radix primitives need real-looking event sequences:
-  - **Tabs**: dispatch `pointerdown → mousedown → pointerup → mouseup → click` (PointerEvent with
-    `pointerId: 1`) on the trigger. The `data-state` flip is **async** — verify it in a *later*
-    eval call, not the same snippet.
-  - **Tooltip**: gates on focus-visible; programmatic `.focus()` never opens it. Open via hover:
-    `pointerover → pointerenter → pointermove` with `pointerType: "mouse"`.
-  - **Select**: try the full pointer sequence on the trigger and then on the chosen
-    `[data-slot=select-item]` / `[role=option]` first — in some Radix versions that works. If it
-    does nothing, call the React handlers directly via `__reactProps$…`: `onPointerDown` on the
-    trigger to open (`{button: 0, ctrlKey: false, pointerType: 'mouse', target: trigger,
-    currentTarget: trigger, preventDefault(){}, stopPropagation(){}, defaultPrevented: false,
-    nativeEvent: {}}`), then `onKeyDown` with `{key: 'Enter', code: 'Enter', …}` on the option to
-    commit (its `onPointerUp` does NOT commit). Verify by re-reading the trigger's text in a later
-    eval.
+- For menus and custom selects, click the trigger and take a new snapshot before
+  choosing an option. A framework may update the page asynchronously.
 
 ## Don't trust eval-polling for transient UI
 

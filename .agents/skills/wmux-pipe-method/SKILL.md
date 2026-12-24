@@ -11,14 +11,14 @@ A verb runs from `src/cli/wmux.ts` over a Windows named pipe or macOS Unix socke
 
 `routeSpecialV2` runs first, in this order, and the main switch only sees what it declines:
 
-1. Exact names with their own modules: `remote.status`, the workspace manifest methods, `browser.get_engine`, `browser.set_engine`.
+1. Exact names with their own modules: `remote.status` and the workspace manifest methods.
 2. Prefix routes: `browser.*` (`v2-browser.ts`) and `window.*`.
 3. `pane.*` special cases, then `handleAgentStateV2` (`agent-state-rpc.ts`).
 4. `handleBridgeV2`: the table in `v2-bridge.ts`.
 5. The switch in `index.ts`.
 
 - A plain forward to one renderer global belongs in the `v2-bridge.ts` table. Use its `validate`, `prepare`, `shape`, `requireResult`, `emptyOnNoWindow` and `callerScoped` fields rather than a new `case`.
-- A name that shares a prefix with a route must be matched before that route, or it falls into the verb switch and comes back as `Unknown: browser.get_engine` (-32601).
+- A name that shares a prefix with a route must be matched before that route, or it falls into the verb switch and comes back as an unknown-method error (-32601).
 - `remote.status` is the Remote Console's only pipe method (invariant I2). `tests/unit/remote-console-wiring.test.ts` fails on a second one.
 
 ## Auth
@@ -43,7 +43,7 @@ An empty result is an answer, not an error, when nothing is wrong with the reque
 A workspace is not a window (#143), and `getAllWindows()[0]` knows nothing about a pane in the second window.
 
 - Bridge methods get their window from `targetForCaller(params.caller)`. A method with no id of its own sets `callerScoped`, so it means the calling shell's workspace. An explicit `workspaceId` always wins.
-- A method that takes a surface or pane id asks every window, skips destroyed ones, and decides what counts as an answer. `surface.read_text` takes the first window without an error. `surface.list_prompts` takes the first non-empty answer, because an unowned surface and an empty log both answer `[]`, and its untargeted form merges every window. `engineForSurface` takes the first affirmative answer.
+- A method that takes a surface or pane id asks every window, skips destroyed ones, and decides what counts as an answer. `surface.read_text` takes the first window without an error. `surface.list_prompts` takes the first non-empty answer, because an unowned surface and an empty log both answer `[]`, and its untargeted form merges every window. `v2-browser.ts` uses `inventory` and `resolveTarget`: require exactly one matching surface across windows. Only known read methods can infer a unique browser in the caller's workspace.
 
 ## Calling the renderer
 
@@ -56,10 +56,11 @@ A workspace is not a window (#143), and `getAllWindows()[0]` knows nothing about
 - Add the handler to `COMMANDS` or a group table. Both are checked against `CommandName`, so the compiler reports a verb with no spec.
 - Add a `COMMAND_SPECS` entry: `usage` is required, and it is what `--help` prints. `value` and `bool` list the flags. Add the verb to the `wmux help` text too.
 - Parse with `parseFlagArgs`, or `flagsOrFail` in a command. A pairwise walk reads a flag that lost its value as the value of the flag before it (#247).
-- `sendV2` adds `caller` from `$WMUX_SURFACE_ID`, so a verb needs no surface code to act on its own pane. Only pass `--surface` through when it is a real override.
+- `sendV2` adds `caller` from `$WMUX_SURFACE_ID` for context. It is not an implicit target for answers or existing-tab browser writes (including `eval`); require `--surface`. Browser `open` creates a fresh tab and rejects `--surface`.
 - A method that can outlast the default deadline passes `timeoutMs` to `sendV2`. The transport adjusts it (`transport-deadline.ts`), so don't hard-code a remote value.
 - Validate in the CLI for a good message and in main for correctness: other clients reach the pipe without going through this parser. `layoutAgentsParams` and `validateLayoutAgentsParams` are the pair to copy.
 - A verb agents should use goes in `resources/claude-instructions.md`, which is what gets installed for them.
+- Browser commands use `browser-driver.ts`, not retired MCP bridges. Snapshot refs belong to one guest and navigation generation; do not retry an action that may already have reached the page.
 - A new `src/cli/` module has to ship outside the asar. See the `wmux-release` skill.
 
 ## Tests

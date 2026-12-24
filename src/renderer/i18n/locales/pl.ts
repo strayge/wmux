@@ -146,6 +146,9 @@ export const pl: Translation = {
   'pi.error.launcherMissing': 'W PATH nie znaleziono zainstalowanego przez użytkownika programu uruchamiającego Pi z npm',
   'pi.error.directoryMissing': 'Katalog Native Pi nie istnieje',
   'pi.error.unsupportedInstallation': 'Nieobsługiwana instalacja Pi przez npm',
+  'browser.blank.title': 'Nie otwarto żadnej strony',
+  'browser.blank.hint': 'Wpisz adres URL powyżej lub ustaw stronę startową w sekcji Ustawienia → Przeglądarka.',
+  'settings.browser.defaultUrlHint': 'Adres otwierany w panelu przeglądarki obszaru roboczego przed pierwszą nawigacją. Wymaga schematu (http:// lub https://). Pozostaw puste, aby otworzyć pustą stronę. Można też ustawić w ~/.wmux/config.toml jako [browser] default-url.',
   // Ustawienia — rama okna
   'settings.title': 'Ustawienia',
   'settings.tab.general': 'Ogólne',
@@ -400,6 +403,7 @@ export const pl: Translation = {
   'settings.browser.linksSection': 'Odnośniki',
   'settings.browser.openLinksExternally': 'Otwieraj odnośniki w przeglądarce systemowej',
   'settings.browser.openLinksExternallyHint': 'Kliknięte odnośniki w terminalach i markdownie otwierają się w domyślnej przeglądarce zamiast w panelu wmux. Ctrl+kliknięcie zawsze robi odwrotnie.',
+  'settings.browser.hibernateAfterHint': 'Karta lub panel przeglądarki niewidoczny przez ten czas zamyka proces strony i wczytuje ją ponownie po wyświetleniu. Historia Wstecz/Dalej zostaje zachowana, ale pozycja przewijania i niezapisane dane formularzy — nie. Polecenia `wmux browser` wybudzają kartę przed wykonaniem. 0 utrzymuje wszystkie strony w pamięci.',
   'settings.browser.devToolsSection': 'Narzędzia deweloperskie',
   'settings.browser.devToolsIcon': 'Ikona DevTools',
   'settings.browser.devToolsIcon.default': 'Domyślna',
@@ -713,6 +717,7 @@ export const pl: Translation = {
   'addressBar.reload': 'Przeładuj',
   'addressBar.openDevTools': 'Otwórz DevTools dla tej strony',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': 'Nie udało się uruchomić izolowanej przeglądarki. Zamknij tę kartę i otwórz nową.',
   // Paleta poleceń — przełącznik trybu panelu bocznego (pominięty tekst)
   'palette.modeTrace': 'Tryb: TRACE — żywy obwód panelu bocznego',
   'palette.modeClassic': 'Tryb: klasyczny panel boczny',
@@ -774,7 +779,6 @@ export const pl: Translation = {
   'settings.integration.instructions': 'Instrukcje dla agentów',
   'settings.integration.hooks': 'Hooki stanu',
   'settings.integration.orchestrator': 'Wtyczka orkiestratora',
-  'settings.integration.browserMcp': 'Panel przeglądarki dla MCP',
   // Panel boczny — odpowiedź zablokowanemu agentowi spoza jego panelu (issue #128)
   'workspaceRow.answerSent': 'Wysłano — oczekiwanie…',
   'workspaceRow.answerTitle': 'Odpowiedz bez przełączania się na ten panel',

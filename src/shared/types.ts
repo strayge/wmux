@@ -4,6 +4,8 @@ import type { WorkspaceIndicator } from './workspace-indicator';
 export type WorkspaceId = `ws-${string}`;
 export type PaneId = `pane-${string}`;
 export type SurfaceId = `surf-${string}`;
+export const SURFACE_ID_RE = /^surf-[A-Za-z0-9-]{1,128}$/;
+export const BROWSER_SURFACE_ID_RE = /^surf-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type WindowId = `win-${string}`;
 
 // Split tree
@@ -28,68 +30,6 @@ export type SplitNode =
  * second implementation of anything.
  */
 export type SurfaceType = 'pi' | 'terminal' | 'browser' | 'markdown' | 'diff' | 'code' | 'prompts' | 'git' | 'explorer';
-
-/**
- * Which engine backs a `browser` surface.
- *
- * `web`   — the Electron <webview>. The default, always, and what every
- *           browser surface was before agent-browser existed.
- * `agent` — vercel-labs/agent-browser: a real Chrome driven by the CLI, shown
- *           through the Page viewer or its dashboard.
- *
- * Absent means `web`, so an older saved session restores correctly with no
- * migration (session-persistence.ts superset rule, #145).
- */
-export type BrowserEngine = 'web' | 'agent';
-
-export interface AgentBrowserTab {
-  tabId: string;
-  title: string;
-  url: string;
-  active: boolean;
-}
-
-export type AgentViewerInput =
-  | { type: 'input_mouse'; eventType: 'mouseMoved' | 'mousePressed' | 'mouseReleased' | 'mouseWheel';
-      x: number; y: number; button: 'none' | 'left' | 'middle' | 'right'; clickCount: number;
-      modifiers: number; deltaX?: number; deltaY?: number }
-  | { type: 'input_keyboard'; eventType: 'keyDown' | 'rawKeyDown' | 'keyUp' | 'char'; key?: string; code?: string;
-      text?: string; windowsVirtualKeyCode: number; modifiers: number };
-
-export type AgentViewerAction =
-  | { type: 'viewport'; width: number; height: number }
-  | { type: 'insert-text'; text: string }
-  | { type: 'copy' | 'paste' | 'back' | 'forward' | 'reload' }
-  | { type: 'tab-new' }
-  | { type: 'navigate'; url: string }
-  | { type: 'tab-select' | 'tab-close'; tabId: string }
-  | { type: 'visibility'; visible: boolean };
-
-export type AgentViewerMessage =
-  | { type: 'frame'; id: number; data: string; width: number; height: number }
-  | { type: 'status'; connected: boolean; width: number; height: number }
-  | { type: 'tabs'; tabs: AgentBrowserTab[] }
-  | { type: 'url'; url: string }
-  | { type: 'control-paused'; message: string }
-  | { type: 'error'; message: string };
-
-export interface AgentViewerEvent {
-  surfaceId: string;
-  token: string;
-  revision: number;
-  message: AgentViewerMessage;
-}
-
-export interface AgentViewerBridge {
-  attach: (surfaceId: string, token: string) => Promise<void>;
-  reconnect: (surfaceId: string, previousToken: string, token: string) => Promise<void>;
-  reportFailure: (surfaceId: string, token: string, revision: number, failure: 'decode') => void;
-  detach: (surfaceId: string, token: string) => void;
-  ack: (surfaceId: string, token: string, id: number, drawn: boolean) => void;
-  input: (surfaceId: string, token: string, revision: number, input: AgentViewerInput) => void;
-  action: (surfaceId: string, token: string, revision: number, action: AgentViewerAction) => Promise<void>;
-  onEvent: (callback: (event: AgentViewerEvent) => void) => () => void;
-}
 
 export interface WorktreeMetadata {
   repoRoot: string;      // the MAIN checkout, not this one
@@ -222,12 +162,6 @@ export interface SurfaceRef {
   url?: string;
   /** A browser surface's back/forward stack, restored on mount (#315). See shared/browser-history.ts. */
   browserHistory?: BrowserHistory;
-  /**
-   * Which engine backs this browser surface. Absent ⇒ 'web'. Read through
-   * `engineOf()` rather than directly, so an absent or corrupt value can only
-   * ever degrade to the safe engine.
-   */
-  browserEngine?: BrowserEngine;
   /** Rendered markdown content for a `markdown` surface (issue #54). Persisted so
    *  the content survives split-tree restructures that remount the pane. */
   markdownContent?: string;
@@ -624,6 +558,8 @@ export interface WorkspaceInfo {
   // over all detection (shell integration, Claude observer/hooks); cleared
   // (undefined) means automatic.
   statusOverride?: 'running' | 'idle';
+  /** The logical side browser, retained while hidden and transferred when docked. */
+  browserSurfaceId?: SurfaceId;
   browserUrl?: string;
   /** The side panel's back/forward stack (#315), kept beside browserUrl. */
   browserHistory?: BrowserHistory;
@@ -782,6 +718,7 @@ export interface SavedSession {
     // existed recover via the isPosixPath(cwd) seed in replaceAllWorkspaces.
     posixCwd?: string;
     splitTree: SplitNode;
+    browserSurfaceId?: SurfaceId;
     browserUrl?: string;
     browserHistory?: BrowserHistory;
     // Both written since 0.4x; declared here as of #145, which was caused by a
@@ -1010,40 +947,11 @@ export const IPC_CHANNELS = {
   AGENT_LIST: 'agent:list',
   AGENT_KILL: 'agent:kill',
   AGENT_UPDATE: 'agent:update',
-  // CDP (browser.* pipe methods map to these internal IPC channels)
-  CDP_ATTACH: 'cdp:attach',
-  CDP_DETACH: 'cdp:detach',
+  // Embedded browser profiles and tools
+  BROWSER_PROFILE_PIN: 'browser:profile-pin',
+  BROWSER_PREPARE_PROFILE: 'browser:prepare-profile',
+  BROWSER_RETIRE_PROFILE: 'browser:retire-profile',
   BROWSER_FOCUS_DEVTOOLS: 'browser:focus-devtools',
-  CDP_NAVIGATE: 'cdp:navigate',
-  CDP_SNAPSHOT: 'cdp:snapshot',
-  CDP_CLICK: 'cdp:click',
-  CDP_TYPE: 'cdp:type',
-  CDP_FILL: 'cdp:fill',
-  CDP_SCREENSHOT: 'cdp:screenshot',
-  CDP_GET_TEXT: 'cdp:get-text',
-  CDP_EVAL: 'cdp:eval',
-  CDP_WAIT: 'cdp:wait',
-  /**
-   * agent-browser engine control for ONE browser surface (renderer → main).
-   *
-   * Distinct from the `browser.*`/CDP channels above, which run a verb against
-   * whichever engine a surface already has: these change WHICH engine it has,
-   * plus the install flow that makes `agent` reachable at all. The renderer
-   * cannot do any of it itself — the binary, the session registry and the
-   * dashboard refcount all live in main.
-   */
-  AGENT_BROWSER_ENABLE: 'agent-browser:enable',
-  AGENT_BROWSER_DISABLE: 'agent-browser:disable',
-  AGENT_BROWSER_STATUS: 'agent-browser:status',
-  AGENT_BROWSER_INSTALL: 'agent-browser:install',
-  AGENT_VIEWER_ATTACH: 'agent-viewer:attach',
-  AGENT_VIEWER_RECONNECT: 'agent-viewer:reconnect',
-  AGENT_VIEWER_FAILURE: 'agent-viewer:failure',
-  AGENT_VIEWER_DETACH: 'agent-viewer:detach',
-  AGENT_VIEWER_ACK: 'agent-viewer:ack',
-  AGENT_VIEWER_INPUT: 'agent-viewer:input',
-  AGENT_VIEWER_ACTION: 'agent-viewer:action',
-  AGENT_VIEWER_EVENT: 'agent-viewer:event',
   /**
    * The back/forward stack of a browser pane's webview, read so it can be
    * persisted (#315). Takes the guest's webContentsId and answers only for a
@@ -1285,17 +1193,6 @@ export interface OrchestrationState {
   reviewer?: OrchestrationReviewer;
   // Client-side only — populated by the watcher so the renderer knows where to dismiss from.
   _orchDir?: string;
-}
-
-/**
- * The engine a surface actually runs on. Never trust the raw field: it is
- * persisted to a user-editable session file, and every unknown value must
- * degrade to `web` — the engine that needs no external binary and so can
- * always be rendered.
- */
-export function engineOf(surface: { type: SurfaceType; browserEngine?: BrowserEngine }): BrowserEngine {
-  if (surface.type !== 'browser') return 'web';
-  return surface.browserEngine === 'agent' ? 'agent' : 'web';
 }
 
 /**

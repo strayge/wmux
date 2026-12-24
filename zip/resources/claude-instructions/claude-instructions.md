@@ -31,33 +31,38 @@ Check once per session; ping needs no auth, browser/reporting commands do.
 
 ## Browser
 
-For web browsing, prefer the `wmux browser` commands over Playwright, Firecrawl
-or WebSearch: those open windows the user cannot see, while the browser panel
-lets them watch what you are doing. Use whichever tool the user explicitly asks
-for, and use your own web tools when `wmux ping` says wmux is absent.
+Prefer `wmux browser` for browsing the user can watch. An explicit user tool
+choice takes precedence; use normal web tools when wmux is unavailable.
 
 ```bash
-wmux browser open <url>          # navigate
-wmux browser snapshot            # get accessibility tree with eN refs
-wmux browser click eN            # click element
-wmux browser type eN <text>      # type into element
-wmux browser fill eN <value>     # set input value
-wmux browser get-text            # get page text
-wmux browser screenshot          # capture screenshot
-wmux browser eval <js>           # run JavaScript
-wmux browser back                # go back
-wmux browser forward             # go forward
-wmux browser reload              # reload page
-wmux browser <verb> --surface <id>   # drive a specific pane's browser
+wmux browser list                                  # discover browser surfaces
+wmux browser open <url>                            # always create a fresh web tab; returns surfaceId
+wmux browser --surface <full-surf-ID> snapshot      # accessibility tree with refs
+wmux browser --surface <full-surf-ID> click <ref>
+wmux browser --surface <full-surf-ID> fill <ref> <value>
+wmux browser --surface <full-surf-ID> navigate <url> # navigate this existing tab
 ```
 
-Workflow: `browser open <url>` → `browser snapshot` → read tree → `browser click/type eN` → `browser snapshot` again.
+`list` returns `{browsers:[{surfaceId,workspaceId,workspaceName,title,url}]}`.
+Choose the browser in your caller workspace and use its **full** `surfaceId` on
+subsequent commands. Read-only commands can omit `--surface` only when there is
+exactly one browser in the caller workspace; existing-tab writes always need an explicit target.
+This includes `eval`, back/forward and reload. For `open` without caller context,
+pass `--workspace <workspaceId>`; it cannot take `--surface`.
+Never guess from the focused tab or target another workspace implicitly.
+Use `--` before literal `--surface` or `--workspace` arguments. It does not
+escape global `--remote` or `--token`; never pass either as a separate data
+argument. `wmux help browser` lists verbs.
 
-To use the workspace side panel instead of a pane, put `--panel` before the verb on **each** command: `wmux browser --panel open <https-url>`, `wmux browser --panel snapshot`, then `wmux browser --panel click e1`. Only `open` reveals a closed panel. The side panel uses the Web engine; for a docked browser use `--surface` instead.
-
-To open a page as a new browser tab in your own pane, without switching away from your terminal: `wmux new-surface --type browser --pane here --url <http(s)-url> --background`. It prints the new `surfaceId` for `--surface`.
-
-Refs (`e1`, `e2`...) expire after page changes — always re-snapshot.
+Workflow: list or open → keep the returned `surfaceId` → targeted snapshot →
+click/fill → targeted snapshot again. Copy the entire `ref=` value, including
+its suffix. A new snapshot, navigation, restart or idle disconnect invalidates
+old refs. Recheck the page before retrying an action with an unknown outcome.
+Clicks are synthetic; if the site requires a trusted gesture, ask the user to
+click manually. Tabs are embedded Chromium, not external Chrome or streamed windows. Each has
+isolated, memory-only site data, cleared on close or quit. Only automation needs
+`agent-browser` on the wmux host. Do not configure browser MCP/global CDP or
+modify existing browser/MCP entries.
 
 ## Markdown
 

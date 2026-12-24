@@ -146,6 +146,9 @@ export const it: Translation = {
   'pi.error.launcherMissing': 'Il comando di avvio npm di Pi installato dall’utente non è stato trovato in PATH',
   'pi.error.directoryMissing': 'La cartella di Native Pi non esiste',
   'pi.error.unsupportedInstallation': 'Installazione npm di Pi non supportata',
+  'browser.blank.title': 'Nessuna pagina aperta',
+  'browser.blank.hint': 'Inserisci un URL in alto o imposta la pagina iniziale in Impostazioni → Browser.',
+  'settings.browser.defaultUrlHint': 'Indirizzo aperto dal pannello browser di un’area di lavoro prima di qualsiasi navigazione. Richiede uno schema (http:// o https://). Lascia vuoto per una pagina vuota. Configurabile anche in ~/.wmux/config.toml come [browser] default-url.',
   'settings.title': 'Impostazioni',
   'settings.tab.general': 'Generale',
   'settings.tab.sidebar': 'Barra laterale',
@@ -389,6 +392,9 @@ export const it: Translation = {
   'settings.browser.linksSection': 'Collegamenti',
   'settings.browser.openLinksExternally': 'Apri i collegamenti nel browser di sistema',
   'settings.browser.openLinksExternallyHint': 'I collegamenti cliccati nei terminali e nel markdown si aprono nel browser predefinito invece che nel pannello wmux. Ctrl+clic fa sempre il contrario.',
+  'settings.browser.hibernateAfterHint':
+    'Trascorso questo intervallo senza visualizzare una scheda o un pannello del browser, il processo della pagina viene chiuso e la pagina viene ricaricata quando la mostri di nuovo. La cronologia Indietro/Avanti viene conservata, ma non la posizione di scorrimento né i dati dei moduli non salvati. I comandi `wmux browser` riattivano la scheda prima di essere eseguiti. 0 mantiene tutti i browser caricati.',
+  'browser.profileError': 'Impossibile avviare un browser isolato. Chiudi questa scheda e aprine una nuova.',
   'settings.browser.devToolsSection': 'Strumenti per sviluppatori',
   'settings.browser.devToolsIcon': 'Icona DevTools',
   'settings.browser.devToolsIcon.default': 'Predefinita',
@@ -763,7 +769,6 @@ export const it: Translation = {
   'settings.integration.instructions': 'Istruzioni per gli agenti',
   'settings.integration.hooks': 'Hook di stato',
   'settings.integration.orchestrator': 'Plugin orchestratore',
-  'settings.integration.browserMcp': 'Pannello browser per MCP',
   // Barra laterale — rispondere a un agente bloccato da fuori del suo pannello (issue #128)
   'workspaceRow.answerSent': 'Inviato — in attesa…',
   'workspaceRow.answerTitle': 'Rispondi senza passare a questo pannello',

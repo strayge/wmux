@@ -146,6 +146,9 @@ export const ja: Translation = {
   'pi.error.launcherMissing': 'ユーザーが npm でインストールした Pi ランチャーが PATH に見つかりません',
   'pi.error.directoryMissing': 'Native Pi のディレクトリが存在しません',
   'pi.error.unsupportedInstallation': 'この Pi の npm インストール形式には対応していません',
+  'browser.blank.title': 'ページが開かれていません',
+  'browser.blank.hint': '上に URL を入力するか、設定 → ブラウザーで開始ページを設定してください。',
+  'settings.browser.defaultUrlHint': 'ワークスペースのブラウザーパネルを初めて開くときの URL です。スキーム（http:// または https://）が必要です。空欄にすると空白ページになります。~/.wmux/config.toml の [browser] default-url でも設定できます。',
   // 設定 — ウィンドウの枠
   'settings.title': '設定',
   'settings.tab.general': '一般',
@@ -400,6 +403,8 @@ export const ja: Translation = {
   'settings.browser.linksSection': 'リンク',
   'settings.browser.openLinksExternally': 'リンクをシステムのブラウザーで開く',
   'settings.browser.openLinksExternallyHint': 'ターミナルや Markdown でクリックしたリンクを wmux パネルではなく既定のブラウザーで開きます。Ctrl+クリックは常に逆の動作になります。',
+  'settings.browser.hibernateAfterHint':
+    'ブラウザーのタブやパネルを指定した時間表示しないと、ページのプロセスを終了し、再表示時に読み込み直します。戻る・進むの履歴は残りますが、スクロール位置や未保存のフォーム入力は失われます。`wmux browser` コマンドは実行前にタブの休止を解除します。0 にするとすべてのブラウザーを読み込んだままにします。',
   'settings.browser.devToolsSection': '開発者ツール',
   'settings.browser.devToolsIcon': 'DevTools アイコン',
   'settings.browser.devToolsIcon.default': '既定',
@@ -713,6 +718,7 @@ export const ja: Translation = {
   'addressBar.reload': '再読み込み',
   'addressBar.openDevTools': 'このページの DevTools を開く',
   'addressBar.devTools': 'DevTools',
+  'browser.profileError': '分離されたブラウザーを起動できませんでした。このタブを閉じて、新しいタブを開いてください。',
   // コマンドパレット — サイドバーモードの切り替え (取りこぼし)
   'palette.modeTrace': 'モード: TRACE — ライブ回路サイドバー',
   'palette.modeClassic': 'モード: クラシックサイドバー',
@@ -774,7 +780,6 @@ export const ja: Translation = {
   'settings.integration.instructions': 'エージェントの指示',
   'settings.integration.hooks': 'ステータスフック',
   'settings.integration.orchestrator': 'オーケストレータープラグイン',
-  'settings.integration.browserMcp': 'MCP 用ブラウザーパネル',
   // サイドバー — ブロックされたエージェントにペイン外から回答する (issue #128)
   'workspaceRow.answerSent': '送信済み — 待機中…',
   'workspaceRow.answerTitle': 'このペインに切り替えずに回答',

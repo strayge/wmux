@@ -155,8 +155,9 @@ export class PipeServer extends EventEmitter {
         socket.write(text, last ? () => socket.destroy() : undefined);
       };
 
+      socket.setEncoding('utf8');
       socket.on('data', (data) => {
-        buffer += data.toString();
+        buffer += data;
 
         // Process complete lines
         let newlineIdx: number;
