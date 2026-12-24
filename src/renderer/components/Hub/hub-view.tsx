@@ -559,20 +559,19 @@ export default function HubView({ onClose, onFocusAgent }: {
    * double-click must not relay the keystroke twice (issue #128).
    */
   const [answering, setAnswering] = useState(false);
-  const answer = useCallback(async (surfaceId: string, choiceId: string) => {
-    if (answering) return;
+  const answer = useCallback(async (entry: AgentRosterEntry, choiceId: string) => {
+    if (answering || entry.promptId == null) return;
     setAnswering(true);
-    const entry = entryFor(surfaceId);
     try {
-      const res = await window.wmux?.agentState?.answer?.(surfaceId, choiceId);
-      if (!res?.ok && entry) jump(entry);
+      const res = await window.wmux?.agentState?.answer?.(entry.surfaceId, choiceId, entry.promptId);
+      if (!res?.ok) jump(entry);
     } catch {
-      if (entry) jump(entry);
+      jump(entry);
     } finally {
       setAnswering(false);
       setPopover(null);
     }
-  }, [answering, entryFor, jump]);
+  }, [answering, jump]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -657,10 +656,10 @@ export default function HubView({ onClose, onFocusAgent }: {
               </div>
               {popoverEntry.choices.map((choice) => (
                 <button
-                  key={choice.id}
+                  key={`${popoverEntry.promptId}:${choice.id}`}
                   className="hub__popover-choice"
-                  disabled={answering}
-                  onClick={() => void answer(popoverEntry.surfaceId, choice.id)}
+                  disabled={answering || popoverEntry.promptId == null}
+                  onClick={() => void answer(popoverEntry, choice.id)}
                 >
                   {choice.label}
                 </button>

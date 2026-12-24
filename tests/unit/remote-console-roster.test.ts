@@ -16,7 +16,7 @@ describe('sameQuestion (#254)', () => {
   it('compares reason, ids and labels in order', () => {
     const s = {
       surfaceId: 'surf-00000001-0000-4000-8000-000000000000', workspaceId: 'ws', workspaceTitle: 'W', label: 'l', kind: null,
-      state: 'blocked' as const, stateSource: 'declared' as const, blockedReason: 'r',
+      state: 'blocked' as const, stateSource: 'declared' as const, blockedReason: 'r', promptId: 7,
       choices: [{ id: 'y', label: 'Yes', isDefault: true }], answerPending: false, dwellMs: 0,
     };
     expect(sameQuestion(s, { reason: 'r', choices: [{ id: 'y', label: 'Yes' }] })).toBe(true);
@@ -39,6 +39,7 @@ function src(n: number, over: Partial<RemoteRosterSource> = {}): RemoteRosterSou
     state: 'idle',
     stateSource: 'declared',
     blockedReason: null,
+    promptId: null,
     choices: [],
     answerPending: false,
     dwellMs: 0,
@@ -88,10 +89,10 @@ describe('mergeRosters (#254, #143)', () => {
 describe('toWire', () => {
   it('maps surfaceId to s and carries no key, text, cwd or metadata', () => {
     const wire = toWire(src(1, {
-      state: 'blocked',
+      state: 'blocked', promptId: 1,
       blockedReason: 'permission: Bash',
       choices: [{ id: 'y', label: 'Yes' }],
-    }), false);
+    }), false, 1);
     expect(wire.s).toBe(sid(1));
     expect(Object.keys(wire).sort()).toEqual([
       'answerPending', 'blockedReason', 'choices', 'done', 'dwellMs', 'kind', 'label',
@@ -103,7 +104,7 @@ describe('toWire', () => {
 
   it('promptId comes from main (the side that checks answers), null by default (#254)', () => {
     const t = new DoneTracker();
-    const list = [src(1, { state: 'blocked', choices: [{ id: 'y', label: 'Yes' }] }), src(2, { state: 'idle' })];
+    const list = [src(1, { state: 'blocked', promptId: 41, choices: [{ id: 'y', label: 'Yes' }] }), src(2, { state: 'idle' })];
     const wire = buildWireRoster(list, t, (s) => (s === sid(1) ? 41 : null));
     expect(wire.find((e) => e.s === sid(1))!.promptId).toBe(41);
     expect(wire.find((e) => e.s === sid(2))!.promptId).toBeNull();
@@ -112,9 +113,9 @@ describe('toWire', () => {
 
   it('strips bidi, caps at 200, and carries ids the wire cannot as opaque index ids', () => {
     const wire = toWire(src(1, {
-      label: 'a\u202Eb' + 'x'.repeat(300),
+      state: 'blocked', promptId: 5, label: 'a\u202Eb' + 'x'.repeat(300),
       choices: [{ id: 'ok_1', label: 'fine' }, { id: 'bad id', label: 'no\u202E' }, { id: 'x'.repeat(33), label: 'long' }],
-    }), false);
+    }), false, 5);
     expect(wire.label.startsWith('ab')).toBe(true);
     expect(wire.label.length).toBe(200);
     expect(wire.choices).toEqual([{ id: 'ok_1', label: 'fine' }, { id: 'c1', label: 'no' }, { id: 'c2', label: 'long' }]);
@@ -122,8 +123,9 @@ describe('toWire', () => {
 
   it('an opaque id never collides with a real id spelled like one', () => {
     const wire = toWire(src(1, {
+      state: 'blocked', promptId: 6,
       choices: [{ id: 'c1', label: 'real c1' }, { id: 'allow once', label: 'Allow once' }, { id: '_c1', label: 'real _c1' }],
-    }), false);
+    }), false, 6);
     const ids = wire.choices.map((c) => c.id);
     expect(ids).toEqual(['c1', '__c1', '_c1']);
     expect(new Set(ids).size).toBe(ids.length);
@@ -131,11 +133,12 @@ describe('toWire', () => {
 
   it('offers choices (opaque ids included) and the prompt id only while the renderer copy is main\'s question', () => {
     const choices = [{ id: 'allow once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }];
-    const blocked = src(1, { state: 'blocked', blockedReason: 'permission: Bash', choices });
+    const blocked = src(1, { state: 'blocked', promptId: 7, blockedReason: 'permission: Bash', choices });
     const view = { reason: 'permission: Bash', choices };
     const same = toWire(blocked, false, 7, view);
     expect(same.choices.map((c) => c.id)).toEqual(['c0', 'deny']);
     expect(same.promptId).toBe(7);
+    expect(toWire(blocked, false, 8, view)).toMatchObject({ choices: [], promptId: null });
     // Reordered, or main no longer blocked: neither the buttons nor the id.
     for (const lag of [{ reason: 'permission: Bash', choices: [...choices].reverse() }, null]) {
       const w = toWire(blocked, false, 7, lag);
@@ -149,7 +152,7 @@ describe('toWire', () => {
     // same wire-safe ids and bumped promptId. A tap on this card's Yes would
     // otherwise pass the stale check and answer B.
     const a = src(1, {
-      state: 'blocked', blockedReason: 'Run tests?',
+      state: 'blocked', promptId: 41, blockedReason: 'Run tests?',
       choices: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }],
     });
     const newReason = { reason: 'Drop prod table?', choices: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] };

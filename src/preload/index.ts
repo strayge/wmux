@@ -416,8 +416,8 @@ contextBridge.exposeInMainWorld('wmux', {
     // The back-channel: answer a blocked pane without switching to it. Returns
     // { ok } — a refusal (the pane stopped asking, the choice is gone) is a
     // normal outcome the UI reports, not an exception.
-    answer: (surfaceId: string, choiceId: string): Promise<{ ok: boolean; error?: string }> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_ANSWER, surfaceId, choiceId),
+    answer: (surfaceId: string, choiceId: string, promptId: number): Promise<{ ok: boolean; error?: string }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_ANSWER, surfaceId, choiceId, promptId),
     // Read-only seed for onUpdate, which is delta-only (see App.tsx).
     list: (): Promise<any[]> => ipcRenderer.invoke(IPC_CHANNELS.AGENT_STATE_LIST),
   },

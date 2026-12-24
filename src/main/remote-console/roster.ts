@@ -18,7 +18,7 @@
  * every device, because the human evidently saw it.
  */
 import type { RemoteAgentState, RemoteRosterEntry } from '../../shared/remote-console-protocol';
-import { SURFACE_ID_RE, wireChoiceIds } from '../../shared/remote-console-protocol';
+import { isPromptId, SURFACE_ID_RE, wireChoiceIds } from '../../shared/remote-console-protocol';
 import type { RemoteRosterSource } from '../../shared/remote-console-config';
 import { capText, stripBidi } from '../../shared/remote-input';
 import type { PromptView } from './contract';
@@ -66,6 +66,7 @@ export function parseRosterSource(v: unknown): RemoteRosterSource | null {
     state: state as RemoteAgentState,
     stateSource: stateSource as RemoteRosterSource['stateSource'],
     blockedReason,
+    promptId: isPromptId(v.promptId) ? v.promptId : null,
     choices,
     answerPending,
     dwellMs: dwell,
@@ -164,22 +165,15 @@ export function sameQuestion(src: RemoteRosterSource, main: PromptView): boolean
  * `promptId` is main's own (agent-state), never the renderer's: it is what an
  * answer is checked against, so it comes from the side that checks it.
  *
- * But the TEXT — reason, labels — is the renderer's, a hop behind main, and
- * `promptId` is read at send time. An agent that re-blocks on a new question
- * with the same ids (`yes`/`no`) in between would otherwise put "Run tests?"
- * on the phone under the id of "Drop the prod table?", and a tap on Yes would
- * pass the stale check and answer the second. So `mainView` (what main holds
- * now) is compared with the renderer's copy, ids AND labels AND reason, and
- * while they disagree the entry carries neither a prompt id nor choices: the
- * card says to open the pane rather than offer buttons for a question nobody
- * is asking. The next poll, a coalesced 150 ms later, brings the new text.
+ * The renderer can lag behind main. Two questions may look identical, and
+ * consuming choices changes the buttons without changing the prompt ID.
+ * Check both identity and contents before offering the renderer's buttons.
  *
  * Every declared choice travels. `report-agent` accepts ids the wire cannot
  * carry ("allow once", "1."), so those go under an opaque index id
  * (`wireChoiceIds`) that the answer path maps back to the declared id — an
  * index into main's list, which the same comparison proves is this one.
- * `mainView` undefined means "nothing to compare against" (pure callers and
- * tests), and the renderer's copy is offered as it is.
+ * Even callers without a main view must supply a matching live prompt ID.
  */
 export function toWire(
   src: RemoteRosterSource,
@@ -187,8 +181,8 @@ export function toWire(
   promptId: number | null = null,
   mainView?: PromptView | null,
 ): RemoteRosterEntry {
-  const inSync = mainView === undefined
-    || (src.state === 'blocked' && mainView !== null && sameQuestion(src, mainView));
+  const inSync = src.state === 'blocked' && promptId !== null && src.promptId === promptId
+    && (mainView === undefined || (mainView !== null && sameQuestion(src, mainView)));
   const wireIds = wireChoiceIds(src.choices.map((c) => c.id));
   const choices: RemoteRosterEntry['choices'] = [];
   if (inSync) {

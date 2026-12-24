@@ -2241,22 +2241,35 @@ async function cmdReportAgent(args: string[]): Promise<void> {
 }
 
 /**
- * `answer-agent` — reply to a blocked pane from outside it (issue #128).
- *
- * Note this one defaults to NO ambient surface: the other verbs are an agent
- * describing itself, where WMUX_SURFACE_ID is exactly right, but answering is
- * aimed at a DIFFERENT pane — the whole point is to not be in it. Defaulting to
- * the caller's own pane would make `wmux answer-agent --choice allow` type into
- * whatever terminal you happen to be sitting in.
+ * Pin an answer to the inspected prompt, never the caller's pane or a newly
+ * fetched prompt. A delayed answer must not approve a replacement question.
  */
-async function cmdAnswerAgent(args: string[]): Promise<void> {
-  const surfaceId = getFlag(args, '--surface');
-  if (!surfaceId) {
-    console.error('answer-agent: --surface required (run `wmux agent-state` to see which panes are blocked)');
-    process.exit(1);
+export function answerAgentParams(args: string[]): {
+  params: { surfaceId: string; promptId: number; choiceId: string | null };
+} | { error: string } {
+  const positionalChoice = args[0] && !args[0].startsWith('--') ? args[0] : undefined;
+  let values: Record<string, string>;
+  try {
+    ({ values } = parseFlagArgs(positionalChoice === undefined ? args : args.slice(1), COMMAND_SPECS['answer-agent']));
+  } catch (err: any) {
+    return { error: err.message };
   }
-  const choiceId = getFlag(args, '--choice') ?? args[1];
-  print(await sendV2('pane.answer_agent', { surfaceId, choiceId: choiceId ?? null }));
+  const surfaceId = values['--surface'];
+  if (!surfaceId?.trim()) {
+    return { error: 'answer-agent: --surface required (run `wmux agent-state` to see which panes are blocked)' };
+  }
+  const raw = values['--prompt-id'];
+  const promptId = Number(raw);
+  if (raw === undefined || !/^[0-9]+$/.test(raw) || !Number.isSafeInteger(promptId) || promptId <= 0) {
+    return { error: 'answer-agent: --prompt-id must be a positive safe decimal integer copied from the `wmux agent-state` snapshot promptId' };
+  }
+  return { params: { surfaceId, promptId, choiceId: values['--choice'] ?? positionalChoice ?? null } };
+}
+
+async function cmdAnswerAgent(args: string[]): Promise<void> {
+  const built = answerAgentParams(args.slice(1));
+  if ('error' in built) fail('answer-agent', COMMAND_SPECS['answer-agent'], built.error);
+  print(await sendV2('pane.answer_agent', built.params));
 }
 
 async function cmdReportMetadata(args: string[]): Promise<void> {
@@ -2702,8 +2715,10 @@ export const COMMAND_SPECS = {
     value: ['--session', '--provider', '--seq', '--surface'],
   },
   'answer-agent': {
-    usage: 'wmux answer-agent --surface <id> --choice <choiceId>   (reply to ANOTHER pane; no ambient default)',
-    value: ['--surface', '--choice'],
+    usage: 'wmux answer-agent --surface <id> --prompt-id <promptId> --choice <choiceId>   (reply to ANOTHER pane; no ambient default)\n'
+      + '  Copy promptId (a positive safe decimal integer) and choice from the same `wmux agent-state` snapshot.\n'
+      + '  If stale, inspect agent-state again before choosing; the CLI never fetches a replacement promptId.',
+    value: ['--surface', '--prompt-id', '--choice'],
   },
   'release-agent': {
     usage: `wmux release-agent [--seq N] [--surface <id>] | --provider opencode|omp --session <id> | --provider pi [--session <file>] [--reason <r>] [--seq N]   ${SURFACE_NOTE}`,
@@ -3067,13 +3082,12 @@ Perf:       perf [--runs N] [--skip <text>] [--no-run] [--json]
             (times the Claude Code hooks that block every tool call, and names
              the slow ones. Runs them with a probe event; changes nothing.)
 Agent state: report-agent --blocked [reason] [--choices <json>] | --unblocked
-            report-agent --run-start | --run-end
-            answer-agent --surface <id> --choice <id>   # reply without leaving your pane
-                          [--run-depth N] [--seq N] [--surface <id>]
+            report-agent --run-start | --run-end | --run-depth N   [--seq N] [--surface <id>]
+            answer-agent --surface <id> --prompt-id <promptId> --choice <id>   # use the agent-state snapshot promptId
             report-metadata [--model M] [--tokens T] [--context-pct N] [--ttl ms]
             report-session <id> | release-agent | agent-state [--surface <id>]
             report-subagent <id> [--name N] [--detail D] [--done]   # a line under your pane
-            (surface defaults to $WMUX_SURFACE_ID — an agent in a pane needs no id)
+            (reporting defaults to $WMUX_SURFACE_ID; answering always needs --surface)
 Config:     config show|reload|path   (edits ~/.wmux/config.toml — see docs)
             reload-config             (shorthand for 'config reload')
 Locales:    locales [list|reload|path] (community UI translations in ~/.wmux/locales)

@@ -55,20 +55,12 @@ Run it:
 /wmux-orchestrator:orchestrate "Refactor the auth system to use JWT tokens"
 ```
 
-Claude workers keep their normal tool permission prompts by default. To bypass
-them for a trusted task, opt in explicitly before starting wmux:
-
-```powershell
-[Environment]::SetEnvironmentVariable('WMUX_ORCHESTRATOR_SKIP_PERMISSIONS', '1', 'User')
-```
-
-This makes orchestrated Claude workers start with
-`--dangerously-skip-permissions`. Remove the variable to restore the safe
-default:
-
-```powershell
-[Environment]::SetEnvironmentVariable('WMUX_ORCHESTRATOR_SKIP_PERMISSIONS', $null, 'User')
-```
+Claude workers keep normal permission prompts. Never set
+`WMUX_ORCHESTRATOR_SKIP_PERMISSIONS=1` without the user's explicit request; it
+adds `--dangerously-skip-permissions`. Inspect `wmux agent-state` before answering
+another pane: `wmux answer-agent --surface <id> --prompt-id <promptId> --choice <choiceId>`.
+Copy the prompt ID and choice from the same snapshot; never refresh an ID merely
+to retry an old answer.
 
 What happens next:
 

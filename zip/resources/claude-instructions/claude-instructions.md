@@ -81,11 +81,11 @@ Relative paths resolve against your cwd; text/markdown files must be at most 5 M
 
 ## Asking the user something
 
-When you stop to ask the user a question — a permission prompt, a choice, a
-confirmation — tell wmux, and tell it what the answers are. The sidebar then
-shows **"Needs you"** on your pane (so a user with ten panes open can see which
-one is waiting), and renders your answers as buttons they can click **without
-switching to your pane**.
+Terminal reports use `WMUX_SURFACE_ID` (or an
+explicit `--surface <id>`); a successful ping alone supplies no reporting target.
+
+For terminal questions, declare actual answers: the sidebar shows **"Needs you"**
+and answer buttons without switching panes.
 
 ```bash
 wmux report-agent --blocked "Run the migration against prod?" --choices '[
@@ -96,12 +96,16 @@ wmux report-agent --blocked "Run the migration against prod?" --choices '[
 
 Each choice needs an `id`, a human-readable `label`, and **exactly what to send**
 — either `key` (a key name: `enter`, `esc`, `1`, `y`, …) or `text` (sent
-literally). wmux relays those bytes verbatim; it does not know how to answer
-your prompt and will never guess. A choice with neither is dropped, and the
-reply tells you how many were kept.
+literally). wmux never guesses: choices with neither are dropped; the reply
+reports how many were kept.
 
-Answering does **not** clear your blocked state — report it yourself once you
-have acted on the answer, exactly as you would if the user had typed it:
+To answer another pane from the CLI, inspect `wmux agent-state` first, then use
+`wmux answer-agent --surface <id> --prompt-id <promptId> --choice <choiceId>`.
+Copy the positive safe decimal integer `promptId` and choice from the same
+snapshot. If stale, inspect again before choosing; never fetch a new prompt ID
+just to retry an old answer.
+
+Answering does **not** clear blocked state; after acting on the answer, report:
 
 ```bash
 wmux report-agent --unblocked
@@ -130,10 +134,9 @@ Don't try to work around a lock; ask the user.
 
 ## Subagents and background tasks
 
-Subagents that wmux already tracks through your agent's integration appear
-under your pane in the sidebar on their own. If you run work of your own in
-the background — a worker, a planner, a long task that outlives your turn —
-declare it, so the pane does not read idle while it runs. Same id to update (each call is a heartbeat), `--done` to finish:
+Tracked subagents appear under your pane automatically. Declare background work
+not already tracked; this is display-only, not run/blocked state. Reuse the id to
+update/heartbeat, `--done` to finish:
 
 ```bash
 wmux report-subagent planner-1 --name planner --detail "calling create_file"

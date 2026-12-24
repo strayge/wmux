@@ -15,6 +15,7 @@ const SOURCE_KEYS: Record<keyof RemoteRosterSource, true> = {
   state: true,
   stateSource: true,
   blockedReason: true,
+  promptId: true,
   choices: true,
   answerPending: true,
   dwellMs: true,
@@ -28,6 +29,7 @@ function entry(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
     workspaceTitle: 'Session 1',
     label: 'wmux',
     state: 'blocked',
+    promptId: 11,
     blockedReason: 'Run the migration?',
     choices: [
       // What main actually sends carries the payload too; the renderer's
@@ -62,6 +64,7 @@ describe('toRemoteRosterSource', () => {
       kind: 'claude',
       state: 'blocked',
       stateSource: 'declared',
+      promptId: 11,
       blockedReason: 'Run the migration?',
       answerPending: false,
       dwellMs: 4200,

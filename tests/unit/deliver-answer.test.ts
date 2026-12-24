@@ -52,22 +52,23 @@ describe('deliverAnswer (#254)', () => {
 
   it('writes the declared payload and answers only { ok: true }', async () => {
     block();
-    const res = await deliverAnswer(SID, 'allow');
+    const res = await deliverAnswer(SID, 'allow', currentPromptId(SID)!);
     expect(res).toEqual({ ok: true });
     expect(written).toEqual([{ surfaceId: SID, payload: { key: '1', text: undefined } }]);
   });
 
   it('consumes the choices — a second answer is refused and writes nothing', async () => {
     block();
-    await deliverAnswer(SID, 'allow');
-    const again = await deliverAnswer(SID, 'allow');
+    const promptId = currentPromptId(SID)!;
+    await deliverAnswer(SID, 'allow', promptId);
+    const again = await deliverAnswer(SID, 'allow', promptId);
     expect(again.ok).toBe(false);
     expect(written).toHaveLength(1);
   });
 
   it('never clears blocked — the agent confirms that itself (#128)', async () => {
     block();
-    await deliverAnswer(SID, 'deny');
+    await deliverAnswer(SID, 'deny', currentPromptId(SID)!);
     expect(getAgentState(SID)?.state).toBe('blocked');
   });
 
@@ -78,14 +79,14 @@ describe('deliverAnswer (#254)', () => {
     ['unknown-choice', () => block(), 'rm-rf'],
   ] as const)('maps %s', async (reason, setup, choiceId) => {
     setup();
-    expect(await deliverAnswer(SID, choiceId)).toEqual({ ok: false, reason });
+    expect(await deliverAnswer(SID, choiceId, currentPromptId(SID) ?? 1)).toEqual({ ok: false, reason });
     expect(written).toEqual([]);
   });
 
   it('maps a throwing writer to write-failed, carrying no message', async () => {
     setAnswerWriter(() => { throw new Error('the agent declared an unknown key name: "wat"'); });
     block();
-    expect(await deliverAnswer(SID, 'allow')).toEqual({ ok: false, reason: 'write-failed' });
+    expect(await deliverAnswer(SID, 'allow', currentPromptId(SID)!)).toEqual({ ok: false, reason: 'write-failed' });
   });
 
   it.each(['', '   ', 'has space', 'x'.repeat(33)])(
@@ -94,10 +95,10 @@ describe('deliverAnswer (#254)', () => {
       // One choice, flagged default: exactly what answerAgent resolves an
       // UNNAMED answer to. The console must never reach that branch.
       block([{ id: 'allow', label: 'Allow', key: '1', isDefault: true }]);
-      expect(await deliverAnswer(SID, choiceId)).toEqual({ ok: false, reason: 'unknown-choice' });
+      expect(await deliverAnswer(SID, choiceId, currentPromptId(SID)!)).toEqual({ ok: false, reason: 'unknown-choice' });
       expect(written).toEqual([]);
       // Nothing consumed: the real button still works afterwards.
-      expect(await deliverAnswer(SID, 'allow')).toEqual({ ok: true });
+      expect(await deliverAnswer(SID, 'allow', currentPromptId(SID)!)).toEqual({ ok: true });
     },
   );
 
@@ -132,14 +133,14 @@ describe('deliverAnswer (#254)', () => {
 
   it('consumes the choices in the SAME tick as the call, before any await', () => {
     block();
-    void deliverAnswer(SID, 'allow');
+    void deliverAnswer(SID, 'allow', currentPromptId(SID)!);
     expect(getAgentState(SID)?.choices).toEqual([]);
   });
 
   it('maps a rejecting writer to write-failed', async () => {
     setAnswerWriter(async () => { throw new Error('gone'); });
     block();
-    expect(await deliverAnswer(SID, 'allow')).toEqual({ ok: false, reason: 'write-failed' });
+    expect(await deliverAnswer(SID, 'allow', currentPromptId(SID)!)).toEqual({ ok: false, reason: 'write-failed' });
   });
 });
 
@@ -150,7 +151,7 @@ describe('deliverAnswer with no writer wired (#254)', () => {
     const state = await import('../../src/main/agent-state');
     state.resetAgentState();
     state.reportAgent(SID, { awaitingHuman: true, choices: CHOICES as any });
-    expect(await rpc.deliverAnswer(SID, 'allow')).toEqual({ ok: false, reason: 'write-failed' });
+    expect(await rpc.deliverAnswer(SID, 'allow', state.currentPromptId(SID)!)).toEqual({ ok: false, reason: 'write-failed' });
     expect(state.getAgentState(SID)?.state).toBe('blocked');
   });
 });

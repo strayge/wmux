@@ -273,10 +273,11 @@ export default function WorkspaceRow({
    * you where you can answer yourself, rather than silently swallowing a click
    * on a button that looked like it worked.
    */
-  const answerSession = async (surfaceId: string, choiceId: string, paneId: PaneId) => {
+  const answerSession = async ({ surfaceId, paneId, promptId }: ClaudeSessionView, choiceId: string) => {
+    if (promptId == null) return;
     setAnswering(surfaceId);
     try {
-      const res = await window.wmux?.agentState?.answer?.(surfaceId, choiceId);
+      const res = await window.wmux?.agentState?.answer?.(surfaceId, choiceId, promptId);
       if (!res?.ok) onFocusAgentPane?.(paneId);
     } catch {
       onFocusAgentPane?.(paneId);
@@ -572,14 +573,14 @@ export default function WorkspaceRow({
                 <span className="workspace-row__agent-glyph" aria-hidden="true">{' '}</span>
                 {s.choices.map((c) => (
                   <button
-                    key={c.id}
+                    key={`${s.promptId}:${c.id}`}
                     type="button"
                     className="workspace-row__answer"
-                    disabled={answering === s.surfaceId}
+                    disabled={answering === s.surfaceId || s.promptId == null}
                     title={t('workspaceRow.answerTitle', 'Answer without switching to this pane')}
                     onClick={(e) => {
                       e.stopPropagation();
-                      void answerSession(s.surfaceId, c.id, s.paneId);
+                      void answerSession(s, c.id);
                     }}
                   >
                     {c.label}

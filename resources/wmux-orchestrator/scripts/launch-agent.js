@@ -72,7 +72,8 @@ function permissionNotice(env = process.env) {
   if (env.WMUX_ORCHESTRATOR_SKIP_PERMISSIONS === '1') return null;
   return (
     '[wmux] This worker keeps Claude\'s normal permission prompts.\n' +
-    '[wmux] Approve them here, or from another pane with: wmux answer-agent --surface <id> --choice <id>\n' +
+    '[wmux] Approve them here, or inspect wmux agent-state and copy its snapshot promptId and choice:\n' +
+    '[wmux] wmux answer-agent --surface <id> --prompt-id <promptId> --choice <id>\n' +
     '[wmux] To bypass them for trusted tasks, set WMUX_ORCHESTRATOR_SKIP_PERMISSIONS=1 before starting wmux.'
   );
 }

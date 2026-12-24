@@ -65,7 +65,7 @@ describe('sanitizeChoices', () => {
 
   it('a desktop answer by an id the wire cannot carry still lands (#254)', () => {
     reportAgent(SID, { awaitingHuman: true, choices: [{ id: 'allow once', label: 'Allow once', key: '1' }] as never });
-    expect(answerAgent(SID, { choiceId: 'allow once' })).toMatchObject({ ok: true, key: '1' });
+    expect(answerAgent(SID, { choiceId: 'allow once', promptId: currentPromptId(SID)! })).toMatchObject({ ok: true, key: '1' });
   });
 
   it('drops choices missing an id or a label', () => {
@@ -97,7 +97,7 @@ describe('sanitizeChoices', () => {
 describe('answerAgent', () => {
   it('resolves the choice into the payload the agent declared', () => {
     block([ALLOW, DENY]);
-    const res = answerAgent(SID, { choiceId: 'allow' });
+    const res = answerAgent(SID, { choiceId: 'allow', promptId: currentPromptId(SID)! });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.key).toBe('1');
   });
@@ -107,21 +107,22 @@ describe('answerAgent', () => {
     // the pane asking for help while the agent is still stuck, which is the
     // exact ghost this module exists to remove, in the dangerous direction.
     block([ALLOW]);
-    answerAgent(SID, { choiceId: 'allow' });
+    answerAgent(SID, { choiceId: 'allow', promptId: currentPromptId(SID)! });
     expect(getAgentState(SID)!.state).toBe('blocked');
   });
 
   it('consumes the choices so a button cannot be answered twice', () => {
     block([ALLOW]);
-    expect(answerAgent(SID, { choiceId: 'allow' }).ok).toBe(true);
-    const second = answerAgent(SID, { choiceId: 'allow' });
+    const promptId = currentPromptId(SID)!;
+    expect(answerAgent(SID, { choiceId: 'allow', promptId }).ok).toBe(true);
+    const second = answerAgent(SID, { choiceId: 'allow', promptId });
     expect(second.ok).toBe(false);
     if (!second.ok) expect(second.reason).toBe('no-choices');
   });
 
   it('records that an answer went out, so the UI can say "sent" not "needs you"', () => {
     block([ALLOW]);
-    answerAgent(SID, { choiceId: 'allow' });
+    answerAgent(SID, { choiceId: 'allow', promptId: currentPromptId(SID)! });
     expect(getAgentState(SID)!.answeredAt).toBeGreaterThan(0);
     expect(getAgentState(SID)!.choices).toEqual([]);
   });
@@ -131,41 +132,41 @@ describe('answerAgent', () => {
     // button the sidebar has not repainted must never reach a shell where a
     // human is now typing.
     reportAgent(SID, { runDepth: 1 });
-    const res = answerAgent(SID, { choiceId: 'allow' });
+    const res = answerAgent(SID, { choiceId: 'allow', promptId: 1 });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('not-blocked');
   });
 
   it('refuses a surface nothing has ever reported for', () => {
-    const res = answerAgent('surf-nope' as SurfaceId, { choiceId: 'allow' });
+    const res = answerAgent('surf-nope' as SurfaceId, { choiceId: 'allow', promptId: 1 });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('unknown-surface');
   });
 
   it('refuses a blocked pane whose agent declared no answers', () => {
     block();
-    const res = answerAgent(SID, { choiceId: null });
+    const res = answerAgent(SID, { choiceId: null, promptId: currentPromptId(SID)! });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('no-choices');
   });
 
   it('refuses a choice that is not on offer', () => {
     block([ALLOW]);
-    const res = answerAgent(SID, { choiceId: 'rm-rf' });
+    const res = answerAgent(SID, { choiceId: 'rm-rf', promptId: currentPromptId(SID)! });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('unknown-choice');
   });
 
   it('uses the declared default when the answer names no choice', () => {
     block([ALLOW, { ...DENY, isDefault: true }]);
-    const res = answerAgent(SID, {});
+    const res = answerAgent(SID, { promptId: currentPromptId(SID)! });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.choice!.id).toBe('deny');
   });
 
   it('takes the only choice when there is exactly one and no default', () => {
     block([ALLOW]);
-    const res = answerAgent(SID, {});
+    const res = answerAgent(SID, { promptId: currentPromptId(SID)! });
     expect(res.ok).toBe(true);
     if (res.ok) expect(res.choice!.id).toBe('allow');
   });
@@ -173,7 +174,7 @@ describe('answerAgent', () => {
   it('refuses an unnamed answer to a multi-way prompt with no default', () => {
     // Picking one for the user would be worse than refusing.
     block([ALLOW, DENY]);
-    const res = answerAgent(SID, {});
+    const res = answerAgent(SID, { promptId: currentPromptId(SID)! });
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('unknown-choice');
   });
@@ -186,12 +187,12 @@ describe('choice lifecycle', () => {
     block([ALLOW]);
     reportAgent(SID, { awaitingHuman: false });
     expect(getAgentState(SID)!.choices).toEqual([]);
-    expect(answerAgent(SID, { choiceId: 'allow' }).ok).toBe(false);
+    expect(answerAgent(SID, { choiceId: 'allow', promptId: 1 }).ok).toBe(false);
   });
 
   it('clears a stale "sent" when a new prompt arrives', () => {
     block([ALLOW]);
-    answerAgent(SID, { choiceId: 'allow' });
+    answerAgent(SID, { choiceId: 'allow', promptId: currentPromptId(SID)! });
     reportAgent(SID, { awaitingHuman: false });
     block([DENY]);
     expect(getAgentState(SID)!.answeredAt).toBeNull();
@@ -201,7 +202,7 @@ describe('choice lifecycle', () => {
   it('re-arms the buttons when the agent re-declares its answers', () => {
     // Which is also how a user retries an answer the agent evidently ignored.
     block([ALLOW]);
-    answerAgent(SID, { choiceId: 'allow' });
+    answerAgent(SID, { choiceId: 'allow', promptId: currentPromptId(SID)! });
     reportAgent(SID, { choices: [ALLOW] as never });
     expect(getAgentState(SID)!.choices).toHaveLength(1);
     expect(getAgentState(SID)!.answeredAt).toBeNull();
@@ -232,7 +233,8 @@ describe('choice lifecycle', () => {
     const payload = sendMock.mock.calls.at(-1)![1];
     expect(payload.state).toBe('unknown');
     expect(payload.choices).toEqual([]);
-    expect(answerAgent(SID, { choiceId: 'allow' }).ok).toBe(false);
+    expect(payload.promptId).toBeNull();
+    expect(answerAgent(SID, { choiceId: 'allow', promptId: 1 }).ok).toBe(false);
   });
 
   it('broadcasts the choices to the renderer when a block is declared', () => {
@@ -269,6 +271,15 @@ describe('prompt identity (#254)', () => {
     expect(p2).not.toBe(p1);
     reportAgent(SID, { choices: [ALLOW] as never });
     expect(currentPromptId(SID)).not.toBe(p2);
+  });
+
+  it('withdrawing and then restoring the same choices invalidates old buttons', () => {
+    block([ALLOW]);
+    const promptId = sendMock.mock.calls.at(-1)![1].promptId;
+    expect(promptId).toBe(currentPromptId(SID));
+    reportAgent(SID, { choices: [] });
+    block([ALLOW]);
+    expect(answerAgent(SID, { choiceId: 'allow', promptId })).toEqual({ ok: false, reason: 'stale' });
   });
 
   it('a retry after answering (same answers re-declared) keeps the prompt', () => {

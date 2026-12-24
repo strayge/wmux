@@ -48,6 +48,7 @@ export interface ClaudeSessionView {
    */
   question: boolean;
   blockedReason: string | null;
+  promptId: number | null;
   /** Only choices explicitly declared for a live block may be offered. */
   choices: AgentChoiceView[];
   /** Relaying an answer does not clear the block until the agent confirms. */
@@ -158,6 +159,7 @@ export function claudeSessionsForWorkspace(
       blocked: isBlocked,
       question: state === 'question',
       blockedReason: declaredBlock ? entry.blockedReason : null,
+      promptId: declaredBlock ? entry.promptId : null,
       choices: declaredBlock ? entry.choices : [],
       answerPending: declaredBlock && entry.answerPending,
       tool: isWorking ? (obsFresh ? observed.lastTool : hookFresh ? hook.lastTool : null) : null,

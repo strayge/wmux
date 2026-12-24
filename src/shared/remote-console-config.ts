@@ -250,6 +250,7 @@ export interface RemoteRosterSource {
   state: 'blocked' | 'working' | 'idle' | 'unknown';
   stateSource: 'declared' | 'detected' | null;
   blockedReason: string | null;
+  promptId: number | null;
   choices: { id: string; label: string; isDefault?: boolean }[];
   answerPending: boolean;
   dwellMs: number;

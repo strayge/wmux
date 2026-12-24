@@ -62,6 +62,7 @@ function AgentToast({ toast, entry, operator, t, onOpen, onAnswer, onDismiss }: 
       <button type="button" className="rc-toast__close" aria-label={t.t('common.dismiss')} onClick={() => onDismiss(toast.id)}>×</button>
       {operator && stillBlocked && entry && (
         <ChoiceRow
+          key={entry.promptId}
           choices={entry.choices}
           onAnswer={(id) => { onDismiss(toast.id); onAnswer(toast.s, id, entry.promptId); }}
         />

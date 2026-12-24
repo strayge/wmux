@@ -248,8 +248,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 const isSurface = (v: unknown): v is string => typeof v === 'string' && SURFACE_ID_RE.test(v);
 const isNonce = (v: unknown): v is string => typeof v === 'string' && NONCE_RE.test(v);
 const CONFIRM_KIND_SET: ReadonlySet<string> = new Set(CONFIRM_KINDS);
-const isPrompt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-const isOptionalPrompt = (v: unknown): boolean => v === undefined || isPrompt(v);
+export const isPromptId = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+const isOptionalPrompt = (v: unknown): boolean => v === undefined || isPromptId(v);
 /** Absent, or a non-empty list of distinct known confirm kinds. */
 const isOptionalForce = (v: unknown): boolean => {
   if (v === undefined) return true;
@@ -286,7 +286,7 @@ function fieldsValid(o: Record<string, unknown>, t: ClientMessageType): boolean 
         && REMOTE_KEY_SET.has(o.key) && isOptionalForce(o.force) && isOptionalPrompt(o.prompt);
     case 'answer':
       return isSurface(o.s) && isNonce(o.nonce) && typeof o.choiceId === 'string'
-        && CHOICE_ID_RE.test(o.choiceId) && isPrompt(o.prompt);
+        && CHOICE_ID_RE.test(o.choiceId) && isPromptId(o.prompt);
   }
 }
 

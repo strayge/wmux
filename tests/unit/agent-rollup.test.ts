@@ -155,12 +155,14 @@ describe('rollupAgents', () => {
       'surf-a': declared({
         state: 'blocked',
         blockedReason: 'Run the migration?',
+        promptId: 57,
         choices: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }],
       }),
     }, NOW);
 
     expect(out.blocked[0]).toMatchObject({
       blockedReason: 'Run the migration?',
+      promptId: 57,
       choices: [{ id: 'y', label: 'Yes' }, { id: 'n', label: 'No' }],
       answerPending: false,
       paneId: 'pane-1',

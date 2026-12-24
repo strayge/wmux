@@ -75,6 +75,7 @@ export interface DeclaredAgentMetadata {
 export interface DeclaredAgentSnapshot {
   state: AgentPresenceState;
   blockedReason?: string | null;
+  promptId?: number | null;
   choices?: AgentChoiceView[];
   answeredAt?: number | null;
   /** Last accepted report of ANY kind, including metadata-only ones. */
@@ -117,6 +118,7 @@ export interface AgentRosterEntry {
   label: string;
   state: AgentPresenceState;
   blockedReason: string | null;
+  promptId: number | null;
   /** Answers offerable from the sidebar — empty unless the agent declared them. */
   choices: AgentChoiceView[];
   /** An answer was relayed and the agent has not reported back yet. */
@@ -265,6 +267,7 @@ function rosterEntryFor(
     label: surface.customTitle ?? kind ?? surface.defaultTitle ?? cwdBasename(surface.currentCwd) ?? 'Agent',
     state,
     blockedReason: blocked ? (declared?.blockedReason ?? null) : null,
+    promptId: blocked && !native ? declared?.promptId ?? null : null,
     choices,
     answerPending: blocked && choices.length === 0 && !!declared?.answeredAt,
     dwellMs: Math.max(0, now - since),

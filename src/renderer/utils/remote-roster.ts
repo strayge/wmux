@@ -39,6 +39,7 @@ export function toRemoteRosterSource(entry: AgentRosterEntry): RemoteRosterSourc
     state: entry.state === 'question' ? 'idle' : entry.state,
     stateSource: asked ? 'declared' : entry.stateSource,
     blockedReason: entry.blockedReason,
+    promptId: entry.promptId,
     choices: (entry.choices as ChoiceLike[]).map((c) =>
       c.isDefault === true ? { id: c.id, label: c.label, isDefault: true } : { id: c.id, label: c.label },
     ),

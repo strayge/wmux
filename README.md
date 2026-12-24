@@ -193,6 +193,8 @@ wmux tree
 
 # Inspect agent activity and terminal output
 wmux agent-state
+# Copy promptId and choice from that snapshot to answer a blocked pane
+wmux answer-agent --surface <surfaceId> --prompt-id <promptId> --choice <choiceId>
 wmux read-screen --lines 50
 
 # Open a plan or a local preview
@@ -210,6 +212,8 @@ wmux ssh user@host --title "Remote"
 ```
 
 Run `wmux help` for the command list, or `wmux <command> --help` for usage. Commands that target a terminal accept a surface ID where documented, so a script can address one specific tab.
+
+`answer-agent` requires an explicit surface and the snapshot's `promptId`, a positive safe decimal integer. If the answer is stale, inspect `wmux agent-state` again before choosing; the CLI never fetches a replacement prompt ID automatically.
 
 For containers and remote machines, see the [devcontainer guide](docs/DEVCONTAINER.md). Paste and drop can upload files into direct SSH panes; [configuration and limitations](docs/config.md#remote-file-upload) explain when that applies.
 

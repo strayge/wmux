@@ -32,7 +32,7 @@ import {
 import { agentIdentity } from './agent-identity';
 import { piSessionSeqs, decidePiShutdown, isPiQuitReason } from './pi-resume';
 import type { DeliverAnswerReason } from './remote-console/contract';
-import { CHOICE_ID_RE } from '../shared/remote-console-protocol';
+import { CHOICE_ID_RE, isPromptId } from '../shared/remote-console-protocol';
 
 type Respond = (result: any) => void;
 type RespondError = (code: number, message: string) => void;
@@ -100,7 +100,7 @@ async function runAnswer(surfaceId: SurfaceId, params: Parameters<typeof answerA
 export async function deliverAnswer(
   surfaceId: string,
   choiceId: string,
-  promptId?: number,
+  promptId: number,
 ): Promise<{ ok: true } | { ok: false; reason: DeliverAnswerReason }> {
   // The console always NAMES its choice. `answerAgent` reads an empty (or
   // all-blank) id as an UNNAMED answer and resolves it to the declared default
@@ -116,11 +116,8 @@ export async function deliverAnswer(
   }
   // The prompt the phone saw. Anything but a positive integer cannot name a
   // live prompt, so it is stale rather than an answer that skips the check.
-  if (promptId !== undefined && !(Number.isSafeInteger(promptId) && promptId > 0)) return { ok: false, reason: 'stale' };
-  const outcome = await runAnswer(
-    surfaceId as SurfaceId,
-    promptId === undefined ? { wireChoiceId: choiceId } : { wireChoiceId: choiceId, promptId },
-  );
+  if (!isPromptId(promptId)) return { ok: false, reason: 'stale' };
+  const outcome = await runAnswer(surfaceId as SurfaceId, { wireChoiceId: choiceId, promptId });
   return outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
 }
 
@@ -195,8 +192,18 @@ export function handleAgentStateV2(
   // to reach the PTY — and the only one that can fail for reasons the caller
   // needs spelled out.
   if (isAnswer) {
+    const { promptId } = params;
+    if (!isPromptId(promptId)) {
+      respondError(-32602, 'promptId required: pass the positive integer from pane.agent_state (--prompt-id for wmux answer-agent)');
+      return true;
+    }
+    const choiceId = params.choiceId ?? params.choice ?? null;
+    if (choiceId !== null && (typeof choiceId !== 'string' || !choiceId.trim())) {
+      respondError(-32602, 'choiceId must name a declared choice');
+      return true;
+    }
     void (async () => {
-      const outcome = await runAnswer(surfaceId, { choiceId: params?.choiceId ?? params?.choice ?? null });
+      const outcome = await runAnswer(surfaceId, { choiceId, promptId });
       if (outcome.ok) respond({ ok: true, choice: outcome.choice });
       else respondError(-32000, outcome.message);
     })();

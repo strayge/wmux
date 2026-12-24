@@ -27,6 +27,7 @@
  * completion clear the outer run.
  */
 
+import { randomInt } from 'node:crypto';
 import { BrowserWindow } from 'electron';
 import { IPC_CHANNELS, SurfaceId } from '../shared/types';
 import { isValidClaudeSessionId } from './claude-resume';
@@ -165,7 +166,9 @@ export interface AgentStateRecord {
   lastAnswerInputAt: number;
 }
 
-let promptCounter = 0;
+// Surface IDs survive restart. Don't start a restored pane's questions at the
+// same predictable IDs a script may still have from the previous process.
+let promptCounter = randomInt(1, 2 ** 48);
 
 /** A fresh prompt identity for `record`. */
 function bumpPrompt(record: AgentStateRecord): void {
@@ -485,7 +488,7 @@ function applyChoices(record: AgentStateRecord, params: ReportAgentParams): void
   // consumes those, and a retry re-declaring the same answers is the same
   // question, not a new one.
   const sig = JSON.stringify(record.choices);
-  if (record.awaitingHuman && record.choices.length > 0 && sig !== record.choicesSig) {
+  if (record.awaitingHuman && sig !== record.choicesSig) {
     record.choicesSig = sig;
     bumpPrompt(record);
   }
@@ -727,14 +730,12 @@ export type AnswerResult =
  */
 export function answerAgent(
   surfaceId: SurfaceId,
-  params: { choiceId?: string | null; promptId?: number; wireChoiceId?: string },
+  params: { choiceId?: string | null; promptId: number; wireChoiceId?: string },
 ): AnswerResult {
   const record = records.get(surfaceId);
   if (!record) return { ok: false, reason: 'unknown-surface' };
   if (!record.awaitingHuman) return { ok: false, reason: 'not-blocked' };
-  // A caller that names the prompt it answered (the Remote Console does) is
-  // refused when the pane has moved on to another question with the same ids.
-  if (params.promptId !== undefined && params.promptId !== record.promptId) return { ok: false, reason: 'stale' };
+  if (params.promptId !== record.promptId) return { ok: false, reason: 'stale' };
   if (record.choices.length === 0) return { ok: false, reason: 'no-choices' };
 
   const choice = params.wireChoiceId === undefined
@@ -1005,6 +1006,7 @@ function forget(surfaceId: SurfaceId, { release = true }: { release?: boolean } 
   send({
     surfaceId,
     state: 'unknown',
+    promptId: null,
     blockedReason: null,
     blockedSince: null,
     choices: [],
@@ -1019,6 +1021,8 @@ function forget(surfaceId: SurfaceId, { release = true }: { release?: boolean } 
 export interface AgentStateSnapshot {
   surfaceId: SurfaceId;
   state: AgentRunState;
+  /** Answers must name the question whose choices the caller saw. */
+  promptId: number | null;
   blockedReason: string | null;
   /** Answers the sidebar may offer for this pane — empty unless the agent declared them. */
   choices: AgentChoice[];
@@ -1034,13 +1038,15 @@ export interface AgentStateSnapshot {
 }
 
 function snapshot(record: AgentStateRecord, now = Date.now()): AgentStateSnapshot {
+  const state = resolveState(record, now);
   return {
     surfaceId: record.surfaceId,
-    state: resolveState(record, now),
+    state,
+    promptId: state === 'blocked' ? record.promptId : null,
     blockedReason: record.blockedReason,
     // Only ever offered for a pane that is genuinely asking: a snapshot taken
     // mid-transition must not arm a button for a prompt that has closed.
-    choices: resolveState(record, now) === 'blocked' ? record.choices : [],
+    choices: state === 'blocked' ? record.choices : [],
     answeredAt: record.answeredAt,
     sessionId: record.sessionId,
     sessionProvider: record.sessionProvider,
@@ -1049,14 +1055,13 @@ function snapshot(record: AgentStateRecord, now = Date.now()): AgentStateSnapsho
     updatedAt: record.updatedAt,
     // Only meaningful while blocked. Reported as null otherwise so a consumer
     // cannot accidentally render "waiting 4m" for a pane that resumed.
-    blockedSince: resolveState(record, now) === 'blocked' ? record.blockedSince : null,
+    blockedSince: state === 'blocked' ? record.blockedSince : null,
   };
 }
 
 /**
  * The identity of the question a pane is asking right now, or null when it is
- * not blocked (#254). Kept off `AgentStateSnapshot` on purpose: only the
- * Remote Console needs it, and the snapshot is what every renderer receives.
+ * not blocked. Never use this to fill in a missing ID on an answer.
  */
 export function currentPromptId(surfaceId: SurfaceId): number | null {
   const record = records.get(surfaceId);
@@ -1080,7 +1085,7 @@ export function currentPromptView(surfaceId: SurfaceId): { reason: string | null
 
 /**
  * Who raised the pane's current block, or null when it is not blocked (#399).
- * Kept off the snapshot like `currentPromptId`: only the hook bridge needs it.
+ * Kept off the snapshot: only the hook bridge needs it.
  */
 export function getBlockSource(surfaceId: SurfaceId): 'hook' | 'declared' | null {
   const record = records.get(surfaceId);

@@ -166,10 +166,10 @@ describe('sidebar sessions share roster membership and state', () => {
 
   it('retains declared choices and the pending-answer state', () => {
     const out = view({ states: {
-      'surf-a': { state: 'blocked', choices: [{ id: 'yes', label: 'Yes' }] },
+      'surf-a': { state: 'blocked', promptId: 12, choices: [{ id: 'yes', label: 'Yes' }] },
       'surf-b': { state: 'blocked', choices: [], answeredAt: NOW },
     } });
-    expect(out.sessions[0].choices).toEqual([{ id: 'yes', label: 'Yes' }]);
+    expect(out.sessions[0]).toMatchObject({ promptId: 12, choices: [{ id: 'yes', label: 'Yes' }] });
     expect(out.sessions[1].answerPending).toBe(true);
   });
 

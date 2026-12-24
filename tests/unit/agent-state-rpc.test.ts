@@ -38,28 +38,33 @@ const CHOICES = [
   { id: 'deny', label: 'Deny', text: 'no' },
 ];
 
+async function observedPrompt(): Promise<number> {
+  return (await call('pane.agent_state', { surfaceId: SID })).result.state.promptId;
+}
+
 async function block() {
   await call('pane.report_agent', { surfaceId: SID, awaitingHuman: true, reason: 'permission: Bash', choices: CHOICES });
+  return observedPrompt();
 }
 
 describe('pane.answer_agent routing (issue #128)', () => {
   it('delivers the declared key to the pane', async () => {
-    await block();
-    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow' });
+    const promptId = await block();
+    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId });
     expect(res.ok).toBe(true);
     expect(written).toEqual([{ surfaceId: SID, payload: { key: '1', text: undefined } }]);
   });
 
   it('delivers a text payload when that is what the agent declared', async () => {
-    await block();
-    await call('pane.answer_agent', { surfaceId: SID, choiceId: 'deny' });
+    const promptId = await block();
+    await call('pane.answer_agent', { surfaceId: SID, choiceId: 'deny', promptId });
     expect(written[0].payload.text).toBe('no');
   });
 
   it('writes NOTHING when the pane is not waiting on anyone', async () => {
     // The guard that keeps this from being a keystroke-injection primitive.
     await call('pane.report_agent', { surfaceId: SID, runDepth: 1 });
-    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow' });
+    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId: 1 });
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/not waiting on you/);
     expect(written).toEqual([]);
@@ -67,17 +72,52 @@ describe('pane.answer_agent routing (issue #128)', () => {
 
   it('explains itself when the agent declared no answers', async () => {
     await call('pane.report_agent', { surfaceId: SID, awaitingHuman: true, reason: 'thinking' });
-    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow' });
+    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId: await observedPrompt() });
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/switch to the pane/);
     expect(written).toEqual([]);
   });
 
   it('refuses an unknown choice rather than sending something else', async () => {
-    await block();
-    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'rm-rf' });
+    const promptId = await block();
+    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'rm-rf', promptId });
     expect(res.ok).toBe(false);
     expect(written).toEqual([]);
+  });
+
+  it('rejects missing or malformed prompt IDs instead of answering the current question', async () => {
+    const id = await block();
+    for (const promptId of [undefined, null, String(id), 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId });
+      expect(res.error).toMatch(/promptId required/);
+    }
+    expect(written).toEqual([]);
+  });
+
+  it('never treats a malformed choice as a request for the default', async () => {
+    await call('pane.report_agent', { surfaceId: SID, awaitingHuman: true, choices: [CHOICES[0]] });
+    const promptId = await observedPrompt();
+    for (const choiceId of [1, {}, '   ']) {
+      const res = await call('pane.answer_agent', { surfaceId: SID, choiceId, promptId });
+      expect(res.error).toMatch(/choiceId/);
+    }
+    expect(written).toEqual([]);
+    expect((await call('pane.answer_agent', { surfaceId: SID, promptId })).ok).toBe(true);
+  });
+
+  it('a delayed answer cannot consume a new, identical-looking prompt', async () => {
+    const old = await block();
+    await call('pane.report_agent', { surfaceId: SID, awaitingHuman: false });
+    const promptId = await block();
+    const { blocked } = (await call('pane.agent_state', {})).result;
+    expect(blocked[0].promptId).toBe(promptId);
+    const stale = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId: old });
+    expect(stale.error).toMatch(/different question/);
+    expect(written).toEqual([]);
+    expect((await call('pane.answer_agent', { surfaceId: SID, choice: 'deny', promptId })).ok).toBe(true);
+    expect(written).toHaveLength(1);
+    expect(written[0].payload.text).toBe('no');
+    expect((await call('pane.agent_state', { surfaceId: SID })).result.state).toMatchObject({ state: 'blocked', choices: [] });
   });
 
   it('needs a surface', async () => {
@@ -87,8 +127,8 @@ describe('pane.answer_agent routing (issue #128)', () => {
   });
 
   it('accepts the paneId alias, like the report_* methods', async () => {
-    await block();
-    const res = await call('pane.answer_agent', { paneId: SID, choiceId: 'allow' });
+    const promptId = await block();
+    const res = await call('pane.answer_agent', { paneId: SID, choiceId: 'allow', promptId });
     expect(res.ok).toBe(true);
   });
 
@@ -96,16 +136,16 @@ describe('pane.answer_agent routing (issue #128)', () => {
     // An agent can declare a key wmux cannot translate; saying "ok" would leave
     // the user believing they answered a prompt that never saw a keystroke.
     setAnswerWriter(() => { throw new Error('the agent declared an unknown key name: "wat"'); });
-    await block();
-    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow' });
+    const promptId = await block();
+    const res = await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId });
     expect(res.ok).toBe(false);
     expect(res.error).toMatch(/unknown key name/);
   });
 
   it('answers only once — the second click finds the choices consumed', async () => {
-    await block();
-    expect((await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow' })).ok).toBe(true);
-    expect((await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow' })).ok).toBe(false);
+    const promptId = await block();
+    expect((await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId })).ok).toBe(true);
+    expect((await call('pane.answer_agent', { surfaceId: SID, choiceId: 'allow', promptId })).ok).toBe(false);
     expect(written).toHaveLength(1);
   });
 });

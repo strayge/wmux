@@ -533,7 +533,7 @@ describe('ConsoleRuntime sessions, roster, terminal', () => {
   it('a blocked card carries the prompt id only while the renderer copy is the question main holds (#254)', async () => {
     const card = (reason: string) => [[{
       surfaceId: S, workspaceId: 'ws-1', workspaceTitle: 'Work', label: 'claude', kind: null,
-      state: 'blocked', stateSource: 'declared', blockedReason: reason,
+      state: 'blocked', stateSource: 'declared', blockedReason: reason, promptId: reason === mainReason ? 42 : 41,
       choices: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }], answerPending: false, dwellMs: 0,
     }]];
     let rendererReason = 'Run tests?';

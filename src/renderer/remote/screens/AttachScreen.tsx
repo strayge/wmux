@@ -197,7 +197,7 @@ export function AttachScreen({ client, s, entry, status, operator, maxText, font
 
       <div className="rc-attach__stack">
         {canType && blocked && entry && !entry.answerPending && (
-          <ChoiceRow choices={entry.choices} onAnswer={(id) => onAnswer(s, id, entry.promptId)} />
+          <ChoiceRow key={entry.promptId} choices={entry.choices} onAnswer={(id) => onAnswer(s, id, entry.promptId)} />
         )}
         {blocked && entry?.answerPending && <p className="rc-attach__pending">{t.t('card.answerPending')}</p>}
         {canType && controls && <KeyBar armed={arm?.key ?? null} armedFor={arm?.force.at(-1) ?? null} t={t} onKey={sendKey} />}

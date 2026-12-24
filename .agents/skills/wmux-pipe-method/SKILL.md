@@ -60,6 +60,7 @@ A workspace is not a window (#143), and `getAllWindows()[0]` knows nothing about
 - A method that can outlast the default deadline passes `timeoutMs` to `sendV2`. The transport adjusts it (`transport-deadline.ts`), so don't hard-code a remote value.
 - Validate in the CLI for a good message and in main for correctness: other clients reach the pipe without going through this parser. `layoutAgentsParams` and `validateLayoutAgentsParams` are the pair to copy.
 - A verb agents should use goes in `resources/claude-instructions.md`, which is what gets installed for them.
+- `wmux answer-agent` requires `--prompt-id` from a fresh `wmux agent-state` result (`pane.agent_state`); `pane.answer_agent` validates the same positive safe integer before dispatch. A reused choice ID does not authorize an answer to a later question. Never synthesize the ID or retry against a newly read prompt automatically.
 - Browser commands use `browser-driver.ts`, not retired MCP bridges. Snapshot refs belong to one guest and navigation generation; do not retry an action that may already have reached the page.
 - A new `src/cli/` module has to ship outside the asar. See the `wmux-release` skill.
 

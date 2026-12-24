@@ -69,7 +69,7 @@ export function AgentCard({ entry, sinceRoster, operator, t, onOpen, onAnswer }:
         )}
         {hint && <span className="rc-card__hint">{hint}</span>}
       </button>
-      {showChoices && <ChoiceRow choices={entry.choices} onAnswer={(id) => onAnswer(entry.s, id, entry.promptId)} />}
+      {showChoices && <ChoiceRow key={entry.promptId} choices={entry.choices} onAnswer={(id) => onAnswer(entry.s, id, entry.promptId)} />}
     </article>
   );
 }

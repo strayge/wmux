@@ -68,6 +68,25 @@ function expectStatus(text: string, status: string, dot: string) {
 }
 
 describe('workspace status shares the roster state (#235)', () => {
+  it('replaces reused buttons and sends the ID of the rendered question', async () => {
+    const answer = vi.fn().mockResolvedValue({ ok: true });
+    const question = (promptId: number) => ({
+      a: { state: 'blocked' as const, promptId, choices: [{ id: 'allow', label: 'Allow' }] },
+    });
+    vi.stubGlobal('wmux', { agentState: { answer } });
+    try {
+      const update = render(question(11));
+      const button = () => container.querySelector<HTMLButtonElement>('.workspace-row__answer')!;
+      const old = button();
+      update(question(12));
+      expect(old.isConnected).toBe(false);
+      await act(async () => { old.click(); button().click(); });
+      expect(answer).toHaveBeenCalledExactlyOnceWith('a', 'allow', 12);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('updates Codex detail rows and the provider-neutral summary through a whole turn', () => {
     render({ a: { state: 'unknown' }, b: { state: 'unknown' }, c: { state: 'unknown' } });
     const detail = () => [...container.querySelectorAll('.workspace-row__sessions .workspace-row__agent-detail')]

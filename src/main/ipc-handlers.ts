@@ -1053,11 +1053,11 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   // Routed through the same V2 handler the CLI and pipe clients use, so there
   // is exactly one implementation of "what does answering mean" — including the
   // refusals (pane no longer asking, choice already consumed).
-  ipcMain.handle(IPC_CHANNELS.AGENT_ANSWER, (_event, surfaceId: string, choiceId: string) =>
+  ipcMain.handle(IPC_CHANNELS.AGENT_ANSWER, (_event, surfaceId: string, choiceId: string, promptId: number) =>
     new Promise((resolve) => {
       const handled = handleAgentStateV2(
         'pane.answer_agent',
-        { surfaceId, choiceId },
+        { surfaceId, choiceId, promptId },
         (result: any) => resolve({ ok: true, ...result }),
         (_code: number, message: string) => resolve({ ok: false, error: message }),
       );
