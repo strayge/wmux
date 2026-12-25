@@ -43,7 +43,8 @@ import type {
   GitWorkingChanges, GitWorkingSection, GitWorktree, GitWorktreeEntry, GitWorktreeSummary,
 } from '../shared/git-view';
 import { wslExecutable, wslSystemRoot } from './system32';
-import { isWslDistroName } from '../shared/wsl-distro';
+import { parseWslUnc } from '../shared/wsl-distro';
+export { parseWslUnc } from '../shared/wsl-distro';
 import { contextLaneKey, contextLocationKey, type GitContext, isWslContext, type WslGitContext } from './exec-location';
 import { untrackedDiffArgs, untrackedFileDiffAny } from './diff-provider';
 import { canonicalRemoteRelPath } from './ssh-path';
@@ -385,18 +386,6 @@ export function gitExecutable(): string {
   }) ?? null;
   if (!gitExeMemo) throw new GitError('Git was not found on this machine');
   return gitExeMemo;
-}
-
-// Both slash spellings: git run inside WSL prints POSIX paths, and a UNC path
-// can reach us as `\\wsl.localhost\<distro>\…` or `//wsl.localhost/<distro>/…`.
-const WSL_UNC = /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)((?:[\\/].*)?)$/i;
-
-/** The distro and POSIX path a WSL UNC folder names, or null for anything else. */
-export function parseWslUnc(p: string): { distro: string; posix: string } | null {
-  const m = WSL_UNC.exec(p);
-  if (!m || !isWslDistroName(m[1])) return null;
-  const posix = m[2].replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
-  return { distro: m[1], posix: posix === '' ? '/' : posix };
 }
 
 /**

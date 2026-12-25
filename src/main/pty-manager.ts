@@ -13,7 +13,8 @@ import { execFileSync, spawn } from 'child_process';
 import { v4 as uuidv4 } from 'uuid';
 import { SurfaceId } from '../shared/types';
 import { getPipePath, readPipeToken } from '../shared/instance';
-import { isPosixPath, expandPathVars } from '../shared/paths';
+import { isPosixPath, isWslShell, expandPathVars } from '../shared/paths';
+import { isWslUncCandidate, parseWslUnc } from '../shared/wsl-distro';
 import { PtyLedger } from './pty-ledger';
 import { attachErrorSink, installPtyCrashGuard } from './pty-crash-guard';
 import { powerShellShimDir } from './powershell-shim';
@@ -614,7 +615,51 @@ function lostRequestedWsl(requestedCommand: string, resolved: string | undefined
   return getShellType(requestedCommand) === 'wsl' && (resolved === undefined || shellType !== 'wsl');
 }
 
-const WSL_UNC_RE =/^\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+(\\.*)?$/i;
+/**
+ * A UNC cwd is authoritative about both distro and directory. Inspect only WSL's
+ * launch options, never the command following --exec, -- or the first command word.
+ * Unknown or repeated selectors cannot safely authorize project startup commands.
+ */
+function wslUncLaunch(
+  cwd: { distro: string; posix: string },
+  extraArgs: readonly string[],
+): { args: string[]; launchArgs: string[] } {
+  const seen = new Set<string>();
+  let selector = ['-d', cwd.distro];
+  const retained: string[] = [];
+  let i = 0;
+  for (; i < extraArgs.length; i++) {
+    const arg = extraArgs[i];
+    if (arg === '--exec' || arg === '-e' || arg === '--') break;
+    if (arg === '~') throw new Error('Cannot launch WSL workspace: ~ conflicts with its UNC directory.');
+    if (!arg.startsWith('-')) break;
+    const option = ({ '-d': 'distro', '--distribution': 'distro', '-u': 'user', '--user': 'user', '--cd': 'cd', '--shell-type': 'shell' } as Record<string, string>)[arg];
+    if (!option || seen.has(option)) {
+      throw new Error(`Cannot launch WSL workspace: ambiguous or unsupported option ${arg}.`);
+    }
+    seen.add(option);
+    const value = extraArgs[++i];
+    if (!value || value.startsWith('-')) throw new Error(`Cannot launch WSL workspace: ${arg} requires a value.`);
+    if (option === 'distro') {
+      if (value.toLowerCase() !== cwd.distro.toLowerCase()) {
+        throw new Error(`Cannot launch WSL workspace: distro ${value} conflicts with UNC distro ${cwd.distro}.`);
+      }
+      selector = [arg, value];
+    } else if (option === 'cd') {
+      if (value !== cwd.posix) throw new Error(`Cannot launch WSL workspace: --cd conflicts with UNC directory ${cwd.posix}.`);
+    } else {
+      if (option === 'shell' && !['standard', 'login', 'none'].includes(value)) {
+        throw new Error('Cannot launch WSL workspace: unsupported --shell-type value.');
+      }
+      retained.push(arg, value);
+    }
+  }
+  // Store the selector first and the cwd separately; the next prompt may report another folder.
+  return {
+    args: [...(seen.has('distro') ? [] : selector), ...(seen.has('cd') ? [] : ['--cd', cwd.posix]), ...extraArgs],
+    launchArgs: [...selector, ...retained, ...extraArgs.slice(i)],
+  };
+}
 
 /**
  * What `wsl --cd` gets for a saved cwd. wsl.exe EXITS (ERROR_FILE_NOT_FOUND /
@@ -627,8 +672,9 @@ const WSL_UNC_RE =/^\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+(\\.*)?$/i;
 function wslCdArg(cwd: string | undefined): string {
   if (!cwd) return '~';
   if (isPosixPath(cwd)) return cwd;
-  const unc = WSL_UNC_RE.exec(cwd);
-  if (unc) return (unc[1] || '\\').replace(/\\/g, '/');
+  const unc = parseWslUnc(cwd);
+  if (unc) return unc.posix;
+  if (isWslUncCandidate(cwd)) throw new Error('Cannot launch WSL workspace: unsupported WSL UNC directory.');
   if (/^[a-zA-Z]:[\\/]/.test(cwd)) {
     try {
       if (fs.statSync(cwd).isDirectory()) return cwd;
@@ -858,17 +904,30 @@ export class PtyManager {
     // `requested` (did the REQUESTED shell resolve?) separable from `shell`
     // (what we will actually spawn), which is what shellExtraArgs depends on.
     const requested = resolveExistingShellPath(spec.command);
+    const wslCwd = shellEnv.isWindows() && options.cwd ? parseWslUnc(options.cwd) : null;
+    if (shellEnv.isWindows() && isWslShell(spec.command) && isWslUncCandidate(options.cwd) && !wslCwd) {
+      throw new Error('Cannot launch WSL workspace: unsupported WSL UNC directory.');
+    }
+    if (wslCwd && isWslShell(spec.command) && requested === undefined) {
+      throw new Error(`Cannot launch WSL workspace: WSL shell is unavailable for UNC distro ${wslCwd.distro}.`);
+    }
     const shell = resolveShellForCwd(requested ?? resolveShell(spec.command), options.cwd);
     // Keep arguments only for the requested executable, not a fallback or the
     // WSL shell substituted for a POSIX directory. Reuse returns this snapshot.
     // No spec at all stays empty: the resolved path is versioned for a Store
     // PowerShell (#334), so inheriting it would pin tabs to a folder an update deletes.
-    const launchShell = launchShellFor(options.shell, requested, shell);
+    let launchShell = launchShellFor(options.shell, requested, shell);
     if (nativePiResume && !POSIX_RESUME_SHELL.test(path.basename(shell))) {
       throw new Error(PI_RESUME_FAILURE);
     }
     const shellExtraArgs = extraArgsForSpec(spec, requested);
     const shellType = getShellType(shell);
+    const wslLaunch = wslCwd && isWslShell(shell) ? wslUncLaunch(wslCwd, shellExtraArgs) : undefined;
+    if (wslLaunch) {
+      // Preserve the distro for a later POSIX cwd report, split or restore without pinning a stale --cd.
+      launchShell = [spec.command, ...wslLaunch.launchArgs]
+        .map(arg => /\s/.test(arg) || !arg ? `"${arg}"` : arg).join(' ');
+    }
     const integrationDir = getShellIntegrationPath();
     const cliPath = getCliPath();
     // Filter out undefined values from process.env before merging
@@ -932,8 +991,9 @@ export class PtyManager {
     applyClaudePaneEnv(env, shellType);
     applyPiPaneEnv(env, shellType);
 
-    const args = gitBashArgs(shell, shellExtraArgs, integrationDir, env)
+    const shellArgs = gitBashArgs(shell, shellExtraArgs, integrationDir, env)
       ?? [...buildShellArgs(shellType, env, integrationDir, options.cwd), ...shellExtraArgs];
+    const args = wslLaunch?.args ?? shellArgs;
 
     // Quick-launch startup commands (issue #32). Run them as part of the shell's
     // own initialization — BEFORE the first interactive prompt — instead of
@@ -949,7 +1009,8 @@ export class PtyManager {
     // that triggers the leaky query — happens afterward, exactly as it does for a
     // plain terminal that shows no junk.
     const requestedStartupCommands = nonBlankCommands(options.startupCommands);
-    const spawnCwd = resolveSpawnCwd(options.cwd);
+    // A WSL launch reaches the share through --cd; even a Windows stat could wake the distro.
+    const spawnCwd = resolveSpawnCwd(wslLaunch ? undefined : options.cwd);
     const expandedRequestedCwd = process.platform === 'darwin' && expandSpawnCwd(options.cwd, process.platform, process.env);
     const cwdFallback = !!expandedRequestedCwd && spawnCwd !== expandedRequestedCwd;
     if (cwdFallback) console.warn('[wmux] requested cwd is unavailable; project commands will not run in the fallback directory');

@@ -6,6 +6,7 @@
 // stores or consumes a workspace-level cwd has to know which namespace a path
 // belongs to. Keeping the predicate here rather than in pty-manager.ts lets the
 // renderer apply the same rule the PTY layer does, instead of re-deriving it.
+import { isWslUncCandidate } from './wsl-distro';
 
 /**
  * A POSIX/WSL path (e.g. /home/user/project restored from session.json — issue
@@ -108,6 +109,8 @@ export function workspaceFallbackCwd(
   if (!workspace) return undefined;
   if (platform !== 'win32') return workspace.cwd;
   if (!isWslShell(shell)) return workspace.cwd && !isPosixPath(workspace.cwd) ? workspace.cwd : undefined;
+  // A share names the distro as well as the directory; a bare POSIX report cannot replace that identity.
+  if (workspace.cwd && isWslUncCandidate(workspace.cwd)) return workspace.cwd;
   if (workspace.posixCwd) return workspace.posixCwd;
   return workspace.cwd && isPosixPath(workspace.cwd) ? workspace.cwd : undefined;
 }

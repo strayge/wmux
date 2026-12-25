@@ -1,5 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import { SplitNode, PaneId, SurfaceId, SurfaceType, SurfaceRef, WorkspaceId, WorkspaceLayout } from '../../shared/types';
+import { isWslShell } from '../../shared/paths';
 
 // ─── Leaf factory ────────────────────────────────────────────────────────────
 
@@ -185,6 +186,14 @@ function applyMintedIds(template: SplitNode, idMap: Map<SurfaceId, SurfaceId>): 
 export function activeTerminalShell(leaf: (SplitNode & { type: 'leaf' }) | undefined): string | undefined {
   const surface = leaf?.surfaces[leaf.activeSurfaceIndex];
   return surface?.type === 'terminal' ? (surface.launchShell || surface.shell || undefined) : undefined;
+}
+
+/** A POSIX prompt report loses its UNC distro; only a WSL launch spec may replace the configured shell. */
+export function restorableSurfaceShell(surface: SurfaceRef): string | undefined {
+  const spec = surface.launchShell;
+  if (surface.type !== 'terminal' || !spec || !isWslShell(spec)) return surface.shell;
+  // UNC launches put the inferred selector first. A flag inside an exec payload is not a pin.
+  return /^(?:"[^"]+"|\S+)\s+(?:-d|--distribution)\s+/.test(spec) ? spec : surface.shell;
 }
 
 export function inheritedTerminalCwd(
@@ -431,7 +440,11 @@ export function freezeSurfaceCwds(tree: SplitNode): SplitNode {
   if (tree.type === 'leaf') {
     return {
       ...tree,
-      surfaces: tree.surfaces.map((s) => (s.currentCwd ? { ...s, cwd: s.currentCwd } : s)),
+      surfaces: tree.surfaces.map((s) => {
+        const frozen = s.currentCwd ? { ...s, cwd: s.currentCwd } : s;
+        const shell = restorableSurfaceShell(s);
+        return shell !== s.shell ? { ...frozen, shell } : frozen;
+      }),
     };
   }
   return {

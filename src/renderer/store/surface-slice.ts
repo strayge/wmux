@@ -1,7 +1,7 @@
 import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import { AGENT_SESSION_FIELD, WorkspaceId, PaneId, SurfaceId, SurfaceRef, SurfaceType } from '../../shared/types';
-import { activeTerminalShell, findLeaf, inheritedTerminalCwd, removeLeaf, splitNode, getAllPaneIds } from './split-utils';
+import { activeTerminalShell, findLeaf, inheritedTerminalCwd, removeLeaf, restorableSurfaceShell, splitNode, getAllPaneIds } from './split-utils';
 import { setLeafLocked, setLeafSizeLocked } from './pane-lock';
 import { killSurfacePty } from './pty-teardown';
 import { forceResumeOnSpawn } from '../hooks/claude-resume-command';
@@ -487,7 +487,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
     const id = get().addSurface(workspaceId, paneId, src.type, {
       piTarget: src.piTarget,
       codexTarget: src.codexTarget,
-      shell: src.shell,
+      shell: restorableSurfaceShell(src),
       cwd: src.currentCwd || src.cwd,
       colorScheme: src.colorScheme,
       url: src.url,

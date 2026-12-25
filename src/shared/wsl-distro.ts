@@ -16,3 +16,16 @@ const DISTRO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export function isWslDistroName(name: string): boolean {
   return DISTRO_NAME.test(name);
 }
+
+/** Unsupported distro spellings must reach a clear launch refusal, not a home-directory fallback. */
+export function isWslUncCandidate(p: string): boolean {
+  return /^[\\/]{2}(?:wsl\.localhost|wsl\$)(?:[\\/]|$)/i.test(p);
+}
+
+/** A WSL share retains its distro identity until the launch selects that distro. */
+export function parseWslUnc(p: string): { distro: string; posix: string } | null {
+  const match = /^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]([^\\/]+)((?:[\\/].*)?)$/i.exec(p);
+  if (!match || !isWslDistroName(match[1])) return null;
+  const posix = match[2].replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
+  return { distro: match[1], posix: posix === '' ? '/' : posix };
+}
