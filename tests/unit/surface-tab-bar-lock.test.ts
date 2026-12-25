@@ -10,6 +10,7 @@ const binding = { key: 'x', ctrl: true, alt: false, shift: false };
 
 const store = create(() => ({
   agentMeta: new Map(),
+  agentPreferences: { piStatus: false, piInstructions: false },
   activeWorkspaceId: 'ws-1',
   renameSurface: () => {},
   surfaceProgress: {},
@@ -34,6 +35,7 @@ let container: HTMLDivElement;
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 beforeEach(() => {
+  store.setState({ agentPreferences: { piStatus: false, piInstructions: false } });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -45,7 +47,7 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function renderBar(locked: boolean, onToggleLock = vi.fn()) {
+function renderBar(locked: boolean, onToggleLock = vi.fn(), onNewTyped = vi.fn()) {
   act(() => {
     root!.render(
       React.createElement(SurfaceTabBar, {
@@ -55,7 +57,7 @@ function renderBar(locked: boolean, onToggleLock = vi.fn()) {
         onSelect: () => {},
         onClose: () => {},
         onNew: () => {},
-        onNewTyped: () => {},
+        onNewTyped,
         onClosePane: () => {},
         onSplitRight: () => {},
         onSplitDown: () => {},
@@ -78,6 +80,26 @@ function openTabMenu(): HTMLElement {
 const padlock = () => container.querySelector('[aria-label="Unlock pane"]') as HTMLButtonElement | null;
 const menuLabels = (menu: HTMLElement) =>
   Array.from(menu.querySelectorAll('[role="menuitem"]')).map((el) => el.textContent);
+
+describe('SurfaceTabBar Terminal Pi action', () => {
+  it('keeps ordinary new tabs basic and hides Terminal Pi by default', () => {
+    renderBar(false);
+    act(() => (container.querySelector('[aria-haspopup="menu"]') as HTMLElement).click());
+    expect(document.body.textContent).toContain('Native Pi');
+    expect(document.body.textContent).not.toContain('Terminal Pi');
+  });
+
+  it('offers the explicit action when either scoped Pi feature is enabled', () => {
+    store.setState({ agentPreferences: { piStatus: false, piInstructions: true } });
+    const onNewTyped = vi.fn();
+    renderBar(false, vi.fn(), onNewTyped);
+    act(() => (container.querySelector('[aria-haspopup="menu"]') as HTMLElement).click());
+    const action = [...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Terminal Pi')!;
+    expect(action).toBeDefined();
+    act(() => action.click());
+    expect(onNewTyped).toHaveBeenCalledWith('terminal-pi');
+  });
+});
 
 describe('SurfaceTabBar pane lock', () => {
   it('shows a padlock reachable by aria-label on a locked pane, with the tooltip', () => {

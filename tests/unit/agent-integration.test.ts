@@ -1,17 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import fs from 'node:fs';
 import {
   applyWmuxHooks,
   removeWmuxHooks,
   stripWmuxBlock,
 } from '../../src/main/claude-context';
-import {
-  parseConsent,
-  INTEGRATION_CONSENT_DETAIL,
-  INTEGRATION_FEATURES,
-} from '../../src/main/agent-integration';
 
 const HOOK = '/res/cli/wmux-hook.js';
 const require = createRequire(import.meta.url);
@@ -21,11 +15,6 @@ const { buildClaudeArgs, permissionNotice, resolveExecutable } =
     permissionNotice: (env?: NodeJS.ProcessEnv) => string | null;
     resolveExecutable: (name: string, env?: NodeJS.ProcessEnv) => string | null;
   };
-
-// Issue #132: wmux wrote into ~/.claude on every launch with no prompt and no
-// record of a decision, so deleting any of it was futile — the next launch put
-// it straight back. These cover the two halves of the fix: an inverse for every
-// write, and a consent record that fails toward asking rather than assuming.
 
 describe('removeWmuxHooks (issue #132)', () => {
   it('takes back exactly what applyWmuxHooks installed', () => {
@@ -66,7 +55,7 @@ describe('removeWmuxHooks (issue #132)', () => {
     expect(JSON.stringify(settings)).toBe(before);
   });
 
-  it('is idempotent — a second launch after declining rewrites nothing', () => {
+  it('is idempotent when removing hooks twice', () => {
     const once = removeWmuxHooks(applyWmuxHooks({}, HOOK));
     expect(removeWmuxHooks(once)).toEqual(once);
   });
@@ -100,10 +89,8 @@ describe('stripWmuxBlock (issue #132)', () => {
     expect(out).toBe('# Mine\n\n## Also mine\n');
   });
 
-  it('removes a block whose end marker was lost to a hand-edit', () => {
-    // Matches how ensureClaudeContext repairs the same damage: an unterminated
-    // block is taken to run to end-of-file.
-    expect(stripWmuxBlock('# Mine\n\n<!-- wmux:start -->\ndangling\n')).toBe('# Mine\n');
+  it('preserves a document whose end marker was lost to a hand-edit', () => {
+    expect(stripWmuxBlock('# Mine\n\n<!-- wmux:start -->\ndangling\n')).toBeNull();
   });
 
   it('is idempotent', () => {
@@ -112,51 +99,7 @@ describe('stripWmuxBlock (issue #132)', () => {
   });
 });
 
-describe('parseConsent (issue #132)', () => {
-  it('treats a missing record as unset, so the user is asked', () => {
-    expect(parseConsent(undefined).decision).toBe('unset');
-    expect(parseConsent(null).decision).toBe('unset');
-  });
-
-  it('falls back to asking — never to granting — on a corrupt record', () => {
-    // The whole complaint in #132 is wmux writing without being asked. A
-    // settings file that fails to parse must not become a silent yes.
-    expect(parseConsent('garbage').decision).toBe('unset');
-    expect(parseConsent({ decision: 'yes-please' }).decision).toBe('unset');
-    expect(parseConsent(42).decision).toBe('unset');
-  });
-
-  it('round-trips a real decision', () => {
-    expect(parseConsent({ decision: 'granted' }).decision).toBe('granted');
-    expect(parseConsent({ decision: 'declined' }).decision).toBe('declined');
-  });
-
-  it('honours an explicitly disabled feature', () => {
-    const c = parseConsent({ decision: 'granted', features: { hooks: false } });
-    expect(c.features.hooks).toBe(false);
-    expect(c.features.instructions).toBe(true);
-  });
-
-  it('defaults a feature added by a later version to on, not off', () => {
-    // An older record simply lacks the key. Defaulting it to off would silently
-    // withhold a feature the user granted wholesale.
-    const c = parseConsent({ decision: 'granted', features: {} });
-    for (const f of INTEGRATION_FEATURES) expect(c.features[f]).toBe(true);
-  });
-
-  it('ignores a non-boolean feature value rather than trusting it', () => {
-    const c = parseConsent({ decision: 'granted', features: { hooks: 'nope' } });
-    expect(c.features.hooks).toBe(true);
-  });
-});
-
 describe('safe agent integration defaults', () => {
-  it('keeps the retired browser preference readable without exposing an active feature', () => {
-    expect(INTEGRATION_FEATURES).not.toContain('browserMcp');
-    expect(parseConsent({ decision: 'granted', features: { browserMcp: true } }).features.browserMcp).toBe(true);
-    expect(parseConsent({ decision: 'granted' }).features.browserMcp).toBe(false);
-  });
-
   it('keeps Claude permission prompts by default', () => {
     expect(buildClaudeArgs('do the task', {})).toEqual(['--', 'do the task']);
   });
@@ -189,43 +132,5 @@ describe('safe agent integration defaults', () => {
 
     expect(resolveExecutable('definitely-not-a-real-agent-xyz', { PATH: dir })).toBeNull();
     expect(resolveExecutable('anything', { PATH: '' })).toBeNull();
-  });
-
-  it('discloses every hook family and modified plugin path', () => {
-    for (const event of [
-      'PostToolUse', 'Notification', 'Stop', 'SubagentStop',
-      'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'SessionEnd',
-    ]) {
-      expect(INTEGRATION_CONSENT_DETAIL).toContain(event);
-    }
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('~/.config/opencode/plugin/wmux.js');
-    expect(INTEGRATION_CONSENT_DETAIL).not.toMatch(/chrome-devtools|9222|MCP/);
-  });
-
-  it('discloses the Grok files in the dialog AND beside the toggles that write them (#259)', () => {
-    // The Settings path hint is the only place a user can see what a checkbox
-    // touches after the first-launch dialog is gone. Grok's two files were in
-    // the dialog and missing from the panel.
-    const panel = fs.readFileSync(
-      path.resolve(__dirname, '../../src/renderer/components/Settings/AgentIntegrationSettings.tsx'), 'utf-8',
-    );
-    expect(panel).not.toContain("key: 'browserMcp'");
-    for (const written of ['~/.grok/rules/wmux.md', '~/.grok/hooks/wmux.json']) {
-      expect(INTEGRATION_CONSENT_DETAIL).toContain(written);
-      expect(panel).toContain(written);
-    }
-  });
-
-  it('names every configured agent in the integration toggle, in every locale (#259)', () => {
-    const dir = path.resolve(__dirname, '../../src/renderer/i18n/locales');
-    const locales = fs.readdirSync(dir).filter((f) => f.endsWith('.ts'));
-    expect(locales.length).toBeGreaterThanOrEqual(18);
-    for (const file of locales) {
-      const label = fs.readFileSync(path.join(dir, file), 'utf-8')
-        .split('\n').find((l) => l.includes("'settings.integration.enable'")) ?? '';
-      for (const agent of ['Claude Code', 'OpenCode', 'Kiro', 'omp', 'pi', 'Grok']) {
-        expect(label, `${file} should name ${agent}`).toContain(agent);
-      }
-    }
   });
 });

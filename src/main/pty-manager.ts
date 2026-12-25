@@ -25,8 +25,12 @@ import { system32, opensshPath } from './system32';
 import { bashAlias, gitBashCandidates, isWslBashLauncher, isGitBashLauncher, gitBashIntegrationArgs, GIT_BASH_LOGIN_ARGS } from './git-bash';
 import { ctrlUDiscardsLine, deliverStartupCommandsWhenReady } from './startup-commands';
 import { browserEnvFor, WSL_ENV_PASSTHROUGH } from './pane-browser-env';
-import { noteWslPaneOpened } from './wsl-claude-hooks';
+import { applyClaudePaneEnv } from './claude-pane-integration';
+import { applyPiPaneEnv } from './pi-pane-integration';
 import { isValidPiSessionFile } from './pi-resume';
+import { automaticStatusEnabled } from './agent-preferences';
+import type { ProgramState } from '../shared/agent-integrations';
+import { AutomaticStatusParser } from './automatic-status';
 
 // Applied once, at load, before any PTY can exist, so no pane can exit before
 // the guard is in place (issue #150). node-pty 1.1.0 looks the exit callback up
@@ -661,6 +665,8 @@ export function extraArgsForSpec(spec: { command: string; args: string[] }, requ
 
 interface PtyEntry {
   pty: pty.IPty;
+  automaticStatus: ProgramState | null;
+  automaticParser: AutomaticStatusParser;
   dataListeners: Set<(data: string) => void>;
   exitListeners: Set<(code: number) => void>;
   // Serial queue: long writes are split into ConPTY-friendly chunks and
@@ -756,6 +762,32 @@ const CURSOR_POSITION_REPLY = /^\x1b\[\d+;\d+R$/;
 
 export class PtyManager {
   private ptys = new Map<SurfaceId, PtyEntry>();
+  private automaticEnabled = automaticStatusEnabled();
+  private automaticListeners = new Set<(surfaceId: SurfaceId, state: ProgramState | null) => void>();
+
+  onAutomaticStatus(callback: (surfaceId: SurfaceId, state: ProgramState | null) => void): () => void {
+    this.automaticListeners.add(callback);
+    return () => this.automaticListeners.delete(callback);
+  }
+
+  getAutomaticStatuses(): Array<{ surfaceId: SurfaceId; state: ProgramState }> {
+    return Array.from(this.ptys, ([surfaceId, entry]) => entry.alive && entry.automaticStatus
+      ? { surfaceId, state: entry.automaticStatus } : null).filter((entry): entry is { surfaceId: SurfaceId; state: ProgramState } => entry !== null);
+  }
+
+  refreshAutomaticStatus(): void {
+    this.automaticEnabled = automaticStatusEnabled();
+    for (const [id, entry] of this.ptys) {
+      entry.automaticParser.reset();
+      this.publishAutomaticStatus(id, entry, null);
+    }
+  }
+
+  private publishAutomaticStatus(id: SurfaceId, entry: PtyEntry, state: ProgramState | null): void {
+    if (entry.automaticStatus === state) return;
+    entry.automaticStatus = state;
+    for (const listener of this.automaticListeners) listener(id, state);
+  }
 
   /**
    * Optional on-disk record of every PID spawned here, so the next launch can
@@ -897,12 +929,11 @@ export class PtyManager {
     // override this; Windows panes keep whatever BROWSER they had, because the
     // shim is a POSIX script and native tools like `gh` cannot run it.
     Object.assign(env, browserEnvFor(shellType));
+    applyClaudePaneEnv(env, shellType);
+    applyPiPaneEnv(env, shellType);
 
     const args = gitBashArgs(shell, shellExtraArgs, integrationDir, env)
       ?? [...buildShellArgs(shellType, env, integrationDir, options.cwd), ...shellExtraArgs];
-    // Claude Code in this pane reads the distro's own ~/.claude (#428). This
-    // only arms a timer; the distro is looked at once it is up, off this loop.
-    if (shellType === 'wsl') noteWslPaneOpened();
 
     // Quick-launch startup commands (issue #32). Run them as part of the shell's
     // own initialization — BEFORE the first interactive prompt — instead of
@@ -978,8 +1009,25 @@ export class PtyManager {
       console.warn(`[wmux] pty ${id} socket error (contained):`, err);
     });
 
+    const previous = this.ptys.get(id);
+    if (previous) {
+      previous.automaticParser.reset();
+      this.publishAutomaticStatus(id, previous, null);
+    }
     const entry: PtyEntry = {
       pty: ptyProcess,
+      automaticStatus: null,
+      automaticParser: new AutomaticStatusParser(
+        state => {
+          if (entry.alive && this.ptys.get(id) === entry) this.publishAutomaticStatus(id, entry, state);
+        },
+        reply => {
+          // Never splice a capability reply into a paste or replay it after discovery.
+          if (entry.alive && entry.pendingChunks === 0 && this.ptys.get(id) === entry) {
+            try { ptyProcess.write(reply); } catch { /* PTY exited during reply */ }
+          }
+        },
+      ),
       dataListeners: new Set(),
       exitListeners: new Set(),
       writeChain: Promise.resolve(),
@@ -997,6 +1045,10 @@ export class PtyManager {
     };
 
     ptyProcess.onData((data) => {
+      if (!entry.alive || this.ptys.get(id) !== entry) return;
+      // Negotiate before DA1: Pi finishes terminal discovery at the DA reply.
+      // This is the live source, never a renderer replay or an output broadcast.
+      if (this.automaticEnabled) entry.automaticParser.feed(data);
       // Answer DA1 probes in-process so the prompt never stalls or leaks the
       // reply (see DA1_QUERY note above). Only the escape character is common
       // enough to warrant the cheap guard before the regex scan.
@@ -1012,12 +1064,14 @@ export class PtyManager {
     });
 
     ptyProcess.onExit(({ exitCode }) => {
+      entry.automaticParser.reset();
+      if (this.ptys.get(id) === entry) this.publishAutomaticStatus(id, entry, null);
       entry.alive = false; // stops any in-flight chunked write
       if (typeof ptyProcess.pid === 'number') this.ledger?.remove(ptyProcess.pid);
       for (const listener of entry.exitListeners) {
         listener(exitCode);
       }
-      this.ptys.delete(id);
+      if (this.ptys.get(id) === entry) this.ptys.delete(id);
     });
 
     // Recorded after the listeners are attached but before returning, so a
@@ -1186,6 +1240,8 @@ export class PtyManager {
     const entry = this.ptys.get(id);
     if (!entry) return;
 
+    entry.automaticParser.reset();
+    this.publishAutomaticStatus(id, entry, null);
     entry.alive = false; // signals any in-flight chunked write to stop
     const pid = entry.pty.pid;
     // Never close a pseudoconsole whose output pipe flow control left paused

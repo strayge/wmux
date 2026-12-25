@@ -7,6 +7,8 @@ import { PassThrough } from 'stream';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const preferences = vi.hoisted(() => ({ piInstructions: false }));
+vi.mock('../../src/main/agent-preferences', () => ({ agentPreferences: () => preferences }));
 const files = vi.hoisted(() => new Map<string, string>());
 const links = vi.hoisted(() => new Map<string, string>());
 vi.mock('../../src/main/pi-context', () => ({ getPiAgentDir: () => process.env.PI_CODING_AGENT_DIR ?? 'C:\\Users\\Test\\.pi\\agent' }));
@@ -30,6 +32,7 @@ function child(): ChildProcessWithoutNullStreams {
 }
 
 beforeEach(() => {
+  preferences.piInstructions = false;
   files.clear(); links.clear(); spawn.mockReset(); spawn.mockImplementation(() => child()); execFile.mockReset();
   Object.assign(execFile, { [promisify.custom]: (...args: unknown[]) => new Promise((resolve, reject) => {
     execFile(...args, (error: Error | null, stdout: string, stderr: string) => error ? reject(error) : resolve({ stdout, stderr }));
@@ -104,6 +107,18 @@ describe('native Pi installation and argv', () => {
     expect(invocation.args.join(' ')).not.toContain('never-in-argv');
   });
 
+  it('adds native instructions independently while retaining RPC and the bundled ask tool', () => {
+    vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
+    preferences.piInstructions = true;
+    const local = bindPiSurface({ file: 'node', args: ['cli.js', '--mode', 'rpc'], cwd: '/work', env: {} }, 'surf-native', 'darwin');
+    expect(local.args).toEqual(['cli.js', '--mode', 'rpc', '--extension', path.resolve(__dirname, '../../resources/pi-extension/wmux-ask.js'), '--extension', path.resolve(__dirname, '../../resources/pi-extension/wmux.js')]);
+    expect(local.env).toMatchObject({ WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_STATUS: '0' });
+    const wsl = bindPiSurface(wslPiInvocation({ distro: 'Ubuntu', user: 'chosen', cwd: '/home/chosen' }), 'surf-native', 'wsl');
+    expect(wsl.env.WSLENV).toContain('WMUX_NATIVE_INTEGRATION/up:WMUX_NATIVE_REFERENCE/up');
+    expect(wsl.args.slice(0, 7)).toEqual(['-d', 'Ubuntu', '-u', 'chosen', '--exec', 'sh', '-c']);
+    expect(wsl.args.join(' ')).not.toContain('never-in-argv');
+  });
+
   it('translates the WSL extension path through WSLENV and passes it quoted after the unchanged session guard', () => {
     vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
     const invocation = bindPiSurface(wslPiInvocation({ distro: 'Ubuntu', cwd: '/home/user' }, '/home/user/saved.jsonl'), 'surf-native', 'wsl');
@@ -118,8 +133,8 @@ describe('native Pi installation and argv', () => {
     });
     expect(command).toContain('ask=${WMUX_NATIVE_ASK-}');
     expect(command).toContain('case "$ask" in /*)');
-    expect(command).toContain('node=$1; entry=$2; ask=$3; shift 3');
-    expect(command).toContain('sh "$node" "$entry" "$ask" "$@"');
+    expect(command).toContain('node=$1; entry=$2; ask=$3; integration=$4; shift 4');
+    expect(command).toContain('sh "$node" "$entry" "$ask" "$integration" "$@"');
     expect(command).toContain('set -- --extension "$ask" "$@"');
     expect(command.indexOf('[ -f "$2" ] && [ -s "$2" ]')).toBeLessThan(command.indexOf('set -- --extension'));
     expect(command).toContain('"$node" "$entry" --mode rpc "$@"');

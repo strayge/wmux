@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","SessionStart","--wmux-pane"]}]}],
+    "UserPromptSubmit": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","UserPromptSubmit","--wmux-pane"],"async":true}]}],
+    "PreToolUse": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","PreToolUse","--wmux-pane"],"async":true}]}],
+    "PostToolUse": [
+      {"matcher":"^Bash$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Bash","--wmux-pane"],"async":true}]},
+      {"matcher":"^PowerShell$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","PowerShell","--wmux-pane"],"async":true}]},
+      {"matcher":"^Read$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Read","--wmux-pane"],"async":true}]},
+      {"matcher":"^Write$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Write","--wmux-pane"],"async":true}]},
+      {"matcher":"^Edit$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Edit","--wmux-pane"],"async":true}]},
+      {"matcher":"^Grep$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Grep","--wmux-pane"],"async":true}]},
+      {"matcher":"^Glob$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Glob","--wmux-pane"],"async":true}]},
+      {"matcher":"^Agent$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Agent","--wmux-pane"],"async":true}]},
+      {"matcher":"^WebSearch$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","WebSearch","--wmux-pane"],"async":true}]},
+      {"matcher":"^WebFetch$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","WebFetch","--wmux-pane"],"async":true}]},
+      {"matcher":"^Skill$","hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","Skill","--wmux-pane"],"async":true}]}
+    ],
+    "Notification": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","Notification","--wmux-pane"]}]}],
+    "SubagentStart": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","SubagentStart","--wmux-pane"],"async":true}]}],
+    "SubagentStop": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","SubagentStop","--wmux-pane"]}]}],
+    "Stop": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","Stop","--wmux-pane"]}]}],
+    "SessionEnd": [{"hooks":[{"type":"command","command":"node","args":["${CLAUDE_PLUGIN_ROOT}/../cli/wmux-hook.js","--event","SessionEnd","--wmux-pane"]}]}]
+  }
+}

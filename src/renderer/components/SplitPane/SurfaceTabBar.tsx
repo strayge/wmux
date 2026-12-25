@@ -26,7 +26,7 @@ interface SurfaceTabBarProps {
   onNew: () => void;
   /** Open a copy of the active tab in this pane (`+` dropdown). */
   onDuplicate?: () => void;
-  onNewTyped?: (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi') => void;
+  onNewTyped?: (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'terminal-pi') => void;
   /** Detected shells surfaced in the `+` caret dropdown (PR #43). */
   shells?: ShellInfo[];
   onNewShell?: (shell: ShellInfo) => void;
@@ -146,6 +146,7 @@ export default function SurfaceTabBar({
   const layoutCaretRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const agentMeta = useStore((state) => state.agentMeta);
+  const scopedPi = useStore((state) => state.agentPreferences.piStatus || state.agentPreferences.piInstructions);
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const renameSurface = useStore((state) => state.renameSurface);
   const surfaceProgress = useStore((state) => state.surfaceProgress);
@@ -287,7 +288,7 @@ export default function SurfaceTabBar({
     };
   }, [openMenu]);
 
-  const pickNew = useCallback((type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi') => {
+  const pickNew = useCallback((type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'terminal-pi') => {
     setOpenMenu(null);
     if (onNewTyped) onNewTyped(type);
     else onNew();
@@ -637,6 +638,11 @@ export default function SurfaceTabBar({
               <button role="menuitem" onClick={() => pickNew('pi')}>
                 <span className="surface-tab-menu__icon">{surfaceIcon('pi', false)}</span> Native Pi
               </button>
+              {scopedPi && (
+                <button role="menuitem" onClick={() => pickNew('terminal-pi')}>
+                  <span className="surface-tab-menu__icon">{surfaceIcon('terminal', false)}</span> Terminal Pi
+                </button>
+              )}
               <button role="menuitem" onClick={() => pickNew('browser')}>
                 <span className="surface-tab-menu__icon">{surfaceIcon('browser', false)}</span> {t('surfaceLabel.browser', 'Browser')}
               </button>

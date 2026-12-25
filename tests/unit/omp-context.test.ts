@@ -45,7 +45,8 @@ describe('#165 omp context', () => {
     process.env.HOME = tmp;
     delete process.env.PI_CODING_AGENT_DIR;
     delete process.env.PI_CONFIG_DIR;
-    expect(os.homedir()).toBe(tmp); // fail loudly if Node stops honouring this
+    expect(os.homedir()).toBe(tmp);
+    fs.mkdirSync(path.join(tmp, '.omp/agent'), { recursive: true });
   });
 
   afterEach(() => {
@@ -169,13 +170,14 @@ describe('#165 omp context', () => {
     expect(getOmpAgentDir()).toBe(agentDir);
     expect(getOmpAgentsMdPath()).toBe(path.join(agentDir, 'AGENTS.md'));
 
+    fs.mkdirSync(agentDir, { recursive: true });
     ensureOmpContext();
     ensureOmpExtension();
     expect(fs.readFileSync(path.join(agentDir, 'AGENTS.md'), 'utf-8')).toContain('wmux browser open');
     const extension = path.join(agentDir, 'extensions', 'wmux.js');
     expect(fs.readFileSync(extension, 'utf-8')).toContain('wmux-plugin-version:');
     // Nothing is written into the default root while the override is set.
-    expect(fs.existsSync(path.join(tmp, '.omp'))).toBe(false);
+    expect(fs.readdirSync(path.join(tmp, '.omp/agent'))).toEqual([]);
 
     removeOmpContext();
     removeOmpExtension();
@@ -199,6 +201,7 @@ describe('#165 omp context', () => {
   it('installs and removes the extension under PI_CONFIG_DIR without touching the default root', () => {
     process.env.PI_CONFIG_DIR = '.omp-dev';
     const agentDir = path.join(tmp, '.omp-dev', 'agent');
+    fs.mkdirSync(agentDir, { recursive: true });
     ensureOmpExtension();
     const extension = path.join(agentDir, 'extensions', 'wmux.js');
     expect(fs.readFileSync(extension, 'utf-8')).toContain('wmux-plugin-version:');

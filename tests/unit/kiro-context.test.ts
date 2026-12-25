@@ -32,7 +32,8 @@ describe('#148 Kiro steering', () => {
     saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
     process.env.USERPROFILE = home;
     process.env.HOME = home;
-    expect(os.homedir()).toBe(home); // fail loudly if Node stops honouring this
+    expect(os.homedir()).toBe(home);
+    fs.mkdirSync(path.join(home, '.kiro'));
   });
 
   afterEach(() => {
@@ -113,6 +114,7 @@ describe('#148 Kiro steering', () => {
   });
 
   it('removal is a no-op when nothing was ever written', () => {
+    fs.rmdirSync(path.join(home, '.kiro'));
     expect(() => removeKiroContext()).not.toThrow();
     expect(fs.existsSync(path.join(home, '.kiro'))).toBe(false);
   });

@@ -1755,7 +1755,7 @@ function cmdOpencodeTui(args) {
             console.log(`No wmux OpenCode TUI plugin installed at ${result.dir}`);
         }
         else {
-            console.error(`Refusing to remove ${path_1.default.join(result.dir, 'tui.js')}: it carries no wmux version marker.`);
+            console.error(`Refusing to remove unverified OpenCode TUI files in ${result.dir}. Review them manually.`);
             process.exit(1);
         }
         return;
@@ -2592,6 +2592,7 @@ exports.COMMAND_SPECS = {
             + '  Each PreToolUse/PostToolUse hook is RUN with a probe event (session id\n'
             + '  wmux-perf-probe, a file that does not exist). Hooks on other events are\n'
             + '  counted and never run. Nothing is changed: the report says what to edit.\n'
+            + '  Launch-only CLAUDE_CODE_PLUGIN_DIRS entries are not included.\n'
             + '  --runs N       runs per hook, median reported (1-20, default 3)\n'
             + '  --skip <text>  do not run hooks whose command contains <text>\n'
             + '  --no-run       list the hooks without running any\n'

@@ -154,27 +154,28 @@ docker run --add-host=host.docker.internal:host-gateway \
   …
 ```
 
-### 5. Get the CLI and the plugin into the container
+### 5. Get the CLI into the container
 
-Outside a container wmux installs both for you. Inside one it cannot: wmux is
-not running there, so `ensureOrchestratorPlugin()` never executes. This is the
-one step the native case gets for free.
+wmux exposes the CLI in its own panes, but a container needs its own command.
+wmux does not automatically install global agent hooks, instructions or the
+retired wmux-orchestrator plugin, inside or outside a container. Any container-local
+agent integration is a separate explicit setup; Settings → Agents only changes
+the listed local or WSL targets after confirmation.
 
-Mount them read-only from the wmux install directory (`resources/` next to
+Mount the CLI read-only from the wmux install directory (`resources/` next to
 `wmux.exe`, or the repo checkout):
 
 ```jsonc
 "mounts": [
-  "source=${localEnv:WMUX_RESOURCES}/cli,target=/opt/wmux/cli,type=bind,readonly",
-  "source=${localEnv:WMUX_RESOURCES}/wmux-orchestrator,target=/home/vscode/.claude/plugins/wmux-orchestrator,type=bind,readonly"
+  "source=${localEnv:WMUX_RESOURCES}/cli,target=/opt/wmux/cli,type=bind,readonly"
 ],
 "containerEnv": {
   "WMUX_CLI": "/opt/wmux/cli/wmux.js"
 }
 ```
 
-Then give the container a `wmux` command and let the shell integration report
-to it, in the image or in `postCreateCommand`:
+Then give the container a `wmux` command, in the image or in `postCreateCommand`.
+Any explicitly configured shell integration or agent hooks can use it:
 
 ```bash
 printf 'wmux() { node "$WMUX_CLI" "$@"; }\nexport -f wmux\n' >> ~/.bashrc
@@ -268,14 +269,13 @@ through 9P instead is not covered, and this has not been tried on one.
 
 ## What now works
 
-Everything routes through the same transport, with no per-tool configuration:
+Once configured, CLI, shell integration and agent-hook requests share the same transport:
 
 | In the container | Reaches wmux via |
 |---|---|
 | `wmux <any command>` | the CLI's `--remote` / `WMUX_REMOTE` support (issue #78) |
-| `wmux-hook.js` (Claude Code hooks) | its own TCP branch on `WMUX_REMOTE` — this is what unsticks the sidebar |
-| `wmux-bash-integration.sh` | `wmux raw-v1 <line>`, instead of the WSL temp-file drop it cannot write to |
-| wmux-orchestrator | the `wmux` shim above; the plugin itself is unaware of any of this |
+| `wmux-hook.js` (explicitly configured Claude Code hooks) | its own TCP branch on `WMUX_REMOTE` |
+| `wmux-bash-integration.sh` (when explicitly sourced) | authenticated `wmux raw-v1 <line>` reports, including combined cwd/prompt state |
 
 A tool in the container can also flag its workspace without renaming it:
 `wmux set-indicator --text SSH --color '#f59e0b'` shows a small pill beside the

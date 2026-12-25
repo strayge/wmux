@@ -62,7 +62,8 @@ export function isWmuxManaged(content: string): boolean {
 /** Writes the wmux steering file into ~/.kiro/steering/. */
 export function ensureKiroContext(): void {
   try {
-    // Rendered, not read: carries this install's absolute CLI path (#158).
+    if (!fs.existsSync(path.join(os.homedir(), '.kiro'))) return;
+    // Rendered, not read: carries this install's absolute CLI path.
     const rendered = readRenderedInstructions();
     if (rendered === null) return;
     const block = rendered.trimEnd() + '\n';

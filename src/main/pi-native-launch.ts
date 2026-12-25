@@ -23,6 +23,9 @@ import { posixRemoteCommand, loginShellNeutralCommand } from './ssh-command';
 import { wslRemoteCommand } from './ssh-exec';
 import { posixShellQuote } from './shell-quote';
 import { system32, wslExecutable, wslSystemRoot } from './system32';
+import { agentPreferences } from './agent-preferences';
+import { piPaneExtensionPath } from './pi-pane-integration';
+import { getInstructionsPath } from './agent-instructions';
 
 export interface PiNativeInvocation {
   file: string;
@@ -64,12 +67,17 @@ export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: 
   const env = invocation.env;
   const bin = getCliBinPath();
   const token = readPipeToken();
+  const instructions = agentPreferences().piInstructions;
   if (!token) throw new Error('Native Pi needs an authenticated wmux instance');
   if (host === 'wsl') {
     // Carry a private copy through login; restore it only after scrubbing profile exports.
     const key = Object.keys(env).find(k => k.toUpperCase() === 'WSLENV') ?? 'WSLENV';
     env[key] = [env[key], 'WMUX_NATIVE_PI/u:WMUX_NATIVE_PIPE/u:WMUX_NATIVE_TOKEN/u:WMUX_NATIVE_CLI/up:WMUX_NATIVE_BIN/up:WMUX_NATIVE_ASK/up'].filter(Boolean).join(':');
     Object.assign(env, { WMUX_NATIVE_PI: id, WMUX_NATIVE_PIPE: getPipePath(), WMUX_NATIVE_TOKEN: token, WMUX_NATIVE_CLI: getCliPath(), WMUX_NATIVE_BIN: bin, WMUX_NATIVE_ASK: nativeAskExtensionPath() });
+    if (instructions) {
+      env[key] += ':WMUX_NATIVE_INTEGRATION/up:WMUX_NATIVE_REFERENCE/up';
+      Object.assign(env, { WMUX_NATIVE_INTEGRATION: piPaneExtensionPath(), WMUX_NATIVE_REFERENCE: getInstructionsPath() });
+    }
   } else {
     const key = host === 'windows' ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') ?? 'Path' : 'PATH';
     env[key] = [bin, env[key]].filter(Boolean).join(host === 'windows' ? ';' : ':');
@@ -78,6 +86,10 @@ export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: 
       WMUX_NODE: invocation.file, WMUX_CLI: getCliPath(), WMUX_CLI_BIN: bin,
     });
     invocation.args.push('--extension', nativeAskExtensionPath());
+    if (instructions) {
+      Object.assign(env, { WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_STATUS: '0', WMUX_PI_REFERENCE: getInstructionsPath() });
+      invocation.args.push('--extension', piPaneExtensionPath());
+    }
   }
   return invocation;
 }
@@ -202,7 +214,7 @@ if(!found||/[\\r\\n]/.test(bin))throw Error('Unsupported Pi launcher');process.s
 
 // Keep the setsid shell alive as group owner through Pi exit. If Pi crashes,
 // the shell can still terminate its own group without a PID-reuse race.
-const LINUX_EXEC = `node=$1; entry=$2; ask=$3; shift 3
+const LINUX_EXEC = `node=$1; entry=$2; ask=$3; integration=$4; shift 4
 identity=$(cat /proc/$$/stat) || exit 74
 start=$(set -f; set -- \${identity##*) }; [ "$3" = "$$" ] && [ "$4" = "$$" ] && printf %s "\${20}") || exit 74
 printf 'wmux-pi-native-root:{"pid":%s,"startTime":"%s"}\\n' "$$" "$start" >&2
@@ -213,6 +225,7 @@ fi
 # this supervisor) before losing ownership, even if a tool ignores SIGTERM.
 trap 'kill -KILL "-$$"' EXIT
 if [ -n "$ask" ]; then set -- --extension "$ask" "$@"; fi
+if [ -n "$integration" ]; then set -- --extension "$integration" "$@"; fi
 "$node" "$entry" --mode rpc "$@"
 exit $?`;
 const LINUX_LAUNCH = `set -eu
@@ -220,6 +233,7 @@ cd -- "$1"
 shift
 surface=\${WMUX_NATIVE_PI-}; pipe=\${WMUX_NATIVE_PIPE-}; token=\${WMUX_NATIVE_TOKEN-}
 cli=\${WMUX_NATIVE_CLI-}; bin=\${WMUX_NATIVE_BIN-}; ask=\${WMUX_NATIVE_ASK-}
+integration=\${WMUX_NATIVE_INTEGRATION-}; reference=\${WMUX_NATIVE_REFERENCE-}
 # Login profiles may have reintroduced pane identity; scrub again after login.
 for key in $(env | cut -d= -f1); do
  case "$key" in [Ww][Mm][Uu][Xx]|[Ww][Mm][Uu][Xx]_*) unset "$key";; esac
@@ -241,8 +255,12 @@ if [ -n "$surface" ]; then
   case "$ask" in /*) ;; *) echo 'Native Pi ask extension needs an absolute Linux path' >&2; exit 76;; esac
   export WMUX=1 WMUX_SURFACE_ID="$surface" WMUX_NATIVE_PI="$surface" WMUX_PIPE="$pipe" WMUX_PIPE_TOKEN="$token"
   export WMUX_CLI="$cli" WMUX_CLI_BIN="$bin" WMUX_NODE="$node" PATH="$bin:$PATH"
+  if [ -n "$integration" ]; then
+    case "$integration:$reference" in /*:/*) ;; *) exit 76;; esac
+    export WMUX_PI_INSTRUCTIONS=1 WMUX_PI_STATUS=0 WMUX_PI_REFERENCE="$reference"
+  fi
 fi
-exec setsid --wait sh -c ${posixShellQuote(LINUX_EXEC)} sh "$node" "$entry" "$ask" "$@"`;
+exec setsid --wait sh -c ${posixShellQuote(LINUX_EXEC)} sh "$node" "$entry" "$ask" "$integration" "$@"`;
 
 /** Fixed shell code, encoded data, login PATH, and a final cwd after profiles. */
 export function wslPiInvocation(

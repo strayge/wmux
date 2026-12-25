@@ -5,38 +5,28 @@ description: Detect if wmux terminal multiplexer is running. Used internally by 
 
 # wmux Detection
 
-First, resolve the plugin root (not available as env var in main session):
+Reuse `PLUGIN_ROOT` resolved from the explicitly loaded legacy plugin's location;
+if unknown, ask for its exact directory. Do not select a cache entry or install it.
+
+Check the actual CLI, not a pipe filename (macOS uses a Unix socket):
 
 ```bash
-PLUGIN_ROOT=$(find "$HOME/.claude/plugins/cache/wmux-orchestrator" -name "plugin.json" -path "*/.claude-plugin/*" 2>/dev/null | sort -V | tail -1 | sed 's|/.claude-plugin/plugin.json||')
+source "$PLUGIN_ROOT/scripts/wmux-resolve.sh"
+WMUX_AVAILABLE=false
+if [ "$(wmux ping 2>/dev/null)" = pong ] && [ -n "${WMUX_SURFACE_ID:-}" ]; then
+  if wmux current-workspace >/dev/null 2>&1; then WMUX_AVAILABLE=true; fi
+fi
+export WMUX_AVAILABLE
 ```
 
-Run the detection script to check if wmux is available:
+`pong` proves reachability, not caller ownership; multi-pane scripts also need the
+live caller surface. The resolver uses bare `wmux`, or `node "$WMUX_CLI"` only if
+bare wmux is missing. This fallback requires Node on PATH and usable host paths.
+WSL needs its existing injected runtime/transport; an SSH session cannot use local
+Mac/Windows paths by assumption. Never start bridges or copy tokens automatically.
 
-```bash
-bash "$PLUGIN_ROOT/scripts/detect-wmux.sh"
-```
-
-**If output is "available":**
-- wmux is running and the named pipe is accessible
-- The orchestrator can use `wmux split`, `wmux agent spawn`, `wmux markdown set` etc.
-- Full multi-pane visual experience is available
-
-Detection works even when `wmux` isn't on PATH: shells spawned by wmux always carry `$WMUX_CLI`
-(the path to the CLI script), and the detection script falls back to running it via `node` when the
-bare command isn't found. The same fallback applies to every plugin script that calls `wmux`.
-
-**If output is "unavailable":**
-- wmux is not running or not installed
-- Fall back to Claude Code's native `Agent` tool for parallel workers
-- No visual dashboard — use text summaries in the terminal instead
-- Log: "wmux not detected. Running in degraded mode — agents will use Claude Code's native subagent system. Install wmux for the full multi-pane experience: https://wmux.org"
-
-Store the detection result so other skills can check it without re-running:
-
-```bash
-export WMUX_AVAILABLE=$( bash "$PLUGIN_ROOT/scripts/detect-wmux.sh" 2>/dev/null && echo "true" || echo "false" )
-```
+If false, report wmux unavailable **to this session**, then use native `Agent`
+workers and text summaries. It does not prove wmux is uninstalled or stopped.
 
 **ENFORCEMENT:**
 - When `WMUX_AVAILABLE=true`: ALL agents MUST be spawned via `wmux agent spawn`. Do NOT use Claude Code's `Agent` tool. The Agent tool creates invisible subagents — the user chose wmux specifically to SEE agents in panes.

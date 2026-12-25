@@ -20,7 +20,11 @@ import {
   orchestratorFlagIsStale,
   pruneOrchestratorRegistration,
 } from '../../src/main/claude-context';
-import { INTEGRATION_CONSENT_DETAIL } from '../../src/main/agent-integration';
+import { inspectLocalIntegration } from '../../src/main/agent-integration';
+import { vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
 
 const KEY = 'wmux-orchestrator@wmux';
 
@@ -133,14 +137,18 @@ describe('orchestratorFlagIsStale (issue #239)', () => {
   });
 });
 
-describe('the consent disclosure no longer promises a Claude Code plugin (issue #239)', () => {
-  it('does not offer to write into ~/.claude/plugins', () => {
-    // The disclosure is the contract: it must not name a write that no longer
-    // happens, or the prompt is asking for permission wmux does not use.
-    expect(INTEGRATION_CONSENT_DETAIL).not.toContain('~/.claude/plugins');
-  });
-
-  it('still names the OpenCode plugin, which is not deprecated', () => {
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('~/.config/opencode/plugin/wmux.js');
-  });
+it('offers the OpenCode status plugin but never the retired Claude plugin', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-deprecation-'));
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('CLAUDE_CONFIG_DIR', '');
+  try {
+    const claude = inspectLocalIntegration('claude')!;
+    const paths = [...claude.status!.paths, ...claude.instructions!.paths];
+    expect(paths.some(file => file.includes(path.join('.claude', 'plugins')))).toBe(false);
+    expect(inspectLocalIntegration('opencode')!.status!.paths).toEqual([path.join(home, '.config/opencode/plugin/wmux.js')]);
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
 });

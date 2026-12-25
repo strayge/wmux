@@ -88,7 +88,7 @@ describe('the plugin file itself', () => {
     // v7 → v8 is #304: without the bump no installed copy gains the prompt hook.
     // v9 → v10 retries a lost session report, keeps a shared server's signals
     // out of the starter pane, and stops a reload from releasing the handle.
-    expect(src).toMatch(/wmux-plugin-version:\s*10/);
+    expect(src).toMatch(/wmux-plugin-version:\s*11/);
   });
 
   it('exports WmuxPlugin and the default definition, NOTHING else (#191, #271)', async () => {

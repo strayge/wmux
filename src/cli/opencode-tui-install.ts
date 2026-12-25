@@ -17,15 +17,16 @@ import path from 'path';
  * original by a test: two answers to "is this ours?" is the bug that file
  * exists to prevent.
  */
-export const TUI_PLUGIN_VERSION_RE = /wmux-plugin-version:\s*(\S+)/;
+export const TUI_PLUGIN_VERSION_RE = /^\/\/ wmux-plugin-version:[ \t]*(\S+)[ \t]*\r?$/m;
 
 /**
  * Pure: compare embedded version markers to decide whether to re-install.
  * Semantics are `pluginNeedsUpdate`'s: an unversioned SOURCE always
- * reinstalls (fail safe), and an unmarked TARGET at our own path is replaced.
+ * reinstalls an owned target; an unmarked TARGET is never replaced.
  */
 export function tuiNeedsUpdate(src: string, target: string | null): boolean {
   if (target === null) return true;
+  if (!isWmuxTuiFile(target)) return false;
   const s = src.match(TUI_PLUGIN_VERSION_RE)?.[1];
   const t = target.match(TUI_PLUGIN_VERSION_RE)?.[1];
   if (s === undefined) return true;
@@ -72,6 +73,18 @@ const CORE_SRC = 'wmux-tui-core.js';
 const ENTRY_DST = 'tui.js';
 const CORE_DST = 'core.js';
 
+/** Don't follow links or mistake a version marker in an edited copy for ownership. */
+function targetFile(dir: string, name: string): string | null {
+  const file = path.join(dir, name);
+  for (const part of [path.dirname(dir), dir, file]) {
+    if (fs.lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`Refusing symlink: ${part}`);
+  }
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error(`Invalid plugin file: ${file}`);
+  return fs.readFileSync(file, 'utf8');
+}
+
 export interface TuiInstallResult {
   status: 'installed' | 'current';
   dir: string;
@@ -94,10 +107,15 @@ export function installOpencodeTui(opts: { sourceDir: string; configDir: string 
   const entrySrc = fs.readFileSync(path.join(opts.sourceDir, ENTRY_SRC), 'utf-8');
   const coreSrc = fs.readFileSync(path.join(opts.sourceDir, CORE_SRC), 'utf-8');
   const entryPath = path.join(dir, ENTRY_DST);
-  const target = fs.existsSync(entryPath) ? fs.readFileSync(entryPath, 'utf-8') : null;
+  const target = targetFile(dir, ENTRY_DST);
   const version = entrySrc.match(TUI_PLUGIN_VERSION_RE)?.[1] ?? null;
 
-  if (!tuiNeedsUpdate(entrySrc, target)) return { status: 'current', dir, version };
+  const coreTarget = targetFile(dir, CORE_DST);
+  if ((target !== null && (!isWmuxTuiFile(target) || target.replace(TUI_PLUGIN_VERSION_RE, '') !== entrySrc.replace(TUI_PLUGIN_VERSION_RE, ''))) ||
+      (coreTarget !== null && coreTarget !== coreSrc)) {
+    throw new Error(`Refusing to overwrite an unowned OpenCode TUI file in ${dir}`);
+  }
+  if (!tuiNeedsUpdate(entrySrc, target) && coreTarget === coreSrc) return { status: 'current', dir, version };
 
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, CORE_DST), coreSrc, 'utf-8');
@@ -115,15 +133,16 @@ export interface TuiRemoveResult {
  * A `tui.js` without our marker is somebody's own file — never delete it, and
  * never guess that its sibling `core.js` is ours either.
  */
-export function removeOpencodeTui(opts: { configDir: string }): TuiRemoveResult {
+export function removeOpencodeTui(opts: { configDir: string; sourceDir?: string }): TuiRemoveResult {
   const dir = path.join(opts.configDir, 'plugins', 'wmux-cli');
-  const entryPath = path.join(dir, ENTRY_DST);
-  if (!fs.existsSync(entryPath)) return { status: 'absent', dir };
-  if (!isWmuxTuiFile(fs.readFileSync(entryPath, 'utf-8'))) return { status: 'foreign', dir };
-
-  fs.unlinkSync(entryPath);
-  const corePath = path.join(dir, CORE_DST);
-  if (fs.existsSync(corePath)) fs.unlinkSync(corePath);
+  const entry = targetFile(dir, ENTRY_DST);
+  if (entry === null) return { status: 'absent', dir };
+  const source = opts.sourceDir ?? opencodePluginSourceDir(__dirname);
+  const core = targetFile(dir, CORE_DST);
+  if (!source || entry !== fs.readFileSync(path.join(source, ENTRY_SRC), 'utf8') ||
+      (core !== null && core !== fs.readFileSync(path.join(source, CORE_SRC), 'utf8'))) return { status: 'foreign', dir };
+  fs.unlinkSync(path.join(dir, ENTRY_DST));
+  if (core !== null) fs.unlinkSync(path.join(dir, CORE_DST));
   try {
     fs.rmdirSync(dir);
   } catch {

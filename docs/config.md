@@ -11,6 +11,30 @@ app shortcuts use Command instead of Control; tab cycling remains Ctrl+Tab / Ctr
 Saved custom bindings are preserved. See **Settings → Shortcuts** for the live bindings.
 Terminal key remaps in `[keys]` are literal, not converted between platforms.
 
+## Agent integration and restore
+
+**Settings → Agents** has one list of agents. Expand an agent for its resume switch
+and available **Status hooks** / **Agent instructions** file controls; there is no separate
+integration inventory. Claude Code, Codex, Pi, OpenCode, Oh My Pi, Antigravity and
+Qwen Code each have **Resume on workspace restore**, independently off by default.
+Codex automatic recording is limited to native Windows PowerShell/cmd terminals
+(see [Codex session restore](codex-session-restore.md)).
+
+**Automatic terminal status**, Pi's **Enhanced terminal status** and **wmux
+instructions**, and Claude Code's **Enhanced status** default to on. Automatic status
+shows compatible programs' OSC 7501 reports as display-only activity, not agent identity
+or permission requests. Pi's terminal extension loads on wmux-generated launches and
+resume, not a bare `pi` typed in the shell; its instructions also apply to Native Pi.
+Claude's bundled status plugin is scoped to new local terminals, not WSL, and requires
+Claude Code 2.1.280+ and Node.js. Existing persistent integrations can take precedence
+to avoid duplicate reports.
+
+These wmux-only switches do not authorize agent configuration writes. Only persistent
+Install/Remove actions show a confirmation for that target, feature and file paths.
+Startup never installs, updates or removes global agent hooks, instructions or browser
+MCP entries. WSL Claude targets are listed separately; start a stopped distro yourself,
+then refresh and explicitly confirm any hook change.
+
 ## Full example
 
 ```toml
@@ -166,8 +190,9 @@ prevent-display-sleep = false
 ```
 
 - `smart` (default) holds a sleep blocker only while at least one pane reports
-  itself **working** — Claude Code, Qwen Code and Grok through wmux's hooks, the
-  OpenCode plugin, or anything calling `wmux report-agent`. A pane waiting on
+  itself **working** — for example through an agent's wmux hooks or plugin,
+  or anything calling `wmux report-agent`. Display-only automatic terminal status
+  does not count as a declared agent run. A pane waiting on
   you, idle, or with an agent that reports nothing does not keep the machine
   up, and a `working` claim nobody has renewed for 15 minutes stops counting.
 - `always` holds it for as long as wmux runs; `off` never takes it.
@@ -382,6 +407,9 @@ Notes and limits:
 - Codes must be **base tags** (`de`, not `de-AT`). Language auto-detection
   collapses the OS locale to its base tag, so a region-subtagged file would
   define a language that could never be selected automatically.
+- Native confirmations for agent file changes never use community strings.
+  They use the saved built-in language, then the first preferred OS language’s
+  base tag, then English.
 - Keys that are not in the English dictionary are ignored, and `wmux locales`
   reports how many — that is usually a typo or a key removed by a later release.
 - A malformed file costs you that file only; the rest of the directory and every

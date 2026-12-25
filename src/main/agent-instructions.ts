@@ -30,10 +30,8 @@ import { getCliBinPath } from './cli-paths';
  * #152 removed an assertion because it was a write-time fact read at an
  * arbitrarily later time, and nothing at generation time could make it true.
  * This is the opposite shape: the writer is the installed build, it is writing
- * its OWN location, and it rewrites the block on every startup. It therefore
- * self-heals across exactly the failure that produced the report — an update
- * that relocated the install from %LOCALAPPDATA% to Program Files and left a
- * hand-added PATH entry dangling.
+ * its OWN location. If the install moves, users can explicitly remove and
+ * reinstall their managed instructions to pick up the new path.
  */
 export const CLI_BIN_PLACEHOLDER = '{{WMUX_CLI_BIN}}';
 

@@ -81,27 +81,28 @@ looks for its session.
 ## Claude Code inside WSL
 
 Claude Code running inside the distro reads the distro's own `~/.claude/settings.json`,
-not the Windows one. wmux writes its status hooks there too, so Claude in a
-WSL pane shows its state in the sidebar and its session comes back with
-`claude --resume` when wmux restores the pane (with the bash integration line above, so
-the pane also restores its folder).
+not the Windows one. In **Settings → Agents**, expand **Claude Code — WSL <distro>**
+and choose **Status hooks → Install…** to review and confirm that distro's hook files.
+Enable **Claude Code → Resume on workspace restore** separately (off by default) for
+`claude --resume` when wmux restores the pane. The bash integration line above also
+lets the pane restore its folder. Claude's wmux-only **Enhanced status** plugin in
+new local terminals does not install hooks inside WSL.
 
 On startup wmux drops saved Claude sessions whose conversation no longer exists, but it
-can only check the Windows `~/.claude`. A session that ran in WSL is marked as such and
-kept without that check, so wmux never has to start a distro at launch. If you deleted
+can only check the Windows Claude home (`CLAUDE_CONFIG_DIR` when set, otherwise
+`~/.claude`). A session that ran in WSL is marked as such and kept without that
+check, so wmux never has to start a distro at launch. If you deleted
 that conversation inside the distro, the restored pane's `claude --resume` reports it as
 missing and you are left at the prompt.
 
-It is the **Status hooks** feature of the agent integration (Settings → General), with
-the same consent: nothing is written until you allow it, and switching it off or choosing
-"Never" takes the hooks back out. Your own hooks and settings stay as they are.
+Each persistent Install/Remove action needs a new confirmation for that distro and
+its displayed paths. Startup, opening a WSL pane and past consent never install,
+update or remove hooks. Removal touches only verified wmux-managed entries; conflicts
+must be reviewed manually, and unrelated hooks and settings are preserved.
 
-wmux never starts a stopped distro to do this. It only looks at distros that are already
-running, when it starts or when you change the setting, and a few seconds after you open a
-WSL pane. A distro that was stopped when you changed the setting is updated the next time
-wmux sees it running. Nothing is written to a distro where Claude Code has no
-`~/.claude/settings.json` yet, or where that file is a link to the Windows one. Docker
-Desktop's own distros are skipped.
+wmux never starts a stopped distro to inspect or change hooks. Start it yourself and
+refresh Settings → Agents. A regular `.claude` configuration directory must exist;
+linked or out-of-distro settings are not modified. Docker Desktop's own distros are skipped.
 
 Each hook command looks like this:
 
@@ -114,8 +115,9 @@ script with Windows `node.exe` through WSL interop, as the bash integration does
 reports, so nothing has to be installed in the distro. The command names no install path,
 so it keeps working when wmux moves or updates.
 
-If you added wmux's hooks to the distro by hand (the workaround from issue #428), wmux
-replaces those entries with its own. Your other hooks are not touched.
+If you added wmux hooks by hand, review their ownership state in Settings → Agents.
+A matching marker alone does not authorize replacement; an unverified or edited entry
+is left for manual review.
 
 ## Git, the Diff tab and the +N/-N column on a WSL folder
 

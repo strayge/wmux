@@ -1,6 +1,6 @@
 # Omp session restore
 
-Turn on **Settings -> Workspace -> Resume omp sessions on restore**, then launch `omp` in a wmux terminal. Claude, Codex, OpenCode, and omp have independent toggle settings, all defaulting to off.
+Install the status extension under **Settings → Agents → Oh My Pi → Status hooks**, enable **Resume on workspace restore**, then launch `omp` in a wmux terminal. Resume is off by default for each agent.
 
 On restore, each tab runs `omp --resume <exact-session-path>` in its saved directory. Two tabs in the same directory keep their own exact conversation transcript. An orderly exit (e.g. `/quit` or closing the session) removes that tab's recovery handle; a crash or closing wmux retains it. omp owns the conversation history and transcript storage; wmux stores only the verified absolute session file path alongside the layout.
 

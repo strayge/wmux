@@ -94,7 +94,9 @@ import { TerminalHistoryIntegration } from './terminal-history-integration';
 import { TerminalHistoryHandoff } from './terminal-history-handoff';
 import { notificationEffects } from './notification-effects';
 import { stampAgentSessionIds } from './agent-session-persistence';
-import { readConsent, updateConsent } from './agent-integration';
+import { listIntegrations } from './agent-integration';
+import { configureAgent, confirmIntegration } from './agent-integration-actions';
+import { AGENT_PREFERENCES_KEY, type AgentPreferences, type IntegrationFeature } from '../shared/agent-integrations';
 import { handleAgentStateV2 } from './agent-state-rpc';
 import { remoteTaps } from './remote-console/taps';
 import { logDiagnostic } from './crash-diagnostics';
@@ -1055,7 +1057,8 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     event.returnValue = loadSettings();
   });
   ipcMain.on(IPC_CHANNELS.SETTINGS_SET, (event, key: string, value: unknown) => {
-    if (key === TERMINAL_HISTORY_SETTINGS_KEY) return;
+    if (typeof key !== 'string' || key === TERMINAL_HISTORY_SETTINGS_KEY || key === 'agentIntegration'
+      || key === 'integrationOwnership' || key === 'hermesIntegrationRouting' || key === AGENT_PREFERENCES_KEY) return;
     const saved = saveSetting(key, value);
     if (key !== UPDATE_PREFS_KEY || process.platform !== 'win32') return;
     if (!saved) {
@@ -1145,15 +1148,35 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   // owns the loop that uses them.
   ipcMain.handle(IPC_CHANNELS.AGENT_DETECTION_MANIFESTS, () => activeManifests());
 
-  // Agent-integration consent (issue #132). Deliberately NOT routed through the
-  // generic settings:set above: changing this decision has to reconcile the files
-  // in the user's home right away — switching a feature off has to remove what it
-  // wrote, or the toggle would only stop future writes and leave the current ones
-  // in place, which is the original complaint one level down.
-  ipcMain.handle('integration:get', () => readConsent());
-  ipcMain.handle('integration:set', (_event, partial: Parameters<typeof updateConsent>[0]) =>
-    updateConsent(partial ?? {}),
-  );
+  const integrationOwner = (event: Electron.IpcMainInvokeEvent) => {
+    if (!isAgentDesktopSender(event, windowManager) || getAppLock().isLocked()) throw new Error('Agent settings unavailable.');
+    return windowManager.getWindow(windowManager.idForWebContents(event.sender)!)!;
+  };
+  ipcMain.handle('integration:inspect', (event) => {
+    integrationOwner(event);
+    return listIntegrations();
+  });
+  ipcMain.handle('integration:change', (event, id: string, feature: IntegrationFeature, install: boolean) => {
+    integrationOwner(event);
+    return confirmIntegration(id, feature, install, () => integrationOwner(event));
+  });
+  ipcMain.handle('integration:configure', async (event, key: keyof AgentPreferences, value: boolean) => {
+    integrationOwner(event);
+    const prefs = await configureAgent(key, value, () => integrationOwner(event));
+    if (key === 'automaticStatus') ptyManager.refreshAutomaticStatus();
+    for (const { window } of windowManager.getAllWindows()) {
+      window.webContents.send(IPC_CHANNELS.AGENT_PREFERENCES_CHANGED, prefs);
+    }
+  });
+
+  // Untrusted terminal status is presentation only, never a hook or a remote prompt.
+  ipcMain.handle(IPC_CHANNELS.PTY_AUTOMATIC_STATUS_LIST, event =>
+    isAgentDesktopSender(event, windowManager) ? ptyManager.getAutomaticStatuses() : []);
+  ptyManager.onAutomaticStatus((surfaceId, state) => {
+    for (const { window } of windowManager.getAllWindows()) {
+      window.webContents.send(IPC_CHANNELS.PTY_AUTOMATIC_STATUS, { surfaceId, state });
+    }
+  });
 
   // OS display-language list for first-launch UI language detection (issue #114).
   // navigator.language follows Chromium's locale resolution, which on Windows can

@@ -5,12 +5,12 @@ import { useStore } from '../../store';
 import { useT } from '../../i18n';
 import { aggregateProgress } from '../../store/progress-slice';
 import { agentsForWorkspace } from '../../store/agent-view';
-import { claudeSessionsForWorkspace, HookActivityEntry, type ClaudeSessionView } from '../../store/claude-session-view';
+import { claudeSessionsForWorkspace, SESSION_ACTIVITY_TTL_MS, HookActivityEntry, type ClaudeSessionView } from '../../store/claude-session-view';
 import { rollupAgents } from '../../store/agent-rollup';
 import UnreadBadge from './UnreadBadge';
 import PrStatusIcon from './PrStatusIcon';
 import { traceState, toolChannel } from './trace-signals';
-import { resolveStatusText, statusClassFor, stateDotClassFor, backgroundShellsText, type StatusTextInputs, type T } from './workspace-status';
+import { resolveStatusText, statusClassFor, stateDotClassFor, backgroundShellsText, automaticStatusText, type StatusTextInputs, type T } from './workspace-status';
 import { buildContextLine, sidebarDetails } from './context-line';
 import { useWorkspaceLabel } from '../SplitPane/use-osc-title';
 
@@ -222,23 +222,49 @@ export default function WorkspaceRow({
   // Use the same sources and precedence as the window-wide roster (#235).
   const agentIdentities = useStore((state) => state.agentIdentities);
   const agentDetections = useStore((state) => state.agentDetections);
+  const automaticStatuses = useStore(state => state.automaticStatuses);
+  const eligibleAutomatic = useMemo(() => {
+    const next = { ...automaticStatuses };
+    for (const id of Object.keys(next)) {
+      const declared = agentStates?.[id];
+      const hook = hookActivity?.[id];
+      if ((declared && declared.state !== 'unknown') || (hook && Date.now() - hook.lastSeen < SESSION_ACTIVITY_TTL_MS)) delete next[id];
+    }
+    return next;
+  }, [automaticStatuses, agentStates, hookActivity, tick]);
+  const sidebarDetections = useMemo(() => Object.fromEntries(
+    Object.entries(agentDetections).filter(([id]) => !eligibleAutomatic[id]),
+  ), [agentDetections, eligibleAutomatic]);
   const agentRollup = useMemo(
-    () => rollupAgents([workspace], agentStates ?? {}, Date.now(), agentIdentities, agentDetections),
-    [workspace, agentStates, agentIdentities, agentDetections],
+    () => rollupAgents([workspace], agentStates ?? {}, Date.now(), agentIdentities, sidebarDetections),
+    [workspace, agentStates, agentIdentities, sidebarDetections],
   );
   const agentCounts = agentRollup.byWorkspace[workspace.id];
+  const automaticState = useMemo(() => {
+    const states = getAllSurfaceIds(workspace.splitTree)
+      .map(id => eligibleAutomatic[id]);
+    return (['blocked', 'error', 'working', 'done', 'idle'] as const).find(state => states.includes(state));
+  }, [workspace.splitTree, eligibleAutomatic]);
 
   // ── Per-surface Claude sessions (2 claude panes = 2 independent states) ──
   const sessionsView = useMemo(
     () => claudeSessionsForWorkspace(agentRollup.roster, claudeActivity ?? {}, hookActivity ?? {}, Date.now()),
     [agentRollup.roster, claudeActivity, hookActivity, tick],
   );
-  const sessions = sessionsView.sessions;
+  // Presentation only: do not feed OSC states into the shared roster, actions,
+  // alert engine or remote console. Native choices are never synthesized here.
+  const sessions = useMemo(() => sessionsView.sessions.map(session => {
+    const automatic = eligibleAutomatic[session.surfaceId];
+    if (!automatic) return session;
+    return { ...session, working: automatic === 'working', blocked: automatic === 'blocked',
+      question: false, state: automatic === 'working' || automatic === 'blocked' ? automatic : 'idle' as const,
+      tool: null, blockedReason: null, choices: [], promptId: null, answerPending: false };
+  }), [sessionsView.sessions, eligibleAutomatic]);
   const activeSkill = sessions.find(s => claudeActivity?.[s.surfaceId])?.skill;
-  const workingSessions = sessionsView.working;
+  const workingSessions = sessions.filter(session => session.working).length;
   // Panes parked on the user. Surfaced on the collapsed row too: the whole
   // point is seeing which of ten workspaces needs you WITHOUT expanding them.
-  const blockedSessions = sessionsView.blocked;
+  const blockedSessions = sessions.filter(session => session.blocked).length;
 
   // Answering is a write into someone else's live terminal, so it is guarded
   // against double-fire while in flight (issue #128).
@@ -335,6 +361,7 @@ export default function WorkspaceRow({
   // inputs at least guarantees they are arguing about the same facts.
   const statusInputs = useMemo<StatusTextInputs>(() => ({
     statusOverride: workspace.statusOverride,
+    automaticState,
     agentCounts,
     runningAgentCount,
     backgroundShellCount: wsAgents.shells,
@@ -345,7 +372,7 @@ export default function WorkspaceRow({
     currentToolLabel,
     shellState: workspace.shellState,
     notificationText: details.notificationMessage ? workspace.notificationText : undefined,
-  }), [workspace.statusOverride, agentCounts, runningAgentCount, wsAgents, sessions, workingSessions, blockedSessions, currentToolLabel, workspace.shellState, workspace.notificationText, details.notificationMessage]);
+  }), [workspace.statusOverride, automaticState, agentCounts, runningAgentCount, wsAgents, sessions, workingSessions, blockedSessions, currentToolLabel, workspace.shellState, workspace.notificationText, details.notificationMessage]);
 
   // ── Status text: manual override > tool activity > shell state > default ──
   const statusText = useMemo(() => resolveStatusText(statusInputs, t), [statusInputs, t]);
@@ -541,7 +568,7 @@ export default function WorkspaceRow({
               {(s.working || s.backgroundShells > 0) && !s.blocked && !s.question && <span className="workspace-row__agent-dot" />}
               <span className="workspace-row__agent-name">{s.label}</span>
               <span className={`workspace-row__agent-detail${uiMode === 'trace' ? ' workspace-row__session-tool' : ''}`}>
-                {sessionDetailText(s, t)}
+                {eligibleAutomatic[s.surfaceId] ? automaticStatusText(eligibleAutomatic[s.surfaceId], t) : sessionDetailText(s, t)}
               </span>
             </div>
             {/* The back-channel (issue #128): answer the pane that needs you

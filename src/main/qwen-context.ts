@@ -37,9 +37,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { writeIntegrationFile } from './integration-file';
 import { injectWmuxBlock, readRenderedInstructions } from './agent-instructions';
 import {
   getHookScriptPath,
+  isWmuxHookCommand,
   stripLegacyBlocks,
   stripWmuxBlock,
 } from './claude-context';
@@ -87,7 +89,7 @@ export function ensureQwenContext(): void {
     const existing = fs.existsSync(contextPath) ? fs.readFileSync(contextPath, 'utf-8') : '';
     const next = injectWmuxBlock(existing, wmuxBlock, stripLegacyBlocks);
     if (next === existing) return; // already current; don't churn the mtime
-    fs.writeFileSync(contextPath, next, 'utf-8');
+    writeIntegrationFile(contextPath, next);
     console.log('[wmux] Updated wmux context in', contextPath);
   } catch (err) {
     console.warn('[wmux] Failed to update Qwen context:', err);
@@ -175,12 +177,6 @@ export function qwenEventHookCommand(hookScript: string, event: string): string 
 }
 
 /**
- * Every shape wmux has written: the quoted path to resources/cli/wmux-hook.js
- * (≤ 2.42.0) and the bare or quoted path to the stub in Qwen's home.
- */
-const WMUX_QWEN_COMMAND_RE = /^node (?:"[^"]*(?:wmux-hook\.js|wmux-qwen-hook\.cjs)"|\S*(?:wmux-hook\.js|wmux-qwen-hook\.cjs)) .*--provider qwen$/;
-
-/**
  * The stub Qwen's hooks run: one `require` of the real helper, written into
  * Qwen's home. The install path (`…/OneDrive - Org/…/resources/cli`) is where
  * the spaces are, and inside a JS string literal no shell ever sees it; Qwen's
@@ -217,13 +213,14 @@ function removeQwenHookStub(home: string): void {
   } catch { /* absent */ }
 }
 
-function isWmuxQwenEntry(entry: unknown): boolean {
-  const hooks = (entry as { hooks?: unknown })?.hooks;
-  return Array.isArray(hooks) && hooks.some((h: any) => typeof h?.command === 'string' && WMUX_QWEN_COMMAND_RE.test(h.command));
-}
-
 const stripWmuxEntries = (entries: unknown): unknown[] =>
-  (Array.isArray(entries) ? entries : []).filter(e => !isWmuxQwenEntry(e));
+  (Array.isArray(entries) ? entries : []).flatMap(entry => {
+    if (!Array.isArray(entry?.hooks)) return [entry];
+    const hooks = entry.hooks.filter((hook: any) => hook?.type !== 'command' ||
+      !isWmuxHookCommand(hook.command) || !hook.command.endsWith(' --provider qwen'));
+    if (hooks.length === entry.hooks.length) return [entry];
+    return hooks.length ? [{ ...entry, hooks }] : [];
+  });
 
 function isRecord(v: unknown): v is Record<string, any> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -300,7 +297,7 @@ function updateQwenSettings(
   const before = JSON.stringify(parsed, null, 2);
   const after = JSON.stringify(transform(parsed), null, 2);
   if (after === before) return false;
-  fs.writeFileSync(settingsPath, after + '\n', 'utf-8');
+  writeIntegrationFile(settingsPath, after + '\n');
   return true;
 }
 

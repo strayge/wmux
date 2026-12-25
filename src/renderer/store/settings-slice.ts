@@ -1,4 +1,5 @@
 import { StateCreator } from 'zustand';
+import { AGENT_PREFERENCES_KEY, normalizeAgentPreferences, type AgentPreferences } from '../../shared/agent-integrations';
 import { UPDATE_PREFS_KEY, normalizeUpdatePrefs, type UpdatePrefs } from '../../shared/update-prefs';
 import { QuickLaunchProfile, SavedLayout } from '../../shared/types';
 import { DEFAULT_INACTIVE_PANE_DIM_PCT } from '../../shared/inactive-pane-dim';
@@ -1473,6 +1474,7 @@ export interface SettingsSlice {
   importStatus: string | null;
   importUndo: ImportUndo | null;
 
+  agentPreferences: AgentPreferences;
   updatePrefs: UpdatePrefs;
   setUpdatePrefs(prefs: Partial<UpdatePrefs>): void;
   setShortcut(action: ShortcutAction, binding: ShortcutBinding): void;
@@ -1526,6 +1528,7 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set) => ({
   // Brought up to SHORTCUT_DEFAULT_REV on load (#249) — see loadShortcuts.
   shortcuts:         loadShortcuts(),
   sidebarVisible:    true,
+  agentPreferences: normalizeAgentPreferences(FILE_SETTINGS[AGENT_PREFERENCES_KEY]),
   updatePrefs: normalizeUpdatePrefs(loadPersisted<UpdatePrefs>(STORAGE_KEYS.updatePrefs)),
   setUpdatePrefs(prefs) {
     set((state) => {

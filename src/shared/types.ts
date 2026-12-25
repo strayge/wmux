@@ -803,6 +803,8 @@ export const IPC_CHANNELS = {
   PTY_HAS: 'pty:has',
   PTY_DATA: 'pty:data',
   PTY_EXIT: 'pty:exit',
+  PTY_AUTOMATIC_STATUS: 'pty:automatic-status',
+  PTY_AUTOMATIC_STATUS_LIST: 'pty:automatic-status-list',
   // Renderer → main: characters of PTY_DATA xterm has parsed (flow control, #484).
   PTY_ACK: 'pty:ack',
   // Renderer → main: the window's workspace / pane / surface layout (#484, shared/topology.ts).
@@ -876,6 +878,7 @@ export const IPC_CHANNELS = {
   SETTINGS_GET: 'settings:get',
   SETTINGS_SET: 'settings:set',
   UPDATE_PREFS_CHANGED: 'settings:update-prefs-changed',
+  AGENT_PREFERENCES_CHANGED: 'integration:preferences-changed',
   SETTINGS_CHANGED: 'settings:changed',
   // Keep Awake
   AWAKE_GET_STATE: 'awake:getState',

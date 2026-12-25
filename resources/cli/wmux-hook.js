@@ -63,6 +63,9 @@ const isWslHost = hostIndex !== -1 && argv[hostIndex + 1] === 'wsl';
 const firedAt = Date.now();
 const pipePath = (0, instance_paths_1.cliPipePath)(process.env);
 const surfaceId = process.env.WMUX_SURFACE_ID || '';
+const scoped = argv.includes('--wmux-pane');
+if (scoped && (process.env.WMUX !== '1' || !surfaceId || !process.env.WMUX_PIPE || !process.env.WMUX_PIPE_TOKEN))
+    process.exit(0);
 /**
  * Whether this hook fired in a pane of ANOTHER terminal multiplexer (#282).
  *
@@ -100,6 +103,9 @@ if (isForeignPane(process.env))
  * container side WMUX_PIPE_TOKEN is either absent or something else entirely.
  */
 const remote = (() => {
+    // The pane plugin belongs to its local wmux, even inside a shell with bridge settings.
+    if (scoped)
+        return null;
     const spec = process.env.WMUX_REMOTE?.trim();
     if (!spec)
         return null;
@@ -581,6 +587,13 @@ function hookParams(fields) {
         // Whose disk that session's transcript is on (#428). Absent means Windows.
         host: isWslHost ? 'wsl' : '',
     };
+    // A pane-local status plugin does not opt the user into recording prompt or notification text.
+    if (scoped) {
+        delete optional.prompt;
+        delete optional.message;
+        delete optional.file;
+        delete optional.bgTaskDetail;
+    }
     for (const [key, value] of Object.entries(optional)) {
         if (value)
             params[key] = value;

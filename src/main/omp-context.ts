@@ -36,6 +36,7 @@
  * after the foreground turn ends; rebound child factories do not report.
  */
 import * as fs from 'fs';
+import { writeIntegrationFile } from './integration-file';
 import * as path from 'path';
 import * as os from 'os';
 import type * as Electron from 'electron';
@@ -65,7 +66,7 @@ export function getOmpAgentDir(): string {
     if (agentOverride.startsWith('~/') || agentOverride.startsWith('~\\')) {
       return path.join(os.homedir(), agentOverride.slice(2));
     }
-    return path.resolve(agentOverride);
+    if (path.isAbsolute(agentOverride)) return path.normalize(agentOverride);
   }
   const configOverride = process.env.PI_CONFIG_DIR?.trim();
   if (configOverride) {
@@ -87,7 +88,8 @@ export function getOmpAgentsMdPath(agentDir = getOmpAgentDir()): string {
 /** Ensures ~/.omp/agent/AGENTS.md contains the wmux block. */
 export function ensureOmpContext(): void {
   try {
-    // Rendered, not read: carries this install's absolute CLI path (#158).
+    if (!fs.existsSync(getOmpAgentDir())) return;
+    // Rendered, not read: carries this install's absolute CLI path.
     const wmuxBlock = readRenderedInstructions();
     if (wmuxBlock === null) return;
 
@@ -97,7 +99,7 @@ export function ensureOmpContext(): void {
     const next = injectWmuxBlock(existing, wmuxBlock, stripLegacyBlocks);
     // Don't churn the mtime when nothing changed — omp watches these files.
     if (next === existing) return;
-    fs.writeFileSync(agentsPath, next, 'utf-8');
+    writeIntegrationFile(agentsPath, next);
     console.log('[wmux] Updated wmux context in', agentsPath);
   } catch (err) {
     console.warn('[wmux] Failed to update omp context:', err);
@@ -138,6 +140,7 @@ function getOmpExtensionPath(): string {
 /** Installs the status bridge without modifying a user's own wmux.js. */
 export function ensureOmpExtension(): void {
   try {
+    if (!fs.existsSync(getOmpAgentDir())) return;
     let source = path.join(__dirname, '../../resources/omp-extension/wmux.js');
     try {
       const { app } = require('electron') as typeof Electron;

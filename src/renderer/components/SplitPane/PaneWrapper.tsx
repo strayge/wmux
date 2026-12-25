@@ -7,6 +7,7 @@ import KeptAliveTerminal from '../Terminal/KeptAliveTerminal';
 import HibernatingBrowserPane from '../Browser/HibernatingBrowserPane';
 import PiNativePane from '../PiNative/PiNativePane';
 import { openNativePi } from '../PiNative/open-pi';
+import { scopedPiCommand } from '../../hooks/agent-launcher';
 import { ExplorerPanel } from '../Explorer/ExplorerPanel';
 import MarkdownPane from '../Markdown/MarkdownPane';
 import DiffPane from '../Diff/DiffPane';
@@ -400,8 +401,19 @@ export default function PaneWrapper({
     }
   };
 
-  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi') => {
+  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'terminal-pi') => {
     if (type === 'pi') { openNativePi(workspaceId, paneId); return; }
+    if (type === 'terminal-pi') {
+      if (!activeWorkspaceId) return;
+      const state = useStore.getState();
+      if (!state.agentPreferences.piStatus && !state.agentPreferences.piInstructions) return;
+      const shell = activeTerminalShell(leaf) || workspace?.shell || state.workspacePrefs.defaultShell;
+      addSurface(activeWorkspaceId, paneId, 'terminal', {
+        shell,
+        startupCommands: [scopedPiCommand('', shell || (window.wmux.system.platform === 'darwin' ? 'zsh' : undefined))],
+      });
+      return;
+    }
     if (activeWorkspaceId) {
       // A Git tab pins the folder it opens on (#362) — this pane's terminal.
       const gitRoot = type === 'git' && workspace ? gitRootFor(workspace, paneId) : undefined;

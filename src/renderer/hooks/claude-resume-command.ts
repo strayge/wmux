@@ -5,7 +5,7 @@ import { AGENT_SESSION_FIELD, type AgentSessionProvider, type SurfaceRef } from 
 import type { WorkspacePrefs } from '../store/settings-slice';
 import { mergeResume, piResumeRequested } from './agent-launcher';
 
-const RESTORE_PREFERENCE = {
+export const RESTORE_PREFERENCE = {
   claude: 'restoreClaudeSessions',
   codex: 'restoreCodexSessions',
   opencode: 'restoreOpencodeSessions',
@@ -82,6 +82,7 @@ export function withAgentResume(opts: {
   preferences: Partial<WorkspacePrefs>;
   shell?: string;
   platform?: string;
+  piScoped?: boolean;
   onPiResumeAttempt?: (file: string) => void;
 }): string[] | undefined {
   const { base, surface, preferences, shell, platform = 'win32' } = opts;
@@ -105,7 +106,7 @@ export function withAgentResume(opts: {
     if (platform === 'darwin') opts.onPiResumeAttempt?.(id);
   }
   if (!isValidHandle(provider, id, platform) || resumedSurfaces.has(surfaceId)) return base;
-  const next = mergeResume(base, provider, id, shell, platform);
+  const next = mergeResume(base, provider, id, shell, platform, opts.piScoped);
   if (!next) return base;
   resumedSurfaces.add(surfaceId);
   return next;

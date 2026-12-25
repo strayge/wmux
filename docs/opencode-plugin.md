@@ -1,16 +1,14 @@
 # The wmux OpenCode plugin
 
-wmux drives its sidebar from what an agent *declares*, not from what its output
-looks like on screen. For Claude Code that comes from hooks; for OpenCode it
-comes from a plugin wmux installs for you, at:
+For detailed OpenCode activity and session reporting, wmux offers an optional server plugin at:
 
 ```
 ~/.config/opencode/plugin/wmux.js
 ```
 
-The plugin no-ops entirely outside wmux (`WMUX !== "1"`), and is only installed
-once you have granted the agent-integration consent prompt. Removing that
-consent deletes it again.
+Use **Settings → Agents → OpenCode → Status hooks** to install or remove it.
+Review the file path in the confirmation dialog. Instructions are separate.
+The plugin does nothing outside wmux (`WMUX !== "1"`).
 
 ---
 
@@ -77,8 +75,8 @@ TUI process, against a remote server, with the pane's `WMUX_*` environment.
 Install it from the pane that will host the TUI:
 
 ```bash
-wmux opencode-tui            # install or update, into <config>/plugins/wmux-cli/
-wmux opencode-tui --remove   # remove, only when the file carries our marker
+wmux opencode-tui            # install or refresh a compatible bundled copy
+wmux opencode-tui --remove   # remove only a verified copy of the bundled files
 ```
 
 - It writes `tui.js` and `core.js` to `<config>/plugins/wmux-cli/` — the
@@ -87,18 +85,23 @@ wmux opencode-tui --remove   # remove, only when the file carries our marker
   `~/.config/opencode`, resolved **in the environment the command runs in**.
   In a WSL pane that is the distro's home; in a devcontainer, the container's.
   Nothing on the Windows side writes into a WSL home.
-- It is not installed automatically and does not need a wmux restart. Re-run
-  the command after upgrading wmux: it compares the `// wmux-plugin-version:`
-  marker on `tui.js` and rewrites both files when the shipped version differs.
+- It is not installed automatically and does not need a wmux restart; restart
+  OpenCode after installation. Re-run the command after upgrading wmux, but a
+  version marker alone does not permit replacement: existing `tui.js` must match
+  the bundled entry apart from its marker, and existing `core.js` must match
+  exactly. Removal requires an exact bundled entry and, if present, exact core.
+  Symlink targets are refused. If an older or edited copy conflicts, review and
+  back it up outside `plugins/` before manually removing it and reinstalling.
 - **Keep backups outside `plugins/`.** OpenCode loads *every* directory under
   `<config>/plugins/` as a plugin, so a copy such as
   `plugins/wmux-cli.bak/tui.js` registers the same `wmux.cli` id, shadows the
   live one, and the symptom is silence: no `init` line and no reports. Move an
   old copy to `~/wmux-cli.bak` instead of leaving it beside the plugin.
 - **What it reports today** (issue #310): the viewed session handle —
-  `wmux report-session <id> --provider opencode` — so *Resume OpenCode sessions
-  on restore* works for remote/shared setups. The viewed tab is followed
-  reactively; a viewed subagent resolves to its root; quitting the TUI releases
+  `wmux report-session <id> --provider opencode` — so **Settings → Agents →
+  OpenCode → Resume on workspace restore** works for remote/shared setups. The
+  viewed tab is followed reactively; a viewed subagent resolves to its root;
+  quitting the TUI releases
   the handle.
 - **Prompts** (plugin v2): user prompts submitted in the pane enter the prompt
   log through the same `UserPromptSubmit` event the server half sends (#304).
@@ -184,7 +187,7 @@ empty file means OpenCode did not pick it up.
 ## Session handle for restore
 
 Since plugin version 7 ([#290][290]) the plugin reports which OpenCode session
-each pane is in, so **Settings → Workspace → Resume OpenCode sessions on
+each pane is in, so **Settings → Agents → OpenCode → Resume on workspace
 restore** can reopen it with `opencode -s <id>`. Version 10 tightens the rules:
 
 - **v1:** the server half reports the last **top-level** session anything
@@ -223,8 +226,8 @@ restore** can reopen it with `opencode -s <id>`. Version 10 tightens the rules:
   its `WMUX_SURFACE_ID` names only the pane that started it. The CLI-side TUI
   half (`wmux opencode-tui`) runs in the TUI process instead, so it captures the
   viewed session, prompts, blocked state and working/idle for remote and shared
-  servers. Run the installer after a wmux update so the installed marker
-  matches.
+  servers. Re-run the installer after a wmux update; review and back up any
+  conflicting old copy outside `plugins/` rather than relying on its marker.
 - The CLI also retries **idempotent report verbs** — `report-session`,
   `report-agent`, `report-metadata`, `report-subagent`, `release-agent` and the
   prompt `hook` — when the named pipe is busy or drops before a reply. A spawn
@@ -260,13 +263,12 @@ system browser** is on.
 The first line of `wmux.js` is a marker:
 
 ```js
-// wmux-plugin-version: 10
+// wmux-plugin-version: 11
 ```
 
-wmux compares it against the installed copy on every launch and overwrites when
-they differ. A plugin change that forgets to bump it reaches nobody who already
-has the plugin. A `wmux.js` with no marker is assumed to be yours, and is
-neither overwritten nor removed.
+The marker identifies the plugin version. wmux does not update the installed copy on startup.
+To refresh it, remove the verified copy and install again. If wmux cannot verify the file or
+you've edited it, review it manually; a marker alone doesn't authorize replacement.
 
 [189]: https://github.com/amirlehmam/wmux/issues/189
 [190]: https://github.com/amirlehmam/wmux/issues/190

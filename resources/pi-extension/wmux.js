@@ -1,6 +1,6 @@
-// wmux-plugin-version: 5
+// wmux-plugin-version: 8
 // wmux pi extension — scoped instructions and independently gated status reporting.
-// Auto-installed by wmux to ~/.pi/agent/extensions/wmux/index.js.
+// Loaded explicitly for wmux launches; legacy installed copies retain their consent snapshot.
 // No-ops entirely outside wmux (WMUX !== '1').
 //
 // ── Why this exists ──────────────────────────────────────────────────────────
@@ -68,7 +68,9 @@
 //   from a previous session (or a previous pi in the same pane) that lands
 //   late is dropped instead of overwriting a newer one.
 import { execFile } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import * as path from "node:path";
 
 /** Basenames that can execute a .js file we hand them. */
@@ -258,11 +260,32 @@ function metadataArgs(ctx) {
   return args;
 }
 
+/** Inspect Pi's effective profile at load time, including shell/--agent-dir overrides. */
+function hasInstalledWmuxExtension() {
+  const override = process.env.PI_CODING_AGENT_DIR;
+  const root = override
+    ? override.replace(/^~(?=$|[\\/])/, homedir())
+    : path.join(homedir(), '.pi', 'agent');
+  // Omp honors PI_CODING_AGENT_DIR too and can own the legacy entry in a shared profile.
+  for (const relative of ['wmux/index.ts', 'wmux/index.js', 'wmux.ts', 'wmux.js']) {
+    try {
+      const file = path.join(root, 'extensions', relative);
+      const stat = statSync(file);
+      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return true;
+      const source = readFileSync(file, 'utf8');
+      if (/^\/\/ wmux-plugin-version:[ \t]*\S+[ \t]*\r?$/m.test(source)) return true;
+    } catch { /* Missing/unreadable files are not proof of an installed bridge. */ }
+  }
+  return false;
+}
+
 export default function wmuxExtension(pi) {
   const surface = process.env.WMUX_SURFACE_ID;
   // Outside wmux this file is inert. pi loads global extensions for every
   // session on the machine, including ones started from a plain terminal.
   if (process.env.WMUX !== "1" || !surface) return;
+  // Installed copies carry config and must remain active; only the bundled fallback yields.
+  if (wmuxExtension.config === undefined && hasInstalledWmuxExtension()) return;
 
   // Pi cannot detect wmux's iTerm2 image support. Set this before its UI starts,
   // without overriding an explicit choice. Pi disables iTerm2 images in
@@ -270,8 +293,25 @@ export default function wmuxExtension(pi) {
   const native = process.env.WMUX_NATIVE_PI === surface;
   if (!native) process.env.PI_IMAGE_PROTOCOL ??= "iterm2";
 
-  // The installed module carries a consent snapshot, refreshed by Pi's /reload.
-  const { instructions, hooks = true } = wmuxExtension.config ?? {};
+  // Installed prompts describe terminal reporting. Native Pi needs RPC guidance
+  // instead, but only when this installation actually enabled instructions.
+  const installed = wmuxExtension.config;
+  const reference = installed
+    ? (native && installed.instructions ? fileURLToPath(new URL('./reference.md', import.meta.url)) : undefined)
+    : (process.env.WMUX_PI_INSTRUCTIONS === '1' ? process.env.WMUX_PI_REFERENCE : undefined);
+  const instructions = reference ? [
+    '# wmux',
+    'This session is running inside wmux; no presence check is needed.',
+    '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.',
+    '- Open documents for user review with `wmux markdown` instead of dumping them into the terminal.',
+    '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
+    `Before using wmux commands, read \`${reference}\` from its Browser section onward for syntax, examples, and limitations; ignore global-session presence checks.`,
+    native
+      ? '- Ask the user with `wmux_ask`; Native Pi owns waiting state through RPC. Do not manually report agent state.'
+      : '- When asking the user a question, declare `wmux report-agent --blocked` with actual answer keys/text; report `--unblocked` after acting on the answer.',
+    'If wmux is unavailable, report the failure and use your normal tools.',
+  ].join('\n') : installed?.instructions;
+  const hooks = installed ? installed.hooks ?? true : process.env.WMUX_PI_STATUS === '1';
   if (instructions) {
     pi.on("before_agent_start", (event) => {
       if (event.systemPromptOptions?.sections) {

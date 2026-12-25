@@ -9,12 +9,9 @@ You are the reviewer for a completed wmux orchestration. Multiple agents have wo
 
 ## Step 0: Resolve Plugin Root
 
-```bash
-PLUGIN_ROOT=$(find "$HOME/.claude/plugins/cache/wmux-orchestrator" -name "plugin.json" -path "*/.claude-plugin/*" 2>/dev/null | sort -V | tail -1 | sed 's|/.claude-plugin/plugin.json||')
-echo "PLUGIN_ROOT=$PLUGIN_ROOT"
-```
-
-Use `$PLUGIN_ROOT` for all script references below.
+Reuse the orchestrator's resolved `PLUGIN_ROOT` from the explicitly loaded
+legacy plugin. If unavailable, ask for the exact directory; do not pick a cache
+version or install/repair a plugin. Set it in each shell call using scripts.
 
 ## Step 1: Gather Context
 
@@ -133,14 +130,16 @@ Write the report with this structure:
 
 ```bash
 source "$PLUGIN_ROOT/scripts/orchestration-state.sh"
-update_state "$ORCH_DIR" '.reviewer.status = "completed"'
-update_state "$ORCH_DIR" '.status = "completed"'
-bash "$PLUGIN_ROOT/scripts/update-dashboard.sh" "$ORCH_DIR"
+update_state "$ORCH_DIR" '.reviewer.status' complete
+update_state "$ORCH_DIR" '.status' complete
 ```
+
+wmux reads `state.json`; only degraded mode needs a text dashboard.
 
 ## Step 8: Present to User
 
 Summarize findings and offer actions:
 - **Commit**: Create a git commit with all changes
 - **View diff**: Show the full diff for manual inspection
-- **Abort**: Revert all changes with `git checkout .`
+- **Abort**: Ask which run-owned changes to revert; preserve pre-existing and
+  unrelated edits. Never use blanket `git checkout .` or `git reset --hard`.

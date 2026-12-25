@@ -274,6 +274,7 @@ export const cs: Translation = {
   'titlebar.updateRetry': 'Klikněte pro nový pokus',
   // Nastavení — panel Nápověda / O aplikaci
   'settings.tab.help': 'Nápověda',
+  'settings.tab.agents': 'Agenti',
   'settings.help.about': 'O aplikaci wmux',
   'settings.help.version': 'Verze',
   'settings.help.checkUpdate': 'Zkontrolovat aktualizace',
@@ -434,6 +435,8 @@ export const cs: Translation = {
   'workspaceRow.toolCallsTitle': '{count} volání nástrojů v tomto pracovním prostoru',
   'workspaceRow.closeWorkspace': 'Zavřít pracovní prostor',
   'workspaceRow.working': 'Pracuje…',
+  'workspaceRow.automaticDone': 'Hotovo',
+  'workspaceRow.automaticError': 'Chyba',
   // Prvky postranního panelu
   'sidebar.collapse': 'Sbalit postranní panel (Ctrl+B)',
   'sidebar.saveSession': 'Uložit relaci',
@@ -700,7 +703,7 @@ export const cs: Translation = {
   'settings.workspacePanel.confirmCloseHint':
     'Zeptat se, než tlačítko ×, kontextová nabídka nebo Ctrl+Shift+W zavře relaci — náhodný klik tak nemůže shodit agenty, kteří ještě neuložili svůj stav. Zavření z CLI a od agentů se nikdy nepotvrzuje.',
   'settings.workspacePanel.restoreClaudeSessions': 'Obnovit relace Claude Code při obnovení',
-  'settings.workspacePanel.restoreClaudeSessionsHint': 'Když wmux obnoví relaci, spustí znovu každý terminál, ve kterém běžel Claude Code, příkazem `claude --resume` v původním adresáři. Ve výchozím stavu vypnuto: každý takový panel hned spustí agenta. Panely, jejichž konverzaci už Claude nemá, se přeskočí, a Claude, který jste řádně ukončili, se neobnoví.',
+  'settings.workspacePanel.restoreClaudeSessionsHint': 'Při opětovném otevření pracovního prostoru pokračuje v uložených terminálových relacích Claude Code. Chybějící a běžně ukončené relace se přeskočí.',
   'settings.workspacePanel.autoOpenDiff': 'Automaticky otevřít kartu Diff při úpravách agenta',
   'settings.workspacePanel.autoOpenDiffHint':
     'Když agent upravuje nebo zapisuje soubory, wmux otevře kartu Diff ve spodním panelu. Vypnutím této volby se přestane zobrazovat.',
@@ -886,14 +889,32 @@ export const cs: Translation = {
   'notificationSound.none': 'Žádný',
   // SplitPane — odznak profilu v nabídce nové karty (dodatečný text)
   'surfaceTab.profileBadge': 'projekt',
-  // Nastavení — souhlas s integrací agentů (issue #132)
-  'settings.integration.section': 'Integrace agentů',
-  'settings.integration.enable': 'Povolit wmux konfigurovat Claude Code, OpenCode, Kiro, omp, pi a Grok',
-  'settings.integration.hint':
-    'wmux upravuje soubory ve vašem domovském adresáři, aby kódovací agenti mohli ovládat jeho panel prohlížeče, náhledy Markdown a stav postranního panelu. Vypnutím zde se odstraní i to, co bylo zapsáno.',
+  'settings.agents.localOnly': 'Pouze ve wmux',
+  'settings.agents.resume': 'Pokračovat při obnovení pracovního prostoru',
+  'settings.agents.automaticStatus': 'Automatický stav terminálu',
+  'settings.agents.automaticStatus.note': 'Zobrazovat aktivitu kompatibilních agentů v postranním panelu. Bez nutnosti instalace.',
+  'settings.agents.piStatus': 'Rozšířený stav terminálu',
+  'settings.agents.piStatus.note': 'Sledovat nástroje, model a relaci na kartách Terminal Pi a při obnovení. Spuštění pi v shellu se nemění.',
+  'settings.agents.piInstructions': 'Instrukce wmux',
+  'settings.agents.piInstructions.note': 'Vysvětlovat příkazy wmux na kartách Native Pi a Terminal Pi.',
+  'settings.agents.claudeStatus': 'Rozšířený stav',
+  'settings.agents.claudeStatus.note': 'Sledovat nástroje a relace v nových místních terminálech. Vyžaduje Claude Code 2.1.280+ a Node.js.',
+  'settings.agents.piLocalActive': 'Chcete-li integraci nainstalovat pro všechna spuštění, vypněte rozšířený stav terminálu a instrukce wmux.',
+  'settings.agents.persistentActive': 'Stávající instalace má přednost před integrací omezenou na wmux.',
+  'settings.agents.legacy': 'Ze starší verze wmux',
+  'settings.agents.review': 'Zkontrolujte soubor ručně a poté obnovte přehled. wmux ho nepřepíše.',
+  'settings.agents.installed': 'Nainstalováno',
+  'settings.agents.conflict': 'Konflikt',
+  'settings.agents.pending': 'Nainstalováno, ale neaktivní',
+  'settings.agents.unavailable': 'Nenalezeno',
+  'settings.agents.install': 'Nainstalovat…',
+  'settings.agents.remove': 'Odstranit…',
+  'settings.agents.localActive': 'Pro instalaci stavových hooků pro všechna spuštění vypněte rozšířený stav.',
+  'settings.agents.error': 'Integrace agentů se nepodařilo načíst.',
+  'settings.agents.restart': 'Aby se změna projevila, otevřete nový terminál.',
+  'settings.inventory.refresh': 'Obnovit',
   'settings.integration.instructions': 'Instrukce pro agenty',
   'settings.integration.hooks': 'Stavové hooky',
-  'settings.integration.orchestrator': 'Plugin orchestrátoru',
   // Postranní panel — odpověď zablokovanému agentovi mimo jeho panel (issue #128)
   'workspaceRow.answerSent': 'Odesláno — čeká se…',
   'workspaceRow.answerTitle': 'Odpovědět bez přepnutí na tento panel',
@@ -1110,21 +1131,16 @@ export const cs: Translation = {
     'Uchovává poslední tři odlišná rozložení jako položky „Auto-save …“ v nabídce Načíst relaci. Lze tak vrátit panel zavřený omylem nebo agentem. Nové místo se využije pouze při skutečné změně rozložení, takže nečinný počítač o historii nepřichází.',
   'settings.workspacePanel.restoreCodexSessions': 'Pokračovat v relacích Codex při obnovení',
   'settings.workspacePanel.restoreOpencodeSessions': 'Pokračovat v relacích OpenCode při obnovení',
-  'settings.workspacePanel.restoreOpencodeSessionsHint':
-    'Znovu otevře relaci OpenCode každé obnovené karty pomocí „opencode -s“ v původním adresáři. Vyžaduje integraci OpenCode ve wmux (serverový plugin, nebo TUI plugin nainstalovaný pomocí `wmux opencode-tui` pro OpenCode 2). Běžně ukončené relace OpenCode se neotevřou. Pokud byla relace mezitím smazána, OpenCode místo ní zahájí novou. OpenCode 2 na vzdáleném nebo sdíleném serveru zachytává TUI plugin; po aktualizaci wmux spusťte v daném prostředí znovu `wmux opencode-tui`.',
+  'settings.workspacePanel.restoreOpencodeSessionsHint': 'Vyžaduje serverový plugin nebo pro OpenCode 2 plugin TUI (wmux opencode-tui). Smazané relace se otevřou jako nové konverzace.',
   'settings.workspacePanel.restoreQwenSessions': 'Pokračovat v relacích Qwen Code při obnovení',
-  'settings.workspacePanel.restoreQwenSessionsHint':
-    'Znovu spustí Qwen Code v každé obnovené kartě, kde běžel, pomocí „qwen --resume“ v původním adresáři. Vyžaduje hooky wmux pro Qwen (zapnuté stavové hooky) a Qwen Code 0.14 nebo novější. Karty, jejichž relace už Qwen nemá, se přeskočí. Řádně ukončené relace Qwen se neobnovují.',
+  'settings.workspacePanel.restoreQwenSessionsHint': 'Vyžaduje stavové hooky a Qwen Code 0.14 nebo novější. Chybějící relace se přeskočí.',
   'settings.workspacePanel.restoreAgySessions': 'Pokračovat v konverzacích Antigravity CLI při obnovení',
-  'settings.workspacePanel.restoreAgySessionsHint':
-    'Znovu otevře konverzaci agy každé obnovené karty pomocí „agy --conversation“ v původním adresáři. Vyžaduje plugin wmux pro agy (zapnuté stavové hooky) a Node.js. Konverzace se zaznamená při zahájení nebo při první zprávě po obnovení. Relace agy ukončené návratem do příkazového řádku se znovu neotevřou.',
+  'settings.workspacePanel.restoreAgySessionsHint': 'Vyžaduje stavový plugin a Node.js. Běžně ukončené konverzace zůstanou zavřené.',
   'settings.workspacePanel.restoreOmpSessions': 'Pokračovat v relacích omp při obnovení',
-  'settings.workspacePanel.restoreOmpSessionsHint':
-    'Znovu otevře konkrétní relaci omp každé obnovené karty pomocí „omp --resume <path>“ v původním adresáři. Vyžaduje rozšíření wmux pro omp (zapnuté stavové hooky). Běžně ukončené relace omp se neotevřou. Pokud byl soubor relace mezitím smazán, obnovení se přeskočí a nová relace se nevytvoří.',
+  'settings.workspacePanel.restoreOmpSessionsHint': 'Vyžaduje stavové rozšíření. Chybějící a běžně ukončené relace se přeskočí.',
   'settings.workspacePanel.restorePiSessions': 'Pokračovat v relacích pi při obnovení',
-  'settings.workspacePanel.restorePiSessionsHint': "Znovu otevře konkrétní relaci pi každé obnovené karty pomocí „pi --session <path>“ v původním adresáři. Vyžaduje rozšíření wmux pro pi (zapnuté stavové hooky). Relace se zaznamená, jakmile ji pi zapíše (po první odpovědi). Ukončený pi se znovu neotevře; přepnutí relace pomocí /new, /resume nebo /fork zaznamená novou. Karty, jejichž soubor relace chybí nebo je prázdný, se přeskočí a nová relace se nevytvoří.",
-  'settings.workspacePanel.restoreCodexSessionsHint':
-    'Znovu otevře původní konverzaci Codex v každé obnovené kartě. Zapněte tuto volbu a poté spusťte codex v novém terminálu wmux. Vyžaduje Node.js a nativní Codex CLI pro Windows v PowerShellu nebo příkazovém řádku. Běžně ukončené relace se neotevřou.',
+  'settings.workspacePanel.restorePiSessionsHint': 'Vyžaduje rozšířený stav terminálu nebo trvale nainstalované stavové rozšíření. Terminálové relace se ukládají po první odpovědi. Chybějící relace se přeskočí.',
+  'settings.workspacePanel.restoreCodexSessionsHint': 'Vyžaduje Node.js a nativní CLI pro Windows. Po zapnutí spusťte Codex na nové kartě PowerShellu nebo příkazového řádku.',
   'settings.workspacePanel.explorerOpenByDefault': 'Zobrazovat průzkumník souborů ve výchozím stavu',
   'settings.workspacePanel.explorerOpenByDefaultHint':
     'Otevírá průzkumník souborů napravo v každém pracovním prostoru s aktuálními počty přidaných a odstraněných řádků u souborů a přehledem souborů upravovaných agentem. Funguje v libovolné složce: repozitář Git se porovnává s posledním commitem, ostatní složky se stavem při otevření panelu. Když průzkumník v pracovním prostoru zavřete, zůstane v něm zavřený. Vypnutím této volby ho skryjete všude. Pokud terminály pracovního prostoru ještě neoznámily adresář, průzkumník se neotevře.',

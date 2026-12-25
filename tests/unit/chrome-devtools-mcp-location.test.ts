@@ -2,58 +2,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { changeIntegration, listIntegrations } from '../../src/main/agent-integration';
 
-// Keep Claude and Qwen writers real; unrelated integrations and system probes
-// are outside this regression's filesystem boundary.
-vi.mock('../../src/main/opencode-context', () => ({
-  ensureOpencodeContext: vi.fn(), ensureOpencodePlugin: vi.fn(),
-  removeOpencodeContext: vi.fn(), removeOpencodePlugin: vi.fn(),
+const settings = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../src/main/settings-store', () => ({
+  loadSettings: () => Object.fromEntries(settings), saveSetting: (k: string, v: unknown) => !!settings.set(k, v),
 }));
-vi.mock('../../src/main/kiro-context', () => ({ ensureKiroContext: vi.fn(), removeKiroContext: vi.fn() }));
-vi.mock('../../src/main/omp-context', () => ({
-  ensureOmpContext: vi.fn(), removeOmpContext: vi.fn(), ensureOmpExtension: vi.fn(), removeOmpExtension: vi.fn(),
-}));
-vi.mock('../../src/main/grok-context', () => ({
-  ensureGrokContext: vi.fn(), ensureGrokHooks: vi.fn(), removeGrokContext: vi.fn(), removeGrokHooks: vi.fn(),
-}));
-vi.mock('../../src/main/agy-context', () => ({ ensureAgyPlugin: vi.fn(), removeAgyPlugin: vi.fn() }));
-vi.mock('../../src/main/hermes-context', () => ({ ensureHermesPlugin: vi.fn(), removeHermesPlugin: vi.fn() }));
-vi.mock('../../src/main/wsl-claude-hooks', () => ({ setWslClaudeHooksWanted: vi.fn() }));
-vi.mock('../../src/main/pi-context', () => ({
-  ensurePiExtension: vi.fn(), removePiExtension: vi.fn(), removePiContext: vi.fn(),
-}));
-vi.mock('../../src/main/settings-store', () => ({ loadSettings: vi.fn(), saveSetting: vi.fn() }));
-
-import { applyConsent } from '../../src/main/agent-integration';
+vi.mock('../../src/main/wsl-claude-hooks', () => ({ listWslIntegrations: async () => [] }));
 
 describe('retired browser MCP integration', () => {
   let home: string;
-  let saved: Record<string, string | undefined>;
-  const keys = ['HOME', 'USERPROFILE', 'QWEN_HOME'];
-
   beforeEach(() => {
+    settings.clear();
     home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-retired-mcp-'));
-    saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
-    process.env.HOME = home;
-    process.env.USERPROFILE = home;
-    process.env.QWEN_HOME = path.join(home, 'custom-qwen');
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('QWEN_HOME', path.join(home, 'custom-qwen'));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', '');
     expect(os.homedir()).toBe(home);
   });
-
   afterEach(() => {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
+    vi.unstubAllEnvs();
     fs.rmSync(home, { recursive: true, force: true });
   });
-
-  it.each([
-    { decision: 'unset', enabled: true },
-    { decision: 'granted', enabled: true },
-    { decision: 'granted', enabled: false },
-    { decision: 'declined', enabled: true },
-  ] as const)('preserves existing MCP data and plugin flags for %j', ({ decision, enabled }) => {
+  it.each(['unset', 'granted', 'declined'])('leaves old %s settings alone, even during explicit hook changes', async decision => {
     const original = {
       oauthAccount: { id: 'keep' },
       mcpServers: {
@@ -71,19 +43,21 @@ describe('retired browser MCP integration', () => {
     }
     const modified = files.map(file => fs.statSync(file).mtimeMs);
     for (const browserMcp of [true, false]) {
-      applyConsent({ decision, features: { instructions: enabled, hooks: enabled, orchestrator: enabled, browserMcp } });
+      settings.set('agentIntegration', { decision, features: { browserMcp } });
+      await listIntegrations();
       for (const [index, file] of files.entries()) {
-        const raw = fs.readFileSync(file, 'utf8');
-        const actual = JSON.parse(raw);
-        if (decision === 'granted' && enabled && (index === 1 || index === 3)) {
-          expect(actual.hooks.SessionStart.length).toBeGreaterThan(0);
-          delete actual.hooks;
-          expect(actual).toEqual(original);
-        } else {
-          expect(raw).toBe(config);
-          expect(fs.statSync(file).mtimeMs).toBe(modified[index]);
-        }
+        expect(fs.readFileSync(file, 'utf8')).toBe(config);
+        expect(fs.statSync(file).mtimeMs).toBe(modified[index]);
       }
     }
+    for (const [id, file] of [['claude', files[1]], ['qwen', files[3]]]) {
+      await changeIntegration(id, 'status', true);
+      const { hooks, ...actual } = JSON.parse(fs.readFileSync(file, 'utf8'));
+      expect(hooks.SessionStart.length).toBeGreaterThan(0);
+      expect(actual).toEqual(original);
+      await changeIntegration(id, 'status', false);
+      expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual(original);
+    }
+    for (const file of [files[0], files[2]]) expect(fs.readFileSync(file, 'utf8')).toBe(config);
   });
 });

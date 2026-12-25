@@ -2,8 +2,8 @@
 
 # wmux
 
-wmux is a local macOS/Windows terminal multiplexer. Guidance may be installed
-globally, so check access from this session:
+wmux is a local macOS/Windows terminal multiplexer with visible embedded browsers.
+Guidance may be explicitly installed globally or launch-scoped. Check access:
 
 ```bash
 wmux ping     # "pong" → wmux is here
@@ -28,6 +28,10 @@ PowerShell: `& "<cli-bin>/wmux.cmd" ping`, using that same absolute directory.
 WSL uses its injected CLI/runtime and transport; a host path is not a Linux executable.
 Do not start a bridge or copy credentials to make an SSH/remote session connect.
 Check once per session; ping needs no auth, browser/reporting commands do.
+
+Setup stays quiet: no startup changes to agent files. Persistent changes need
+per-target, per-feature confirmation in Settings → Agents. Scoped Claude/Pi
+launches need no home-file install; status, instructions and restore are independent.
 
 ## Browser
 
@@ -85,6 +89,8 @@ In Native Pi, ask with `wmux_ask`; posting is not an answer or approval. Do only
 independent work until later WMUX answers arrive. RPC owns waiting/session state;
 do not manually report agent state. Terminal reports use `WMUX_SURFACE_ID` (or an
 explicit `--surface <id>`); a successful ping alone supplies no reporting target.
+Automatic terminal status is display-only, not identity or a resumable session;
+session capture alone is not live activity.
 
 For terminal questions, declare actual answers: the sidebar shows **"Needs you"**
 and answer buttons without switching panes.

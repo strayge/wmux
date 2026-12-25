@@ -55,7 +55,8 @@ describe('wmux guidance as a Claude Code skill (issue #386)', () => {
 
     beforeEach(() => {
       tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-skill-'));
-      saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+      saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR };
+      delete process.env.CLAUDE_CONFIG_DIR;
       process.env.USERPROFILE = tmp;
       process.env.HOME = tmp;
       expect(os.homedir()).toBe(tmp);
@@ -103,6 +104,7 @@ describe('wmux guidance as a Claude Code skill (issue #386)', () => {
     });
 
     it('removal takes back the skill and its folder along with the stub', () => {
+      fs.mkdirSync(path.dirname(getClaudeMdPath()), { recursive: true });
       ensureClaudeContext();
       expect(fs.existsSync(getClaudeSkillPath())).toBe(true);
       removeClaudeContext();

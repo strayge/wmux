@@ -10,11 +10,14 @@
  */
 import type { AgentCounts } from '../../store/agent-rollup';
 import type { TranslationKey } from '../../i18n';
+import type { ProgramState } from '../../../shared/agent-integrations';
 
 export type T = (key: TranslationKey, fallback?: string) => string;
 
 export interface StatusTextInputs {
   statusOverride?: 'running' | 'idle';
+  /** Live OSC decoration, strictly below declared/hook state; never actionable. */
+  automaticState?: ProgramState;
   /**
    * This workspace's slice of the agent roster (declared state AND screen
    * detection), or undefined where no rollup was supplied. Folded into the
@@ -86,6 +89,19 @@ export function mergedAgentSignals(s: StatusTextInputs): MergedAgentSignals {
     // not, and a released agent's leftover activity must not read as one.
     idle: (counts?.idle ?? 0) > 0,
   };
+}
+
+/** Fixed words only: OSC text and blocked kinds never become UI actions. */
+export function automaticStatusText(state: ProgramState, t: T): string {
+  if (state === 'blocked') return t('workspaceRow.needsYou', 'Needs you');
+  if (state === 'working') return t('workspaceRow.working', 'Working…');
+  if (state === 'done') return t('workspaceRow.automaticDone', 'Done');
+  if (state === 'error') return t('workspaceRow.automaticError', 'Error');
+  return t('workspaceRow.idle', 'Idle');
+}
+
+function automaticStatusClass(state: ProgramState): string {
+  return state === 'error' ? 'interrupted' : state === 'done' ? 'done' : state;
 }
 
 /** "Needs you", with the count only when there is more than one. */
@@ -176,6 +192,7 @@ export function claudeStatusText(s: StatusTextInputs, t: T): string | null {
   // Priority 2: Claude was working but stopped → idle, not "Running"
   if (agent.idle) return t('workspaceRow.idle', 'Idle');
 
+  if (s.automaticState) return automaticStatusText(s.automaticState, t);
   return null;
 }
 
@@ -209,6 +226,7 @@ export function statusClassFor(s: StatusTextInputs): string {
   // Mirrors Priority 1.75 — background shells (#276).
   if (shells) return 'workspace-row__status--working';
   if (agent.idle) return 'workspace-row__status--idle';
+  if (s.automaticState) return `workspace-row__status--${automaticStatusClass(s.automaticState)}`;
   return shellStatusClass(s.shellState);
 }
 
@@ -261,6 +279,7 @@ export function stateDotClassFor(s: StatusTextInputs, isClaudeActive: boolean): 
     return 'workspace-row__state-dot--running';
   }
   if (agent.idle) return 'workspace-row__state-dot--idle';
+  if (s.automaticState) return `workspace-row__state-dot--${s.automaticState === 'working' ? 'running' : s.automaticState === 'blocked' ? 'blocked' : s.automaticState === 'error' ? 'interrupted' : 'idle'}`;
   if (s.shellState === 'running') return 'workspace-row__state-dot--running';
   if (s.shellState === 'interrupted') return 'workspace-row__state-dot--interrupted';
   if (s.shellState === 'idle') return 'workspace-row__state-dot--idle';

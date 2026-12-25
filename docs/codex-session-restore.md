@@ -1,6 +1,6 @@
 # Codex session restore
 
-Turn on **Settings -> Workspace -> Resume Codex sessions on restore**, then launch `codex` in a new wmux terminal. Claude has its own independent checkbox. Both default to off. Existing Codex processes must be relaunched once so wmux can identify their conversation.
+On Windows, turn on **Settings → Agents → Codex → Resume on workspace restore**, then launch `codex` in a new PowerShell or Command Prompt terminal. All seven agents have independent resume switches in Settings → Agents, each off by default. Existing Codex processes must be relaunched once so wmux can identify their conversation.
 
 On restore, each tab runs `codex resume <conversation-id>` in its saved directory. Two tabs in the same directory keep their own conversations. An orderly `/quit` removes that tab's recovery handle; a crash or closing wmux retains it. Codex owns the conversation history; wmux stores only its ID and provider alongside the layout.
 

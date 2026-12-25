@@ -71,7 +71,7 @@ The shortcuts below use Windows notation. On macOS, use **Cmd** for **Ctrl** and
 3. Split right with **Ctrl+D** or down with **Ctrl+Shift+D**. Put tests, a dev server or a second agent beside the first.
 4. Press **Ctrl+Shift+A** for the agent navigator, or **Ctrl+Shift+B** to jump to the agent waiting for you.
 
-On first launch you choose which agent integrations to turn on, and you can change them later in **Settings → General**. wmux asks before it installs a hook or writes any configuration outside its own folder.
+Start your agents normally. wmux doesn't install or remove hooks on startup. Compatible terminals can report basic activity without any setup. For more detail, see **Settings → Agents**.
 
 ## What it does
 
@@ -131,7 +131,7 @@ Every terminal wmux opens has the `wmux` CLI on its PATH, so you, your scripts a
 
 wmux restores workspace layouts, tabs and working folders. Shells start again; running processes do not survive a restart.
 
-Terminal agent conversation restore has its own opt-in switches in **Settings → Workspace**. See the notes for [Codex](docs/codex-session-restore.md) and [omp](docs/omp-session-restore.md).
+To resume terminal conversations, enable **Resume on workspace restore** under the agent in **Settings → Agents**. It’s off by default and independent of status reporting. See the notes for [Codex](docs/codex-session-restore.md) and [omp](docs/omp-session-restore.md).
 
 Keeping terminal output across restarts is also opt-in, under **Settings → Terminal → Scrollback**. That output is stored locally as unencrypted text and can contain anything printed in the terminal. Named sessions never archive it.
 
@@ -143,18 +143,28 @@ Turn it on in **Settings → Remote**, reach it through Tailscale or an SSH tunn
 
 ## Bring your own agents
 
-**Integrated.** wmux installs hooks, plugins or instructions so the sidebar knows each agent's state, and asks first.
+**Automatic terminal status** is on by default. When an agent supports OSC 7501, its activity appears in the sidebar without a plugin. These reports are display-only: they can't authorize actions, supply answers or restore a conversation.
+
+**wmux-only features** are on by default unless you’ve saved a different preference. They don’t edit agent files. Expand the agent in **Settings → Agents** to change them, then open a new terminal.
+
+- **Pi:** Choose **Terminal Pi** from the new-tab menu for enhanced status and wmux instructions. Typing `pi` in a shell stays unchanged. The instructions switch also applies to Native Pi, which has its own status and questions.
+- **Claude Code:** Enhanced status uses a local plugin in new non-WSL terminals. It needs Claude Code 2.1.280+, permission to load plugins and Node.js on PATH. The plugin omits prompt text, notification text, file paths and task descriptions. Persistent Claude hooks can report these details.
+
+**Install…** and **Remove…** change the selected agent’s files, including for launches outside wmux. Review the paths before confirming. For WSL or Hermes, select a running distro or a specific profile. Turn off overlapping wmux-only options before installing. wmux leaves existing integrations alone and won’t repair a removed entry or act on an old blanket grant.
+
+**Upgrading:** If previously installed Pi instructions tell Native Pi to report waiting state manually, remove and reinstall those instructions in **Settings → Agents → Pi**, then start a new pane. If you moved wmux or unpacked a portable build in a different folder, older hooks and instructions may still point to the old location. When wmux can’t verify ownership, it leaves those files for manual review. Older versions may still apply their saved decision if you downgrade.
 
 | Agent | What wmux adds |
 | --- | --- |
-| Claude Code | Hooks for state and notifications, session resume, hooks inside running WSL distros |
+| Claude Code | Local status plugin, or persistent instructions and hooks. WSL hooks are per distro. |
 | Codex | Opt-in conversation restore in native Windows PowerShell or Command Prompt, without hooks |
 | OpenCode | A plugin and an `AGENTS.md` block, plus session resume ([details](docs/opencode-plugin.md)) |
 | Qwen Code | Hooks, instructions and session resume |
 | Kiro | A wmux steering file in your Kiro folder |
 | pi | An extension, scoped instructions and session resume |
 | omp (Oh My Pi) | An extension, an `AGENTS.md` block and session resume |
-| Grok Build | Hooks and a rules file, only when the `grok` CLI is installed |
+| Grok Build | Hooks and a rules file in an existing Grok home |
+| Hermes | Status plugin and pane routing for the selected profile |
 | Antigravity CLI | A plugin and conversation resume for `agy` |
 
 **Recognized.** wmux labels the pane as an agent from its command line and installs nothing: Gemini CLI, Cursor Agent, Copilot CLI, Cline, Aider, Amp, Droid, Goose and Crush.

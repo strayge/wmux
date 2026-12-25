@@ -3,7 +3,6 @@ import { useStore } from '../../store';
 import { LANGUAGES, Language, useT } from '../../i18n';
 import type { TranslationKey } from '../../i18n';
 import type { AppearancePrefs } from '../../store/settings-slice';
-import AgentIntegrationSettings from './AgentIntegrationSettings';
 import AppLockSettings from './AppLockSettings';
 import { formatBinding } from './KeyboardSettings';
 import { MIN_TERMINAL_OPACITY_PCT, opacityToAlpha } from '../../store/backdrop';
@@ -413,7 +412,6 @@ export default function GeneralSettings() {
         </div>
       )}
 
-      <AgentIntegrationSettings />
 
       <h3 className="settings-section-title">{t('settings.general.easterEggSection', 'Easter eggs')}</h3>
 

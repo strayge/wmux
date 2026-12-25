@@ -1,6 +1,6 @@
-// wmux-plugin-version: 10
+// wmux-plugin-version: 11
 // wmux OpenCode plugin — bridges OpenCode hooks/events to the wmux sidebar.
-// Auto-installed by wmux to ~/.config/opencode/plugin/wmux.js.
+// Optional installation from Settings → Agents to ~/.config/opencode/plugin/wmux.js.
 // No-ops entirely outside wmux (WMUX !== '1').
 import { execFile, execFileSync } from "node:child_process";
 import { appendFileSync, existsSync } from "node:fs";
@@ -385,7 +385,7 @@ export const WmuxPlugin = async (options = {}) => {
     ping();
   };
   /**
-   * The tab's conversation, for "Resume OpenCode sessions on restore" (#290).
+   * The tab's conversation, for OpenCode's “Resume on workspace restore” setting.
    *
    * The session a pane is about is the last TOP-LEVEL session anything happened
    * in. A task subagent is its own session, firing the same events on the same

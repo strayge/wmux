@@ -55,6 +55,31 @@ export function quoteOmpArg(id: string, shell?: string): string | null {
   return `"${id}"`;
 }
 
+/** Only wmux-created launches load the scoped extension; absent env keeps basic Pi usable. */
+export function scopedPiCommand(args = '', shell?: string): string {
+  const suffix = args ? ` ${args}` : '';
+  const basic = `pi${suffix}`;
+  switch (detectShellFamily(shell)) {
+    case 'powershell': return `if ($env:WMUX_PI_EXTENSION) { pi --extension "$env:WMUX_PI_EXTENSION"${suffix} } else { ${basic} }`;
+    case 'cmd': return `if defined WMUX_PI_EXTENSION (pi --extension "%WMUX_PI_EXTENSION%"${suffix}) else (${basic})`;
+    // WSL may start fish; fixed sh code is valid regardless of the interactive shell.
+    case 'posix': return `sh -c 'if test -n "$WMUX_PI_EXTENSION"; then exec pi --extension "$WMUX_PI_EXTENSION" "$@"; else exec pi "$@"; fi' sh${suffix}`;
+  }
+}
+
+/** Recognize only our fixed launch templates, including an exact generated session. */
+function scopedPiFamily(command: string): ShellFamily | undefined {
+  for (const [family, shell] of [['powershell', 'pwsh'], ['cmd', 'cmd'], ['posix', 'sh']] as const) {
+    if (command === scopedPiCommand('', shell)) return family;
+    const parts = scopedPiCommand('__WMUX_ARGS__', shell).split('__WMUX_ARGS__');
+    const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const pattern = parts.map(escape).join('(.+)');
+    const match = new RegExp(`^${pattern}$`).exec(command);
+    if (match && match[1].startsWith('--session ') && match.slice(1).every(value => value === match[1])) return family;
+  }
+  return undefined;
+}
+
 /**
  * The agents wmux can resume, how each takes a stored handle, and the
  * executable names that mean it.
@@ -154,6 +179,7 @@ function tokensOf(command: string): string[] {
  * `pnpm dlx codex` still start those agents.
  */
 export function launchedAgent(command: string): AgentSessionProvider | undefined {
+  if (scopedPiFamily(command)) return 'pi';
   const tokens = tokensOf(command);
   if (tokens.length === 0) return undefined;
   let index = 0;
@@ -366,28 +392,44 @@ export function mergeResume(
   id: string,
   shell?: string,
   platform = 'win32',
+  piScoped = false,
 ): string[] | null {
-  // A leading slash is local on macOS, but only WSL may use it on Windows.
-  if (agent === 'pi' && id.startsWith('/')) {
-    const executable = tokensOf(shell ?? '')[0]?.replace(/^["']|["']$/g, '').replace(/\\/g, '/').split('/').pop();
-    if (platform === 'win32') {
-      if (!/^wsl(?:\.exe)?$/i.test(executable ?? '')) return null;
-    } else if (shell && !/^(?:bash|zsh|fish|sh|dash|ash)$/.test(executable ?? '')) return null;
-  }
-  if (agent === 'pi' && platform !== 'win32' && !id.startsWith('/')) return null;
   const commands = base ?? [];
   const launcher = lastAgentLauncher(commands);
-  if (!launcher) {
-    const arg = takesPath(agent) ? quoteOmpArg(id, shell) : id;
+  const scopedFamily = launcher && scopedPiFamily(commands[launcher.index]);
+  const effectiveShell = shell || (scopedFamily === 'posix' ? (platform === 'win32' ? 'wsl' : 'sh')
+    : scopedFamily || (platform === 'win32' ? undefined : 'sh'));
+  // A leading slash is local on macOS, but only WSL may use it on Windows.
+  if (agent === 'pi' && id.startsWith('/')) {
+    const executable = tokensOf(effectiveShell ?? '')[0]?.replace(/^["']|["']$/g, '').replace(/\\/g, '/').split('/').pop();
+    if (platform === 'win32') {
+      if (!/^wsl(?:\.exe)?$/i.test(executable ?? '')) return null;
+    } else if (effectiveShell && !/^(?:bash|zsh|fish|sh|dash|ash)$/.test(executable ?? '')) return null;
+  }
+  if (agent === 'pi' && platform !== 'win32' && !id.startsWith('/')) return null;
+  if (scopedFamily) {
+    if (agent !== 'pi') return null;
+    const launchShell = scopedFamily === 'posix' ? 'sh' : scopedFamily;
+    if (shell && detectShellFamily(shell) !== scopedFamily) return null;
+    const arg = quoteOmpArg(id, launchShell);
     if (!arg) return null;
-    return [...commands, `${LAUNCH_COMMAND[agent]} ${arg}`];
+    const next = [...commands];
+    next[launcher.index] = scopedPiCommand(`--session ${arg}`, launchShell);
+    return next;
+  }
+  if (!launcher) {
+    const arg = takesPath(agent) ? quoteOmpArg(id, effectiveShell) : id;
+    if (!arg) return null;
+    return [...commands, agent === 'pi' && piScoped
+      ? scopedPiCommand(`--session ${arg}`, effectiveShell)
+      : `${LAUNCH_COMMAND[agent]} ${arg}`];
   }
   if (launcher.agent !== agent) return null;
   const next = [...commands];
   if (takesPath(agent)) {
     const cleaned = agent === 'pi'
-      ? mergePiResume(next[launcher.index], id, shell)
-      : mergeOmpResume(next[launcher.index], id, shell);
+      ? mergePiResume(next[launcher.index], id, effectiveShell)
+      : mergeOmpResume(next[launcher.index], id, effectiveShell);
     if (!cleaned) return null;
     next[launcher.index] = cleaned;
     return next;

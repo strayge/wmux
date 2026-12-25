@@ -31,11 +31,14 @@ describe('Pi scoped instruction installation', () => {
     process.env.USERPROFILE = tmp;
     process.env.HOME = tmp;
     delete process.env.PI_CODING_AGENT_DIR;
+    delete process.env.WMUX_NATIVE_PI;
+    delete process.env.WMUX_PI_REFERENCE;
     expect(os.homedir()).toBe(tmp);
+    fs.mkdirSync(path.join(tmp, '.pi/agent'), { recursive: true });
   });
 
   afterEach(() => {
-    for (const key of ['USERPROFILE', 'HOME', 'PI_CODING_AGENT_DIR', 'WMUX', 'WMUX_SURFACE_ID', 'PI_IMAGE_PROTOCOL']) {
+    for (const key of ['USERPROFILE', 'HOME', 'PI_CODING_AGENT_DIR', 'WMUX', 'WMUX_SURFACE_ID', 'WMUX_NATIVE_PI', 'WMUX_PI_REFERENCE', 'WMUX_PI_INSTRUCTIONS', 'PI_IMAGE_PROTOCOL']) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
@@ -59,6 +62,7 @@ describe('Pi scoped instruction installation', () => {
     process.env.PI_CODING_AGENT_DIR = '~/custom-pi';
     expect(getPiAgentDir()).toBe(path.join(tmp, 'custom-pi'));
     process.env.PI_CODING_AGENT_DIR = path.join(tmp, 'elsewhere');
+    fs.mkdirSync(getPiAgentDir(), { recursive: true });
     ensurePiExtension(BOTH);
     expect(fs.existsSync(getPiExtensionPath())).toBe(true);
     expect(fs.existsSync(dest())).toBe(false);
@@ -66,7 +70,7 @@ describe('Pi scoped instruction installation', () => {
 
   it('does not redirect a relative agent directory override into the default profile', () => {
     process.env.PI_CODING_AGENT_DIR = 'relative-agent';
-    expect(getPiAgentDir()).toBe(path.resolve('relative-agent'));
+    expect(getPiAgentDir()).toBe(agentDir());
   });
 
   it('installs compact rules and a separate detailed reference, without a presence probe or global context', async () => {
@@ -99,6 +103,22 @@ describe('Pi scoped instruction installation', () => {
     expect(sections.wmux.length).toBeLessThan(guide.length / 2);
   });
 
+  it('uses the installed reference but not terminal reporting instructions in Native Pi', async () => {
+    ensurePiExtension({ instructions: true, hooks: false });
+    Object.assign(process.env, { WMUX: '1', WMUX_SURFACE_ID: 'surf-test', WMUX_NATIVE_PI: 'surf-test', WMUX_PI_INSTRUCTIONS: '0' });
+    const factory = (await import(/* @vite-ignore */ dest())).default;
+    const handlers = new Map();
+    factory({ on: (name: string, handler: unknown) => handlers.set(name, handler) });
+    expect([...handlers.keys()]).toEqual(['before_agent_start']);
+    const start = handlers.get('before_agent_start');
+    const sections = { wmux: '' };
+    start({ systemPromptOptions: { sections } });
+    expect(sections.wmux).toContain(reference());
+    expect(sections.wmux).toContain('wmux_ask');
+    expect(sections.wmux).not.toContain('report-agent');
+    expect(start({ systemPrompt: 'base' }).systemPrompt).toBe(`base\n\n${sections.wmux}`);
+  });
+
   it('does not rewrite unchanged files, but updates consent even at the same version', () => {
     ensurePiExtension(BOTH);
     const source = read();
@@ -108,7 +128,7 @@ describe('Pi scoped instruction installation', () => {
     ensurePiExtension({ instructions: false, hooks: true });
     expect(read()).not.toBe(source);
     expect(read()).toContain('"instructions":"","hooks":true');
-    expect(fs.statSync(reference()).mtimeMs).toBe(times[1]);
+    expect(fs.existsSync(reference())).toBe(false);
   });
 
   it('installs the complete extension even for hooks-only consent, then removes the legacy entry point', () => {
@@ -116,7 +136,7 @@ describe('Pi scoped instruction installation', () => {
     ensurePiExtension({ instructions: false, hooks: true });
     expect(read()).toContain('"instructions":"","hooks":true');
     expect(fs.existsSync(legacy())).toBe(false);
-    expect(fs.existsSync(reference())).toBe(true);
+    expect(fs.existsSync(reference())).toBe(false);
   });
 
   it.each(['legacy', 'directory'])('does not overwrite an unmanaged %s extension', (layout) => {

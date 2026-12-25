@@ -1,59 +1,64 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { changeIntegration, listIntegrations } from '../../src/main/agent-integration';
 
-vi.mock('../../src/main/claude-context', () => ({
-  ensureClaudeContext: vi.fn(), ensureClaudeHooks: vi.fn(),
-  removeClaudeContext: vi.fn(), removeClaudeHooks: vi.fn(),
-  removeOrchestratorPlugin: vi.fn(),
+const settings = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../src/main/settings-store', () => ({
+  loadSettings: () => Object.fromEntries(settings),
+  saveSetting: (k: string, v: unknown) => !!settings.set(k, v),
 }));
-vi.mock('../../src/main/opencode-context', () => ({
-  ensureOpencodeContext: vi.fn(), ensureOpencodePlugin: vi.fn(),
-  removeOpencodeContext: vi.fn(), removeOpencodePlugin: vi.fn(),
-}));
-vi.mock('../../src/main/kiro-context', () => ({ ensureKiroContext: vi.fn(), removeKiroContext: vi.fn() }));
-vi.mock('../../src/main/omp-context', () => ({
-  ensureOmpContext: vi.fn(), removeOmpContext: vi.fn(), ensureOmpExtension: vi.fn(), removeOmpExtension: vi.fn(),
-}));
-vi.mock('../../src/main/grok-context', () => ({
-  ensureGrokContext: vi.fn(), ensureGrokHooks: vi.fn(), removeGrokContext: vi.fn(), removeGrokHooks: vi.fn(),
-}));
-vi.mock('../../src/main/agy-context', () => ({ ensureAgyPlugin: vi.fn(), removeAgyPlugin: vi.fn() }));
-vi.mock('../../src/main/hermes-context', () => ({ ensureHermesPlugin: vi.fn(), removeHermesPlugin: vi.fn() }));
-vi.mock('../../src/main/qwen-context', () => ({
-  ensureQwenContext: vi.fn(), ensureQwenHooks: vi.fn(),
-  removeQwenContext: vi.fn(), removeQwenHooks: vi.fn(),
-}));
-vi.mock('../../src/main/wsl-claude-hooks', () => ({ setWslClaudeHooksWanted: vi.fn() }));
-vi.mock('../../src/main/pi-context', () => ({
-  ensurePiExtension: vi.fn(), removePiExtension: vi.fn(), removePiContext: vi.fn(),
-}));
+vi.mock('../../src/main/wsl-claude-hooks', () => ({ listWslIntegrations: async () => [] }));
 
-import { applyConsent } from '../../src/main/agent-integration';
-import { ensurePiExtension, removePiContext, removePiExtension } from '../../src/main/pi-context';
+let home: string;
+let root: string;
+beforeEach(() => {
+  settings.clear();
+  home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-grant-'));
+  root = path.join(home, '.pi', 'agent');
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('PI_CODING_AGENT_DIR', root);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  fs.rmSync(home, { recursive: true, force: true });
+});
 
-beforeEach(() => vi.clearAllMocks());
-
-describe('Pi instruction and hook consent', () => {
-  it.each([
-    { instructions: true, hooks: true },
-    { instructions: true, hooks: false },
-    { instructions: false, hooks: true },
-    { instructions: false, hooks: false },
-  ])('reconciles one extension for %j', (features) => {
-    applyConsent({ decision: 'granted', features: { ...features, orchestrator: false, browserMcp: false } });
-    if (features.instructions || features.hooks) {
-      expect(ensurePiExtension).toHaveBeenCalledExactlyOnceWith(features);
-      expect(removePiExtension).not.toHaveBeenCalled();
-    } else {
-      expect(ensurePiExtension).not.toHaveBeenCalled();
-      expect(removePiExtension).toHaveBeenCalledOnce();
+describe('Pi instruction and status consent', () => {
+  it.each(['status', 'instructions'] as const)('preserves independent choices starting with %s', async first => {
+    fs.mkdirSync(root, { recursive: true });
+    const dir = path.join(root, 'extensions', 'wmux');
+    const reference = path.join(dir, 'reference.md');
+    const extension = path.join(dir, 'index.js');
+    const second = first === 'status' ? 'instructions' : 'status';
+    async function check(status: boolean, instructions: boolean) {
+      const pi = (await listIntegrations()).find(target => target.id === 'pi')!;
+      expect(pi.status?.state).toBe(status ? 'installed' : 'absent');
+      expect(pi.instructions?.state).toBe(instructions ? 'installed' : 'absent');
+      expect(fs.existsSync(reference)).toBe(instructions);
+      if (status || instructions) {
+        const config = JSON.parse(fs.readFileSync(extension, 'utf8').match(/wmuxExtension\.config = (\{.*\});/)![1]);
+        expect(config.hooks).toBe(status);
+        expect(!!config.instructions).toBe(instructions);
+      } else expect(fs.existsSync(extension)).toBe(false);
     }
-    expect(removePiContext).toHaveBeenCalledOnce();
+    await changeIntegration('pi', first, true);
+    await check(first === 'status', first === 'instructions');
+    await changeIntegration('pi', second, true);
+    await check(true, true);
+    await changeIntegration('pi', first, false);
+    await check(second === 'status', second === 'instructions');
+    await changeIntegration('pi', second, false);
+    await check(false, false);
+    expect(fs.readdirSync(home)).toEqual(['.pi']);
   });
-
-  it.each(['unset', 'declined'] as const)('respects the overall %s decision', (decision) => {
-    applyConsent({ decision, features: { instructions: true, hooks: true, orchestrator: false, browserMcp: false } });
-    expect(ensurePiExtension).not.toHaveBeenCalled();
-    expect(removePiExtension).toHaveBeenCalledTimes(decision === 'declined' ? 1 : 0);
-    expect(removePiContext).toHaveBeenCalledTimes(decision === 'declined' ? 1 : 0);
+  it.each(['granted', 'declined', 'unset', 'unknown'])('never creates Pi’s home from a %s decision', async decision => {
+    settings.set('agentIntegration', { decision, features: { hooks: true } });
+    const pi = (await listIntegrations()).find(item => item.id === 'pi');
+    expect(pi?.available).toBe(false);
+    await expect(changeIntegration('pi', 'status', true)).rejects.toThrow();
+    expect(fs.existsSync(root)).toBe(false);
   });
 });

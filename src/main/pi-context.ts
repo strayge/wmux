@@ -44,7 +44,7 @@ export function getPiAgentDir(): string {
     if (override.startsWith('~/') || override.startsWith('~\\')) {
       return paths.join(os.homedir(), override.slice(2));
     }
-    return paths.resolve(override);
+    if (paths.isAbsolute(override)) return paths.normalize(override);
   }
   return path.join(os.homedir(), '.pi', 'agent');
 }
@@ -107,16 +107,21 @@ function getPiReferencePath(): string {
   return path.join(path.dirname(getPiExtensionPath()), 'reference.md');
 }
 
+export function buildPiReference(block: string): string | undefined {
+  const start = block.indexOf('## Browser');
+  if (start < 0) return undefined;
+  return `${REFERENCE_MARKER}\n\n# wmux command reference\n\n${block.slice(start)
+    .replace('`wmux ping` says wmux is absent', 'wmux is unavailable')
+    .replace(/\s*<!-- wmux:end -->\s*$/, '\n')}`;
+}
+
 /** Reuse the shared command guide without its global-session presence checks. */
 function ensurePiReference(): string | null {
   try {
     const block = readRenderedInstructions();
     if (block === null) return null;
-    const start = block.indexOf('## Browser');
-    if (start === -1) throw new Error('wmux command reference is missing');
-    const reference = `${REFERENCE_MARKER}\n\n# wmux command reference\n\n${block.slice(start)
-      .replace('`wmux ping` says wmux is absent', 'wmux is unavailable')
-      .replace(/\s*<!-- wmux:end -->\s*$/, '\n')}`;
+    const reference = buildPiReference(block);
+    if (!reference) throw new Error('wmux command reference is missing');
     const dest = getPiReferencePath();
     const existing = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf-8') : null;
     if (existing !== null && !existing.startsWith(REFERENCE_MARKER)) {
@@ -142,8 +147,9 @@ function removePiReference(): void {
 }
 
 /** Embed a consent snapshot so changes apply on Pi's next reload, without polling. */
-export function ensurePiExtension(features: PiExtensionFeatures): void {
+export function ensurePiExtension(features: PiExtensionFeatures, preserveReference = false): void {
   try {
+    if (!fs.existsSync(getPiAgentDir())) return;
     const srcPath = getPiExtensionSrcPath();
     if (!fs.existsSync(srcPath)) {
       console.warn('[wmux] pi extension source not found at', srcPath);
@@ -163,8 +169,23 @@ export function ensurePiExtension(features: PiExtensionFeatures): void {
       console.warn('[wmux] Leaving an unmanaged pi extension untouched');
       return;
     }
-    const reference = ensurePiReference();
-    const instructions = features.instructions && reference ? [
+    const reference = features.instructions ? (preserveReference ? getPiReferencePath() : ensurePiReference()) : null;
+    if (!features.instructions && !preserveReference) removePiReference();
+    const instructions = features.instructions && reference ? piInstructionsForReference(reference) : '';
+    const rendered = `${src.trimEnd()}\n\nwmuxExtension.config = ${JSON.stringify({ instructions, hooks: features.hooks })};\n`;
+    if (target !== rendered) {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, rendered, 'utf-8');
+      console.log('[wmux] Installed the wmux pi extension to', dest);
+    }
+    if (previous !== null) fs.unlinkSync(legacy);
+  } catch (err) {
+    console.warn('[wmux] Failed to install the pi extension:', err);
+  }
+}
+
+export function piInstructionsForReference(reference: string): string {
+  return [
       '# wmux',
       'This session is running inside wmux; no presence check is needed.',
       '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.',
@@ -173,18 +194,7 @@ export function ensurePiExtension(features: PiExtensionFeatures): void {
       '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
       `Before using these commands, read \`${reference}\` for syntax, examples, and limitations.`,
       'If wmux is unavailable, report the failure and use your normal tools.',
-    ].join('\n') : '';
-    const rendered = `${src.trimEnd()}\n\nwmuxExtension.config = ${JSON.stringify({ instructions, hooks: features.hooks })};\n`;
-    if (target !== rendered) {
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      fs.writeFileSync(dest, rendered, 'utf-8');
-      console.log('[wmux] Installed the wmux pi extension to', dest);
-    }
-    // Remove the old entry point only after its replacement is on disk.
-    if (previous !== null) fs.unlinkSync(legacy);
-  } catch (err) {
-    console.warn('[wmux] Failed to install the pi extension:', err);
-  }
+    ].join('\n');
 }
 
 /**

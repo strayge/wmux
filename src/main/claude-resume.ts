@@ -1,5 +1,5 @@
 import fs from 'fs';
-import os from 'os';
+import { getClaudeHome } from './claude-context';
 import path from 'path';
 
 // ─── Restore Claude Code sessions on workspace restore (issue #186) ──────────
@@ -121,8 +121,10 @@ function withoutSessionId(surface: SurfaceLike): SurfaceLike {
  * treat as "keep everything" — pruning on an unreadable directory would throw
  * away every id the first time wmux ran without Claude present.
  */
-export function listKnownTranscriptIds(home = os.homedir()): Set<string> | null {
-  const root = path.join(home, '.claude', 'projects');
+export function listKnownTranscriptIds(home?: string): Set<string> | null {
+  const config = home ? path.join(home, '.claude') : getClaudeHome();
+  if (!path.isAbsolute(config)) return null;
+  const root = path.join(config, 'projects');
   let projects: fs.Dirent[];
   try {
     projects = fs.readdirSync(root, { withFileTypes: true });

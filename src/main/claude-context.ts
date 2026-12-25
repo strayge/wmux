@@ -12,12 +12,13 @@
  * `skills/wmux` is never touched and keeps the full block inline. Other agents
  * (OpenCode, Kiro, pi, omp, Qwen) still get the full block.
  *
- * The deprecated orchestrator plugin is uninstall-only; browser MCP settings,
- * including entries left by older wmux releases, are left entirely untouched.
+ * Deprecated orchestrator and browser MCP entries left by older releases are untouched.
  */
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { readIntegrationFile, writeIntegrationFile } from './integration-file';
+import { integrationT } from './agent-integration-i18n';
 import {
   SKILL_OWNER_MARKER,
   buildContextStub,
@@ -30,8 +31,13 @@ const START_MARKER = '<!-- wmux:start';
 const END_MARKER = '<!-- wmux:end -->';
 
 
+export function getClaudeHome(env: NodeJS.ProcessEnv = process.env): string {
+  const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || os.homedir();
+  return env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+}
+
 export function getClaudeMdPath(): string {
-  return path.join(os.homedir(), '.claude', 'CLAUDE.md');
+  return path.join(getClaudeHome(), 'CLAUDE.md');
 }
 
 /** An H1 that opens a block wmux wrote before it delimited them with markers. */
@@ -59,6 +65,8 @@ const LEGACY_SIGNATURES = [
  * has the same heading and is handled by the markers.
  */
 export function stripLegacyBlocks(content: string): string {
+  if (hasIncompleteWmuxBlock(content)) return content;
+  if (!/^#\s+[ws]mux\s*$/m.test(content) && !content.includes(START_MARKER)) return content;
   const managed = managedSpan(content);
   if (managed) {
     return collapse(
@@ -101,6 +109,21 @@ function managedSpan(content: string): { start: number; end: number } | null {
   return end === -1 ? null : { start, end: end + END_MARKER.length };
 }
 
+/** Unpaired or nested markers cannot establish a safe span to replace. */
+export function hasIncompleteWmuxBlock(content: string): boolean {
+  let open = false;
+  for (const match of content.matchAll(/<!-- wmux:start[^\r\n<]*?-->|<!-- wmux:start|<!-- wmux:end -->/g)) {
+    if (match[0] === END_MARKER) {
+      if (!open) return true;
+      open = false;
+    } else {
+      if (open || !/^<!-- wmux:start(?:\s|-->)/.test(match[0]) || !match[0].endsWith('-->')) return true;
+      open = true;
+    }
+  }
+  return open;
+}
+
 const isFence = (line: string): boolean => line.trimStart().startsWith('```');
 
 /** Index just past the section opened at `from`: the next unfenced H1, or EOF. */
@@ -139,7 +162,7 @@ function collapse(text: string): string {
 
 /**
  * Ensures the user's global ~/.claude/CLAUDE.md contains the wmux section.
- * - Creates ~/.claude/ and CLAUDE.md if they don't exist
+ * - Creates CLAUDE.md only inside an existing Claude configuration directory
  * - Inserts the wmux block if not present
  * - Updates the wmux block if it's outdated
  * - Drops marker-less copies left by older versions (they are ours, and stale)
@@ -147,6 +170,7 @@ function collapse(text: string): string {
  */
 export function ensureClaudeContext(): void {
   try {
+    if (!fs.existsSync(getClaudeHome())) return;
     // Rendered rather than read: the block carries this install's absolute CLI
     // path, so a session that wmux did not spawn (and therefore has no `wmux`
     // on PATH) can still tell "not running" from "not reachable" — issue #158.
@@ -160,22 +184,17 @@ export function ensureClaudeContext(): void {
       ? buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath())
       : fullBlock;
     const claudeMdPath = getClaudeMdPath();
-    const claudeDir = path.dirname(claudeMdPath);
-
-    // Ensure ~/.claude/ exists
-    if (!fs.existsSync(claudeDir)) {
-      fs.mkdirSync(claudeDir, { recursive: true });
-    }
 
     if (!fs.existsSync(claudeMdPath)) {
       // No CLAUDE.md yet — create with just the wmux block
-      fs.writeFileSync(claudeMdPath, wmuxBlock, 'utf-8');
+      writeIntegrationFile(claudeMdPath, wmuxBlock);
       console.log('[wmux] Created ~/.claude/CLAUDE.md with wmux context');
       return;
     }
 
     // CLAUDE.md exists — check for existing wmux block
     const raw = fs.readFileSync(claudeMdPath, 'utf-8');
+    if (hasIncompleteWmuxBlock(raw)) return;
     const existing = stripLegacyBlocks(raw);
     const startIdx = existing.indexOf(START_MARKER);
     const endIdx = existing.indexOf(END_MARKER);
@@ -183,22 +202,16 @@ export function ensureClaudeContext(): void {
     if (startIdx === -1) {
       // No wmux block — append it
       if (existing.trim() === '') {
-        fs.writeFileSync(claudeMdPath, wmuxBlock, 'utf-8');
+        writeIntegrationFile(claudeMdPath, wmuxBlock);
       } else {
         const separator = existing.endsWith('\n') ? '\n' : '\n\n';
-        fs.writeFileSync(claudeMdPath, existing + separator + wmuxBlock, 'utf-8');
+        writeIntegrationFile(claudeMdPath, existing + separator + wmuxBlock);
       }
       console.log('[wmux] Appended wmux context to ~/.claude/CLAUDE.md');
       return;
     }
 
-    if (endIdx === -1) {
-      // Broken markers — replace from start marker to end of file
-      const before = existing.substring(0, startIdx);
-      fs.writeFileSync(claudeMdPath, before + wmuxBlock, 'utf-8');
-      console.log('[wmux] Fixed and updated wmux context in ~/.claude/CLAUDE.md');
-      return;
-    }
+    if (endIdx === -1) return;
 
     // Both markers found — replace the block
     const currentBlock = existing.substring(startIdx, endIdx + END_MARKER.length);
@@ -209,7 +222,7 @@ export function ensureClaudeContext(): void {
 
     const before = existing.substring(0, startIdx);
     const after = existing.substring(endIdx + END_MARKER.length);
-    fs.writeFileSync(claudeMdPath, before + wmuxBlock + after, 'utf-8');
+    writeIntegrationFile(claudeMdPath, before + wmuxBlock + after);
     console.log('[wmux] Updated wmux context in ~/.claude/CLAUDE.md');
   } catch (err) {
     console.warn('[wmux] Failed to update Claude context:', err);
@@ -222,13 +235,13 @@ export function ensureClaudeContext(): void {
  * arithmetic is testable without touching a real home directory.
  *
  * Returns `null` when there is nothing to remove, so callers can skip the write
- * entirely rather than rewriting a file they did not change. A start marker with
- * no end marker means a previous write was interrupted or hand-edited: the block
- * is taken to run to end-of-file, matching how ensureClaudeContext repairs the
- * same damage. The blank lines that joined the block to its surroundings are
+ * entirely rather than rewriting a file they did not change. Incomplete or
+ * nested markers leave the file alone: its boundaries are ambiguous. The
+ * blank lines that joined the block to its surroundings are
  * collapsed so removal doesn't leave a growing gap behind.
  */
 export function stripWmuxBlock(content: string): string | null {
+  if (hasIncompleteWmuxBlock(content)) return null;
   const startIdx = content.indexOf(START_MARKER);
   if (startIdx === -1) return null;
   const endIdx = content.indexOf(END_MARKER, startIdx);
@@ -262,7 +275,7 @@ export function removeClaudeContext(): void {
 }
 
 export function getClaudeSkillPath(): string {
-  return path.join(os.homedir(), '.claude', 'skills', 'wmux', 'SKILL.md');
+  return path.join(getClaudeHome(), 'skills', 'wmux', 'SKILL.md');
 }
 
 const isOurSkill = (content: string): boolean => content.includes(SKILL_OWNER_MARKER);
@@ -305,10 +318,38 @@ export function removeClaudeSkill(): void {
   }
 }
 
-const HOOK_MARKER = 'wmux-hook';
+const isRecord = (value: any): value is Record<string, any> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/** Only complete command spellings wmux has generated establish ownership. */
+export function isWmuxHookCommand(command: unknown): boolean {
+  if (typeof command !== 'string' || command.includes('`') || command.includes('$(')) return false;
+  const args = '(?:Bash|PowerShell|Read|Write|Edit|Grep|Glob|Agent|WebSearch|WebFetch|Skill|Task|--event (?:Notification|Stop|SubagentStop|SubagentStart|SessionStart|UserPromptSubmit|PreToolUse|SessionEnd|StopCancelled|StopFailure))';
+  const native = new RegExp('^node (?:"(?:[^"\\r\\n]*[/\\\\])?wmux-(?:hook\\.js|qwen-hook\\.cjs)"|(?:[^\\s";&|<>]*[/\\\\])?wmux-(?:hook\\.js|qwen-hook\\.cjs)) ' + args + '(?: --provider qwen)?(?: 2>/dev/null \\|\\| true)?$');
+  const helper = '${WMUX_BASH_SCRIPT%/*}/wmux-hook-wsl.sh';
+  const prefix = `[ ! -f "${helper}" ] || sh "${helper}" `;
+  return native.test(command) || (command.startsWith(prefix) && new RegExp('^' + args + '$').test(command.slice(prefix.length)));
+}
+
+/** Local launch can read symlinked settings, but must never edit their target. */
+export function claudePluginIssue(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const home = getClaudeHome(env);
+  if (!path.isAbsolute(home)) return integrationT()('settings.agents.detail.claudeAbsolute');
+  const file = path.join(home, 'settings.json');
+  try {
+    const settings = JSON.parse(readIntegrationFile(file, true) ?? '{}');
+    if (!isRecord(settings) || (settings.hooks !== undefined && !isRecord(settings.hooks))) throw new Error();
+    if (settings.disableAllHooks === true) return integrationT()('settings.agents.detail.claudeDisabled').replace('{file}', () => file);
+    for (const entries of Object.values(settings.hooks ?? {})) {
+      if (!Array.isArray(entries)) throw new Error();
+      if (entries.some(entry => Array.isArray(entry?.hooks) && entry.hooks.some((hook: any) =>
+        hook?.type === 'command' && isWmuxHookCommand(hook.command)))) return integrationT()('settings.agents.detail.claudeExisting').replace('{file}', () => file);
+    }
+  } catch { return integrationT()('settings.agents.detail.claudeVerify').replace('{file}', () => file); }
+}
 
 function getSettingsPath(): string {
-  return path.join(os.homedir(), '.claude', 'settings.json');
+  return path.join(getClaudeHome(), 'settings.json');
 }
 
 /** Tools tracked via PostToolUse hooks for the sidebar/diff view. */
@@ -316,11 +357,14 @@ function getSettingsPath(): string {
 // background, and its PostToolUse is where that is reported (issue #276).
 const TRACKED_TOOLS = ['Bash', 'PowerShell', 'Read', 'Write', 'Edit', 'Grep', 'Glob', 'Agent', 'WebSearch', 'WebFetch', 'Skill'];
 
-/** Drop any wmux entry from one hook array, preserving the user's own hooks. */
+/** Remove owned handlers, not their matcher or any neighbouring user handler. */
 const stripWmux = (entries: any): any[] =>
-  (Array.isArray(entries) ? entries : []).filter((e: any) => {
-    if (!Array.isArray(e.hooks)) return true;
-    return !e.hooks.some((h: any) => h.command?.includes(HOOK_MARKER));
+  (Array.isArray(entries) ? entries : []).flatMap((entry: any) => {
+    if (!isRecord(entry) || !Array.isArray(entry.hooks)) return [entry];
+    const hooks = entry.hooks.filter((hook: any) =>
+      !isRecord(hook) || hook.type !== 'command' || !isWmuxHookCommand(hook.command));
+    if (hooks.length === entry.hooks.length) return [entry];
+    return hooks.length ? [{ ...entry, hooks }] : [];
   });
 
 /**
@@ -351,15 +395,20 @@ const WMUX_HOOK_EVENTS = [
  * had never touched, instead of leaving its footprints behind as empty shells.
  */
 export function removeWmuxHooks(settings: any): any {
-  const next = { ...(settings || {}) };
-  if (!next.hooks || typeof next.hooks !== 'object') return next;
+  if (!isRecord(settings)) return settings;
+  const next = { ...settings };
+  if (!isRecord(next.hooks)) return next;
   const hooks = { ...next.hooks };
+  let changed = false;
   for (const event of WMUX_HOOK_EVENTS) {
-    if (!(event in hooks)) continue;
+    if (!(event in hooks) || !Array.isArray(hooks[event])) continue;
     const kept = stripWmux(hooks[event]);
+    if (kept.length === hooks[event].length && kept.every((entry, index) => entry === hooks[event][index])) continue;
+    changed = true;
     if (kept.length > 0) hooks[event] = kept;
     else delete hooks[event];
   }
+  if (!changed) return settings;
   if (Object.keys(hooks).length === 0) delete next.hooks;
   else next.hooks = hooks;
   return next;
@@ -393,9 +442,8 @@ export function applyWmuxHooks(settings: any, hookScript: string): any {
 
 /**
  * How a wmux hook entry's command is spelled: one per tracked tool
- * (PostToolUse) and one per lifecycle event. Every spelling must contain
- * {@link HOOK_MARKER}, which is how {@link removeWmuxHooks} recognises wmux's
- * entries and therefore how they are ever taken back.
+ * (PostToolUse) and one per lifecycle event. Removal recognises complete owned
+ * invocation shapes, never a command merely containing a hook-like name.
  */
 export interface WmuxHookCommands {
   tool: (tool: string) => string;
@@ -409,7 +457,9 @@ export interface WmuxHookCommands {
  * interop (wsl-claude-hooks.ts, #428).
  */
 export function applyWmuxHookCommands(settings: any, commands: WmuxHookCommands): any {
-  const next = { ...(settings || {}) };
+  if (!isRecord(settings) || (settings.hooks !== undefined && !isRecord(settings.hooks))) return settings;
+  if (WMUX_HOOK_EVENTS.some(event => settings.hooks?.[event] !== undefined && !Array.isArray(settings.hooks[event]))) return settings;
+  const next = { ...settings };
   next.hooks = { ...(next.hooks || {}) };
   const makeToolCmd = commands.tool;
   const makeEventCmd = commands.event;
@@ -419,9 +469,7 @@ export function applyWmuxHookCommands(settings: any, commands: WmuxHookCommands)
   // context, so there is nothing for Claude Code to wait on — and it did wait,
   // a measured 125-145 ms per hook process (Git Bash wrapper + node boot + the
   // pipe round trip) on the critical path of EVERY tool call. `async: true` is
-  // honoured since Claude Code 2.1.x; older versions ignore the field. This
-  // function rewrites wmux's own entries on every launch, so an install that
-  // predates the flag picks it up without a migration.
+  // honoured since Claude Code 2.1.x; older versions ignore the field.
   //
   // Ordering is not a concern: each report carries the wall-clock it fired at,
   // and agent-state.ts drops a report older than the one it already accepted,
@@ -555,14 +603,12 @@ export function getHookScriptPath(): string {
 export function ensureClaudeHooks(): void {
   try {
     const settingsPath = getSettingsPath();
-    if (!fs.existsSync(settingsPath)) return;
-
-    const raw = fs.readFileSync(settingsPath, 'utf-8');
-    let settings: any;
-    try { settings = JSON.parse(raw); } catch { return; }
-
+    if (!fs.existsSync(getClaudeHome())) return;
+    const settings = JSON.parse(readIntegrationFile(settingsPath) ?? '{}');
     const updated = applyWmuxHooks(settings, getHookScriptPath());
-    fs.writeFileSync(settingsPath, JSON.stringify(updated, null, 2), 'utf-8');
+    const next = JSON.stringify(updated, null, 2);
+    if (next === JSON.stringify(settings, null, 2)) return;
+    writeIntegrationFile(settingsPath, next);
     console.log(`[wmux] Configured ${WMUX_HOOK_EVENTS.join('/')} hooks in ~/.claude/settings.json`);
   } catch (err) {
     console.warn('[wmux] Failed to update Claude hooks:', err);
@@ -579,9 +625,7 @@ export function removeClaudeHooks(): void {
     try { settings = JSON.parse(raw); } catch { return; }
 
     const updated = removeWmuxHooks(settings);
-    // Compare before writing: on every launch after a decline this function runs
-    // again, and rewriting an unchanged file would keep bumping its mtime for no
-    // reason (and race anyone else editing it).
+    // Preserve the original formatting and mtime when no hooks changed.
     const next = JSON.stringify(updated, null, 2);
     if (next === JSON.stringify(settings, null, 2)) return;
     fs.writeFileSync(settingsPath, next, 'utf-8');
@@ -612,12 +656,8 @@ export function removeClaudeHooks(): void {
  * So the plugin is retired rather than re-plumbed, and wmux writes NOTHING into
  * Claude Code's plugin machinery any more.
  *
- * What remains is the inverse, below. Deprecating a feature that spent releases
- * writing into someone else's config is not "stop writing" — it is "stop
- * writing, and take back what was written", the same rule #132 set for every
- * other integration. Anyone who still wants the orchestrator can install it as
- * a normal plugin from github.com/amirlehmam/wmux-orchestrator; wmux's sidebar
- * orchestration panel keeps reading its state file either way.
+ * The legacy shapes below are retained for recognition only. There is no
+ * startup cleanup of Claude's cache, registry or enabled plugin flags.
  */
 
 /** The key wmux used in both `installed_plugins.json` and `enabledPlugins`. */
@@ -677,65 +717,4 @@ export function orchestratorFlagIsStale(settings: unknown, installed: unknown): 
   const registry = (installed ?? {}) as { plugins?: Record<string, unknown> };
   const properly = registry.plugins?.[ORCHESTRATOR_PLUGIN_KEY];
   return !(Array.isArray(properly) ? properly.length > 0 : !!properly);
-}
-
-/**
- * Remove every trace of the auto-installed orchestrator plugin: the cache tree
- * wmux copied, its malformed registration, and the enabled flag that pointed at
- * neither.
- *
- * Runs on EVERY launch that reaches {@link applyConsent} now, not only when the
- * feature is switched off — a deprecated integration has no "on". It is
- * idempotent and silent when there is nothing of wmux's to find, which is the
- * state of a fresh install and of every user who declined #132's prompt.
- *
- * `cache/wmux-orchestrator/` is wmux's own invention: Claude Code nests a plugin
- * under its marketplace (`cache/<marketplace>/<plugin>/<version>`), so nothing
- * but wmux ever wrote this path, and a hand-installed copy is somewhere else.
- */
-export function removeOrchestratorPlugin(): void {
-  const claudeDir = path.join(os.homedir(), '.claude');
-  const installedPath = path.join(claudeDir, 'plugins', 'installed_plugins.json');
-
-  try {
-    const cacheRoot = path.join(claudeDir, 'plugins', 'cache', 'wmux-orchestrator');
-    if (fs.existsSync(cacheRoot)) {
-      fs.rmSync(cacheRoot, { recursive: true, force: true });
-      console.log('[wmux] Removed the deprecated wmux-orchestrator plugin from the Claude Code cache');
-    }
-  } catch (err) {
-    console.warn('[wmux] Failed to remove orchestrator plugin cache:', err);
-  }
-
-  // Read once and reuse: the enabled-flag decision below needs to know whether a
-  // real installation exists, and that answer lives in this same file.
-  let installed: any = null;
-  try {
-    if (fs.existsSync(installedPath)) installed = JSON.parse(fs.readFileSync(installedPath, 'utf-8'));
-  } catch { installed = null; }
-
-  try {
-    if (installed) {
-      const { next, changed } = pruneOrchestratorRegistration(installed);
-      if (changed) {
-        fs.writeFileSync(installedPath, JSON.stringify(next, null, 2), 'utf-8');
-        console.log('[wmux] Removed the wmux-orchestrator entry from installed_plugins.json');
-      }
-    }
-  } catch (err) {
-    console.warn('[wmux] Failed to deregister orchestrator plugin:', err);
-  }
-
-  try {
-    const settingsPath = path.join(claudeDir, 'settings.json');
-    if (!fs.existsSync(settingsPath)) return;
-    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
-    if (!orchestratorFlagIsStale(settings, installed)) return;
-    delete settings.enabledPlugins[ORCHESTRATOR_PLUGIN_KEY];
-    if (Object.keys(settings.enabledPlugins).length === 0) delete settings.enabledPlugins;
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf-8');
-    console.log('[wmux] Cleared the stale wmux-orchestrator flag in ~/.claude/settings.json');
-  } catch (err) {
-    console.warn('[wmux] Failed to clear the orchestrator plugin flag:', err);
-  }
 }

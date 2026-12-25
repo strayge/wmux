@@ -121,26 +121,43 @@ describe('install and remove (#310)', () => {
     expect(result.version).toBe('2');
   });
 
-  it('replaces an unmarked copy at our own path, like the server-side installer', () => {
+  it('preserves an unmarked copy at our own path', () => {
     fs.mkdirSync(targetDir(), { recursive: true });
     fs.writeFileSync(entry(), 'my own thing\n');
-    const result = installOpencodeTui({ sourceDir, configDir });
-    expect(result.status).toBe('installed');
-    expect(fs.readFileSync(entry(), 'utf-8')).toContain(ENTRY);
+    expect(() => installOpencodeTui({ sourceDir, configDir })).toThrow(/unowned/);
+    expect(fs.readFileSync(entry(), 'utf-8')).toBe('my own thing\n');
+  });
+
+  it('preserves a foreign core during install and removal', () => {
+    installOpencodeTui({ sourceDir, configDir });
+    fs.writeFileSync(core(), 'user core');
+    expect(() => installOpencodeTui({ sourceDir, configDir })).toThrow(/unowned/);
+    expect(removeOpencodeTui({ configDir, sourceDir }).status).toBe('foreign');
+    expect(fs.readFileSync(core(), 'utf-8')).toBe('user core');
+    expect(fs.existsSync(entry())).toBe(true);
   });
 
   it('removes ours, and the directory when nothing else is in it', () => {
     installOpencodeTui({ sourceDir, configDir });
-    expect(removeOpencodeTui({ configDir })).toEqual({ status: 'removed', dir: targetDir() });
+    expect(removeOpencodeTui({ configDir, sourceDir })).toEqual({ status: 'removed', dir: targetDir() });
     expect(fs.existsSync(targetDir())).toBe(false);
   });
 
   it('leaves a directory the user put other files in', () => {
     installOpencodeTui({ sourceDir, configDir });
     fs.writeFileSync(path.join(targetDir(), 'notes.md'), 'mine');
-    removeOpencodeTui({ configDir });
+    removeOpencodeTui({ configDir, sourceDir });
     expect(fs.existsSync(entry())).toBe(false);
     expect(fs.existsSync(path.join(targetDir(), 'notes.md'))).toBe(true);
+  });
+
+  it('preserves both files after manual edits even when the version marker remains', () => {
+    installOpencodeTui({ sourceDir, configDir });
+    fs.appendFileSync(entry(), '// user change');
+    expect(() => installOpencodeTui({ sourceDir, configDir })).toThrow(/unowned/);
+    expect(removeOpencodeTui({ sourceDir, configDir }).status).toBe('foreign');
+    expect(fs.readFileSync(entry(), 'utf8')).toContain('user change');
+    expect(fs.existsSync(core())).toBe(true);
   });
 
   it('refuses to delete a tui.js that carries no marker', () => {

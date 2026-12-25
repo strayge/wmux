@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { AgentPreferences } from '../../shared/agent-integrations';
 import type { UpdatePrefs } from '../../shared/update-prefs';
 import { WorkspaceSlice, createWorkspaceSlice } from './workspace-slice';
 import { SettingsSlice, createSettingsSlice } from './settings-slice';
@@ -12,8 +13,9 @@ import { PromptSlice, createPromptSlice } from './prompt-slice';
 import { OscTitleSlice, createOscTitleSlice } from './osc-title-slice';
 import { BrowserTitleSlice, createBrowserTitleSlice } from './browser-title-slice';
 import { surfaceIds } from './browser-identity';
+import { createAutomaticStatusSlice, type AutomaticStatusSlice, type AutomaticStatusPayload } from './automatic-status-slice';
 
-export type WmuxStore = WorkspaceSlice & SettingsSlice & NotificationSlice & SurfaceSlice & AgentSlice & OrchestrationSlice & ProgressSlice & AgentStateSlice & PromptSlice & OscTitleSlice & BrowserTitleSlice;
+export type WmuxStore = WorkspaceSlice & SettingsSlice & NotificationSlice & SurfaceSlice & AgentSlice & OrchestrationSlice & ProgressSlice & AgentStateSlice & PromptSlice & OscTitleSlice & BrowserTitleSlice & AutomaticStatusSlice;
 
 export const useStore = create<WmuxStore>()((...args) => ({
   ...createWorkspaceSlice(...args),
@@ -27,10 +29,26 @@ export const useStore = create<WmuxStore>()((...args) => ({
   ...createPromptSlice(...args),
   ...createOscTitleSlice(...args),
   ...createBrowserTitleSlice(...args),
+  ...createAutomaticStatusSlice(...args),
 }));
 
 // Reflect preferences saved in another window without writing them back.
 if (typeof window !== 'undefined') {
+  window.wmux?.integration?.onPreferencesChanged?.((agentPreferences: AgentPreferences) => {
+    useStore.setState({ agentPreferences });
+  });
+  // Subscribe before seeding: an older async snapshot must not overwrite live
+  // deltas, including tombstones, but still seeds other (possibly hidden) panes.
+  let changedDuringSeed: Set<string> | null = new Set();
+  window.wmux?.pty?.onAutomaticStatus?.((payload: AutomaticStatusPayload) => {
+    changedDuringSeed?.add(payload.surfaceId);
+    useStore.getState().setAutomaticStatus(payload);
+  });
+  void window.wmux?.pty?.listAutomaticStatuses?.().then((payloads: AutomaticStatusPayload[]) => {
+    for (const payload of payloads) {
+      if (!changedDuringSeed?.has(payload.surfaceId)) useStore.getState().setAutomaticStatus(payload);
+    }
+  }).catch(() => {}).finally(() => { changedDuringSeed = null; });
   window.wmux?.settings?.onUpdatePrefsChanged?.((updatePrefs: UpdatePrefs) => {
     useStore.setState({ updatePrefs });
   });

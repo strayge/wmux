@@ -11,7 +11,6 @@ import {
   getAgyPluginDir,
   removeAgyPlugin,
 } from '../../src/main/agy-context';
-import { INTEGRATION_CONSENT_DETAIL } from '../../src/main/agent-integration';
 
 const SCRIPT = path.join(__dirname, '../../resources/agy-plugin/wmux-agy-hook.cjs');
 const require = createRequire(import.meta.url);
@@ -29,10 +28,6 @@ const agyInstalled = () => fs.mkdirSync(path.join(home, '.gemini', 'antigravity-
 const pluginFile = (name: string) => path.join(getAgyPluginDir(home), name);
 
 describe('agy plugin install', () => {
-  it('is named in the consent prompt, like every other file wmux writes (#132)', () => {
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('~/.gemini/config/plugins/wmux/');
-  });
-
   it('writes nothing where agy has never run (#132)', () => {
     ensureAgyPlugin(home, SCRIPT);
     expect(fs.existsSync(path.join(home, '.gemini'))).toBe(false);

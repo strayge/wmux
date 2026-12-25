@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as path from 'path';
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import * as os from 'node:os';
 import { pluginNeedsUpdate } from '../../src/main/agent-plugin-file';
 
@@ -76,7 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const key of ['WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL']) {
+  for (const key of ['WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME']) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
   }
@@ -84,6 +84,71 @@ afterEach(() => {
 });
 
 describe('#231 pi extension: activation', () => {
+  it.each([
+    ['wmux/index.js', '// wmux-plugin-version: 5\n', true],
+    ['wmux.js', '// wmux-plugin-version: 3\n', true],
+    ['wmux.js', '// wmux-plugin-version: 4\n// Omp factories\n', true],
+    ['wmux/index.js', '// personal extension\n', false],
+  ])('checks the effective shell/--agent-dir profile for %s without suppressing installed config', async (relative, source, skip) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-profile-'));
+    try {
+      const target = path.join(root, 'extensions', relative);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, source);
+      await extensionWith({ PI_CODING_AGENT_DIR: root, WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/reference.md' });
+      const factory = (await load()).default;
+      delete factory.config;
+      const scoped = fakePi();
+      factory(scoped.api);
+      expect(scoped.has('agent_start')).toBe(!skip);
+      expect(scoped.has('before_agent_start')).toBe(!skip);
+      factory.config = { hooks: true, instructions: 'installed rules' };
+      const installed = fakePi();
+      factory(installed.api);
+      expect(installed.has('agent_start')).toBe(true);
+      expect(installed.has('before_agent_start')).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('finds a bridge installed after the pane launched in the default Pi profile', async () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-default-'));
+    try {
+      await extensionWith({ HOME: home, PI_CODING_AGENT_DIR: undefined, WMUX_PI_STATUS: '1' });
+      const factory = (await load()).default;
+      delete factory.config;
+      const before = fakePi(); factory(before.api);
+      expect(before.has('agent_start')).toBe(true);
+      const dir = path.join(home, '.pi', 'agent', 'extensions');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, 'wmux.js'), '// wmux-plugin-version: 5\n');
+      const after = fakePi(); factory(after.api);
+      expect(after.handlers.size).toBe(0);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  it.each([[false, false], [true, false], [false, true], [true, true]])('honors launch-local status=%s and instructions=%s without installed config', async (status, instructions) => {
+    await extensionWith({ WMUX_PI_STATUS: status ? '1' : '0', WMUX_PI_INSTRUCTIONS: instructions ? '1' : '0', WMUX_PI_REFERENCE: '/wmux/reference.md' });
+    const factory = (await load()).default;
+    delete factory.config;
+    const pi = fakePi();
+    factory(pi.api);
+    expect(pi.has('agent_start')).toBe(status);
+    expect(pi.has('before_agent_start')).toBe(instructions);
+  });
+
+  it('keeps native RPC status authoritative when scoped instructions are enabled', async () => {
+    await extensionWith({ WMUX_NATIVE_PI: SURFACE, WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/wmux/reference.md' });
+    const factory = (await load()).default;
+    delete factory.config;
+    const pi = fakePi();
+    factory(pi.api);
+    expect([...pi.handlers.keys()]).toEqual(['before_agent_start']);
+    const event = { systemPrompt: 'base' };
+    const result = await pi.handlers.get('before_agent_start')![0](event);
+    expect(result.systemPrompt).toContain('wmux_ask');
+    expect(result.systemPrompt).not.toContain('report-agent --blocked');
+  });
+
   it('is completely inert outside wmux', async () => {
     // pi loads global extensions for every session on the machine, including
     // ones started from a plain terminal. Registering handlers there would
@@ -103,6 +168,11 @@ describe('#231 pi extension: activation', () => {
     const pi = await extensionWith({ WMUX_NATIVE_PI: SURFACE, PI_IMAGE_PROTOCOL: undefined }, { instructions: 'rules', hooks: true });
     expect([...pi.handlers.keys()]).toEqual(['before_agent_start']);
     expect(process.env.PI_IMAGE_PROTOCOL).toBeUndefined();
+  });
+
+  it('does not turn a status-only installation into Native Pi instructions', async () => {
+    const pi = await extensionWith({ WMUX_NATIVE_PI: SURFACE, WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/reference.md' }, { instructions: '', hooks: true });
+    expect(pi.handlers.size).toBe(0);
   });
 
   it('enables iTerm2 images during extension loading inside wmux', async () => {

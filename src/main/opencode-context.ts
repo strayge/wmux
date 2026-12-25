@@ -24,9 +24,10 @@
  * reports, and from which events, is documented in those two files.
  */
 import * as fs from 'fs';
+import { writeIntegrationFile } from './integration-file';
 import * as path from 'path';
 import * as os from 'os';
-import { stripWmuxBlock, stripLegacyBlocks } from './claude-context';
+import { stripWmuxBlock, stripLegacyBlocks, hasIncompleteWmuxBlock } from './claude-context';
 import { injectWmuxBlock as spliceBlock, readRenderedInstructions } from './agent-instructions';
 import { isWmuxPluginFile, pluginNeedsUpdate } from './agent-plugin-file';
 
@@ -49,6 +50,7 @@ export { pluginNeedsUpdate };
  * line per launch to a file the agent reads every session.
  */
 export function injectWmuxBlock(rawExisting: string, wmuxBlock: string): string {
+  if (hasIncompleteWmuxBlock(rawExisting)) return rawExisting;
   return spliceBlock(rawExisting, wmuxBlock, stripLegacyBlocks);
 }
 
@@ -68,7 +70,7 @@ export function ensureOpencodeContext(): void {
     const existing = fs.existsSync(agentsPath) ? fs.readFileSync(agentsPath, 'utf-8') : '';
     const next = injectWmuxBlock(existing, wmuxBlock);
     if (next !== existing) {
-      fs.writeFileSync(agentsPath, next, 'utf-8');
+      writeIntegrationFile(agentsPath, next);
       console.log('[wmux] Updated wmux context in ~/.config/opencode/AGENTS.md');
     }
   } catch (err) {

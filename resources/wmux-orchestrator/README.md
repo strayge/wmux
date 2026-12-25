@@ -1,6 +1,8 @@
 # wmux-orchestrator
 
-Multi-agent task orchestration for Claude Code -- decompose complex dev tasks into parallel agents coordinated through dependency-aware waves, with real-time visibility across terminal panes.
+**Deprecated legacy plugin.** Bundled for reference; wmux no longer installs it
+and does not remove existing copies at startup. Do not install, repair or remove
+it automatically. The CLI's `wmux agent spawn` and sidebar orchestration remain supported.
 
 ## What it does
 
@@ -39,17 +41,13 @@ You: /wmux-orchestrator:orchestrate "Refactor the auth system"
   Phase 9   Summary -> commit / view diff / abort
 ```
 
-Each agent gets a strict file zone (allowed and excluded files), the previous wave's results, and a standardized result format. Hooks drive wave transitions automatically -- no polling, no daemon.
+Each agent gets a strict file zone, previous-wave results and a standardized
+result format. Independent wmux workers are monitored by result files; their
+processes can stay alive after finishing. Hooks alone do not advance those waves.
 
 ## Quick start
 
-Install the plugin:
-
-```
-/plugin install wmux-orchestrator
-```
-
-Run it:
+Only if the user already loaded this legacy plugin explicitly, run:
 
 ```
 /wmux-orchestrator:orchestrate "Refactor the auth system to use JWT tokens"
@@ -68,7 +66,7 @@ What happens next:
 2. You see the plan with agent assignments, file zones, and wave dependencies
 3. You approve, adjust, or cancel
 4. On approval, agents spawn across wmux panes (or as native subagents without wmux)
-5. A live markdown dashboard tracks progress per agent
+5. The wmux sidebar tracks state-file progress (text summaries without wmux)
 6. When all waves finish, the reviewer checks consistency, runs tests, and fixes minor issues
 7. You get a summary with options: commit, view diff, or abort
 
@@ -81,10 +79,10 @@ The plugin works in both environments. wmux provides the full experience; withou
 | Task decomposition      | Full analysis + wave planning      | Same                            |
 | Plan presentation       | Structured plan with approval      | Same                            |
 | Agent execution         | Visible panes via `wmux agent spawn` | Invisible native subagents    |
-| Real-time dashboard     | Live markdown pane                 | Text summary in terminal        |
+| Real-time dashboard     | Sidebar cockpit                    | Text summary in terminal        |
 | User intervention       | Focus any pane, type directly      | Not possible                    |
-| Wave transitions        | Automatic via hooks + wmux CLI     | Automatic via hooks + Agent tool|
-| Reviewer                | Dedicated pane                     | Native subagent                 |
+| Wave transitions        | Coordinator reads result files     | Coordinator handles Agent results |
+| Reviewer                | Reviewer skill                     | Reviewer skill                  |
 | Multi-agent visibility  | Watch all agents simultaneously    | Single spinner                  |
 
 ## Features
@@ -93,21 +91,22 @@ The plugin works in both environments. wmux provides the full experience; withou
 - **Strict file zones** -- each agent gets explicit allowed/excluded file lists to prevent conflicts
 - **Result chaining** -- each wave's agents receive the previous wave's results for context continuity
 - **Automated reviewer** -- checks type compatibility, import chains, orphaned exports; auto-fixes minor issues
-- **Live dashboard** -- markdown pane updated in real-time with per-agent status, tool use counts, and activity log
+- **Live dashboard** -- sidebar cockpit reads the orchestration state file
 - **Crash recovery** -- `SessionStart` hook detects interrupted orchestrations and offers to resume
 - **Decomposition patterns** -- built-in guide for layer-based, feature-based, component-based, and migration splits
 - **Graceful degradation** -- full functionality without wmux using Claude Code's native Agent tool
-- **Git worktree isolation** -- optional `--worktree` flag to isolate each agent in a separate worktree
+- **Isolation** -- file zones are instructions, not a sandbox; these scripts do not create per-agent worktrees
 
 ## Architecture
 
 The plugin uses three coordination layers:
 
 - **Skills** handle the intelligence: codebase analysis, task decomposition, plan presentation, and review. The orchestrator skill drives the main flow; the reviewer skill runs after all waves complete.
-- **Hooks** handle reactivity: `PostToolUse` tracks agent activity, `SubagentStop` triggers wave transitions, `SessionStart` handles crash recovery, `Stop` warns about active orchestrations.
+- **Hooks** track activity and native-subagent transitions, offer crash recovery and warn about active runs. Independent wmux workers still require coordinator monitoring.
 - **Scripts** handle wmux operations: spawning agents in panes, updating the dashboard, managing state, and collecting results.
 
-The shared coordination layer is a JSON state file in a temp directory (`/tmp/wmux-orch-{id}/`), written by scripts and read by skills. No daemon, no persistent process -- purely event-driven.
+Coordination uses `${TMPDIR}/wmux-orch-{id}/state.json` in the wmux host's temp
+directory. Scripts are short-lived; the coordinator polls wmux workers' result files.
 
 ## Plugin structure
 
@@ -147,9 +146,8 @@ wmux-orchestrator/
 ## Requirements
 
 - **Claude Code** -- the plugin runs inside Claude Code's plugin system
-- **bash** -- all scripts target bash (available on Windows via Git Bash/MSYS2, which Claude Code uses by default)
-- **Node.js** -- used by scripts for JSON state manipulation (always available since Claude Code runs on Node.js)
-- **wmux** (optional) -- required for the full multi-pane visual experience; without it, the plugin falls back to native Claude Code subagents
+- **bash and Node.js on PATH** -- macOS or Windows Git Bash/MSYS2; Claude's standalone install does not guarantee a `node` command
+- **wmux** (optional) -- local macOS/Windows multi-pane mode requires a reachable CLI and a live caller surface. WSL needs an already configured transport/runtime and paths readable by the worker host; Linux/SSH paths are not Windows paths. Do not start bridges automatically; otherwise use native subagents.
 
 ## Links
 

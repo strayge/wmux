@@ -10,6 +10,7 @@ import SplitPreviewOverlay from '../../src/renderer/components/SplitPane/SplitPr
 import SurfaceTabBar from '../../src/renderer/components/SplitPane/SurfaceTabBar';
 
 const store = create(() => ({
+  agentPreferences: { automaticStatus: false, piStatus: false, piInstructions: false, claudeStatus: false },
   activeWorkspaceId: 'ws-1', agentMeta: new Map(), agentStates: {}, agentDetections: {}, agentIdentities: {}, surfaceProgress: {},
   oscTitles: { 'surf-b': { title: 'osc must not reach a browser tab', at: 1 } },
   browserTitles: { 'surf-b': { title: 'Page Title', at: 1 } }, terminalPrefs: { oscTitleTabs: true },

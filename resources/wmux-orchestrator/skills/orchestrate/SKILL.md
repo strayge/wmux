@@ -9,37 +9,38 @@ You are the orchestrator. Your job is to decompose the user's task into parallel
 
 ## Phase 0: Resolve Plugin Root
 
-`CLAUDE_PLUGIN_ROOT` is set by Claude Code only inside hook execution, NOT in the main session's shell environment. You MUST resolve the plugin root path before running any scripts.
+This deprecated plugin is not installed or repaired by wmux. Use it only when
+explicitly loaded by the user. Resolve `PLUGIN_ROOT` from this loaded skill's
+location (`skills/orchestrate/SKILL.md` beneath the root), not the newest cache
+entry. If unknown, ask for the exact directory; do not install anything.
+`CLAUDE_PLUGIN_ROOT` from a hook is not necessarily in the main session's shell.
 
-Run this to find and export the plugin root:
+Set the resolved absolute path in every shell call that uses plugin scripts:
 
 ```bash
-PLUGIN_ROOT=$(find "$HOME/.claude/plugins/cache/wmux-orchestrator" -name "plugin.json" -path "*/.claude-plugin/*" 2>/dev/null | sort -V | tail -1 | sed 's|/.claude-plugin/plugin.json||')
-echo "PLUGIN_ROOT=$PLUGIN_ROOT"
-ls "$PLUGIN_ROOT/scripts/" | head -5
+PLUGIN_ROOT="/absolute/path/to/wmux-orchestrator"
 ```
-
-If the `find` returns empty, the plugin is not installed. Tell the user:
-> "wmux-orchestrator plugin not found. Install it with: `claude plugins install wmux-orchestrator@wmux-orchestrator`"
-
-**Store `PLUGIN_ROOT` and use it for ALL subsequent `bash` commands in this orchestration.** Every script reference below uses `$PLUGIN_ROOT` — you must prefix every bash command that references plugin scripts with the same export or pass the resolved path directly.
 
 ## Phase 1: Detect wmux
 
-Run the detection script:
+Probe the CLI:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/detect-wmux.sh"
+source "$PLUGIN_ROOT/scripts/wmux-resolve.sh"
+wmux ping
 ```
 
-Store the result as `WMUX_MODE`:
-- If output is `"available"` → `WMUX_MODE=wmux` — agents spawn in visible terminal panes via `wmux agent spawn`
-- If output is `"unavailable"` → `WMUX_MODE=degraded` — agents spawn as invisible Claude Code subagents via the Agent tool
+Use `WMUX_MODE=wmux` only for an exact `pong` and a live `WMUX_SURFACE_ID`
+caller verified with `wmux current-workspace`. A pipe filename or ping alone
+is not pane ownership. The legacy resolver falls back to `node "$WMUX_CLI"`;
+it requires a working Node/CLI/transport on this host. Do not start a bridge,
+change PATH globally or copy tokens to force detection.
+Otherwise set `WMUX_MODE=degraded` and use Claude Code's native Agent tool.
 
 **This decision is binding for the entire orchestration.** Do not switch modes mid-orchestration.
 
 If degraded, log to the user:
-> "wmux not detected. Running in degraded mode — agents will use Claude Code's native subagent system. Install wmux for the full multi-pane experience: https://wmux.org"
+> "wmux is unavailable to this session. Using Claude Code's native subagents."
 
 If wmux mode, log to the user:
 > "wmux detected. Agents will spawn in visible terminal panes."
@@ -226,7 +227,6 @@ Wave 3 (after Wave 2) — [description]
     Excluded files: [list]
 
 Options:
-  --worktree: Isolate each agent in a git worktree (default: no)
   --no-review: Skip the automated reviewer (default: review enabled)
 ```
 
@@ -392,7 +392,7 @@ The grid has **one cell per group** and one per ungrouped agent (Phase 4, "Pane 
 
 Every other pane in the workspace stays exactly where it was, so you do not need to clear the window before an orchestration. If you want a pane of your own next to the run, split it off the coordinator yourself.
 
-Before laying out wave N, `spawn-agents.sh` reaps the agents of waves 0..N-1 (see Phase 7), so their panes are gone and the coordinator has its full width back. One limitation: if you added a tab of your own to a worker pane, reaping closes only the agent's tab and that pane survives. The next wave then splits the coordinator's pane again and the coordinator gets 40% of 40%. Close the leftover pane by hand if that bothers you.
+Before laying out wave N, `spawn-agents.sh` reaps the agents of waves 0..N-1 (see Phase 7), so their panes are gone and the coordinator has its full width back. One limitation: if you added a tab of your own to a worker pane, reaping closes only the agent's tab and that pane survives. The next wave then splits the coordinator's pane again and the coordinator gets 40% of 40%. Do not close that surviving pane without the user's approval.
 
 ### 6e. Spawn Wave 1 agents
 
@@ -555,9 +555,8 @@ Then **close the remaining agents** so the coordinator gets its full width back:
 ```bash
 bash "$PLUGIN_ROOT/scripts/reap-wave.sh" "[orch-dir]" all
 ```
-Agents that were already reaped are skipped. Sweep for orphaned child processes too: anything the
-agents started that left their shell's process tree survives `agent kill` and can hold ports hostage
-for the next run.
+Agents already reaped are skipped. Inspect detached child processes too, but stop
+only processes this run owns; never kill an unrelated process because it holds a port.
 
 To abort a botched run and clear the cockpit: `update_state "[orch-dir]" ".status" aborted` — the
 sidebar only tracks the most recent *running* orchestration. Aborting does not close anything: the

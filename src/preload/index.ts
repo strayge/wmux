@@ -7,6 +7,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
   type AgentInventory, type PiQuestionPreviewApi,
   type ExplorerConflictAction, type ExplorerListError, type ExplorerTransferProgress, type ExplorerTransferStart,
 } from '../shared/types';
+import type { AgentPreferences, IntegrationFeature, IntegrationTarget, ProgramState } from '../shared/agent-integrations';
 import { createIdDispatcher } from '../shared/id-dispatcher';
 import type { PiNativeBridge, PiNativeBatch } from '../shared/pi-native-state';
 import type { BrowserViewApi, BrowserViewEvent } from '../shared/browser-view';
@@ -126,6 +127,13 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   } satisfies PiNativeBridge,
   pty: {
+    onAutomaticStatus: (callback: (report: { surfaceId: string; state: ProgramState | null }) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, report: Parameters<typeof callback>[0]) => callback(report);
+      ipcRenderer.on(IPC_CHANNELS.PTY_AUTOMATIC_STATUS, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.PTY_AUTOMATIC_STATUS, handler);
+    },
+    listAutomaticStatuses: (): Promise<Array<{ surfaceId: string; state: ProgramState }>> =>
+      ipcRenderer.invoke(IPC_CHANNELS.PTY_AUTOMATIC_STATUS_LIST),
     create: (options: { shell: string; cwd: string; env: Record<string, string>; surfaceId?: string; startupCommands?: string[]; piSessionFile?: string; cols?: number; rows?: number; conptyInheritCursor?: boolean }) =>
       ipcRenderer.invoke(IPC_CHANNELS.PTY_CREATE, options) as Promise<{ id: string; shell: string; launchShell: string; startupCommandsConsumed?: boolean; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean }>,
     write: (id: string, data: string) =>
@@ -328,11 +336,17 @@ contextBridge.exposeInMainWorld('wmux', {
       }
     },
   },
-  // What wmux may write into ~/.claude and ~/.config/opencode (issue #132).
-  // Separate from `settings` because setting it has side effects on disk.
   integration: {
-    get: (): Promise<unknown> => ipcRenderer.invoke('integration:get'),
-    set: (partial: unknown): Promise<unknown> => ipcRenderer.invoke('integration:set', partial),
+    inspect: (): Promise<IntegrationTarget[]> => ipcRenderer.invoke('integration:inspect'),
+    change: (id: string, feature: IntegrationFeature, install: boolean): Promise<boolean> =>
+      ipcRenderer.invoke('integration:change', id, feature, install),
+    configure: (key: keyof AgentPreferences, value: boolean): Promise<void> =>
+      ipcRenderer.invoke('integration:configure', key, value),
+    onPreferencesChanged: (callback: (prefs: AgentPreferences) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, prefs: AgentPreferences) => callback(prefs);
+      ipcRenderer.on(IPC_CHANNELS.AGENT_PREFERENCES_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENT_PREFERENCES_CHANGED, handler);
+    },
   },
   settings: {
     onUpdatePrefsChanged: (callback: (prefs: { autoCheck: boolean }) => void) => {

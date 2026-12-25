@@ -1,136 +1,149 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { localIntegrationEnabled, type AgentPreferences, type IntegrationTarget } from '../../../shared/agent-integrations';
+import type { AgentSessionProvider } from '../../../shared/types';
+import { RESTORE_PREFERENCE } from '../../hooks/claude-resume-command';
+import { useStore } from '../../store';
 import { useT } from '../../i18n';
-import type { TranslationKey } from '../../i18n';
 
-/**
- * Settings → General → Agent integration (issue #132).
- *
- * wmux writes into ~/.claude, ~/.config/opencode and ~/.kiro so coding agents drive
- * its browser panel, markdown views and sidebar. It used to do that silently on
- * every launch, which made deleting any of it pointless — the next launch put it
- * straight back. This panel is the "you can change your mind" half of the fix:
- * the first-launch dialog asks, and this is where the answer lives afterwards.
- *
- * State is read back from the main process rather than mirrored locally, for the
- * same reason the Explorer context-menu toggle above it does: the user can edit
- * or delete those files by hand at any moment, and a checkbox that confidently
- * reflects a cached preference rather than the disk is worse than no checkbox.
- */
-
-type Feature = 'instructions' | 'hooks' | 'orchestrator' | 'browserMcp';
-
-interface Consent {
-  decision: 'unset' | 'granted' | 'declined';
-  features: Record<Feature, boolean>;
-}
-
-/** What this panel sends back: a decision, or a single flipped checkbox. */
-interface ConsentPatch {
-  decision?: Consent['decision'];
-  features?: Partial<Record<Feature, boolean>>;
-}
-
-const FEATURES: Array<{ key: Feature; labelKey: TranslationKey; labelFallback: string; pathHint: string }> = [
-  {
-    key: 'instructions',
-    labelKey: 'settings.integration.instructions',
-    labelFallback: 'Agent instructions',
-    pathHint: '~/.claude/CLAUDE.md · ~/.config/opencode/AGENTS.md · ~/.kiro/steering/wmux.md · ~/.omp/agent/AGENTS.md · ~/.pi/agent/extensions/wmux/ · ~/.grok/rules/wmux.md · ~/.qwen/QWEN.md',
-  },
-  {
-    key: 'hooks',
-    labelKey: 'settings.integration.hooks',
-    labelFallback: 'Status hooks',
-    pathHint: '~/.claude/settings.json (Windows and running WSL distros) · ~/.pi/agent/extensions/wmux/ · ~/.grok/hooks/wmux.json · ~/.gemini/config/plugins/wmux/ · ~/.qwen/settings.json · %LOCALAPPDATA%\\hermes\\plugins\\wmux\\',
-  },
-  {
-    key: 'orchestrator',
-    labelKey: 'settings.integration.orchestrator',
-    labelFallback: 'Orchestrator plugin',
-    // OpenCode only since 2.12.0. The Claude Code plugin this also used to
-    // install is deprecated (issue #239) and is uninstalled whichever way this
-    // toggle is set, so naming ~/.claude/plugins/ here would promise a write
-    // that no longer happens — and the hint is the only place a user can see
-    // what a checkbox actually touches.
-    pathHint: '~/.config/opencode/plugin/',
-  },
-];
+const features = ['status', 'instructions'] as const;
+// Resume preferences don't depend on file inspection. Codex has no installer at all.
+const resumeAgents = {
+  claude: 'Claude Code', codex: 'Codex', pi: 'Pi', opencode: 'OpenCode',
+  omp: 'Oh My Pi', agy: 'Antigravity', qwen: 'Qwen Code',
+} satisfies Record<AgentSessionProvider, string>;
 
 export default function AgentIntegrationSettings() {
   const t = useT();
-  const [consent, setConsent] = useState<Consent | null>(null);
+  const prefs = useStore(s => s.agentPreferences);
+  const workspacePrefs = useStore(s => s.workspacePrefs);
+  const setWorkspacePrefs = useStore(s => s.setWorkspacePrefs);
+  const [targets, setTargets] = useState<IntegrationTarget[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
 
-  useEffect(() => {
-    let cancelled = false;
-    window.wmux?.integration?.get?.()
-      .then((c: unknown) => { if (!cancelled) setConsent(c as Consent); })
-      .catch(() => { /* main unreachable — leave the panel in its loading state */ });
-    return () => { cancelled = true; };
-  }, []);
-
-  // Trust what main reports back over what was requested: applying a change also
-  // adds or removes files, and a partial failure must leave the checkboxes
-  // showing what actually happened.
-  const push = async (partial: ConsentPatch) => {
-    setBusy(true);
+  const refresh = async () => {
+    setLoading(true);
+    setError('');
     try {
-      const next = await window.wmux?.integration?.set?.(partial);
-      if (next) setConsent(next as Consent);
+      setTargets(await window.wmux.integration.inspect());
     } catch {
-      /* leave the previous state visible rather than inventing one */
-    } finally {
-      setBusy(false);
-    }
+      setError(t('settings.agents.error'));
+    } finally { setLoading(false); }
+  };
+  useEffect(() => { void refresh(); }, []);
+
+  const run = async (action: () => Promise<boolean | void>) => {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      if (await action()) {
+        await refresh();
+        setNotice(t('settings.agents.restart'));
+      }
+    } catch (e) {
+      await refresh();
+      setError(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e));
+    } finally { setBusy(false); }
   };
 
-  const enabled = consent?.decision === 'granted';
+  const localSwitch = (key: keyof AgentPreferences, target?: IntegrationTarget) => {
+    const blocked = !prefs[key] && key !== 'automaticStatus' && (!target || !!target.localIssue);
+    const label = t(`settings.agents.${key}`);
+    return (
+      <label className="settings-row">
+        <span className="settings-label">
+          {label}
+          <span className="settings-hint">{t(`settings.agents.${key}.note`)}</span>
+        </span>
+        <input type="checkbox" className="settings-toggle" aria-label={target ? `${label} · ${target.name}` : label}
+          checked={prefs[key]} disabled={busy || blocked}
+          onChange={e => void run(() => window.wmux.integration.configure(key, e.target.checked))} />
+      </label>
+    );
+  };
+
+  const fileControls = (target: IntegrationTarget) => (
+    <div className="agent-config__files">
+      {features.map(feature => {
+        const entry = target[feature];
+        if (!entry) return null;
+        const state = entry.state === 'absent' && !target.available ? 'unavailable' : entry.state;
+        const install = state === 'absent';
+        const overlap = install && localIntegrationEnabled(prefs, target.id, feature);
+        const label = t(feature === 'status' ? 'settings.integration.hooks' : 'settings.integration.instructions');
+        const action = t(install ? 'settings.agents.install' : 'settings.agents.remove');
+        return (
+          <div className="settings-row" key={feature}>
+            <div className="settings-label">
+              {label}
+              {!install && <span className="settings-value"> · {t(`settings.agents.${state}`)}</span>}
+              {entry.detail && <span className="settings-hint">{entry.detail}</span>}
+              {state === 'conflict' && <>
+                {!entry.detail && entry.paths.map(file => <code key={file} dir="ltr">{file}</code>)}
+                <span className="settings-hint">{t('settings.agents.review')}</span>
+              </>}
+            </div>
+            {state !== 'conflict' && state !== 'unavailable' && (
+              <button className="settings-button" aria-label={`${action} ${target.name} · ${label}`}
+                disabled={loading || busy || overlap} onClick={() => void run(() => window.wmux.integration.change(target.id, feature, install))}>
+                {action}
+              </button>
+            )}
+          </div>
+        );
+      })}
+      {target.available && features.some(f => target[f]?.state === 'absent' && localIntegrationEnabled(prefs, target.id, f)) && (
+        <p className="settings-hint">{t(target.id === 'pi' ? 'settings.agents.piLocalActive' : 'settings.agents.localActive')}</p>
+      )}
+    </div>
+  );
+
+  const provider = (id: string, name: string, target?: IntegrationTarget) => {
+    const resume = Object.hasOwn(RESTORE_PREFERENCE, id) ? RESTORE_PREFERENCE[id as AgentSessionProvider] : undefined;
+    const states = features.map(f => target?.[f]?.state);
+    const state = (['conflict', 'pending', 'legacy', 'installed'] as const).find(s => states.includes(s));
+    const local = localIntegrationEnabled(prefs, id, 'status');
+    const summary = state ? t(`settings.agents.${state}`) : local && !target?.localIssue ? t('settings.agents.localOnly') : '';
+    const localBlocker = id === 'pi' ? state : target?.status?.state;
+    return (
+      <details className="agent-config__target" key={id}>
+        <summary>{name}{summary && <span className="settings-value">{summary}</span>}</summary>
+        <div className="agent-config__options">
+          {id === 'claude' && localSwitch('claudeStatus', target)}
+          {id === 'pi' && localSwitch('piStatus', target)}
+          {id === 'pi' && localSwitch('piInstructions', target)}
+          {target?.localIssue && <p className="settings-hint">
+            {localBlocker === 'installed' || localBlocker === 'legacy' ? t('settings.agents.persistentActive') : target.localIssue}
+          </p>}
+          {resume && (
+            <label className="settings-row">
+              <span className="settings-label">
+                {t('settings.agents.resume')}
+                <span className="settings-hint">{t(`settings.workspacePanel.${resume}Hint`)}</span>
+              </span>
+              <input type="checkbox" className="settings-toggle" aria-label={`${t('settings.agents.resume')} · ${name}`}
+                checked={workspacePrefs[resume]} onChange={e => setWorkspacePrefs({ [resume]: e.target.checked })} />
+            </label>
+          )}
+          {target && fileControls(target)}
+        </div>
+      </details>
+    );
+  };
 
   return (
-    <>
-      <div className="settings-divider" />
-      <h3 className="settings-section-title">
-        {t('settings.integration.section', 'Agent integration')}
-      </h3>
-
+    <div className="settings-section agent-config" aria-busy={busy || loading}>
+      {localSwitch('automaticStatus')}
       <div className="settings-row">
-        <label className="settings-label">
-          {t('settings.integration.enable', 'Let wmux configure Claude Code, OpenCode, Kiro, omp, pi and Grok')}
-        </label>
-        <input
-          type="checkbox"
-          className="settings-toggle"
-          checked={enabled}
-          disabled={busy || consent === null}
-          onChange={(e) => push({ decision: e.target.checked ? 'granted' : 'declined' })}
-        />
+        <h3 className="settings-section-title">{t('settings.tab.agents')}</h3>
+        <button className="settings-button" disabled={busy || loading} onClick={() => { setNotice(''); void refresh(); }}>{t('settings.inventory.refresh')}</button>
       </div>
-
-      <p className="settings-hint">
-        {t(
-          'settings.integration.hint',
-          'wmux edits files in your home directory so coding agents can drive its browser panel, markdown views and sidebar status. Turning something off here also removes what it wrote.',
-        )}
-      </p>
-
-      {FEATURES.map((f) => (
-        <div className="settings-row" key={f.key}>
-          <label className="settings-label">
-            {t(f.labelKey, f.labelFallback)}
-            <span className="settings-hint" style={{ display: 'block', opacity: 0.65 }}>{f.pathHint}</span>
-          </label>
-          <input
-            type="checkbox"
-            className="settings-toggle"
-            checked={!!consent?.features?.[f.key] && enabled}
-            // Sub-features of an integration that is off are not merely
-            // unchecked, they are meaningless — disable them rather than let
-            // one be ticked while nothing it controls can run.
-            disabled={busy || !enabled}
-            onChange={(e) => push({ features: { [f.key]: e.target.checked } })}
-          />
-        </div>
-      ))}
-    </>
+      {Object.entries(resumeAgents).map(([id, name]) => provider(id, name, targets.find(item => item.id === id)))}
+      {targets.filter(target => !Object.hasOwn(resumeAgents, target.id)).map(target => provider(target.id, target.name, target))}
+      {(error || notice) && <p className="agent-config__result" role={error ? 'alert' : 'status'}>{error || notice}</p>}
+    </div>
   );
 }

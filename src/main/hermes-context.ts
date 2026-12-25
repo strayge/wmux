@@ -13,7 +13,7 @@
  * ── Where ────────────────────────────────────────────────────────────────────
  *
  * `<HERMES_HOME>/plugins/wmux/`, and `<HERMES_HOME>/profiles/<name>/plugins/wmux/`
- * for every named profile (each profile loads only its own plugins) — a
+ * for the explicitly selected profile only (never during startup) — a
  * directory of wmux's own, so nothing the user wrote is parsed or rewritten.
  * HERMES_HOME is honoured only when absolute; the default is
  * `%LOCALAPPDATA%\hermes` on Windows and `~/.hermes` elsewhere, matching
@@ -34,20 +34,20 @@
  * Hermes plugins are opt-in, and Hermes pins an enabled plugin's contents when
  * it admits it: a plugin whose files changed is not loaded again until
  * `hermes plugins enable` admits the new contents. So wmux runs Hermes's own
- * `hermes -p <profile> plugins enable wmux --no-allow-tool-override` after every
- * change to the files, and whenever `plugins.enabled` does not name it.
+ * `hermes -p <profile> plugins enable wmux --no-allow-tool-override` on each
+ * explicit install, including retries after failed admission of changed files.
  *
  * wmux never edits config.yaml itself: both changes go through Hermes's own CLI
  * (`plugins enable`, `config set`), resolved by absolute path inside the Hermes
  * home so a PATH entry cannot shadow it. Without that binary the plugin is
- * installed but idle and the log says what to run.
+ * installed but idle; the explicit action fails and leaves removable files.
  *
  * `plugins.disabled` naming `wmux` (the user ran `hermes plugins disable wmux`)
  * is respected: the files stay current, but wmux enables nothing there.
  *
- * Removal deletes the plugin files wmux can prove are its own (the version
- * marker) and takes the routing names back out of `client_env_passthrough`.
- * The `wmux` entry left in `plugins.enabled` names nothing and is ignored.
+ * Removal rechecks the plugin files after removing only receipt-backed routing names from
+ * `client_env_passthrough`. Other routing names and user config remain, including
+ * `plugins.enabled`, `plugins.disabled` and Hermes's plugin admission metadata.
  *
  * Nothing is written unless the Hermes home exists: creating it on a machine
  * that never ran Hermes would be the #132 mistake.
@@ -61,7 +61,16 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { spawn } from 'child_process';
-import { isWmuxPluginFile, pluginNeedsUpdate } from './agent-plugin-file';
+import { readIntegrationFile } from './integration-file';
+const isWmuxPluginFile = (content: string): boolean => /^# wmux-plugin-version:[ \t]*\S+[ \t]*\r?$/m.test(content);
+const pluginNeedsUpdate = (source: string, target: string | null): boolean => target === null || (isWmuxPluginFile(target) && source !== target);
+import { loadSettings, saveSetting } from './settings-store';
+
+const ROUTING_RECEIPTS = 'hermesIntegrationRouting';
+function routingReceipts(): Record<string, string[]> {
+  const value = loadSettings()[ROUTING_RECEIPTS];
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string[]> : {};
+}
 
 const PLUGIN_FILES = ['plugin.yaml', '__init__.py'] as const;
 
@@ -94,11 +103,6 @@ export function getHermesHome(env: NodeJS.ProcessEnv = process.env, home = os.ho
   return override && path.isAbsolute(override) ? path.normalize(override) : defaultHermesHome(env, home);
 }
 
-/** Every home wmux may have written into (current and default), for removal. */
-function hermesHomes(env: NodeJS.ProcessEnv, home: string): string[] {
-  return [...new Set([getHermesHome(env, home), defaultHermesHome(env, home)])];
-}
-
 export function getHermesPluginDir(hermesHome = getHermesHome()): string {
   return path.join(hermesHome, 'plugins', 'wmux');
 }
@@ -118,11 +122,19 @@ export function hermesProfiles(hermesHome: string): HermesProfile[] {
   const out: HermesProfile[] = [{ name: 'default', dir: hermesHome }];
   let names: string[] = [];
   try { names = fs.readdirSync(path.join(hermesHome, 'profiles')); } catch { /* none */ }
+  const seen = new Set<string>();
+  try { seen.add(fs.realpathSync(hermesHome)); } catch { return out; }
   for (const name of names.sort()) {
     const dir = path.join(hermesHome, 'profiles', name);
-    if (name !== 'default' && PROFILE_NAME_RE.test(name) && isFile(path.join(dir, 'config.yaml'))) {
+    if (name === 'default' || !PROFILE_NAME_RE.test(name) || !isFile(path.join(dir, 'config.yaml'))) continue;
+    try {
+      // A linked profile can target the root or another profile, unlike its CLI name.
+      if (!fs.lstatSync(dir).isDirectory()) continue;
+      const real = fs.realpathSync(dir);
+      if (seen.has(real)) continue;
+      seen.add(real);
       out.push({ name, dir });
-    }
+    } catch { /* profile disappeared */ }
   }
   return out;
 }
@@ -289,9 +301,22 @@ async function updatePassthrough(
     return false;
   }
   const next = [...current.filter((n) => !drop.includes(n)), ...add.filter((n) => !current.includes(n))];
-  if (next.length === current.length && next.every((n, i) => n === current[i])) return true;
+  if (next.length === current.length && next.every((n, i) => n === current[i])) {
+    if (drop.length) {
+      const receipts = routingReceipts();
+      delete receipts[`${hermesHome}:${profile}`];
+      if (!saveSetting(ROUTING_RECEIPTS, receipts)) throw new Error('Could not save Hermes routing ownership receipt');
+    }
+    return true;
+  }
   const set = await run(hermesHome, profile, ['config', 'set', PASSTHROUGH_KEY, JSON.stringify(next)]);
-  return !!set && set.code === 0;
+  if (!set || set.code !== 0) return false;
+  const receipts = routingReceipts();
+  const key = `${hermesHome}:${profile}`;
+  if (add.length) receipts[key] = [...new Set([...(receipts[key] ?? []), ...add.filter(name => !current.includes(name))])];
+  if (drop.length) delete receipts[key];
+  if (!saveSetting(ROUTING_RECEIPTS, receipts)) throw new Error('Could not save Hermes routing ownership receipt');
+  return true;
 }
 
 export interface HermesPluginOptions {
@@ -300,6 +325,8 @@ export interface HermesPluginOptions {
   srcDir?: string;
   /** Test seam: replaces every call to Hermes's own CLI. */
   run?: HermesRunner;
+  /** Explicit inventory actions select exactly one profile. */
+  profile?: string;
 }
 
 /** Install (or update) the plugin into one profile and make Hermes load it. */
@@ -313,8 +340,7 @@ async function ensureInProfile(
   }
   fs.mkdirSync(dir, { recursive: true });
   let changed = false;
-  // PLUGIN_FILES puts the marker file last, so a half-finished install is
-  // still one the next launch recognises and completes.
+  // The marker is written last so an interrupted copy cannot look complete.
   for (const [name, src] of sources) {
     const target = path.join(dir, name);
     if (pluginNeedsUpdate(src, readOrNull(target))) {
@@ -322,11 +348,7 @@ async function ensureInProfile(
       changed = true;
     }
   }
-  if (changed) {
-    // Bytecode of the previous version must not outlive it.
-    fs.rmSync(path.join(dir, '__pycache__'), { recursive: true, force: true });
-    console.log('[wmux] Installed the wmux Hermes plugin to', dir);
-  }
+  if (changed) console.log('[wmux] Installed the wmux Hermes plugin to', dir);
 
   const config = readOrNull(path.join(profile.dir, 'config.yaml')) ?? '';
   // A user who ran `hermes plugins disable wmux` meant it: never undo that.
@@ -336,70 +358,56 @@ async function ensureInProfile(
   }
   if (!hermesConfigRoutesPanes(config)) {
     const ok = await updatePassthrough(run, hermesHome, profile.name, HERMES_ROUTING_ENV, []);
-    if (!ok) console.warn(`[wmux] Add ${HERMES_ROUTING_ENV.join(', ')} to ${PASSTHROUGH_KEY} in Hermes profile ${profile.name}`);
+    if (!ok) throw new Error(`Could not configure Hermes routing in profile ${profile.name}; managed files remain removable`);
   }
-  // Re-admit after every change: Hermes does not load an enabled plugin whose
-  // files differ from what `plugins enable` admitted.
-  if (changed || !hermesConfigEnablesWmux(config)) {
-    const res = await run(hermesHome, profile.name, ['plugins', 'enable', 'wmux', '--no-allow-tool-override']);
-    if (res === null) console.warn('[wmux] Hermes plugin installed; run `hermes plugins enable wmux` to turn it on');
-    else if (res.code === 0) console.log(`[wmux] Enabled the wmux Hermes plugin in profile ${profile.name}`);
-    else console.warn(`[wmux] hermes -p ${profile.name} plugins enable wmux exited ${res.code}`);
-  }
+  // Explicit actions re-admit even unchanged files: a previous enable may have
+  // failed after writing files while plugins.enabled still named the old copy.
+  const res = await run(hermesHome, profile.name, ['plugins', 'enable', 'wmux', '--no-allow-tool-override']);
+  if (!res || res.code !== 0) throw new Error(`Hermes profile ${profile.name} plugin enable failed (${res?.code ?? 'CLI unavailable'}); managed files remain removable`);
+  console.log(`[wmux] Enabled the wmux Hermes plugin in profile ${profile.name}`);
 }
 
-/** Install (or update) the plugin in every Hermes profile and make Hermes load it. */
+/** An explicit inventory action selects one profile; an omitted profile changes nothing. */
 export async function ensureHermesPlugin(opts: HermesPluginOptions = {}): Promise<void> {
   const env = opts.env ?? process.env;
   const hermesHome = getHermesHome(env, opts.home ?? os.homedir());
-  try {
-    if (!isDirectory(hermesHome)) return;
-    const srcDir = opts.srcDir ?? getPluginSrcDir();
-    const sources = PLUGIN_FILES.map((name) => [name, readOrNull(path.join(srcDir, name))] as const);
-    if (sources.some(([, src]) => src === null)) {
-      console.warn('[wmux] Hermes plugin source not found at', srcDir);
-      return;
-    }
-    // One profile at a time: each step runs Hermes's CLI, which takes a lock on
-    // the shared install.
-    for (const profile of hermesProfiles(hermesHome)) {
-      try {
-        await ensureInProfile(hermesHome, profile, sources as ReadonlyArray<readonly [string, string]>, opts.run ?? runHermes);
-      } catch (err) {
-        console.warn(`[wmux] Failed to install the Hermes plugin in profile ${profile.name}:`, err);
-      }
-    }
-  } catch (err) {
-    console.warn('[wmux] Failed to install Hermes plugin:', err);
+  if (!opts.profile || !isDirectory(hermesHome)) return;
+  const profile = hermesProfiles(hermesHome).find(p => p.name === opts.profile);
+  if (!profile) return;
+  const srcDir = opts.srcDir ?? getPluginSrcDir();
+  const sources = PLUGIN_FILES.map((name) => [name, readOrNull(path.join(srcDir, name))] as const);
+  if (sources.some(([, src]) => src === null)) {
+    console.warn('[wmux] Hermes plugin source not found at', srcDir);
+    return;
   }
+  await ensureInProfile(hermesHome, profile, sources as ReadonlyArray<readonly [string, string]>, opts.run ?? runHermes);
 }
 
 /** Take the plugin back, only from directories wmux can prove are its own. */
 export async function removeHermesPlugin(opts: Omit<HermesPluginOptions, 'srcDir'> = {}): Promise<void> {
   const run = opts.run ?? runHermes;
-  for (const hermesHome of hermesHomes(opts.env ?? process.env, opts.home ?? os.homedir())) {
-    if (!isDirectory(hermesHome)) continue;
-    for (const profile of hermesProfiles(hermesHome)) {
-      try {
-        const dir = getHermesPluginDir(profile.dir);
-        if (isDirectory(dir) && ownsPluginDir(dir) && fs.readdirSync(dir).length > 0) {
-          for (const name of PLUGIN_FILES) {
-            const file = path.join(dir, name);
-            const content = readOrNull(file);
-            if (content !== null && isWmuxPluginFile(content)) fs.unlinkSync(file);
-          }
-          fs.rmSync(path.join(dir, '__pycache__'), { recursive: true, force: true });
-          if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-          console.log('[wmux] Removed the wmux Hermes plugin from', dir);
-        }
-        const config = readOrNull(path.join(profile.dir, 'config.yaml')) ?? '';
-        const listed = hermesConfigList(config, 'terminal', 'client_env_passthrough') ?? [];
-        if (HERMES_ROUTING_ENV.some((n) => listed.includes(n))) {
-          await updatePassthrough(run, hermesHome, profile.name, [], HERMES_ROUTING_ENV);
-        }
-      } catch (err) {
-        console.warn(`[wmux] Failed to remove the Hermes plugin from profile ${profile.name}:`, err);
-      }
+  const hermesHome = getHermesHome(opts.env ?? process.env, opts.home ?? os.homedir());
+  if (!opts.profile || !isDirectory(hermesHome)) return;
+  const profile = hermesProfiles(hermesHome).find(p => p.name === opts.profile);
+  if (!profile) return;
+  try {
+    const dir = getHermesPluginDir(profile.dir);
+    const files = PLUGIN_FILES.map(name => path.join(dir, name));
+    const before = files.map(file => readIntegrationFile(file));
+    const ownedRouting = routingReceipts()[`${hermesHome}:${profile.name}`] ?? [];
+    if (ownedRouting.length && !await updatePassthrough(run, hermesHome, profile.name, [], ownedRouting)) {
+      throw new Error('Could not remove owned Hermes routing entries; managed plugin files retained');
     }
+    if (files.some((file, i) => readIntegrationFile(file) !== before[i])) throw new Error('Hermes files changed during removal');
+    if (isDirectory(dir) && ownsPluginDir(dir) && fs.readdirSync(dir).length > 0) {
+      files.forEach((file, i) => {
+        const content = before[i];
+        if (content && isWmuxPluginFile(content)) fs.unlinkSync(file);
+      });
+      if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      console.log('[wmux] Removed the wmux Hermes plugin from', dir);
+    }
+  } catch (err) {
+    throw new Error(`Failed to remove Hermes integration from profile ${profile.name}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
   }
 }

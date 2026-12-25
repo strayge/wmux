@@ -6,20 +6,15 @@ import path from 'node:path';
 import {
   HERMES_ROUTING_ENV,
   defaultHermesHome,
-  ensureHermesPlugin,
   findHermesExecutable,
   getHermesHome,
-  getHermesPluginDir,
   hermesConfigDisablesWmux,
   hermesConfigEnablesWmux,
   hermesConfigList,
   hermesConfigRoutesPanes,
   hermesProfiles,
   parseHermesListOutput,
-  removeHermesPlugin,
-  type HermesRunner,
 } from '../../src/main/hermes-context';
-import { INTEGRATION_CONSENT_DETAIL } from '../../src/main/agent-integration';
 import { identifyAgentCommand } from '../../src/main/agent-argv';
 import { isFileEditTool } from '../../src/shared/agent-tools';
 
@@ -28,33 +23,15 @@ const ROUTED = `terminal:\n  client_env_passthrough: [${HERMES_ROUTING_ENV.join(
 
 let home: string;
 let hermesHome: string;
-let env: NodeJS.ProcessEnv;
-let calls: Array<{ profile: string; args: string[] }>;
-/** What the fake `hermes config get` prints, per profile. */
-let passthroughOut: Record<string, string>;
-
-const run: HermesRunner = async (_home, profile, args) => {
-  calls.push({ profile, args });
-  if (args[0] === 'config' && args[1] === 'get') return { code: 0, stdout: passthroughOut[profile] ?? '[]\n' };
-  return { code: 0, stdout: '' };
-};
-const callsOf = (kind: string) => calls.filter((c) => `${c.args[0]} ${c.args[1]}` === kind);
-
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-hermes-'));
   hermesHome = path.join(home, 'hermes-home');
-  env = { HERMES_HOME: hermesHome };
-  calls = [];
-  passthroughOut = {};
 });
 afterEach(() => { fs.rmSync(home, { recursive: true, force: true }); });
-
-const pluginFile = (name: string, dir = hermesHome) => path.join(getHermesPluginDir(dir), name);
 const writeConfig = (yaml: string, dir = hermesHome) => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'config.yaml'), yaml);
 };
-const install = () => ensureHermesPlugin({ env, home, srcDir: SRC, run });
 
 describe('Hermes home and profiles', () => {
   it('defaults to %LOCALAPPDATA%\\hermes on Windows and ~/.hermes elsewhere', () => {
@@ -72,115 +49,6 @@ describe('Hermes home and profiles', () => {
     writeConfig('', path.join(hermesHome, 'profiles', 'work'));
     fs.mkdirSync(path.join(hermesHome, 'profiles', 'half-made'), { recursive: true });
     expect(hermesProfiles(hermesHome).map((p) => p.name)).toEqual(['default', 'work']);
-  });
-});
-
-describe('Hermes plugin install', () => {
-  it('is named in the consent prompt, with the config it changes (#132)', () => {
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('plugins\\wmux\\');
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('hermes plugins enable wmux');
-    expect(INTEGRATION_CONSENT_DETAIL).toContain('client_env_passthrough');
-  });
-
-  it('writes nothing where Hermes has never run (#132)', async () => {
-    await install();
-    expect(fs.existsSync(hermesHome)).toBe(false);
-    expect(calls).toEqual([]);
-  });
-
-  it('installs into every profile, routes panes and enables the plugin there', async () => {
-    writeConfig('model: x\n');
-    const work = path.join(hermesHome, 'profiles', 'work');
-    writeConfig('model: y\n', work);
-    await install();
-    for (const dir of [hermesHome, work]) {
-      for (const name of ['plugin.yaml', '__init__.py']) {
-        expect(fs.readFileSync(pluginFile(name, dir), 'utf-8')).toBe(fs.readFileSync(path.join(SRC, name), 'utf-8'));
-      }
-    }
-    expect(callsOf('config set').map((c) => [c.profile, JSON.parse(c.args[3])]))
-      .toEqual([['default', [...HERMES_ROUTING_ENV]], ['work', [...HERMES_ROUTING_ENV]]]);
-    expect(callsOf('plugins enable').map((c) => c.profile)).toEqual(['default', 'work']);
-    expect(callsOf('plugins enable')[0].args).toEqual(['plugins', 'enable', 'wmux', '--no-allow-tool-override']);
-  });
-
-  it('keeps the user\'s own passthrough names when adding wmux\'s', async () => {
-    writeConfig('terminal:\n  client_env_passthrough: [GEM_HOME]\n');
-    passthroughOut.default = '- GEM_HOME\n';
-    await install();
-    expect(JSON.parse(callsOf('config set')[0].args[3])).toEqual(['GEM_HOME', ...HERMES_ROUTING_ENV]);
-  });
-
-  it('never touches config.yaml itself', async () => {
-    writeConfig('model: x\n');
-    await install();
-    expect(fs.readFileSync(path.join(hermesHome, 'config.yaml'), 'utf-8')).toBe('model: x\n');
-  });
-
-  it('calls Hermes for nothing once installed, routed and enabled', async () => {
-    writeConfig(`${ROUTED}plugins:\n  enabled:\n    - wmux\n`);
-    await install();
-    calls = [];
-    await install();
-    expect(calls).toEqual([]);
-  });
-
-  // Hermes pins an admitted plugin's contents: an update that is not
-  // re-enabled is never loaded again.
-  it('re-enables after updating the plugin files, even when already enabled', async () => {
-    writeConfig(`${ROUTED}plugins:\n  enabled: [wmux]\n`);
-    fs.mkdirSync(getHermesPluginDir(hermesHome), { recursive: true });
-    for (const name of ['plugin.yaml', '__init__.py']) {
-      fs.writeFileSync(pluginFile(name), '# wmux-plugin-version: 0\n');
-    }
-    fs.mkdirSync(pluginFile('__pycache__'));
-    await install();
-    expect(callsOf('plugins enable').map((c) => c.profile)).toEqual(['default']);
-    expect(fs.existsSync(pluginFile('__pycache__'))).toBe(false);
-  });
-
-  it('respects a plugin the user disabled in Hermes', async () => {
-    writeConfig('plugins:\n  enabled: []\n  disabled:\n    - wmux\n');
-    await install();
-    expect(calls).toEqual([]);
-  });
-
-  it('leaves a same-named plugin of the user alone', async () => {
-    const dir = getHermesPluginDir(hermesHome);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, '__init__.py'), 'def register(ctx): pass\n');
-    await install();
-    await removeHermesPlugin({ env, home, run });
-    expect(fs.readFileSync(path.join(dir, '__init__.py'), 'utf-8')).toBe('def register(ctx): pass\n');
-    expect(calls).toEqual([]);
-  });
-
-  it('completes and removes an install interrupted after plugin.yaml', async () => {
-    fs.mkdirSync(getHermesPluginDir(hermesHome), { recursive: true });
-    fs.copyFileSync(path.join(SRC, 'plugin.yaml'), pluginFile('plugin.yaml'));
-    await removeHermesPlugin({ env, home, run });
-    expect(fs.existsSync(getHermesPluginDir(hermesHome))).toBe(false);
-    fs.mkdirSync(getHermesPluginDir(hermesHome), { recursive: true });
-    fs.copyFileSync(path.join(SRC, 'plugin.yaml'), pluginFile('plugin.yaml'));
-    await install();
-    expect(fs.existsSync(pluginFile('__init__.py'))).toBe(true);
-  });
-
-  it('removes everything it wrote, and only its own passthrough names', async () => {
-    writeConfig('model: x\n');
-    await install();
-    writeConfig(`terminal:\n  client_env_passthrough: [GEM_HOME, ${HERMES_ROUTING_ENV.join(', ')}]\n`);
-    passthroughOut.default = ['GEM_HOME', ...HERMES_ROUTING_ENV].map((n) => `  - ${n}`).join('\n');
-    calls = [];
-    await removeHermesPlugin({ env, home, run });
-    expect(fs.existsSync(getHermesPluginDir(hermesHome))).toBe(false);
-    expect(JSON.parse(callsOf('config set')[0].args[3])).toEqual(['GEM_HOME']);
-  });
-
-  it('leaves passthrough alone on removal when wmux never added to it', async () => {
-    writeConfig('terminal:\n  client_env_passthrough: [GEM_HOME]\n');
-    await removeHermesPlugin({ env, home, run });
-    expect(calls).toEqual([]);
   });
 });
 

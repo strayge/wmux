@@ -1,0 +1,5 @@
+{
+  "name": "wmux-claude-status",
+  "version": "1.0.0",
+  "description": "Report Claude Code activity and conversation identity to this wmux pane."
+}

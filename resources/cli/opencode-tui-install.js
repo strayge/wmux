@@ -28,15 +28,17 @@ const path_1 = __importDefault(require("path"));
  * original by a test: two answers to "is this ours?" is the bug that file
  * exists to prevent.
  */
-exports.TUI_PLUGIN_VERSION_RE = /wmux-plugin-version:\s*(\S+)/;
+exports.TUI_PLUGIN_VERSION_RE = /^\/\/ wmux-plugin-version:[ \t]*(\S+)[ \t]*\r?$/m;
 /**
  * Pure: compare embedded version markers to decide whether to re-install.
  * Semantics are `pluginNeedsUpdate`'s: an unversioned SOURCE always
- * reinstalls (fail safe), and an unmarked TARGET at our own path is replaced.
+ * reinstalls an owned target; an unmarked TARGET is never replaced.
  */
 function tuiNeedsUpdate(src, target) {
     if (target === null)
         return true;
+    if (!isWmuxTuiFile(target))
+        return false;
     const s = src.match(exports.TUI_PLUGIN_VERSION_RE)?.[1];
     const t = target.match(exports.TUI_PLUGIN_VERSION_RE)?.[1];
     if (s === undefined)
@@ -76,6 +78,20 @@ const ENTRY_SRC = 'wmux-tui.js';
 const CORE_SRC = 'wmux-tui-core.js';
 const ENTRY_DST = 'tui.js';
 const CORE_DST = 'core.js';
+/** Don't follow links or mistake a version marker in an edited copy for ownership. */
+function targetFile(dir, name) {
+    const file = path_1.default.join(dir, name);
+    for (const part of [path_1.default.dirname(dir), dir, file]) {
+        if (fs_1.default.lstatSync(part, { throwIfNoEntry: false })?.isSymbolicLink())
+            throw new Error(`Refusing symlink: ${part}`);
+    }
+    const stat = fs_1.default.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat)
+        return null;
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024)
+        throw new Error(`Invalid plugin file: ${file}`);
+    return fs_1.default.readFileSync(file, 'utf8');
+}
 /**
  * Write `<config>/plugins/wmux-cli/{tui,core}.js`.
  *
@@ -92,9 +108,14 @@ function installOpencodeTui(opts) {
     const entrySrc = fs_1.default.readFileSync(path_1.default.join(opts.sourceDir, ENTRY_SRC), 'utf-8');
     const coreSrc = fs_1.default.readFileSync(path_1.default.join(opts.sourceDir, CORE_SRC), 'utf-8');
     const entryPath = path_1.default.join(dir, ENTRY_DST);
-    const target = fs_1.default.existsSync(entryPath) ? fs_1.default.readFileSync(entryPath, 'utf-8') : null;
+    const target = targetFile(dir, ENTRY_DST);
     const version = entrySrc.match(exports.TUI_PLUGIN_VERSION_RE)?.[1] ?? null;
-    if (!tuiNeedsUpdate(entrySrc, target))
+    const coreTarget = targetFile(dir, CORE_DST);
+    if ((target !== null && (!isWmuxTuiFile(target) || target.replace(exports.TUI_PLUGIN_VERSION_RE, '') !== entrySrc.replace(exports.TUI_PLUGIN_VERSION_RE, ''))) ||
+        (coreTarget !== null && coreTarget !== coreSrc)) {
+        throw new Error(`Refusing to overwrite an unowned OpenCode TUI file in ${dir}`);
+    }
+    if (!tuiNeedsUpdate(entrySrc, target) && coreTarget === coreSrc)
         return { status: 'current', dir, version };
     fs_1.default.mkdirSync(dir, { recursive: true });
     fs_1.default.writeFileSync(path_1.default.join(dir, CORE_DST), coreSrc, 'utf-8');
@@ -108,15 +129,17 @@ function installOpencodeTui(opts) {
  */
 function removeOpencodeTui(opts) {
     const dir = path_1.default.join(opts.configDir, 'plugins', 'wmux-cli');
-    const entryPath = path_1.default.join(dir, ENTRY_DST);
-    if (!fs_1.default.existsSync(entryPath))
+    const entry = targetFile(dir, ENTRY_DST);
+    if (entry === null)
         return { status: 'absent', dir };
-    if (!isWmuxTuiFile(fs_1.default.readFileSync(entryPath, 'utf-8')))
+    const source = opts.sourceDir ?? opencodePluginSourceDir(__dirname);
+    const core = targetFile(dir, CORE_DST);
+    if (!source || entry !== fs_1.default.readFileSync(path_1.default.join(source, ENTRY_SRC), 'utf8') ||
+        (core !== null && core !== fs_1.default.readFileSync(path_1.default.join(source, CORE_SRC), 'utf8')))
         return { status: 'foreign', dir };
-    fs_1.default.unlinkSync(entryPath);
-    const corePath = path_1.default.join(dir, CORE_DST);
-    if (fs_1.default.existsSync(corePath))
-        fs_1.default.unlinkSync(corePath);
+    fs_1.default.unlinkSync(path_1.default.join(dir, ENTRY_DST));
+    if (core !== null)
+        fs_1.default.unlinkSync(path_1.default.join(dir, CORE_DST));
     try {
         fs_1.default.rmdirSync(dir);
     }

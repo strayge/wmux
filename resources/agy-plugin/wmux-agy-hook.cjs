@@ -1,8 +1,8 @@
-// wmux-plugin-version: 1
+// wmux-plugin-version: 2
 // wmux plugin for the Antigravity CLI (agy) — tells wmux which conversation
 // each pane holds, so a restored tab can reopen it with `agy --conversation`.
-// Auto-installed by wmux to ~/.gemini/config/plugins/wmux/. Does nothing outside
-// a wmux pane.
+// Optional installation from Settings → Agents to ~/.gemini/config/plugins/wmux/.
+// Does nothing outside a wmux pane.
 //
 // agy runs it as `node wmux-agy-hook.cjs <Event>` from this directory (a hook's
 // working directory is the folder holding its hooks.json). The command carries

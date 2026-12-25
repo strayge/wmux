@@ -7,24 +7,26 @@
  */
 
 /**
- * `// wmux-plugin-version: N` anywhere in the file.
+ * A standalone `// wmux-plugin-version: N` line.
  *
  * Compared VERBATIM, never numerically: the marker is a source-level identity,
  * not an ordering. A downgrade has to reinstall too, and a marker that is not a
  * number at all (a branch name, a hash) must still work.
  */
-export const PLUGIN_VERSION_RE = /wmux-plugin-version:\s*(\S+)/;
+export const PLUGIN_VERSION_RE = /^\/\/ wmux-plugin-version:[ \t]*(\S+)[ \t]*\r?$/m;
 
 /**
  * Pure: compare embedded version markers to decide whether to re-install.
  *
- * An unversioned SOURCE always reinstalls — fail safe, because the alternative
+ * An unmarked existing target is never ours to replace. For an owned target,
+ * an unversioned SOURCE always reinstalls — fail safe, because the alternative
  * is a source whose changes reach nobody. Note this is the direction that bit
  * #191: every broken install already had the old file on disk, so a plugin
  * change with no marker bump is invisible to every machine that needs it.
  */
 export function pluginNeedsUpdate(src: string, target: string | null): boolean {
   if (target === null) return true;
+  if (!isWmuxPluginFile(target)) return false;
   const s = src.match(PLUGIN_VERSION_RE)?.[1];
   const t = target.match(PLUGIN_VERSION_RE)?.[1];
   if (s === undefined) return true;

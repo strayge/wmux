@@ -78,7 +78,6 @@ import { initAutoUpdater, requestUpdateNow, getUpdateState } from './updater';
 import { sweepUpdateLeftovers, UPDATE_SWEEP_DELAY_MS } from './zip-updater';
 import { initUpdateChecker, getLatestUpdate } from './update-checker';
 import { getChangelog } from './changelog';
-import { initAgentIntegration } from './agent-integration';
 import {
   applyExternalActivity, markSubagentStop, markAllAgentsDone, reportSubagent, endDeclaredSubagents, endBackgroundTasks,
 } from './claude-observer';
@@ -1550,16 +1549,6 @@ app.whenReady().then(async () => {
   pruneRestoredPiSessions(savedWindows);
   verifyRestoredWorktrees(savedWindows, { showNotice: deliverPaneNotice });
   openStartupWindows(savedWindows);
-
-  // Everything wmux writes into ~/.claude and ~/.config/opencode now runs behind
-  // a stored consent decision, and asks for one on first launch (issue #132).
-  //
-  // Placed AFTER the windows exist, for two reasons. The prompt is a modal
-  // dialog, and an ownerless one opens with nothing behind it — a question about
-  // an app the user cannot yet see. And it is deliberately not awaited: startup
-  // must not block on an answer, so the rest of the launch proceeds and the
-  // integration lands whenever the user gets to it.
-  void initAgentIntegration(BrowserWindow.getAllWindows()[0]);
 
   // Cold launch from the Explorer verb: no instance was running, so there is no
   // second-instance event — the folder is in our own argv. Wait for the renderer

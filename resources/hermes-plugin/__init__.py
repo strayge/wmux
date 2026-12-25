@@ -1,9 +1,8 @@
-# wmux-plugin-version: 3
+# wmux-plugin-version: 4
 """wmux status reporting for Hermes Agent.
 
-Auto-installed by wmux to <HERMES_HOME>/plugins/wmux/ (and each profile's
-plugins/wmux/) by hermes-context.ts under the Status hooks consent, and enabled
-with `hermes plugins enable wmux`.
+Installed from Settings → Agents into plugins/wmux/ for the selected Hermes
+home or profile only. Activation uses `hermes plugins enable wmux`.
 
 -- What it does ---------------------------------------------------------------
 

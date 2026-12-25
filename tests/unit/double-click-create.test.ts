@@ -9,6 +9,7 @@ import Sidebar from '../../src/renderer/components/Sidebar/Sidebar';
 
 const store = create(() => ({
   activeWorkspaceId: 'ws-1' as WorkspaceId,
+  agentPreferences: { automaticStatus: false, piStatus: false, piInstructions: false, claudeStatus: false },
   agentMeta: new Map(),
   agentStates: {},
   agentDetections: {},

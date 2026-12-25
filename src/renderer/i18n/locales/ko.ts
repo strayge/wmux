@@ -257,6 +257,7 @@ export const ko: Translation = {
   'settings.tab.browser': '브라우저',
   'settings.tab.profiles': '프로필',
   'settings.tab.shortcuts': '단축키',
+  'settings.tab.agents': '에이전트',
   // 설정 — 일반 패널
   'settings.general.updatesSection': '업데이트',
   'settings.general.autoCheckUpdates': '자동으로 업데이트 확인',
@@ -540,6 +541,8 @@ export const ko: Translation = {
   'workspaceRow.toolCallsTitle': '이 작업 공간의 도구 호출 {count}건',
   'workspaceRow.closeWorkspace': '작업 공간 닫기',
   'workspaceRow.working': '작업 중…',
+  'workspaceRow.automaticDone': '완료',
+  'workspaceRow.automaticError': '오류',
   // 사이드바 구성
   'sidebar.collapse': '사이드바 접기 (Ctrl+B)',
   'sidebar.saveSession': '세션 저장',
@@ -945,24 +948,24 @@ export const ko: Translation = {
   'settings.workspacePanel.restoreCodexSessions': '복원 시 Codex 세션 이어서 열기',
   'settings.workspacePanel.restoreOpencodeSessions': '복원 시 OpenCode 세션 이어서 열기',
   'settings.workspacePanel.restoreOpencodeSessionsHint':
-    '복원된 각 탭의 OpenCode 세션을 원래 디렉터리에서 `opencode -s`로 다시 엽니다.\nwmux OpenCode 연동(서버 플러그인, 또는 OpenCode 2용으로 `wmux opencode-tui`로 설치한 TUI 플러그인)이 필요합니다.\n정상적으로 종료한 OpenCode는 다시 열지 않습니다.\n그사이 세션이 삭제되었다면 OpenCode가 새 세션을 시작합니다.\n원격 또는 공유 서버의 OpenCode 2는 TUI 플러그인이 기록하므로, wmux를 업데이트한 뒤 그 환경에서 `wmux opencode-tui`를 다시 실행하세요.',
+    '서버 플러그인 또는 OpenCode 2용 TUI 플러그인(wmux opencode-tui)이 필요합니다.\n삭제된 세션은 새 대화로 열립니다.',
   'settings.workspacePanel.restoreQwenSessions': '복원 시 Qwen Code 세션 이어서 열기',
   'settings.workspacePanel.restoreQwenSessionsHint':
-    'Qwen Code를 실행하던 복원된 각 탭을 원래 디렉터리에서 `qwen --resume`으로 다시 실행합니다.\nwmux Qwen 훅(상태 훅 켜짐)과 Qwen Code 0.14 이상이 필요합니다.\nQwen에 더 이상 세션이 없는 탭은 건너뛰고, 정상적으로 종료한 Qwen은 이어서 열지 않습니다.',
+    '상태 훅과 Qwen Code 0.14 이상이 필요합니다.\n없는 세션은 건너뜁니다.',
   'settings.workspacePanel.restoreAgySessions': '복원 시 Antigravity CLI 대화 이어서 열기',
   'settings.workspacePanel.restoreAgySessionsHint':
-    '복원된 각 탭의 agy 대화를 원래 디렉터리에서 `agy --conversation`으로 다시 엽니다.\nwmux agy 플러그인(상태 훅 켜짐)과 Node.js가 필요합니다.\n대화는 시작할 때, 또는 이어서 연 뒤 첫 메시지에서 기록됩니다.\n셸 프롬프트로 빠져나온 agy는 다시 열지 않습니다.',
+    '상태 플러그인과 Node.js가 필요합니다.\n정상적으로 종료한 대화는 다시 열지 않습니다.',
   'settings.workspacePanel.restoreOmpSessions': '복원 시 omp 세션 이어서 열기',
   'settings.workspacePanel.restoreOmpSessionsHint':
-    '복원된 각 탭의 omp 세션을 원래 디렉터리에서 `omp --resume <path>`로 정확히 다시 엽니다.\nwmux omp 확장(상태 훅 켜짐)이 필요합니다.\n정상적으로 종료한 omp 세션은 다시 열지 않습니다.\n그사이 세션 파일이 삭제되었다면 새 세션을 만들지 않고 안전하게 건너뜁니다.',
+    '상태 확장이 필요합니다.\n없거나 정상적으로 종료한 세션은 건너뜁니다.',
   'settings.workspacePanel.restorePiSessions': '복원 시 pi 세션 이어서 열기',
   'settings.workspacePanel.restorePiSessionsHint':
-    '복원된 각 탭의 pi 세션을 원래 디렉터리에서 `pi --session <path>`로 정확히 다시 엽니다.\nwmux pi 확장(상태 훅 켜짐)이 필요합니다.\n세션은 pi가 파일을 기록한 뒤(첫 응답 이후) 저장됩니다.\n종료한 pi는 다시 열지 않으며, /new, /resume, /fork로 세션을 바꾸면 새 세션이 기록됩니다.\n세션 파일이 없거나 비어 있는 탭은 새 세션으로 열지 않고 건너뜁니다.',
+    '향상된 터미널 상태 또는 영구 설치된 상태 확장이 필요합니다.\n터미널 세션은 첫 응답 이후에 저장됩니다.\n없는 세션은 건너뜁니다.',
   'settings.workspacePanel.restoreCodexSessionsHint':
-    '복원된 각 탭에서 원래의 Codex 대화를 정확히 다시 엽니다.\n이 옵션을 켠 뒤 새 wmux 터미널에서 codex를 실행하세요.\nNode.js와 PowerShell 또는 명령 프롬프트용 Windows 네이티브 Codex CLI가 필요합니다.\n정상적으로 종료한 세션은 다시 열지 않습니다.',
+    'Node.js와 Windows 네이티브 CLI가 필요합니다.\n이 옵션을 켠 뒤 새 PowerShell 또는 명령 프롬프트 탭에서 Codex를 실행하세요.',
   'settings.workspacePanel.restoreClaudeSessions': '복원 시 Claude Code 세션 이어서 열기',
   'settings.workspacePanel.restoreClaudeSessionsHint':
-    'wmux가 세션을 복원할 때, Claude Code를 실행하던 터미널마다 원래 디렉터리에서 `claude --resume`으로 다시 실행합니다.\n이런 창이 모두 한꺼번에 에이전트를 시작하므로 기본값은 꺼짐입니다.\nClaude에 대화가 남아 있지 않은 창은 건너뛰고, 정상적으로 종료한 Claude는 이어서 열지 않습니다.',
+    '작업 공간을 다시 열면 저장된 Claude Code 터미널 세션을 이어서 엽니다.\n없거나 정상적으로 종료한 세션은 건너뜁니다.',
   'settings.workspacePanel.explorerOpenByDefault': '파일 탐색기를 기본으로 표시',
   'settings.workspacePanel.explorerOpenByDefaultHint':
     '모든 작업 공간 오른쪽에 파일 탐색기를 열어 파일별 +/- 줄 수와 에이전트가 편집 중인 파일을 실시간으로 보여 줍니다.\n어떤 폴더에서든 동작합니다.\ngit 저장소는 마지막 커밋과, 다른 폴더는 패널을 열었을 때의 상태와 비교합니다.\n작업 공간에서 닫으면 그 작업 공간에서는 계속 닫혀 있고, 이 옵션을 끄면 모든 곳에서 숨깁니다.\n터미널이 아직 폴더를 알리지 않은 작업 공간에서는 열리지 않습니다.',
@@ -1210,14 +1213,32 @@ export const ko: Translation = {
   'notificationSound.none': '없음',
   // SplitPane — 새 탭 메뉴의 프로필 배지
   'surfaceTab.profileBadge': '프로젝트',
-  // 설정 — 에이전트 연동 동의 (issue #132)
-  'settings.integration.section': '에이전트 연동',
-  'settings.integration.enable': 'wmux가 Claude Code, OpenCode, Kiro, omp, pi, Grok을 설정하도록 허용',
-  'settings.integration.hint':
-    '코딩 에이전트가 wmux의 브라우저 패널, 마크다운 보기, 사이드바 상태를 제어할 수 있도록 wmux가 홈 디렉터리의 파일을 수정합니다.\n여기서 항목을 끄면 wmux가 기록한 내용도 함께 제거됩니다.',
+  // 설정 — 에이전트 연동
+  'settings.agents.localOnly': 'wmux에서만',
+  'settings.agents.resume': '작업 공간 복원 시 이어서 열기',
+  'settings.agents.automaticStatus': '자동 터미널 상태',
+  'settings.agents.automaticStatus.note': '호환되는 에이전트의 활동을 사이드바에 표시합니다. 설치할 필요가 없습니다.',
+  'settings.agents.piStatus': '향상된 터미널 상태',
+  'settings.agents.piStatus.note': 'Terminal Pi 탭과 재개한 세션에서 도구, 모델, 세션을 추적합니다. 셸에서 pi를 직접 실행할 때는 동작이 바뀌지 않습니다.',
+  'settings.agents.piInstructions': 'wmux 지침',
+  'settings.agents.piInstructions.note': 'Native Pi와 Terminal Pi 탭에서 wmux 명령을 안내합니다.',
+  'settings.agents.claudeStatus': '향상된 상태',
+  'settings.agents.claudeStatus.note': '새 로컬 터미널에서 도구와 세션을 추적합니다. Claude Code 2.1.280+와 Node.js가 필요합니다.',
+  'settings.agents.piLocalActive': '모든 실행에 적용되도록 설치하려면 향상된 터미널 상태와 wmux 지침을 끄세요.',
+  'settings.agents.persistentActive': '기존 설치가 wmux 전용 연동보다 우선합니다.',
+  'settings.agents.legacy': '이전 wmux에서 설정됨',
+  'settings.agents.review': '파일을 직접 검토한 뒤 새로 고치세요. wmux는 파일을 덮어쓰지 않습니다.',
+  'settings.agents.installed': '설치됨',
+  'settings.agents.conflict': '충돌',
+  'settings.agents.pending': '설치됨 (비활성)',
+  'settings.agents.unavailable': '감지되지 않음',
+  'settings.agents.install': '설치…',
+  'settings.agents.remove': '제거…',
+  'settings.agents.localActive': '모든 실행에 상태 훅을 설치하려면 향상된 상태를 끄세요.',
+  'settings.agents.error': '에이전트 연동 정보를 읽지 못했습니다.',
+  'settings.agents.restart': '변경 사항을 적용하려면 새 터미널을 여세요.',
   'settings.integration.instructions': '에이전트 지침',
   'settings.integration.hooks': '상태 훅',
-  'settings.integration.orchestrator': '오케스트레이터 플러그인',
   // 사이드바 — 창 밖에서 대기 중인 에이전트에 응답 (issue #128)
   'workspaceRow.answerSent': '보냄, 응답 기다리는 중…',
   'workspaceRow.answerTitle': '이 창으로 전환하지 않고 답변하기',

@@ -1,6 +1,6 @@
 ---
 name: wmux-agent-integration
-description: How to add or change wmux's integration with a coding agent (Claude Code, Codex, OpenCode, Kiro, Grok, omp, pi, agy, Qwen) - the consent gate, instruction blocks, hooks and plugins with their version markers, and restoring sessions on restart. Use when editing a src/main/*-context.ts or *-resume.ts file, agent-integration.ts, codex-launcher.ts, src/cli/wmux-hook.ts, resources/opencode-plugin or resources/pi-extension, or adding support for a new agent.
+description: How to add or change wmux's integration with a coding agent (Claude Code, Codex, OpenCode, Kiro, Grok, omp, Pi, agy, Qwen, Hermes) - consent, launch-local resources, instruction blocks, hooks, Native Pi RPC and session restore. Use when editing src/main/*-context.ts, *-resume.ts, *-pane-integration.ts, pi-native-*.ts, agent-integration*.ts, agent preferences, codex-launcher.ts, src/cli/wmux-hook.ts, resources/opencode-plugin or resources/pi-extension, or adding an agent.
 ---
 
 # wmux agent integrations
@@ -9,18 +9,25 @@ A `*-context.ts` file writes what an agent needs into that agent's own config. A
 
 ## Writing outside wmux's directory
 
-- **Consent gate.** Every write outside `%APPDATA%\wmux` goes through `agent-integration.ts` (#132). Add your `ensureX` and `removeX` to `applyFeature`, never to startup, and add the exact paths to `INTEGRATION_CONSENT_DETAIL` and the `pathHint` in `AgentIntegrationSettings.tsx` so both stay true.
-- **Choose the feature carefully.** The features are `instructions`, `hooks`, `orchestrator` and `browserMcp`. Don't move an existing writer to another feature: that silently re-enables it for anyone who switched it off under the old one.
-- **Removal is complete.** A declined or switched-off feature takes back what it wrote on every launch, including from any other home an earlier launch may have used (`QWEN_HOME`).
+- **No reconciliation.** Startup, inspection and preference changes never install, repair, migrate or remove agent files. Ignore the old `agentIntegration` grant or decline. Keep retired MCP and orchestrator entries untouched.
+- **Prefer no installation.** OSC 7501 is display-only, never a source of identity, actions, choices or session handles. Scoped extensions belong to opted-in launches, not PATH wrappers or arbitrary command rewrites. Keep status, instructions and restore independent. Check the effective environment for duplicate hooks.
+- **Consent gate.** Add each persistent `status` or `instructions` action to `agent-integration.ts` with its exact files and expected payloads. `agent-integration-actions.ts` confirms one main-resolved target (including the specific WSL distro or Hermes profile) and feature, defaulting to Cancel. Revalidate after confirmation. Never wake a distro or fan out to another home.
+- **Ownership.** `integration-ownership.ts` compares per-provider receipts or exact legacy content. Preserve edited or ambiguous files; markers alone don't authorize overwrites. Use `writeIntegrationFile` for shared files.
 - **Don't create an agent's home.** Gate every write on the directory existing, so a machine that never ran the agent gets nothing. Honour a home override from the environment only when it is absolute.
 - **Leave the user's content alone.** In a shared file, write between markers (`injectWmuxBlock`, `stripWmuxBlock`) and keep their keys. A file without wmux's marker isn't ours to delete, even at wmux's usual path.
 - **Instruction text has one source:** `resources/claude-instructions.md`, rendered by `agent-instructions.ts`.
+
+## Settings and launch-local integrations
+
+- **Settings → Agents is flat.** `AgentIntegrationSettings.tsx` owns automatic status, provider controls and per-agent restore toggles. Keep `agentPreferences` (local behavior) separate from `workspacePrefs.restore<Agent>Sessions` (all default OFF) and persistent file inventory.
+- **Local defaults are ON, not home-write consent.** Pi terminal status and instructions and native-host Claude status default ON. `pi-pane-integration.ts` snapshots Pi switches for new PTYs; only explicit wmux launches load the bundled extension. `claude-pane-integration.ts` adds the bundled status plugin to new non-WSL panes. Never intercept bare agent commands with PATH wrappers or write shell profiles to enable these features.
+- **Prevent duplicate reports.** Inspect the effective agent home/configuration before enabling a local resource or persistent install. Pi's local extension serves both features, so either local switch blocks overlapping persistent installation. WSL Claude remains a separate, distro-specific persistent action.
 
 ## Hooks and plugins
 
 - **Hook command bytes come from `claude-context.ts`** (`applyWmuxHooks`, `wmuxEventHookCommand`). Grok dedupes handlers on the exact command, so a respelled string runs every hook twice.
 - **Tag a Claude-shaped payload with its provider.** Qwen's hooks pass `--provider qwen`, or `wmux-hook.js` would record its session as Claude's and a restore would type `claude --resume <qwen-id>`.
-- **Bump the version marker on any plugin change.** Installing is gated on the marker (`// wmux-plugin-version:` in the OpenCode plugin; pi and agy have their own), so without a bump the change reaches nobody.
+- **Bump the version marker on plugin changes.** Markers identify versions, not ownership. Preserve exact recognition of earlier shipped files, including Windows line endings, and test that edited copies stay untouched.
 - **OpenCode's plugin file has export rules** that break loading if ignored. They're in the `opencode-context.ts` header.
 - **Assume old copies.** Hook scripts and plugins are copied into the user's home and can outlive an upgrade, so main and the renderer validate what they receive rather than trusting the sender's version.
 - **`resources/` holds checked-in copies.** `resources/cli/*.js` is built from `src/cli/`, and `npm run verify:resources` fails on drift. For regenerating them or shipping a new file, see the `wmux-release` skill.
@@ -35,7 +42,7 @@ A provider's session handle goes from the agent's report, to `agent-state.ts`, t
 | Shared | The `SurfaceRef` field and `AGENT_SESSION_FIELD` mapping in `src/shared/types.ts` |
 | Pane | `store/split-utils.ts` (`applyMintedIds` drops the handle from a copied surface). Do not thread session props through React. |
 | Launch | `hooks/claude-resume-command.ts` (`withAgentResume` at PTY creation only), `hooks/agent-launcher.ts` |
-| Setting | `workspacePrefs.restore<Agent>Sessions` in `store/settings-slice.ts`, `WorkspaceSettings.tsx`, `i18n/locales/` |
+| Setting | `workspacePrefs.restore<Agent>Sessions` in `store/settings-slice.ts`, `AgentIntegrationSettings.tsx` (Settings → Agents), `i18n/locales/` |
 
 Rules every provider follows:
 
@@ -54,4 +61,4 @@ Rules every provider follows:
 
 ## Tests
 
-Follow `tests/unit/qwen-context.test.ts`, `qwen-resume.test.ts` and `wmux-hook-qwen.test.ts`. Cover install, removal and the gate on the agent's home, plus every rejected id shape.
+Follow `tests/unit/qwen-context.test.ts`, `qwen-resume.test.ts` and `wmux-hook-qwen.test.ts`. Cover install, removal and the gate on the agent's home, plus every rejected id shape. For local launch behavior and Native Pi, also follow `pi-pane-integration.test.ts`, `claude-pane-integration.test.ts`, `pi-native-host.test.ts` and `pi-native-ask-extension.test.ts`; preserve no-home-write and stale-answer checks.
