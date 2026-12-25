@@ -59,6 +59,7 @@ export const cs: Readonly<Record<string, string>> = {
   'card.openToAnswer': 'Otevřete a odpovězte',
   'card.answerPending': 'Odesláno — čeká se na agenta',
   'card.answerOnComputer': 'Odpovězte na počítači',
+  'card.desktopOnly': 'Pouze na počítači',
 
   'attach.fit': 'Na šířku',
   'attach.pan': 'Čitelné',

@@ -23,6 +23,7 @@ interface Props {
 }
 
 function blockedLine(entry: RemoteRosterEntry, operator: boolean, t: RemoteT): string | null {
+  if (entry.desktopOnly) return t.t('card.desktopOnly');
   if (entry.state !== 'blocked') return null;
   if (entry.answerPending) return t.t('card.answerPending');
   // A view-only device opens the card to find no composer, keys or choices:
@@ -48,12 +49,13 @@ export function hasRealAge(entry: Pick<RemoteRosterEntry, 'state' | 'stateSource
 export function AgentCard({ entry, sinceRoster, operator, t, onOpen, onAnswer }: Readonly<Props>) {
   const wordKey = stateWordKey(entry.state);
   const hint = blockedLine(entry, operator, t);
-  const showChoices = operator && entry.state === 'blocked' && !entry.answerPending && entry.choices.length > 0;
+  const showChoices = !entry.desktopOnly && operator && entry.state === 'blocked' && !entry.answerPending && entry.choices.length > 0;
+  const Body = entry.desktopOnly ? 'div' : 'button';
   const age = hasRealAge(entry) ? t.ago(entry.dwellMs + sinceRoster) : '';
 
   return (
     <article className={`rc-card rc-card--${entry.state}${entry.done ? ' rc-card--done' : ''}`}>
-      <button type="button" className="rc-card__open" onClick={() => onOpen(entry.s)}>
+      <Body type={entry.desktopOnly ? undefined : 'button'} className="rc-card__open" onClick={entry.desktopOnly ? undefined : () => onOpen(entry.s)}>
         <span className="rc-card__head">
           <span className="rc-card__dot" aria-hidden="true" />
           <span className="rc-card__label">{entry.label}</span>
@@ -68,7 +70,7 @@ export function AgentCard({ entry, sinceRoster, operator, t, onOpen, onAnswer }:
           <span className="rc-card__reason">{entry.blockedReason}</span>
         )}
         {hint && <span className="rc-card__hint">{hint}</span>}
-      </button>
+      </Body>
       {showChoices && <ChoiceRow key={entry.promptId} choices={entry.choices} onAnswer={(id) => onAnswer(entry.s, id, entry.promptId)} />}
     </article>
   );

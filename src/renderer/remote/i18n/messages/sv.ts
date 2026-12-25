@@ -58,6 +58,7 @@ export const sv: Readonly<Record<string, string>> = {
   'card.openToAnswer': 'Öppna för att svara',
   'card.answerPending': 'Skickat – väntar på agenten',
   'card.answerOnComputer': 'Svara på datorn',
+  'card.desktopOnly': 'Endast på datorn',
 
   'attach.fit': 'Anpassa',
   'attach.pan': 'Läsbar',

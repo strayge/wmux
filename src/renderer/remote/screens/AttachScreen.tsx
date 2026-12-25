@@ -21,6 +21,7 @@ import { armFromConfirm, tapKey, waivablePrompt, type KeyArm } from '../composer
 import { loadFitMode, saveFitMode, type FitMode } from '../fit';
 import { isUnconfirmed, newNonce, type WsClient, type WsStatus } from '../ws-client';
 import { ChoiceRow } from '../components/ChoiceRow';
+import { AgentCard } from '../components/AgentCard';
 import { attachTitle } from './attach-title';
 import { Composer } from '../components/Composer';
 import { ConfirmSheet } from '../components/ConfirmSheet';
@@ -76,7 +77,22 @@ interface Props {
   onError(text: string): void;
 }
 
-export function AttachScreen({ client, s, entry, status, operator, maxText, fontScale, dark, t, onBack, onAnswer, onError }: Readonly<Props>) {
+export function AttachScreen(props: Readonly<Props>) {
+  // A stale selection must not mount a terminal or its input controls for a native surface.
+  if (props.entry?.desktopOnly) {
+    return (
+      <main className="rc-screen">
+        <header className="rc-bar">
+          <button type="button" className="rc-bar__btn" onClick={props.onBack} aria-label={props.t.t('common.back')}>‹</button>
+        </header>
+        <AgentCard entry={props.entry} sinceRoster={0} operator={false} t={props.t} onOpen={() => undefined} onAnswer={() => undefined} />
+      </main>
+    );
+  }
+  return <TerminalAttachScreen {...props} />;
+}
+
+function TerminalAttachScreen({ client, s, entry, status, operator, maxText, fontScale, dark, t, onBack, onAnswer, onError }: Readonly<Props>) {
   const [mode, setMode] = useState<FitMode>(() => loadFitMode(safeStorage(), s));
   const [arm, setArm] = useState<KeyArm | null>(null);
   // The prompt an arm is about. A blocked waiver answers ONE question: the

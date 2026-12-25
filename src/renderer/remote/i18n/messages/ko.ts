@@ -57,6 +57,7 @@ export const ko: Readonly<Record<string, string>> = {
   'card.openToAnswer': '열어서 응답',
   'card.answerPending': '보냄 — 에이전트를 기다리는 중',
   'card.answerOnComputer': '컴퓨터에서 답하세요',
+  'card.desktopOnly': '데스크톱에서만 사용 가능',
 
   'attach.fit': '너비 맞춤',
   'attach.pan': '읽기 쉽게',

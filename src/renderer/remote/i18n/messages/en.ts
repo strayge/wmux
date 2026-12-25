@@ -68,6 +68,7 @@ export const en = {
   'card.openToAnswer': 'Open to answer',
   'card.answerPending': 'Sent — waiting for the agent',
   'card.answerOnComputer': 'Answer on your computer',
+  'card.desktopOnly': 'Desktop only',
 
   'attach.fit': 'Fit width',
   'attach.pan': 'Readable',

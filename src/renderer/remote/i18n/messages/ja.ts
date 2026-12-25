@@ -57,6 +57,7 @@ export const ja: Readonly<Record<string, string>> = {
   'card.openToAnswer': '開いて回答',
   'card.answerPending': '送信済み — エージェントを待っています',
   'card.answerOnComputer': 'コンピューターで回答してください',
+  'card.desktopOnly': 'デスクトップのみ',
 
   'attach.fit': '幅に合わせる',
   'attach.pan': '読みやすく',

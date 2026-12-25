@@ -57,6 +57,7 @@ export const zh: Readonly<Record<string, string>> = {
   'card.openToAnswer': '打开以回答',
   'card.answerPending': '已发送 — 等待代理',
   'card.answerOnComputer': '请在电脑上回答',
+  'card.desktopOnly': '仅限桌面端',
 
   'attach.fit': '适应宽度',
   'attach.pan': '易读',

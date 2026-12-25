@@ -137,6 +137,8 @@ export type RemoteAgentState = 'blocked' | 'working' | 'idle' | 'unknown';
  */
 export interface RemoteRosterEntry {
   s: string;
+  /** Native cards expose status only; this flag never grants terminal access. */
+  desktopOnly?: boolean;
   workspaceId: string;
   workspaceTitle: string;
   label: string;

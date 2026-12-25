@@ -108,6 +108,8 @@ export interface DeclaredAgentSnapshot {
 
 export interface AgentRosterEntry {
   surfaceId: SurfaceId;
+  /** Native surfaces have no terminal authority in the Remote Console. */
+  desktopOnly?: boolean;
   notificationsMuted?: boolean;
   paneId: PaneId;
   workspaceId: WorkspaceId;
@@ -266,6 +268,7 @@ function rosterEntryFor(
 
   return {
     surfaceId: surface.surfaceId,
+    desktopOnly: native,
     notificationsMuted: surface.notificationsMuted,
     paneId: surface.paneId,
     workspaceId: workspace.id,

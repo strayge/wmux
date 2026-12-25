@@ -140,17 +140,22 @@ describe('session: hello gate (#254 rule 1)', () => {
 });
 
 describe('session: scope', () => {
-  it('a native surface without a live PTY cannot receive remote send or keys', async () => {
-    const h = await greeted(); h.state.live = false;
+  it('rejects native attach, input, answers and interrupts before reaching terminal authority', async () => {
+    const h = await greeted(); h.state.live = false; h.state.blocked = true; h.state.runDepth = 1;
     await h.frame({ t: 'attach', s: S });
     expect(h.sent).toContainEqual({ t: 'term.error', s: S, code: 'no-terminal', message: 'No such terminal.' });
     expect(h.deps.onAttach).not.toHaveBeenCalled();
     await h.frame({ t: 'send', s: S, nonce: nonce(), text: 'answer', submit: true });
     await h.frame({ t: 'key', s: S, nonce: nonce(), key: 'enter' });
+    await h.frame({ t: 'key', s: S, nonce: nonce(), key: 'ctrl-c', force: ['blocked', 'interrupt'], prompt: 7 });
+    await h.frame({ t: 'answer', s: S, nonce: nonce(), choiceId: 'yes', prompt: 7 });
+    await h.frame({ t: 'send', s: S, nonce: nonce(), text: '', submit: false });
     expect(h.calls).toEqual([]);
-    expect(h.acks()).toHaveLength(2);
+    expect(h.acks()).toHaveLength(5);
     expect(h.acks().every(a => !a.ok && a.code === 'gone')).toBe(true);
     expect(h.ops.deliverAnswer).not.toHaveBeenCalled();
+    await h.frame({ t: 'seen', s: S });
+    expect(h.deps.onSeen).toHaveBeenCalledWith(S);
   });
   it('a viewer can never cause a write, a noteHumanInput or an answer', async () => {
     const h = await greeted({ scope: 'viewer' });

@@ -236,6 +236,8 @@ export type RemoteModesResult = { bracketedPaste: boolean } | { error: 'no-termi
  */
 export interface RemoteRosterSource {
   surfaceId: string;
+  /** Display-only native card, derived from the actual surface type, not provider. */
+  desktopOnly?: boolean;
   /** Local delivery preference, not part of the phone's wire roster. */
   notificationsMuted?: boolean;
   /** Agent state at unmute, for the first poll afterwards. Never sent to the phone. */

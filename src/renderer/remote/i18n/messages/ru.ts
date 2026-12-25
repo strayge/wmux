@@ -60,6 +60,7 @@ export const ru: Readonly<Record<string, string>> = {
   'card.openToAnswer': 'Откройте, чтобы ответить',
   'card.answerPending': 'Отправлено — ждём агента',
   'card.answerOnComputer': 'Ответьте на компьютере',
+  'card.desktopOnly': 'Только на компьютере',
 
   'attach.fit': 'По ширине',
   'attach.pan': 'Читаемо',

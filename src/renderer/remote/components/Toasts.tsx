@@ -52,13 +52,18 @@ function AgentToast({ toast, entry, operator, t, onOpen, onAnswer, onDismiss }: 
   onAnswer(s: string, choiceId: string, prompt: number | null): void;
   onDismiss(id: number): void;
 }>) {
-  const stillBlocked = toast.kind === 'blocked' && entry?.state === 'blocked' && !entry.answerPending;
+  const canOpen = entry !== undefined && !entry.desktopOnly;
+  const stillBlocked = canOpen && toast.kind === 'blocked' && entry?.state === 'blocked' && !entry.answerPending;
   const text = toast.kind === 'blocked' ? t.t('toast.blocked', { label: toast.label }) : t.t('toast.done', { label: toast.label });
   return (
     <div className={`rc-toast rc-toast--${toast.kind}`} role="status">
-      <button type="button" className="rc-toast__body" onClick={() => { onDismiss(toast.id); onOpen(toast.s); }}>
-        {text}
-      </button>
+      {canOpen ? (
+        <button type="button" className="rc-toast__body" onClick={() => { onDismiss(toast.id); onOpen(toast.s); }}>
+          {text}
+        </button>
+      ) : (
+        <span className="rc-toast__body">{text}{entry?.desktopOnly && <> · {t.t('card.desktopOnly')}</>}</span>
+      )}
       <button type="button" className="rc-toast__close" aria-label={t.t('common.dismiss')} onClick={() => onDismiss(toast.id)}>×</button>
       {operator && stillBlocked && entry && (
         <ChoiceRow

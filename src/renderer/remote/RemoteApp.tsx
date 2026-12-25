@@ -267,6 +267,8 @@ export function RemoteApp({ pairSecret, laterSecrets }: Readonly<{ pairSecret: s
   }, [blockedCount]);
 
   const answer = useCallback((s: string, choiceId: string, prompt: number | null) => {
+    const entry = roster.find((e) => e.s === s);
+    if (!entry || entry.desktopOnly) return;
     const gate = answerGate.current;
     // No prompt id: the computer does not hold this pane as blocked, so there
     // is no question for the tap to answer.
@@ -290,9 +292,12 @@ export function RemoteApp({ pairSecret, laterSecrets }: Readonly<{ pairSecret: s
         if (isUnconfirmed(err)) showError(t.t('ack.unconfirmed'));
       },
     );
-  }, [client, showError, t]);
+  }, [client, roster, showError, t]);
 
-  const open = useCallback((s: string) => setView({ screen: 'attach', s }), []);
+  const open = useCallback((s: string) => {
+    const entry = roster.find((e) => e.s === s);
+    if (entry && !entry.desktopOnly) setView({ screen: 'attach', s });
+  }, [roster]);
 
   const forget = async () => {
     let status: number | null = null;

@@ -54,11 +54,13 @@ export function parseRosterSource(v: unknown): RemoteRosterSource | null {
   if (!isStr(state) || !STATES.has(state)) return null;
   if (stateSource !== null && !(isStr(stateSource) && SOURCES.has(stateSource))) return null;
   if (typeof answerPending !== 'boolean') return null;
+  if (v.desktopOnly !== undefined && typeof v.desktopOnly !== 'boolean') return null;
   const choices = parseChoices(v.choices);
   if (!choices) return null;
   const dwell = typeof dwellMs === 'number' && Number.isFinite(dwellMs) ? Math.max(0, dwellMs) : 0;
   return {
     surfaceId,
+    desktopOnly: v.desktopOnly === true,
     notificationsMuted: v.notificationsMuted === true,
     unmutedFrom: isStr(v.unmutedFrom) && STATES.has(v.unmutedFrom) ? v.unmutedFrom as RemoteAgentState : undefined,
     workspaceId,
@@ -184,7 +186,7 @@ export function toWire(
   promptId: number | null = null,
   mainView?: PromptView | null,
 ): RemoteRosterEntry {
-  const inSync = src.state === 'blocked' && promptId !== null && src.promptId === promptId
+  const inSync = !src.desktopOnly && src.state === 'blocked' && promptId !== null && src.promptId === promptId
     && (mainView === undefined || (mainView !== null && sameQuestion(src, mainView)));
   const wireIds = wireChoiceIds(src.choices.map((c) => c.id));
   const choices: RemoteRosterEntry['choices'] = [];
@@ -196,6 +198,7 @@ export function toWire(
   }
   return {
     s: src.surfaceId,
+    desktopOnly: src.desktopOnly === true,
     workspaceId: capText(src.workspaceId, LABEL_MAX),
     workspaceTitle: clean(src.workspaceTitle),
     label: clean(src.label),
@@ -206,7 +209,7 @@ export function toWire(
     blockedReason: src.blockedReason === null ? null : clean(src.blockedReason),
     choices,
     promptId: inSync ? promptId : null,
-    answerPending: src.answerPending,
+    answerPending: !src.desktopOnly && src.answerPending,
     dwellMs: Math.round(src.dwellMs),
   };
 }

@@ -58,6 +58,7 @@ export const tr: Readonly<Record<string, string>> = {
   'card.openToAnswer': 'Yanıtlamak için açın',
   'card.answerPending': 'Gönderildi — ajan bekleniyor',
   'card.answerOnComputer': 'Bilgisayarınızda yanıtlayın',
+  'card.desktopOnly': 'Yalnızca bilgisayarda',
 
   'attach.fit': 'Sığdır',
   'attach.pan': 'Okunaklı',

@@ -8,6 +8,7 @@ import type { PaneId, SurfaceId, WorkspaceId } from '../../src/shared/types';
 // in step with the interface at compile time.
 const SOURCE_KEYS: Record<keyof RemoteRosterSource, true> = {
   surfaceId: true,
+  desktopOnly: true,
   notificationsMuted: true,
   unmutedFrom: true,
   workspaceId: true,
@@ -97,6 +98,14 @@ describe('toRemoteRosterSource', () => {
     const wire = JSON.stringify(out);
     expect(wire).not.toContain('"key"');
     expect(wire).not.toContain('"text"');
+  });
+
+  it('projects native status without answer authority, independent of provider', () => {
+    const out = toRemoteRosterSource(entry({ desktopOnly: true, kind: 'claude', notificationsMuted: true, answerPending: true }));
+    expect(out).toMatchObject({ desktopOnly: true, state: 'blocked', notificationsMuted: true, promptId: null, choices: [], answerPending: false });
+    for (const kind of ['pi', 'codex']) {
+      expect(toRemoteRosterSource(entry({ desktopOnly: false, kind }))).toMatchObject({ desktopOnly: false, promptId: 11, choices: [{ id: 'yes' }, { id: 'no' }] });
+    }
   });
 
   it('handles an idle entry with no choices and null fields', () => {

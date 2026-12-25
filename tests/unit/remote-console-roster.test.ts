@@ -95,11 +95,38 @@ describe('toWire', () => {
     }), false, 1);
     expect(wire.s).toBe(sid(1));
     expect(Object.keys(wire).sort()).toEqual([
-      'answerPending', 'blockedReason', 'choices', 'done', 'dwellMs', 'kind', 'label',
+      'answerPending', 'blockedReason', 'choices', 'desktopOnly', 'done', 'dwellMs', 'kind', 'label',
       'promptId', 's', 'state', 'stateSource', 'workspaceId', 'workspaceTitle',
     ]);
     const json = JSON.stringify(wire);
     for (const bad of ['"key"', '"text"', 'cwd', 'metadata', 'surfaceId']) expect(json).not.toContain(bad);
+  });
+
+  it('validates desktop-only cards and never offers their prompt or choices', () => {
+    const native = src(1, { desktopOnly: true, state: 'blocked', promptId: 7, choices: [{ id: 'yes', label: 'Yes' }], answerPending: true });
+    expect(parseRosterSource(native)?.desktopOnly).toBe(true);
+    expect(parseRosterSource({ ...native, desktopOnly: 'true' })).toBeNull();
+    expect(toWire(native, false, 7)).toMatchObject({ desktopOnly: true, state: 'blocked', choices: [], promptId: null, answerPending: false });
+    expect(toWire(src(2, { kind: 'pi' }), false).desktopOnly).toBe(false);
+    expect(rosterChangeKey([toWire(native, false)])).not.toBe(rosterChangeKey([toWire({ ...native, desktopOnly: false }, false)]));
+  });
+
+  it('preserves native completion, seen, mute and unmute behavior', () => {
+    const tracker = new DoneTracker();
+    const working = src(1, { desktopOnly: true, state: 'working' });
+    const idle = { ...working, state: 'idle' as const };
+    tracker.update([working], 0);
+    tracker.update([idle], 100);
+    expect(buildWireRoster([idle], tracker)[0]).toMatchObject({ desktopOnly: true, state: 'idle', done: true });
+    expect(tracker.clear(working.surfaceId)).toBe(true);
+    expect(buildWireRoster([idle], tracker)[0].done).toBe(false);
+    const notes = createNotifyState();
+    diffNotifications(notes, [working], 0);
+    diffNotifications(notes, [idle], 100);
+    tracker.update([{ ...idle, notificationsMuted: true }], 200);
+    diffNotifications(notes, [{ ...idle, notificationsMuted: true }], 200);
+    expect(diffNotifications(notes, [idle], 5000)).toEqual([]);
+    expect(tracker.doneAt(working.surfaceId)).toBeNull();
   });
 
   it('promptId comes from main (the side that checks answers), null by default (#254)', () => {

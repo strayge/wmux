@@ -57,6 +57,7 @@ export const zhTW: Readonly<Record<string, string>> = {
   'card.openToAnswer': '開啟以回答',
   'card.answerPending': '已送出 — 等待代理程式',
   'card.answerOnComputer': '請在電腦上回答',
+  'card.desktopOnly': '僅限桌面版',
 
   'attach.fit': '符合寬度',
   'attach.pan': '易讀',

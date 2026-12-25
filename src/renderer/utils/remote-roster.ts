@@ -52,6 +52,7 @@ export function toRemoteRosterSource(entry: AgentRosterEntry): RemoteRosterSourc
   const asked = entry.state === 'question';
   return {
     surfaceId: entry.surfaceId,
+    desktopOnly: entry.desktopOnly === true,
     notificationsMuted: entry.notificationsMuted === true,
     unmutedFrom: unmuted.get(entry.surfaceId),
     workspaceId: entry.workspaceId,
@@ -61,11 +62,11 @@ export function toRemoteRosterSource(entry: AgentRosterEntry): RemoteRosterSourc
     state: entry.state === 'question' ? 'idle' : entry.state,
     stateSource: asked ? 'declared' : entry.stateSource,
     blockedReason: entry.blockedReason,
-    promptId: entry.promptId,
-    choices: (entry.choices as ChoiceLike[]).map((c) =>
+    promptId: entry.desktopOnly ? null : entry.promptId,
+    choices: (entry.desktopOnly ? [] : entry.choices as ChoiceLike[]).map((c) =>
       c.isDefault === true ? { id: c.id, label: c.label, isDefault: true } : { id: c.id, label: c.label },
     ),
-    answerPending: entry.answerPending,
+    answerPending: !entry.desktopOnly && entry.answerPending,
     dwellMs: entry.dwellMs,
   };
 }

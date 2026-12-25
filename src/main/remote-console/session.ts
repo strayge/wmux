@@ -429,8 +429,8 @@ export class ConsoleSession {
   private async runSend(m: Extract<ClientMessage, { t: 'send' }>, wasBlocked: boolean, prompt: number | null): Promise<AckMsg> {
     if (m.text.length > MAX_TEXT) return refuse(m.nonce, 'too-long');
     const clean = sanitizeComposerText(m.text);
-    if (clean === '' && !m.submit) return ok(m.nonce);
     if (!this.d.ops.isLivePty(m.s)) return refuse(m.nonce, 'gone');
+    if (clean === '' && !m.submit) return ok(m.nonce);
     if (wasBlocked && !waivesBlocked(m, prompt)) return this.confirmBlocked(m.nonce, m.s);
 
     const modes = await this.d.queryModes(m.s);
@@ -525,6 +525,7 @@ export class ConsoleSession {
   /** Answers go through the back-channel only; never `noteHumanInput` (the agent must confirm, #128). */
   private async handleAnswer(m: Extract<ClientMessage, { t: 'answer' }>): Promise<void> {
     await this.guarded(m.nonce, this.d.deviceState.answer, async () => {
+      if (!this.d.ops.isLivePty(m.s)) return refuse(m.nonce, 'gone');
       const r = await this.d.ops.deliverAnswer(m.s, m.choiceId, m.prompt);
       if (!r.ok) return refuse(m.nonce, ANSWER_CODES[r.reason] ?? 'write-failed');
       this.d.ops.log('remote-answer', { device: this.d.device.id, surface: m.s });
