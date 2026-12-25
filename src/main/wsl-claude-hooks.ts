@@ -1,13 +1,14 @@
 /** Explicit, target-specific WSL Claude status hooks. No timers or startup reconciliation. */
 import { execFile } from 'child_process';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import path from 'path';
-import { readIntegrationFile, writeIntegrationFile } from './integration-file';
+import { MAX_INTEGRATION_FILE_BYTES, readIntegrationFile } from './integration-file';
 import { applyWmuxHookCommands, removeWmuxHooks } from './claude-context';
 import { system32 } from './system32';
 import { integrationT } from './agent-integration-i18n';
 import type { IntegrationEntry, IntegrationFeature, IntegrationTarget } from '../shared/agent-integrations';
-import { assertArtifactsSafe, inspectArtifacts, rememberArtifacts, removeArtifacts, type IntegrationArtifact } from './integration-ownership';
+import { artifactPayload, inspectArtifacts, rememberArtifact, type IntegrationArtifact } from './integration-ownership';
 export const WSL_HOOK_HELPER = 'wmux-hook-wsl.sh';
 export function wslHookCommand(args: string): string {
   const helper = `\${WMUX_BASH_SCRIPT%/*}/${WSL_HOOK_HELPER}`;
@@ -30,6 +31,7 @@ export interface WslBoundary {
   runningDistros(): Promise<string[]>;
   allDistros?(): Promise<string[]>;
   claudeSettingsPath(distro: string): Promise<WslSettingsLocation>;
+  writeSettings(distro: string, file: string, before: string | null, text: string): Promise<void>;
 }
 function runWsl(args: string[]): Promise<Buffer | null> {
   return new Promise(resolve => {
@@ -41,9 +43,101 @@ async function distroNames(running: boolean): Promise<string[]> {
   const result = await runWsl(['--list', ...(running ? ['--running'] : []), '--quiet']);
   return result ? parseWslDistroList(result) : [];
 }
+/**
+ * Run only fixed shell code; neither paths nor JSON become shell source. Stage on
+ * the Linux filesystem so UNC permissions cannot silently replace Linux metadata.
+ * Recheck contents and identity immediately before rename; sh cannot provide a
+ * compare-and-swap rename against an uncooperative writer in that final interval.
+ */
+export const WSL_SETTINGS_WRITE_SCRIPT = `set -eu
+PATH=/usr/bin:/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+umask 077
+file=$1
+expected=$2
+replacement=$3
+fail() { printf '%s\\n' "$*" >&2; exit 1; }
+case "$file" in /*) ;; *) fail 'Expected an absolute Linux settings path' ;; esac
+case "$file" in */../*|*/./*|*//*|*/..|*/.) fail 'Noncanonical settings path' ;; esac
+dir=\${file%/*}
+[ -n "$dir" ] || dir=/
+check_directory() {
+  cursor=$dir
+  while :; do
+    [ ! -L "$cursor" ] && [ -d "$cursor" ] || fail 'Linked or missing settings directory'
+    [ "$cursor" != / ] || break
+    cursor=\${cursor%/*}
+    [ -n "$cursor" ] || cursor=/
+  done
+}
+check_file() {
+  [ ! -L "$file" ] && [ -f "$file" ] || fail 'Expected a nonlinked regular settings file'
+  [ "$(stat -c %h -- "$file")" = 1 ] || fail 'Hard-linked settings file'
+}
+hash_file() { sha256sum < "$1" | cut -d ' ' -f 1; }
+snapshot() { stat -c '%d:%i:%h:%u:%g:%f:%s:%y:%z' -- "$file"; }
+check_directory
+if [ "$expected" = absent ]; then
+  [ ! -e "$file" ] && [ ! -L "$file" ] || fail 'Settings changed since review'
+else
+  check_file
+  original=$(snapshot)
+  [ "$(hash_file "$file")" = "$expected" ] || fail 'Settings changed since review'
+  uid=$(stat -c %u -- "$file")
+  gid=$(stat -c %g -- "$file")
+  mode=$(stat -c %a -- "$file")
+fi
+tmp=$(mktemp -- "$dir/.wmux-settings.XXXXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+cat > "$tmp"
+[ "$(hash_file "$tmp")" = "$replacement" ] || fail 'Incomplete settings payload'
+if [ "$expected" != absent ]; then
+  [ "$(stat -c %u -- "$tmp")" = "$uid" ] || chown -- "$uid" "$tmp"
+  [ "$(stat -c %g -- "$tmp")" = "$gid" ] || chgrp -- "$gid" "$tmp"
+  chmod -- "$mode" "$tmp"
+  [ "$(stat -c '%u:%g:%a' -- "$tmp")" = "$uid:$gid:$mode" ] || fail 'Cannot preserve settings metadata'
+else
+  chmod 600 -- "$tmp"
+  [ "$(stat -c %a -- "$tmp")" = 600 ] || fail 'Cannot create private settings'
+fi
+check_directory
+if [ "$expected" = absent ]; then
+  # A no-replace link publishes a new file without overwriting a concurrent create.
+  ln -T -- "$tmp" "$file"
+else
+  check_file
+  [ "$(snapshot)" = "$original" ] && [ "$(hash_file "$file")" = "$expected" ] || fail 'Settings changed during write'
+  mv -fT -- "$tmp" "$file"
+fi
+`;
+
+/** Only the already-confirmed UNC path may select the distro-local destination. */
+export function wslSettingsWriteArgs(distro: string, file: string, before: string | null, text: string): string[] {
+  if (!isInsideDistro(file, distro)) throw new Error('Settings path is outside the selected WSL distro');
+  const linux = '/' + file.split('\\').slice(4).join('/');
+  if (!linux.endsWith('/.claude/settings.json') || linux.includes('\0')) throw new Error('Invalid WSL settings path');
+  const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+  return ['-d', distro, '--cd', '/', '--exec', '/bin/sh', '-c', WSL_SETTINGS_WRITE_SCRIPT, 'wmux-settings', linux, before === null ? 'absent' : hash(before), hash(text)];
+}
+
 export const defaultWslBoundary: WslBoundary = {
   runningDistros: () => distroNames(true),
   allDistros: () => distroNames(false),
+  async writeSettings(distro, file, before, text) {
+    const args = wslSettingsWriteArgs(distro, file, before, text);
+    if (!(await distroNames(true)).includes(distro)) throw new Error(`WSL distro ${distro} stopped; no files were changed`);
+    await new Promise<void>((resolve, reject) => {
+      const child = execFile(system32('wsl.exe'), args, { windowsHide: true, timeout: 15_000, maxBuffer: 1024 * 1024 }, (error, _stdout, stderr) => {
+        if (error) reject(new Error(`Could not safely write WSL settings: ${stderr.trim() || error.message}`));
+        else resolve();
+      });
+      child.stdin?.on('error', () => { /* An early refusal closes stdin; the process callback reports it. */ });
+      child.stdin?.end(text);
+    });
+  },
   async claudeSettingsPath(distro) {
     if (!(await distroNames(true)).includes(distro)) return null;
     const linux = await runWsl(['-d', distro, '--cd', '~', '--exec', 'pwd', '-P']);
@@ -87,15 +181,23 @@ export async function changeWslIntegration(distro: string, feature: IntegrationF
   const location = await boundary.claudeSettingsPath(distro);
   if (!location || 'outside' in location || !fs.lstatSync(path.dirname(location.file), { throwIfNoEntry: false })?.isDirectory()) throw new Error(`Claude settings are unavailable inside WSL distro ${distro}`);
   if (!(await boundary.runningDistros()).includes(distro)) throw new Error(`WSL distro ${distro} stopped; no files were changed`);
-  const before = entry(location.file);
-  if (expected && JSON.stringify(before) !== JSON.stringify(expected)) throw new Error('WSL integration changed since confirmation; review it again');
   const artifacts = [artifact(location.file)];
-  assertArtifactsSafe(artifacts);
-  if (install) {
-    const settings = JSON.parse(readIntegrationFile(location.file) ?? '{}');
-    writeIntegrationFile(location.file, JSON.stringify(applyWslClaudeHooks(settings), null, 2) + '\n');
-    rememberArtifacts(artifacts);
-  } else removeArtifacts(artifacts);
+  const raw = readIntegrationFile(location.file);
+  // Ownership, confirmation and the Linux writer all check this same snapshot.
+  const before = inspectArtifacts(artifacts, raw);
+  if (expected && JSON.stringify(before) !== JSON.stringify(expected)) throw new Error('WSL integration changed since confirmation; review it again');
+  if (before.state === 'conflict') throw new Error(before.detail);
+  let verified: string | null = null;
+  if (install || (raw !== null && artifactPayload(artifacts[0], raw) !== null)) {
+    const settings = JSON.parse(raw ?? '{}');
+    const next = install ? applyWslClaudeHooks(settings) : removeWslClaudeHooks(settings);
+    const text = JSON.stringify(next, null, 2) + '\n';
+    if (Buffer.byteLength(text, 'utf8') > MAX_INTEGRATION_FILE_BYTES) throw new Error('Generated WSL settings exceed the 2 MiB integration file limit; no files were changed');
+    await boundary.writeSettings(distro, location.file, raw, text);
+    if (readIntegrationFile(location.file) !== text) throw new Error('WSL settings changed during verification; no ownership receipt was saved');
+    if (install) verified = text;
+  }
+  rememberArtifact(artifacts[0], verified);
   const after = entry(location.file);
   if (after.state !== (install ? 'installed' : 'absent')) throw new Error(`Could not verify WSL ${distro} hooks ${install ? 'installation' : 'removal'}`);
 }

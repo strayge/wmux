@@ -1,11 +1,13 @@
 import fs from 'fs';
 import { randomUUID } from 'crypto';
 
+export const MAX_INTEGRATION_FILE_BYTES = 2 * 1024 * 1024;
+
 /** Never block the desktop on a FIFO or load an arbitrarily large agent file. */
 export function readIntegrationFile(file: string, followLinks = false): string | null {
   try {
     const stat = followLinks ? fs.statSync(file) : fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) throw new Error('Expected a regular integration file up to 2 MiB');
+    if (!stat.isFile() || stat.size > MAX_INTEGRATION_FILE_BYTES) throw new Error('Expected a regular integration file up to 2 MiB');
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(fs.readFileSync(file));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;

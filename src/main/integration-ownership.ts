@@ -83,14 +83,17 @@ function expectedPayload(artifact: IntegrationArtifact): string | undefined {
   if (artifact.kind === 'hooks') return canonical(JSON.parse(artifact.expected).hooks);
   return artifact.expected;
 }
-export function inspectArtifacts(artifacts: IntegrationArtifact[]): IntegrationEntry {
+/** An immutable snapshot binds single-file consent to the content being transformed. */
+export function inspectArtifacts(artifacts: IntegrationArtifact[], snapshot?: string | null): IntegrationEntry {
   const paths: string[] = [];
   const revision = createHash('sha256');
   const receipts = receiptMap();
   let state: IntegrationEntry['state'] = 'absent';
   try {
+    if (snapshot !== undefined && artifacts.length !== 1) throw new Error('An integration snapshot requires exactly one artifact');
     for (const artifact of artifacts) {
-      const raw = readArtifact(artifact);
+      validateIntegrationPath(artifact);
+      const raw = snapshot === undefined ? readIntegrationFile(artifact.path) : snapshot;
       revision.update(JSON.stringify([artifact.path, raw]));
       const payload = artifactPayload(artifact, raw);
       if (!artifact.legacyOnly || payload !== null) paths.push(artifact.path);
@@ -127,14 +130,23 @@ export function verifyArtifactsInstalled(artifacts: IntegrationArtifact[]): void
     }
   }
 }
+function updateReceipt(receipts: Record<string, string>, artifact: IntegrationArtifact, payload: string | null): void {
+  if (payload === null) delete receipts[receiptKey(artifact)];
+  else receipts[receiptKey(artifact)] = digest(payload);
+}
+function saveReceipts(receipts: Record<string, string>): void {
+  if (!saveSetting(KEY, receipts)) throw new Error('Integration changed, but wmux could not save its ownership receipt');
+}
+/** Never grant ownership to contents that arrived after a verified write. */
+export function rememberArtifact(artifact: IntegrationArtifact, verified: string | null): void {
+  const receipts = receiptMap();
+  updateReceipt(receipts, artifact, artifactPayload(artifact, verified));
+  saveReceipts(receipts);
+}
 export function rememberArtifacts(artifacts: IntegrationArtifact[]): void {
   const receipts = receiptMap();
-  for (const artifact of artifacts) {
-    const payload = artifactPayload(artifact);
-    if (payload === null) delete receipts[receiptKey(artifact)];
-    else receipts[receiptKey(artifact)] = digest(payload);
-  }
-  if (!saveSetting(KEY, receipts)) throw new Error('Integration changed, but wmux could not save its ownership receipt');
+  for (const artifact of artifacts) updateReceipt(receipts, artifact, artifactPayload(artifact));
+  saveReceipts(receipts);
 }
 export function removeArtifacts(artifacts: IntegrationArtifact[]): void {
   assertArtifactsSafe(artifacts);
