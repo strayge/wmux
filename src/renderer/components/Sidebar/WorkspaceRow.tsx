@@ -6,13 +6,15 @@ import { useT } from '../../i18n';
 import { aggregateProgress } from '../../store/progress-slice';
 import { agentsForWorkspace } from '../../store/agent-view';
 import { claudeSessionsForWorkspace, SESSION_ACTIVITY_TTL_MS, HookActivityEntry, type ClaudeSessionView } from '../../store/claude-session-view';
-import { rollupAgents } from '../../store/agent-rollup';
+import { rollupAgents, type AgentRosterEntry } from '../../store/agent-rollup';
 import UnreadBadge from './UnreadBadge';
 import PrStatusIcon from './PrStatusIcon';
 import { traceState, toolChannel } from './trace-signals';
 import { resolveStatusText, statusClassFor, stateDotClassFor, backgroundShellsText, automaticStatusText, type StatusTextInputs, type T } from './workspace-status';
 import { buildContextLine, sidebarDetails } from './context-line';
 import { useWorkspaceLabel } from '../SplitPane/use-osc-title';
+import { getSurfaceLabel } from '../SplitPane/surface-label';
+import { findSurfaceInTree } from '../../store/split-utils';
 
 function getAllSurfaceIds(tree: SplitNode): string[] {
   if (tree.type === 'leaf') return tree.surfaces.map(s => s.id);
@@ -116,6 +118,7 @@ interface WorkspaceRowProps {
   /** surfaceId → declared agent state (issue #128). */
   agentStates?: Record<string, any>;
   onFocusAgentPane?: (paneId: PaneId) => void;
+  onFocusAgent?: (entry: AgentRosterEntry) => void;
 }
 
 export default function WorkspaceRow({
@@ -135,6 +138,7 @@ export default function WorkspaceRow({
   claudeActivity,
   agentStates,
   onFocusAgentPane,
+  onFocusAgent,
 }: WorkspaceRowProps) {
   const t = useT();
   const [isRenaming, setIsRenaming] = useState(false);
@@ -260,6 +264,12 @@ export default function WorkspaceRow({
       question: false, state: automatic === 'working' || automatic === 'blocked' ? automatic : 'idle' as const,
       tool: null, blockedReason: null, choices: [], promptId: null, answerPending: false };
   }), [sessionsView.sessions, eligibleAutomatic]);
+  const subagents = useStore(useShallow(state => sessions.map(s => state.sidebarSubagents?.get(s.surfaceId))));
+  const nativeParents = agentRollup.roster.filter(entry => entry.desktopOnly);
+  const nativeLabels = nativeParents.map(entry => {
+    const surface = findSurfaceInTree(workspace.splitTree, entry.surfaceId)?.surface;
+    return surface ? getSurfaceLabel(surface, undefined, workspace.shell, t) : entry.sidebarLabel;
+  });
   const activeSkill = sessions.find(s => claudeActivity?.[s.surfaceId])?.skill;
   const workingSessions = sessions.filter(session => session.working).length;
   // Panes parked on the user. Surfaced on the collapsed row too: the whole
@@ -535,12 +545,20 @@ export default function WorkspaceRow({
         {statusText}
       </div>
 
-      {/* Per-Claude-session sub-lines — one per pane running Claude Code,
-          shown as soon as the workspace hosts 2+ sessions (click → focus pane) */}
-      {(sessions.length >= 2 || blockedSessions > 0) && (
+      {/* A single session also needs a parent row while it has live children. */}
+      {(sessions.length >= 2 || blockedSessions > 0 || subagents.some(Boolean)) && (
         <div className="workspace-row__agents workspace-row__sessions">
-          {sessions.map((s, i) => (
-            <React.Fragment key={s.surfaceId}>
+          {sessions.map((s, i) => {
+            const index = nativeParents.findIndex(entry => entry.surfaceId === s.surfaceId);
+            const label = nativeLabels[index] ?? s.label;
+            const title = index >= 0 && nativeLabels.indexOf(label) !== nativeLabels.lastIndexOf(label)
+              ? `${label} ${nativeLabels.slice(0, index + 1).filter(name => name === label).length}` : label;
+            const focusParent = (e: React.MouseEvent) => {
+              e.stopPropagation();
+              if (index >= 0 && onFocusAgent) onFocusAgent(nativeParents[index]);
+              else onFocusAgentPane?.(s.paneId);
+            };
+            return <React.Fragment key={s.surfaceId}>
             <div
               className={[
                 'workspace-row__agent',
@@ -557,20 +575,31 @@ export default function WorkspaceRow({
               // being miscoloured as something harmless.
               data-tr-live={uiMode === 'trace' && s.working ? '1' : undefined}
               data-tr-chan={uiMode === 'trace' ? (toolChannel(s.tool) ?? undefined) : undefined}
-              onClick={(e) => {
-                e.stopPropagation();
-                onFocusAgentPane?.(s.paneId);
-              }}
+              onClick={focusParent}
             >
               <span className="workspace-row__agent-glyph" aria-hidden="true">{i === sessions.length - 1 ? '└' : '├'}</span>
               {s.blocked && <span className="workspace-row__agent-dot workspace-row__agent-dot--blocked" />}
               {s.question && <span className="workspace-row__agent-dot workspace-row__agent-dot--question" />}
               {(s.working || s.backgroundShells > 0) && !s.blocked && !s.question && <span className="workspace-row__agent-dot" />}
-              <span className="workspace-row__agent-name">{s.label}</span>
+              <span className="workspace-row__agent-name" title={title}>{title}</span>
               <span className={`workspace-row__agent-detail${uiMode === 'trace' ? ' workspace-row__session-tool' : ''}`}>
                 {eligibleAutomatic[s.surfaceId] ? automaticStatusText(eligibleAutomatic[s.surfaceId], t) : sessionDetailText(s, t)}
               </span>
             </div>
+            {subagents[i]?.map((child, j, siblings) => (
+              <button
+                key={child.id}
+                type="button"
+                className="workspace-row__agent workspace-row__agent--clickable workspace-row__subagent"
+                title={`${t('hub.goToPane')}: ${title}`}
+                onClick={focusParent}
+              >
+                <span className="workspace-row__agent-glyph" aria-hidden="true">{j === siblings.length - 1 ? '└' : '├'}</span>
+                {child.status === 'active' && <span className="workspace-row__agent-dot" />}
+                <span className="workspace-row__agent-name">{child.name || `${t('pi.subagents.fallbackName')} ${child.ordinal}`}</span>
+                <span className="workspace-row__agent-detail">{t(`pi.subagents.status.${child.status}`)}</span>
+              </button>
+            ))}
             {/* The back-channel (issue #128): answer the pane that needs you
                 without leaving the pane you are in. Only rendered when the
                 AGENT declared these answers — wmux never invents a keystroke
@@ -595,8 +624,8 @@ export default function WorkspaceRow({
                 ))}
               </div>
             )}
-            </React.Fragment>
-          ))}
+            </React.Fragment>;
+          })}
         </div>
       )}
 

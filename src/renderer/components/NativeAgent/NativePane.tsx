@@ -1,8 +1,9 @@
 /** Main owns conversation/lifetime; this document owns only transient presentation. */
 import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
-import type { SurfaceRef } from '../../../shared/types';
+import type { PaneId, SplitNode, SurfaceRef } from '../../../shared/types';
+import type { PiSubagent } from '../../../shared/pi-native-subagents';
 import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
-import type { NativeAgent, NativeBlock, NativeEntry } from '../../../shared/native-agent';
+import { isNativeAgent, type NativeAgent, type NativeBlock, type NativeEntry } from '../../../shared/native-agent';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
 import { openLinkFromBridge } from '../../utils/open-link';
@@ -188,6 +189,48 @@ export default function NativePane(props: PaneProps) {
     {provider === 'pi' ? <NativeContent {...props} provider="pi" bridge={piBridge()} /> : <NativeContent {...props} provider="codex" bridge={window.wmux.codexNative as CodexBridge} />}
   </PaneErrorBoundary>;
 }
+function attachConversation(
+  props: ContentProps,
+  receive: (snapshot: PiNativeSnapshot | CodexSnapshot) => void,
+  failure: (error: unknown) => void,
+) {
+  const { id } = props.surface;
+  const { setSidebarSubagents } = useStore.getState();
+  let previous: PiSubagent[] | undefined;
+  const publish = (next: PiNativeSnapshot | CodexSnapshot) => {
+    const agents = next.phase === 'live' ? next.projection.subagents : undefined;
+    if (agents !== previous) {
+      previous = agents;
+      setSidebarSubagents(id, (agents ?? []).flatMap(({ id, name, status }, index) =>
+        status === 'active' || status === 'accepted' ? [{ id, name: name?.trim(), ordinal: index + 1, status }] : []));
+    }
+    receive(next);
+  };
+  const failed = (error: unknown) => {
+    previous = undefined;
+    setSidebarSubagents(id, []);
+    failure(error);
+  };
+  const detach = props.provider === 'pi'
+    ? attachPi(props.bridge, id, publish, failed)
+    : attachCodex(props.bridge, id, publish, failed);
+  return () => { detach(); setSidebarSubagents(id, []); };
+}
+
+/** Zoom removes sibling panes from React, but their runtimes still report child activity. */
+export function ZoomedOutAgents({ tree, zoomed }: { tree: SplitNode; zoomed: PaneId }) {
+  if (tree.type === 'branch') return <>{tree.children.map((child, i) => <ZoomedOutAgents key={i} tree={child} zoomed={zoomed} />)}</>;
+  if (tree.paneId === zoomed) return null;
+  return <>{tree.surfaces.map(surface => isNativeAgent(surface.type) && <BackgroundAgent key={surface.id} surface={surface} />)}</>;
+}
+
+function BackgroundAgent({ surface }: PaneProps) {
+  useEffect(() => attachConversation(surface.type === 'pi'
+    ? { surface, provider: 'pi', bridge: piBridge() }
+    : { surface, provider: 'codex', bridge: window.wmux.codexNative }, () => {}, () => {}), [surface.id, surface.type]);
+  return null;
+}
+
 function NativeContent(props: ContentProps) {
   const { surface, visible = true, provider } = props;
   const bridge = props.provider === 'pi' ? props.bridge : undefined;
@@ -259,9 +302,7 @@ function NativeContent(props: ContentProps) {
   useEffect(() => {
     setNotice('');
     const receive = (next: PiNativeSnapshot | CodexSnapshot) => { latestSnapshot.current = next; setSnapshot(next); };
-    return props.provider === 'pi'
-      ? attachPi(props.bridge, id, receive, () => {})
-      : attachCodex(props.bridge, id, receive, error => setNotice(String(error)));
+    return attachConversation(props, receive, error => { if (provider === 'codex') setNotice(String(error)); });
   }, [props.bridge, provider, id, presentation.startRevision]);
   const position = () => {
     const el = log.current;

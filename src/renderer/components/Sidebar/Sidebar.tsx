@@ -366,6 +366,7 @@ export default function Sidebar({
             claudeActivity={claudeActivity}
             agentStates={agentStates}
             onFocusAgentPane={(paneId) => onFocusAgentPane?.(ws.id, paneId)}
+            onFocusAgent={onFocusAgent}
           />
         ))}
       </div>

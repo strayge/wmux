@@ -2,10 +2,13 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import NativePane from '../../src/renderer/components/NativeAgent/NativePane';
+import NativePane, { ZoomedOutAgents } from '../../src/renderer/components/NativeAgent/NativePane';
 import type { CodexBatch, CodexBridge, CodexEvent, CodexSnapshot } from '../../src/shared/codex-native-state';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
-import type { SurfaceId, SurfaceRef } from '../../src/shared/types';
+import type { PaneId, SurfaceId, SurfaceRef, WorkspaceId, WorkspaceInfo } from '../../src/shared/types';
+import WorkspaceRow from '../../src/renderer/components/Sidebar/WorkspaceRow';
+import { focusAgentTarget } from '../../src/renderer/store/focus-agent';
+import { useStore } from '../../src/renderer/store';
 import { disposePiPresentation, piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 
 const id = 'surf-shared-codex' as SurfaceId;
@@ -140,6 +143,92 @@ describe('shared native conversation pane', () => {
     expect(container.querySelector('textarea')?.value).toBe('new draft');
     expect(container.textContent).not.toContain('Stale failure');
     expect(piPresentation(id).promptPending).toBe(false);
+  });
+
+  it('groups live children under the background Codex tab without making them separate sessions', async () => {
+    const other = 'surf-other' as SurfaceId;
+    const paneId = 'pane-codex' as PaneId;
+    const workspace: WorkspaceInfo = {
+      id: 'ws-codex' as WorkspaceId, title: 'Project', shell: 'pwsh', pinned: false, unreadCount: 0, shellState: 'idle',
+      splitTree: { type: 'leaf', paneId, activeSurfaceIndex: 0, surfaces: [
+        { type: 'codex', id: other, customTitle: 'First' }, { ...surface, customTitle: 'Second' },
+      ] },
+    };
+    const ops = { workspaces: [workspace], selectWorkspace: vi.fn(), selectSurface: vi.fn() };
+    const onSelect = vi.fn();
+    const render = (both: boolean) => act(async () => root.render(React.createElement(React.Fragment, null,
+      React.createElement(WorkspaceRow, {
+        workspace, isActive: false, onSelect, onClose: vi.fn(), onFocusAgent: entry => focusAgentTarget(ops, entry),
+        agentStates: { [id]: { state: 'working' }, ...(both && { [other]: { state: 'idle' } }) },
+      }), React.createElement(NativePane, { surface, visible: false }))));
+    await render(false);
+    const children = () => [...container.querySelectorAll<HTMLButtonElement>('.workspace-row__subagent')];
+    expect(container.querySelector('.workspace-row__sessions')).toBeNull();
+    await act(async () => emit({ type: 'state', patch: { subagents: [
+      { id: 'a', name: 'Explorer', status: 'active', prompt: 'Private task' },
+      { id: 'b', name: 'Reviewer', status: 'accepted' },
+      { id: 'c', name: 'Previous', status: 'unknown' },
+    ] } }));
+    expect(children()).toHaveLength(2);
+    expect(children()[0].previousElementSibling?.textContent).toContain('Second');
+    expect(children()[0].textContent).toMatch(/Explorer.*Active/);
+    expect(children()[1].textContent).toMatch(/Reviewer.*Accepted/);
+    expect(container.querySelector('.workspace-row')?.textContent).not.toContain('Private task');
+    await render(true);
+    expect(container.querySelector('.workspace-row__status')?.textContent).toBe('1/2 running');
+    expect(children()[0].previousElementSibling?.textContent).toContain('Second');
+    await act(async () => children()[1].click());
+    expect(ops.selectWorkspace).toHaveBeenCalledWith(workspace.id);
+    expect(ops.selectSurface).toHaveBeenCalledExactlyOnceWith(workspace.id, paneId, 1);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(piPresentation(id).subagents?.selected).toBeUndefined();
+    await act(async () => emit({ type: 'state', patch: { subagents: [
+      { id: 'a', name: 'Explorer', status: 'completed' }, { id: 'b', name: 'Reviewer', status: 'failed' },
+    ] } }));
+    expect(children()).toHaveLength(0);
+    await act(async () => emit({ type: 'state', patch: { subagents: [
+      { id: 'a', status: 'stopped' }, { id: 'b', status: 'active' },
+    ] } }));
+    expect(children()).toHaveLength(1);
+    expect(children()[0].textContent).toContain('Subagent 2');
+    await act(async () => emit({ type: 'runtime_phase', phase: 'stopped' }));
+    expect(children()).toHaveLength(0);
+    expect(useStore.getState().sidebarSubagents.has(id)).toBe(false);
+  });
+
+  it('keeps Pi children in source order while another pane is zoomed and clears them on conversation reset', async () => {
+    const piId = 'surf-shared-pi' as SurfaceId;
+    const piSurface: SurfaceRef = { id: piId, type: 'pi' };
+    const zoomed = 'pane-other' as PaneId;
+    const workspace: WorkspaceInfo = {
+      id: 'ws-pi' as WorkspaceId, title: 'Project', shell: 'pwsh', pinned: false, unreadCount: 0, shellState: 'idle',
+      splitTree: { type: 'branch', direction: 'horizontal', ratio: 0.5, children: [
+        { type: 'leaf', paneId: zoomed, activeSurfaceIndex: 0, surfaces: [surface] },
+        { type: 'leaf', paneId: 'pane-pi' as PaneId, activeSurfaceIndex: 0, surfaces: [piSurface] },
+      ] },
+    };
+    const snapshot = (await pi.attach(piId))!;
+    snapshot.projection.subagents = [{ id: 'a', status: 'accepted' }, { id: 'b', name: 'Worker', status: 'active' }];
+    let publish!: Parameters<PiNativeBridge['onEvents']>[0];
+    pi.onEvents = callback => { publish = callback; return () => {}; };
+    const render = (zoom: boolean) => act(async () => root.render(React.createElement(React.Fragment, null,
+      React.createElement(WorkspaceRow, {
+        workspace, isActive: true, onSelect: vi.fn(), onClose: vi.fn(), agentStates: { [piId]: { state: 'idle' } },
+      }), zoom ? React.createElement(ZoomedOutAgents, { tree: workspace.splitTree, zoomed })
+        : React.createElement(NativePane, { surface: piSurface }))));
+    const names = () => [...container.querySelectorAll('.workspace-row__agent-name')].map(node => node.textContent);
+    await render(false);
+    expect(names()).toEqual(['Native Pi', 'Subagent 1', 'Worker']);
+    await render(true);
+    expect(names()).toEqual(['Native Pi', 'Subagent 1', 'Worker']);
+    expect(bridge.attach).not.toHaveBeenCalled();
+    expect(pi.start).not.toHaveBeenCalled();
+    await act(async () => publish({ surfaceId: piId, generation: snapshot.generation, events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
+    expect(names()).toEqual([]);
+    await render(false);
+    expect(names()).toHaveLength(3);
+    await act(async () => root.render(null));
+    expect(useStore.getState().sidebarSubagents.has(piId)).toBe(false);
   });
 
   it('shares read-only subagent navigation without exposing the parent composer', async () => {

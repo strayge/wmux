@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { restoreNativeCodexSessions, subscribeCodexMetadata } from './components/CodexNative/open-codex';
+import { ZoomedOutAgents } from './components/NativeAgent/NativePane';
 import { restoreNativePiSessions, subscribePiMetadata } from './components/PiNative/open-pi';
 import { pinBrowserProfile } from './utils/browser-keep-rendering';
 import { startGpuProbe } from './utils/gpu-watchdog';
@@ -1621,7 +1622,10 @@ export default function App() {
       { workspaces: state.workspaces, selectWorkspace: state.selectWorkspace, selectSurface: state.selectSurface },
       entry,
     );
-    if (paneId) setFocusedPaneId(paneId);
+    if (paneId) {
+      setZoomedPaneId(zoomed => zoomed === paneId ? zoomed : null);
+      setFocusedPaneId(paneId);
+    }
   }, []);
 
   // "Go to worktree terminal" from the Git view (#362): it can switch the
@@ -1951,6 +1955,9 @@ export default function App() {
                 pointerEvents: ws.id === activeWorkspaceId ? 'auto' : 'none',
               }}
             >
+              {ws.id === activeWorkspaceId && zoomedPaneId && findLeaf(ws.splitTree, zoomedPaneId) && (
+                <ZoomedOutAgents tree={ws.splitTree} zoomed={zoomedPaneId} />
+              )}
               <SplitContainer
                 node={
                   ws.id === activeWorkspaceId && zoomedPaneId

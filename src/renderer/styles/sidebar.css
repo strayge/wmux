@@ -739,6 +739,16 @@
   white-space: nowrap;
 }
 .workspace-row__agent--clickable { cursor: pointer; }
+.workspace-row__subagent {
+  width: 100%;
+  padding: 0 0 0 1.5em;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+}
+.workspace-row__subagent:hover { color: var(--ui-text-primary); }
+.workspace-row__subagent:focus-visible { outline-offset: -1px; }
 .workspace-row__agent-dot {
   width: 5px;
   height: 5px;
