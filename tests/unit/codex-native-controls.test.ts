@@ -8,7 +8,6 @@ import type { CodexBridge, CodexRequest, CodexSnapshot } from '../../src/shared/
 vi.mock('../../src/renderer/i18n', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/renderer/i18n')>(), useBuiltinT: () => (key: string) => ({
     'codex.requestIdentity': 'Request: {token}', 'codex.requestThread': 'Thread: {thread}', 'codex.requestTurn': 'Turn: {turn}',
-    'codex.sandbox': 'Sandbox: {value}', 'codex.approvalPolicy': 'Approval: {value}', 'codex.reviewer': 'Reviewer: {value}',
     'codex.contextUsage': 'Context: {used} / {total} ({percent}%)',
     'codex.responseFailed': 'Response failed: {error}. Nothing was retried automatically.',
   } as Record<string, string>)[key] ?? key,
@@ -139,15 +138,15 @@ describe('Codex request controls', () => {
 });
 
 describe('Codex session controls', () => {
-  it('is read-only on mount and presents the effective unrestricted CLI config without changing it', async () => {
+  it('shares the compact native footer without a configuration row or standalone new-session button', async () => {
     await render();
-    expect(container.textContent).toContain('macOS · /fixture');
-    expect(container.textContent).toContain('codex.configUnchanged');
-    expect(container.textContent).toContain('Sandbox: danger-full-access');
-    expect(container.textContent).toContain('Approval: never');
-    expect(container.textContent).toContain('Reviewer: user');
+    const toolbar = find('.pi-native__controls');
+    expect(toolbar.firstElementChild?.textContent).toBe('macOS · /fixture');
+    expect([...toolbar.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual(['codex.selectModel', 'codex.selectEffort', 'codex.sessionActions']);
+    expect(toolbar.nextElementSibling?.classList.contains('pi-native__statuses')).toBe(true);
+    expect(container.querySelector('details')).toBeNull();
+    expect(container.textContent).not.toContain('danger-full-access');
     expect(bridge.attach).not.toHaveBeenCalled(); expect(bridge.start).not.toHaveBeenCalled(); expect(bridge.models).not.toHaveBeenCalled(); expect(bridge.configure).not.toHaveBeenCalled(); expect(bridge.switchThread).not.toHaveBeenCalled();
-    expect(document.querySelectorAll('.codex-native__config input,.codex-native__config button,.codex-native__config select')).toHaveLength(0);
   });
   it('fetches models only on demand and applies a compatible effort without optimistic selection', async () => {
     await render(); await click('codex.selectModel');
@@ -174,22 +173,22 @@ describe('Codex session controls', () => {
     expect(find<HTMLButtonElement>('[role="option"][aria-selected="true"]').disabled).toBe(true);
     await click('Recent'); expect(bridge.switchThread).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'resume', 'recent');
     await click('codex.sessionActions'); await click('codex.forkThread'); expect(bridge.switchThread).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'fork', 'parent');
-    await click('codex.newThread'); expect(bridge.switchThread).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'new');
+    await click('codex.sessionActions'); await click('codex.newThread'); expect(bridge.switchThread).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'new');
     await click('codex.sessionActions'); await render(false); expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
   it('disables idle mutations while working or waiting and stops only the observed active turn', async () => {
     current.projection.turnId = 'turn-1'; await render();
-    for (const label of ['codex.newThread', 'codex.sessionActions', 'codex.selectModel', 'codex.selectEffort']) expect(button(label).disabled).toBe(true);
+    for (const label of ['codex.sessionActions', 'codex.selectModel', 'codex.selectEffort']) expect(button(label).disabled).toBe(true);
     const abort = deferred<void>(); vi.mocked(bridge.abort).mockReturnValueOnce(abort.promise); await click('codex.stop'); await click('codex.stop');
     expect(bridge.abort).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'turn-1');
     await act(async () => abort.resolve());
     current = { ...current, projection: { ...current.projection, turnId: undefined, requests: [approval()] } }; await render();
-    expect(button('codex.newThread').disabled).toBe(true); expect(button('codex.selectModel').disabled).toBe(true);
+    expect(button('codex.sessionActions').disabled).toBe(true); expect(button('codex.selectModel').disabled).toBe(true);
   });
   it('reports mutation failures without replay and never transfers stale feedback to a new thread', async () => {
-    vi.mocked(bridge.switchThread).mockRejectedValueOnce(Error('failed new session')); await render(); await click('codex.newThread');
+    vi.mocked(bridge.switchThread).mockRejectedValueOnce(Error('failed new session')); await render(); await click('codex.sessionActions'); await click('codex.newThread');
     expect(find('[role="alert"]').textContent).toBe('codex.actionFailed'); await render(); expect(bridge.switchThread).toHaveBeenCalledTimes(1);
-    const late = deferred<void>(); vi.mocked(bridge.switchThread).mockReturnValueOnce(late.promise); await click('codex.newThread');
+    const late = deferred<void>(); vi.mocked(bridge.switchThread).mockReturnValueOnce(late.promise); await click('codex.sessionActions'); await click('codex.newThread');
     current = { ...current, projection: { ...current.projection, threadId: 'new-thread' } }; await render();
     await act(async () => late.reject(Error('stale failure'))); expect(document.querySelector('[role="alert"]')).toBeNull();
   });
@@ -198,6 +197,7 @@ describe('Codex session controls', () => {
     current.projection.limits = [{ name: 'Five hour', usedPercent: 25, windowMinutes: 300, resetsAt: 1750000000 }];
     current.projection.plan = [{ step: '<img src=x onerror=alert(1)>', status: 'in_progress' }];
     current.projection.notice = '<script>notice</script>'; current.error = '<b>failure</b>'; await render();
+    expect(find('.pi-native__statuses').lastElementChild).toBe(find('.pi-native__stats'));
     expect(find('.pi-native__context-meter > span').style.width).toBe('50%');
     expect(find('.codex-native__plan').textContent).toContain('<img src=x onerror=alert(1)>');
     expect(find('[role="alert"]').textContent).toBe('<b>failure</b>'); expect(document.querySelector('script,img,b')).toBeNull();

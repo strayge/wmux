@@ -177,38 +177,32 @@ function Controls(props: CodexControlProps) {
   const percent = usage && numeric(usage.tokens) && numeric(usage.contextWindow) && usage.contextWindow > 0 ? usage.tokens / usage.contextWindow * 100 : undefined;
   const contextLabel = percent !== undefined && usage ? t('codex.contextUsage').replace('{used}', usage.tokens.toLocaleString()).replace('{total}', usage.contextWindow!.toLocaleString()).replace('{percent}', percent.toFixed(1)) : usage && numeric(usage.tokens) ? t('codex.tokens').replace('{count}', usage.tokens.toLocaleString()) : '';
   return <div className="codex-native__controls" hidden={!visible} inert={!visible}>
-    <div className="pi-native__controls codex-native__toolbar">
+    <div className="pi-native__controls">
       <span className="pi-native__target" title={targetText}>{targetText}</span>
       <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')} ⌃</button>
       <button type="button" className="codex-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')} ⌃</button>
       {snapshot.phase === 'live' && p.turnId && <button type="button" disabled={!visible || pending} onClick={() => void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true)}>{t('codex.stop')}</button>}
-      <button type="button" aria-label={t('codex.newThread')} title={t('codex.newThread')} disabled={!canChange || pending} onClick={() => void mutate(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'new'))}>＋</button>
       <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
     </div>
-    <footer className="codex-native__status" aria-label={t('codex.sessionStatus')}>
+    <footer className="pi-native__statuses" aria-label={t('codex.sessionStatus')}>
       <span>{status}{pending ? ` · ${t('codex.actionPending')}` : ''}</span>
-      {contextLabel && <span className="pi-native__stats" title={contextLabel} aria-label={contextLabel}>
-        {percent !== undefined && <span className="pi-native__context-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, percent)}%` }} /></span>}
-        {compact.format(usage!.tokens).toLowerCase()}{percent !== undefined ? ` (${percent.toFixed(1)}%)` : ''}
-      </span>}
-      {p.limits?.map((limit, index) => numeric(limit.usedPercent) && <span className="codex-native__limit" key={index} title={[
+      {p.limits?.map((limit, index) => numeric(limit.usedPercent) && <span key={index} title={[
         t('codex.rateLimit').replace('{name}', limit.name).replace('{percent}', String(limit.usedPercent)),
         numeric(limit.windowMinutes) ? t('codex.rateWindow').replace('{minutes}', String(limit.windowMinutes)) : '',
         numeric(limit.resetsAt) ? t('codex.rateReset').replace('{time}', new Date(limit.resetsAt * 1000).toLocaleString()) : '',
       ].filter(Boolean).join('\n')}>{t('codex.rateLimit').replace('{name}', limit.name).replace('{percent}', String(limit.usedPercent))}</span>)}
+      {contextLabel && <span className="pi-native__stats" title={contextLabel} aria-label={contextLabel}>
+        {percent !== undefined && <span className="pi-native__context-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, percent)}%` }} /></span>}
+        {compact.format(usage!.tokens).toLowerCase()}{percent !== undefined ? ` (${percent.toFixed(1)}%)` : ''}
+      </span>}
     </footer>
-    <details className="codex-native__config"><summary>{t('codex.effectiveConfig')}</summary>
-      <div>{t('codex.sandbox').replace('{value}', p.sandbox ?? t('codex.configUnknown'))}</div>
-      <div>{t('codex.approvalPolicy').replace('{value}', p.approvalPolicy ?? t('codex.configUnknown'))}</div>
-      <div>{t('codex.reviewer').replace('{value}', p.reviewer ?? t('codex.configUnknown'))}</div>
-      <p>{t('codex.configUnchanged')}</p>
-    </details>
     {!!p.plan?.length && <details className="codex-native__plan"><summary>{t('codex.plan').replace('{count}', String(p.plan.length))}</summary><ol>{p.plan.map((step, index) => <li key={index}><span>{step.step}</span><small>{step.status === 'inProgress' ? t('codex.plan.in_progress') : step.status === 'completed' ? t('codex.plan.completed') : t('codex.plan.pending')}</small></li>)}</ol></details>}
     {p.notice && <div className="codex-native__feedback" role="status">{p.notice}</div>}
     {snapshot.error && <div className="codex-native__feedback" role="alert">{snapshot.error}</div>}
     {failure && <div className="codex-native__feedback" role="alert">{t('codex.actionFailed').replace('{error}', failure)}</div>}
     {picker && visible && canChange && <PiPopup anchor={picker} above close={close} role={picker.kind === 'effort' ? 'listbox' : 'dialog'} label={t(picker.kind === 'model' ? 'codex.selectModel' : picker.kind === 'effort' ? 'codex.selectEffort' : 'codex.sessionActions')}>
       {picker.kind === 'threads' && <>
+        <button type="button" disabled={pending} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'new'))}>{t('codex.newThread')}</button>
         <button type="button" disabled={pending || !snapshot.sessionId || snapshot.sessionId !== p.threadId} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'fork', p.threadId))}>{t('codex.forkThread')}</button>
         <strong className="codex-native__picker-heading">{t('codex.recentThreads')}</strong>
       </>}

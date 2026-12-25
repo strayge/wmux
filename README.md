@@ -97,9 +97,9 @@ Activity comes from agent integrations and, for supported tools, from reading th
 
 Choose **Native Codex** beside **+** or **New Native Codex** in the command palette. You can assign a shortcut in **Settings → Shortcuts → Agents**. Install `codex` and `node` on PATH and sign in with the CLI first. Use the selected WSL distro’s own installations for WSL. Native tabs support macOS, Windows and WSL, not SSH. Run `codex` in a terminal for the full TUI.
 
-Each tab starts fresh. Use **⋯** for recent sessions in the current folder or to fork the current conversation. Sending during a turn steers it; **Stop** interrupts it. Questions and approvals appear above the composer. [Saved native tabs](docs/codex-session-restore.md) reopen their exact recorded thread independently of the terminal resume switch.
+Each tab starts fresh. Use **⋯** to start a new session, reopen a recent session in this folder, or fork the current conversation. Sending during a turn steers it; **Stop** interrupts it. Questions and approvals appear above the composer. [Saved native tabs](docs/codex-session-restore.md) reopen their exact recorded thread independently of the terminal resume switch.
 
-**Permissions:** wmux uses your existing Codex sandbox and approval settings, including unrestricted configurations and automatic review. Expand **Effective Codex CLI configuration** to check them. Like Native Pi, Codex receives authenticated wmux CLI access that can control other panes and embedded browsers. Its sandbox can still block the local connection. Review any request to run a command outside the sandbox before approving it. Only use this with trusted projects. wmux does not change your Codex config or handle login.
+**Permissions:** wmux uses your existing Codex sandbox and approval settings, including unrestricted configurations and automatic review. Like Native Pi, Codex receives authenticated wmux CLI access that can control other panes and embedded browsers. Its sandbox can still block the local connection. Review any request to run a command outside the sandbox before approving it. Only use this with trusted projects. wmux does not change your Codex config or handle login.
 
 ### Native Pi (experimental)
 
