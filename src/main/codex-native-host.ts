@@ -287,9 +287,9 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
     }
   }
-  async prompt(id: string, owner: NativeOwner, generation: string, text: string, expectedTurnId?: string, pngs?: Uint8Array[]): Promise<void> {
+  async prompt(id: string, owner: NativeOwner, generation: string, text: string, expectedTurnId?: string, images?: Uint8Array[]): Promise<void> {
     const r = this.live(id, owner, generation);
-    if (typeof text !== 'string' || (!text.trim() && pngs === undefined) || text.length > 1000000) throw new Error('Invalid Codex prompt');
+    if (typeof text !== 'string' || (!text.trim() && images === undefined) || text.length > 1000000) throw new Error('Invalid Codex prompt');
     const check = () => {
       if (expectedTurnId !== r.snapshot.projection.turnId || r.switching || r.interrupting) throw new Error('Stale Codex turn');
     };
@@ -297,7 +297,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     if (r.sending) throw new Error('Codex prompt already pending');
     const input = [
       ...(text.trim() ? [{ type: 'text', text, text_elements: [] }] : []),
-      ...promptScreenshots(pngs).map(data => ({ type: 'image', url: `data:image/png;base64,${data}` })),
+      ...promptScreenshots(images).map(({ mimeType, data }) => ({ type: 'image', url: `data:${mimeType};base64,${data}` })),
     ];
     r.sending = true;
     const params = { threadId: r.snapshot.projection.threadId, input };

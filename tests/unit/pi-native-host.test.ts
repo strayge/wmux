@@ -1169,7 +1169,7 @@ describe('native Pi host lifetime', () => {
   it('sends PNGs through the observed conversation, including image-only prompts and queued steering', async () => {
     const f = fixture(); const { generation } = await f.host.start('s', owner, target, async () => {});
     const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-    const screenshots = { generation, conversation: generation, pngs: [Buffer.from(data, 'base64')] };
+    const screenshots = { generation, conversation: generation, images: [Buffer.from(data, 'base64')] };
     await expect(f.host.prompt('s', owner, '', { ...screenshots, generation: 'old' })).rejects.toThrow(/Stale/);
     await expect(f.host.prompt('s', owner, 'caption', { ...screenshots, conversation: 'old' })).rejects.toThrow(/Stale/);
     f.rpcData.set('prompt', { disposition: 'queued' });
@@ -1177,6 +1177,25 @@ describe('native Pi host lifetime', () => {
     expect(f.sent.filter(m => m.type === 'prompt')).toEqual([expect.objectContaining({
       message: '', streamingBehavior: 'steer', images: [{ type: 'image', data, mimeType: 'image/png' }],
     })]);
+    await f.host.stopAll();
+  });
+
+  it('preserves original JPEG, GIF and WebP bytes and rejects a mixed invalid batch without sending', async () => {
+    const f = fixture(); const { generation } = await f.host.start('s', owner, target, async () => {});
+    // Real tiny files encoded offline; no renderer-provided type or path reaches the provider.
+    const originals = [
+      { mimeType: 'image/jpeg', data: '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCLAGVxf//Z' },
+      { mimeType: 'image/gif', data: 'R0lGODlhAQABAPAAAP8AAAAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==' },
+      { mimeType: 'image/webp', data: 'UklGRlwAAABXRUJQVlA4WAoAAAAQAAAAAQAAAQAAQUxQSAUAAAAA/wAAAABWUDggMAAAANABAJ0BKgIAAgACADQloAJ0ugH4AAOwAP7wxAv/ILlhdcjX/yA/5Af8gP/48gAAAA==' },
+    ];
+    const images = originals.map(image => Buffer.from(image.data, 'base64'));
+    await expect(f.host.prompt('s', owner, 'caption', { generation, conversation: generation,
+      images: [images[0], images[1].subarray(0, 10)] })).rejects.toThrow(/screenshot/i);
+    expect(f.sent.some(message => message.type === 'prompt')).toBe(false);
+    await f.host.prompt('s', owner, '', { generation, conversation: generation, images });
+    expect(f.sent.find(message => message.type === 'prompt')).toMatchObject({
+      message: '', streamingBehavior: 'steer', images: originals.map(image => ({ type: 'image', ...image })),
+    });
     await f.host.stopAll();
   });
 
@@ -1188,7 +1207,7 @@ describe('native Pi host lifetime', () => {
     f.rpcData.set('get_available_models', { models: [] });
     const models = f.host.models('s', owner); await f.held;
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
-    const pending = f.host.prompt('s', owner, 'caption', { generation, conversation: generation, pngs: [png] });
+    const pending = f.host.prompt('s', owner, 'caption', { generation, conversation: generation, images: [png] });
     bind('11111111-2222-4333-8444-666666666666');
     f.releaseWrite(); await models;
     await expect(pending).rejects.toThrow(/Stale Pi conversation/);

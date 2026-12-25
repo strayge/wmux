@@ -112,7 +112,7 @@ contextBridge.exposeInMainWorld('wmux', {
   codexNative: {
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ATTACH, id),
-    prompt: (id, generation, text, turn, pngs) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn, pngs),
+    prompt: (id, generation, text, turn, images) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn, images),
     abort: (id, generation, turn) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ABORT, id, generation, turn),
     respond: (id, generation, token, answer) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_RESPOND, id, generation, token, answer),
     models: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_MODELS, id, generation),

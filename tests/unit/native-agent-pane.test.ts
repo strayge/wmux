@@ -93,7 +93,7 @@ describe('shared native conversation pane', () => {
     expect(pi.dialog).not.toHaveBeenCalled(); expect(pi.answerQuestions).not.toHaveBeenCalled();
   });
 
-  describe('clipboard screenshots', () => {
+  describe('native image attachments', () => {
     const shot = (bytes = 'PNG') => new File([bytes], 'image.png', { type: 'image/png' });
     const paste = (...items: (File | string)[]) => {
       const event = new Event('paste', { bubbles: true, cancelable: true });
@@ -101,6 +101,12 @@ describe('shared native conversation pane', () => {
       Object.defineProperty(event, 'clipboardData', { value: { files, getData: () => items.find(item => typeof item === 'string') ?? '' } });
       editor().dispatchEvent(event);
       return event.defaultPrevented;
+    };
+    const drop = (...files: File[]) => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files, types: ['Files'] } });
+      editor().dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
     };
     const chips = () => [...container.querySelectorAll<HTMLButtonElement>('.native-screenshot button:first-child')];
     beforeEach(() => {
@@ -119,15 +125,53 @@ describe('shared native conversation pane', () => {
       expect(chips().map(b => b.textContent)).toEqual(['Image #1', 'Image #2']);
       expect(container.querySelector('img')).toBeNull();
       expect(pi.prompt).not.toHaveBeenCalled();
-      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove image 1"]')!.click());
       expect(document.activeElement).toBe(editor());
       expect(chips()[0].textContent).toBe('Image #1');
       await act(async () => { enter(); });
       expect(pi.prompt).toHaveBeenCalledExactlyOnceWith(piId, '', {
-        generation: 'pi-generation', conversation: 'pi-generation', pngs: [new Uint8Array([116, 119, 111])],
+        generation: 'pi-generation', conversation: 'pi-generation', images: [new Uint8Array([116, 119, 111])],
       });
       expect(chips()).toHaveLength(0);
       expect(URL.createObjectURL).not.toHaveBeenCalled();
+    });
+
+    it('mixes drops and pastes without sending filenames, converting bytes or auto-submitting', async () => {
+      await mount(); await draft('Compare: ');
+      act(() => drop(new File(['J'], 'one.jpg', { type: 'image/jpeg' }), new File(['W'], 'two.WEBP')));
+      act(() => { paste(new File(['G'], 'three.gif', { type: 'image/gif' })); });
+      act(() => drop(shot('P')));
+      expect(chips()).toHaveLength(4);
+      expect(bridge.prompt).not.toHaveBeenCalled();
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', 'Compare: [Image #1] [Image #2] [Image #3] [Image #4]', undefined,
+        [74, 87, 71, 80].map(byte => new Uint8Array([byte])));
+    });
+
+    it('inserts dropped files at the pointer without deleting selected text or chips', async () => {
+      await mount(); await draft('One. Two.');
+      const textarea = editor() as HTMLTextAreaElement;
+      textarea.select();
+      const point = vi.fn().mockReturnValueOnce({ offsetNode: textarea, offset: 5 });
+      Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true, value: point });
+      try {
+        act(() => drop(shot('B')));
+        getSelection()!.selectAllChildren(editor());
+        point.mockReturnValueOnce({ offsetNode: editor().firstChild!, offset: 0 });
+        act(() => drop(shot('A')));
+        await act(async () => { enter(); });
+        expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', '[Image #1] One. [Image #2] Two.', undefined,
+          [new Uint8Array([65]), new Uint8Array([66])]);
+      } finally { Reflect.deleteProperty(document, 'caretPositionFromPoint'); }
+    });
+
+    it('refuses mixed unsupported file drops as a whole without replacing the draft', async () => {
+      await mount(); await draft('keep');
+      act(() => drop(shot(), new File(['bad'], 'untrusted.svg', { type: 'image/svg+xml' })));
+      expect(chips()).toHaveLength(0);
+      expect((editor() as HTMLTextAreaElement).value).toBe('keep');
+      expect(container.textContent).toContain('WebP');
+      expect(bridge.prompt).not.toHaveBeenCalled();
     });
 
     it('replaces selections at the caret and sends matching references and bytes in document order', async () => {
@@ -227,8 +271,8 @@ describe('shared native conversation pane', () => {
       act(() => { container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
       expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:preview');
       expect(container.querySelector('dialog')).toBeNull();
-      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
-      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove image 1"]')!.click());
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove image 1"]')!.click());
       expect((editor() as HTMLTextAreaElement).value).toBe('Keep [Image #2] literal');
       expect(document.activeElement).toBe(editor());
       expect(bridge.prompt).not.toHaveBeenCalled();

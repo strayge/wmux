@@ -19,7 +19,7 @@ export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
 }
 export type PiNativeBatch = NativeBatch<PiRecord>;
 export type PiPromptDisposition = 'started' | 'queued' | 'handled';
-export interface PiScreenshots { generation: string; conversation: string; pngs: Uint8Array[] }
+export interface PiScreenshots { generation: string; conversation: string; images: Uint8Array[] }
 export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiNativeBatch> {
   start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
   prompt(id: string, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition>;

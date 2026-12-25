@@ -93,7 +93,7 @@ Right-click a tab and choose **Mute notifications** to silence its desktop and R
 
 Activity comes from agent integrations and, for supported tools, from reading the screen. How much wmux can report depends on the agent: a recognized agent does not always expose a reliable working or waiting state.
 
-In **Native Codex** and **Native Pi**, paste a screenshot with **Ctrl+V** (**Cmd+V** on macOS). A numbered image chip appears at the cursor. Click it to preview the screenshot or **×** to remove it. To move a screenshot, remove it and paste it at the new position. Press **Enter** to send with or without a caption. You can attach up to four PNGs per message (8 MiB total). Use an image-capable model. Your agent may save sent images in its conversation history.
+In **Native Codex** and **Native Pi**, paste an image with **Ctrl+V** (**Cmd+V** on macOS) or drag image files into the message box. A numbered chip appears where you paste or drop each image. Click the chip to preview the image or **×** to remove it. Press **Enter** to send with or without a caption. Attach up to four PNG, JPEG, WebP or GIF images per message (8 MiB total). Use an image-capable model. Your agent may save sent images in its conversation history.
 
 ### Native Codex (experimental)
 

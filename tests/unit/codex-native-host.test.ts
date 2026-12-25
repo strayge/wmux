@@ -6,10 +6,20 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexNativeHost } from '../../src/main/codex-native-host';
-import { NativeJsonl } from '../../src/main/native-host';
+import { NativeJsonl, promptScreenshots } from '../../src/main/native-host';
 import type { CodexBatch } from '../../src/shared/codex-native-state';
 import type { NativeTarget } from '../../src/shared/native-agent';
 
+// Real 1x1/2x2 files encoded offline with ImageMagick; WebP covers lossy, lossless, extended and animated containers.
+const tinyImages = [
+  { mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' },
+  { mimeType: 'image/jpeg', data: '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCLAGVxf//Z' },
+  { mimeType: 'image/gif', data: 'R0lGODlhAQABAPAAAP8AAAAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==' },
+  { mimeType: 'image/webp', data: 'UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAIAAgA0JaACdLoB+AADsAD+8MQL/yC5YXXI1/8gP+QH/ID/+PIAAAA=' },
+  { mimeType: 'image/webp', data: 'UklGRhwAAABXRUJQVlA4TA8AAAAvAAAAAAcQ/Y/+ByKi/wEA' },
+  { mimeType: 'image/webp', data: 'UklGRlwAAABXRUJQVlA4WAoAAAAQAAAAAQAAAQAAQUxQSAUAAAAA/wAAAABWUDggMAAAANABAJ0BKgIAAgACADQloAJ0ugH4AAOwAP7wxAv/ILlhdcjX/yA/5Af8gP/48gAAAA==' },
+  { mimeType: 'image/webp', data: 'UklGRsAAAABXRUJQVlA4WAoAAAACAAAAAQAAAQAAQU5JTQYAAAD/////AABBTk1GSAAAAAAAAAAAAAEAAAEAAGQAAAJWUDggMAAAANABAJ0BKgIAAgACADQloAJ0ugH4AAOwAP7wxAv/ILlhdcjX/yA/5Af8gP/48gAAAEFOTUZEAAAAAAAAAAAAAQAAAQAAZAAAAFZQOCAsAAAAlAEAnQEqAgACAAAANCWgAnS6AAOYAP75k2//kB//kB//kB//ID/iF3sgMAA=' },
+];
 const owner = { windowId: 'win-test', webContentsId: 1 };
 const folder = mkdtempSync(join(tmpdir(), 'wmux-codex-native-host-'));
 const target = { host: 'windows' as const, cwd: process.platform === 'win32' ? folder : 'C:\\work' };
@@ -201,12 +211,67 @@ describe('Codex native lifecycle and JSONL', () => {
     expect(accepted).toEqual(['history', 'pi-history']);
   });
 
+  it('sniffs real image headers and retains exact bytes, independent of claimed MIME or buffer offsets', () => {
+    for (const image of tinyImages) {
+      const bytes = Buffer.from(image.data, 'base64'), padded = Buffer.concat([Buffer.from('prefix'), bytes]);
+      const view = Object.assign(new Uint8Array(padded.buffer, padded.byteOffset + 6, bytes.length), { type: 'text/plain' });
+      expect(promptScreenshots([view])).toEqual([image]);
+      for (let end = 0; end < bytes.length; end++) expect(() => promptScreenshots([bytes.subarray(0, end)])).toThrow(/screenshot/i);
+    }
+    const gif87 = Buffer.from(tinyImages[2].data, 'base64'); gif87.write('GIF87a');
+    expect(promptScreenshots([gif87])[0].mimeType).toBe('image/gif');
+    const jpeg = Buffer.from(tinyImages[1].data, 'base64');
+    const metadata = Buffer.concat([jpeg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, 6, 0xff, 0xd9, 0xff, 0xc0]), jpeg.subarray(2)]);
+    expect(promptScreenshots([metadata])[0].mimeType).toBe('image/jpeg');
+    expect(promptScreenshots([Buffer.concat([jpeg, Buffer.from('trailing metadata')])])[0].mimeType).toBe('image/jpeg');
+  });
+
+  it('rejects unsafe dimensions, broken headers/lengths and unsupported or non-byte attachments', () => {
+    const changed = (index: number, mutate: (bytes: Buffer) => void) => {
+      const bytes = Buffer.from(tinyImages[index].data, 'base64'); mutate(bytes); return bytes;
+    };
+    const bad = [
+      changed(0, b => b.writeUInt32BE(0, 16)), changed(0, b => b.writeUInt32BE(0xffffffff, 16)),
+      changed(0, b => { b[b.length - 1] = 0; }),
+      changed(1, b => b.writeUInt16BE(0xffff, 4)),
+      changed(1, b => b.writeUInt16BE(0, b.indexOf(Buffer.from([0xff, 0xc0])) + 7)),
+      changed(2, b => { b.writeUInt16LE(65535, 6); b.writeUInt16LE(65535, 8); }),
+      changed(2, b => b.writeUInt16LE(0, 6)),
+      changed(3, b => b.writeUInt32LE(0xffffffff, 16)), changed(3, b => { b[23] = 0; }),
+      changed(3, b => { b.writeUInt16LE(16383, 26); b.writeUInt16LE(16383, 28); }),
+      changed(4, b => b.writeUInt32LE(0x20000000, 21)), changed(4, b => b.writeUInt32LE(0x0fffffff, 21)),
+      changed(5, b => { b.writeUIntLE(0xffffff, 24, 3); b.writeUIntLE(0xffffff, 27, 3); }),
+      changed(2, b => { b[0] |= 0x80; }), changed(3, b => { b[0] |= 0x80; }),
+      changed(3, b => { b[8] |= 0x80; }), changed(3, b => { b[12] |= 0x80; }),
+      Buffer.from('file:///secret'), Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+    ];
+    for (const bytes of bad) expect(() => promptScreenshots([bytes])).toThrow(/screenshot/i);
+    for (const value of ['C:\\secret.png', [{ mimeType: 'image/png', data: 'AAAA' }], [], [new Uint8Array(8 * 1024 * 1024 + 1)]]) {
+      expect(() => promptScreenshots(value)).toThrow(/screenshot/i);
+    }
+    const jpeg = Buffer.from(tinyImages[1].data, 'base64');
+    const large = Buffer.concat([jpeg.subarray(0, -2), Buffer.alloc(3 * 1024 * 1024), jpeg.subarray(-2)]);
+    expect(() => promptScreenshots([large, large, large])).toThrow('Screenshots too large');
+    expect(promptScreenshots(undefined)).toEqual([]);
+  });
+
+  it('starts and steers with original mixed-format data URIs', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    const start = tinyImages.slice(0, 4), steer = tinyImages.slice(4);
+    const bytes = (images: typeof tinyImages) => images.map(image => Buffer.from(image.data, 'base64'));
+    const input = (images: typeof tinyImages) => images.map(({ mimeType, data }) => ({ type: 'image', url: `data:${mimeType};base64,${data}` }));
+    await f.host.prompt('s', owner, generation, '', undefined, bytes(start));
+    expect(f.child.request('turn/start').params).toEqual({ threadId, input: input(start) });
+    await f.host.prompt('s', owner, generation, '', turnId, bytes(steer));
+    expect(f.child.request('turn/steer').params).toEqual({ threadId, expectedTurnId: turnId, input: input(steer) });
+  });
+
   it('starts and steers with inline PNGs, never file paths or silently stripped attachments', async () => {
     const f = fixture(); const { generation } = await f.start();
     const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
     const png = Buffer.from(data, 'base64');
     const huge = Buffer.from(png); huge.writeUInt32BE(0xffffffff, 16);
-    for (const bad of [[], [Buffer.from('file:///secret')], [huge], Array(5).fill(png), [new Uint8Array(8 * 1024 * 1024 + 1)]]) {
+    for (const bad of [[], [Buffer.from('file:///secret')], [png, Buffer.from('file:///secret')], [huge], Array(5).fill(png), [new Uint8Array(8 * 1024 * 1024 + 1)]]) {
       await expect(f.host.prompt('s', owner, generation, 'caption', undefined, bad)).rejects.toThrow(/screenshot/i);
     }
     expect(f.child.sent.some(r => r.method === 'turn/start')).toBe(false);

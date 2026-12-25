@@ -7,6 +7,12 @@ import { ImageDialog } from '../PiNative/PiImage';
 type Screenshots = NonNullable<PiPresentation['screenshots']>;
 type Editor = HTMLTextAreaElement | HTMLDivElement;
 
+/** A dropped file can lack an OS MIME association. Main validates the actual bytes. */
+function isImage(file: File) {
+  if (!file.type || file.type === 'application/octet-stream') return /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+  return /^image\/(png|jpeg|webp|gif)$/.test(file.type);
+}
+
 /** Both providers receive one text block followed by the images in chip order. */
 export function promptText(draft: string, screenshots: Screenshots): string {
   if (!screenshots.length || !draft.trim()) return draft;
@@ -165,20 +171,28 @@ export default function NativeComposer({ presentation, editor, label, active, re
     refresh();
   };
 
-  const paste = (event: ClipboardEvent<Editor>) => {
-    const images = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
-    // A copied spreadsheet range can include a bitmap alongside the actual cells.
-    if (!active || !images.length || event.clipboardData.getData('text/plain')) return;
-    event.preventDefault();
-    const el = event.currentTarget;
+  const attach = (el: Editor, images: File[], drop?: React.DragEvent<Editor>) => {
+    if (!active || !images.length) return;
     const selection = getSelection();
     // A live document range can also move the textarea's selection in Chromium.
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
     if (!el.contains(range.commonAncestorContainer)) { range.selectNodeContents(el); range.collapse(false); }
+    // A file drop inserts at a point; unlike paste it must never erase a selection.
+    const point = drop && document.caretPositionFromPoint?.(drop.clientX, drop.clientY);
+    if (drop && el instanceof HTMLDivElement) {
+      range.collapse(false);
+      if (point && el.contains(point.offsetNode)) {
+        const node = point.offsetNode;
+        const chip = (node instanceof Element ? node : node.parentElement)?.closest('.native-screenshot');
+        if (chip) range.setStartAfter(chip);
+        else range.setStart(node, point.offset);
+        range.collapse(true);
+      }
+    }
     const chips = el.querySelectorAll('.native-screenshot');
     const kept = (presentation.screenshots ?? []).filter((_, i) => range.collapsed || !chips[i] || !range.intersectsNode(chips[i]));
     const files = [...kept.map(s => s.file), ...images];
-    if (images.some(file => file.type !== 'image/png' || !file.size)) {
+    if (images.some(file => !file.size || !isImage(file))) {
       presentation.promptNotice = { key: 'native.screenshotInvalid' };
     } else if (files.length > MAX_SCREENSHOTS || files.reduce((sum, file) => sum + file.size, 0) > MAX_SCREENSHOT_BYTES) {
       presentation.promptNotice = { key: 'native.screenshotLimit' };
@@ -186,8 +200,8 @@ export default function NativeComposer({ presentation, editor, label, active, re
       presentation.promptNotice = '';
       focusAfter.current = images.at(-1);
       if (el instanceof HTMLTextAreaElement) {
-        const offset = el.selectionStart;
-        presentation.draft = el.value.slice(0, offset) + el.value.slice(el.selectionEnd);
+        const offset = drop ? (point?.offsetNode === el ? point.offset : el.selectionEnd) : el.selectionStart;
+        presentation.draft = drop ? el.value : el.value.slice(0, offset) + el.value.slice(el.selectionEnd);
         presentation.screenshots = images.map(file => ({ file, offset }));
       } else {
         const fragment = document.createDocumentFragment();
@@ -202,7 +216,23 @@ export default function NativeComposer({ presentation, editor, label, active, re
   };
 
   const common = {
-    'aria-label': label, title: t('pi.sendHint'), onPaste: paste,
+    'aria-label': label, title: t('pi.sendHint'),
+    onPaste: (e: ClipboardEvent<Editor>) => {
+      // A copied spreadsheet range can include a bitmap alongside the actual cells.
+      if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;
+      e.preventDefault();
+      attach(e.currentTarget, Array.from(e.clipboardData.files));
+    },
+    onDragOver: (e: React.DragEvent<Editor>) => {
+      if (!e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = active ? 'copy' : 'none';
+    },
+    onDrop: (e: React.DragEvent<Editor>) => {
+      if (!e.dataTransfer.files.length && e.currentTarget instanceof HTMLTextAreaElement) return;
+      e.preventDefault();
+      attach(e.currentTarget, Array.from(e.dataTransfer.files), e);
+    },
     onCompositionStart: () => { composing.current = true; },
     onCompositionEnd: (e: React.CompositionEvent<Editor>) => {
       composing.current = false;
@@ -218,7 +248,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
     onChange={e => { presentation.draft = e.target.value; refresh(); }} />;
   return <>
     <div {...common} ref={setEditor} role="textbox" aria-multiline="true" contentEditable="plaintext-only"
-      onInput={e => readEditor(e.currentTarget)} onCopy={copyText} onCut={copyText} onDrop={e => e.preventDefault()}
+      onInput={e => readEditor(e.currentTarget)} onCopy={copyText} onCut={copyText}
       onMouseDown={e => { if ((e.target as Element).closest('button')) e.preventDefault(); }}
       onClick={e => {
         const button = (e.target as Element).closest('button');

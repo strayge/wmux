@@ -6,6 +6,7 @@ import { MAX_NATIVE_HISTORY_BYTES, MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES, type N
 import { isWslDistroName } from '../shared/wsl-distro';
 import type { ReportAgentParams } from './agent-state';
 import { stopNative, type NativeInvocation, type NativeLinuxRoot } from './native-launch';
+import { nativeImageMime } from './native-image';
 
 export interface NativeOwner { windowId: string; webContentsId: number }
 export interface NativeRuntime<S, E> {
@@ -28,22 +29,18 @@ export interface NativeHostDeps<E> {
   requestMs?: number;
 }
 
-/** Only bounded PNG bytes cross the prompt bridge, never renderer-chosen paths or URLs. */
-export function promptScreenshots(value: unknown): string[] {
+/** Only bounded, byte-sniffed images cross the prompt bridge, never renderer-chosen paths or MIME types. */
+export function promptScreenshots(value: unknown): { mimeType: string; data: string }[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || !value.length || value.length > MAX_SCREENSHOTS) throw new Error('Invalid screenshots');
   let total = 0;
-  const images: string[] = [];
+  const images: { mimeType: string; data: string }[] = [];
   for (const bytes of value) {
     if (!(bytes instanceof Uint8Array)) throw new Error('Invalid screenshot bytes');
     total += bytes.byteLength;
     if (total > MAX_SCREENSHOT_BYTES) throw new Error('Screenshots too large');
-    const png = Buffer.from(bytes);
-    if (png.length < 45 || png.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452'
-      || png.toString('hex', png.length - 12) !== '0000000049454e44ae426082') throw new Error('Invalid screenshot PNG');
-    const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
-    if (!width || !height || width * height > 40_000_000) throw new Error('Invalid screenshot dimensions');
-    images.push(png.toString('base64'));
+    const image = Buffer.from(bytes);
+    images.push({ mimeType: nativeImageMime(image), data: image.toString('base64') });
   }
   return images;
 }

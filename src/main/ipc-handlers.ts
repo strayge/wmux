@@ -393,7 +393,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_START, (e, id: string, target: NativeStart, options?: CodexStartOptions) =>
     codexNativeHost.start(id, nativeOwner(e, id), target, authorizeNative(e, id, 'codex', target), options));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ATTACH, (e, id) => codexNativeHost.attachIfPresent(id, nativeOwner(e, id)));
-  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_PROMPT, (e, id, gen, text, turn, pngs) => codexNativeHost.prompt(id, nativeOwner(e, id, true), gen, text, turn, pngs));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_PROMPT, (e, id, gen, text, turn, images) => codexNativeHost.prompt(id, nativeOwner(e, id, true), gen, text, turn, images));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ABORT, (e, id, gen, turn) => codexNativeHost.abort(id, nativeOwner(e, id), gen, turn));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_RESPOND, (e, id, gen, token, answer) => codexNativeHost.respond(id, nativeOwner(e, id, true), gen, token, answer));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_MODELS, (e, id, gen) => codexNativeHost.models(id, nativeOwner(e, id), gen));

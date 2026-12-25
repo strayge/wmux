@@ -391,7 +391,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         || screenshots.conversation !== (r.snapshot.projection.conversation ?? r.snapshot.generation)) throw new Error('Stale Pi conversation');
     };
     check();
-    const images = promptScreenshots(screenshots.pngs).map(data => ({ type: 'image', data, mimeType: 'image/png' }));
+    const images = promptScreenshots(screenshots.images).map(image => ({ type: 'image', ...image }));
     if (!images.length) throw new Error('Invalid screenshots');
     return this.sendPrompt(r, message, check, images);
   }

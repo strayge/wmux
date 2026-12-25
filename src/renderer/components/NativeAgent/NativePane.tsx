@@ -358,18 +358,18 @@ function NativeContent(props: ContentProps) {
     // Pi text commands can themselves change the conversation before their reply arrives.
     const acceptsReply = () => provider === 'pi' && !files.length ? isCurrentPiPresentation(id, presentation) : sameConversation();
     try {
-      let pngs: Uint8Array[] | undefined;
+      let images: Uint8Array[] | undefined;
       if (files.length) {
-        try { pngs = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer()))); }
+        try { images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer()))); }
         catch { if (sameConversation()) presentation.promptNotice = { key: 'native.screenshotInvalid' }; return; }
         if (!sameConversation() || !files.every(file => presentation.screenshots?.some(s => s.file === file))) return;
       }
       if (props.provider === 'pi') {
-        const disposition = pngs ? await props.bridge.prompt(id, sent, { pngs, generation: snapshot.generation, conversation: conversation! })
+        const disposition = images ? await props.bridge.prompt(id, sent, { images, generation: snapshot.generation, conversation: conversation! })
           : await props.bridge.prompt(id, sent);
         if (!acceptsReply()) return;
         presentation.promptNotice = { key: `pi.accepted.${disposition}` };
-        if (pngs && disposition === 'handled') return;
+        if (images && disposition === 'handled') return;
       } else {
         const observed = codexSnapshot!;
         const latest = latestSnapshot.current as CodexSnapshot | undefined;
@@ -379,7 +379,7 @@ function NativeContent(props: ContentProps) {
           presentation.promptNotice = { key: 'codex.turnChanged' };
           return;
         }
-        if (pngs) await props.bridge.prompt(id, observed.generation, sent, observed.projection.turnId, pngs);
+        if (images) await props.bridge.prompt(id, observed.generation, sent, observed.projection.turnId, images);
         else await props.bridge.prompt(id, observed.generation, sent, observed.projection.turnId);
         const current = latestSnapshot.current as CodexSnapshot | undefined;
         if (!sameConversation() || current?.generation !== observed.generation || current.projection.threadId !== observed.projection.threadId) return;
