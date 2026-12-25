@@ -153,7 +153,7 @@ contextBridge.exposeInMainWorld('wmux', {
     listAutomaticStatuses: (): Promise<Array<{ surfaceId: string; state: ProgramState }>> =>
       ipcRenderer.invoke(IPC_CHANNELS.PTY_AUTOMATIC_STATUS_LIST),
     create: (options: { shell: string; cwd: string; env: Record<string, string>; surfaceId?: string; startupCommands?: string[]; piSessionFile?: string; cols?: number; rows?: number; conptyInheritCursor?: boolean }) =>
-      ipcRenderer.invoke(IPC_CHANNELS.PTY_CREATE, options) as Promise<{ id: string; shell: string; launchShell: string; startupCommandsConsumed?: boolean; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean }>,
+      ipcRenderer.invoke(IPC_CHANNELS.PTY_CREATE, options) as Promise<{ id: string; shell: string; launchShell: string; startupCommandsConsumed?: boolean; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean; piResumeSkipped?: boolean }>,
     write: (id: string, data: string) =>
       ipcRenderer.send(IPC_CHANNELS.PTY_WRITE, id, data),
     resize: (id: string, cols: number, rows: number) =>

@@ -15,7 +15,7 @@
 //
 // Pure: no Electron, no Node, exercised straight from vitest.
 
-import type { AgentSessionProvider } from '../../shared/types';
+import type { AgentSessionProvider } from './types';
 
 /** Which quoting rules a pane's shell applies to the resume it is typed. */
 export type ShellFamily = 'powershell' | 'posix' | 'cmd';
@@ -65,6 +65,13 @@ export function scopedPiCommand(args = '', shell?: string): string {
     // WSL may start fish; fixed sh code is valid regardless of the interactive shell.
     case 'posix': return `sh -c 'if test -n "$WMUX_PI_EXTENSION"; then exec pi --extension "$WMUX_PI_EXTENSION" "$@"; else exec pi "$@"; fi' sh${suffix}`;
   }
+}
+
+const PI_TEMPLATES = (['pwsh', 'cmd', 'sh'] as const).map(shell => scopedPiCommand('', shell));
+
+/** A saved Terminal Pi action may predate a shell substitution. Never translate user scripts. */
+export function resolvePiLaunchers(commands: string[], shell: string): string[] {
+  return commands.map(command => PI_TEMPLATES.includes(command) ? scopedPiCommand('', shell) : command);
 }
 
 /** Recognize only our fixed launch templates, including an exact generated session. */

@@ -3,7 +3,7 @@
 
 import { AGENT_SESSION_FIELD, type AgentSessionProvider, type SurfaceRef } from '../../shared/types';
 import type { WorkspacePrefs } from '../store/settings-slice';
-import { mergeResume, piResumeRequested } from './agent-launcher';
+import { lastAgentLauncher, mergeResume, piResumeRequested } from '../../shared/agent-launcher';
 
 export const RESTORE_PREFERENCE = {
   claude: 'restoreClaudeSessions',
@@ -93,7 +93,7 @@ export function withAgentResume(opts: {
     const id = surface[AGENT_SESSION_FIELD[provider]];
     // Empty Pi intent on macOS must reach main's exact-session refusal, not
     // silently run a base `pi --continue` against some other conversation.
-    if (!id && !(provider === 'pi' && platform === 'darwin' && id !== undefined)) continue;
+    if (!id && !(provider === 'pi' && (platform === 'darwin' || opts.onPiResumeAttempt) && id !== undefined)) continue;
     if (handle) return base;
     handle = { provider, id: id! };
   }
@@ -105,7 +105,17 @@ export function withAgentResume(opts: {
     if (!piResumeRequested(base)) return base;
     if (platform === 'darwin') opts.onPiResumeAttempt?.(id);
   }
-  if (!isValidHandle(provider, id, platform) || resumedSurfaces.has(surfaceId)) return base;
+  const deferredPi = provider === 'pi' && platform === 'win32' && opts.onPiResumeAttempt;
+  if (!isValidHandle(provider, id, platform) || resumedSurfaces.has(surfaceId)) {
+    // Setup-only profiles remain usable, but a bare launcher could open a different conversation.
+    return deferredPi && lastAgentLauncher(base ?? []) ? [] : base;
+  }
+  if (deferredPi) {
+    // Only main knows whether a POSIX cwd will substitute WSL for the requested shell.
+    deferredPi(id);
+    resumedSurfaces.add(surfaceId);
+    return base;
+  }
   const next = mergeResume(base, provider, id, shell, platform, opts.piScoped);
   if (!next) return base;
   resumedSurfaces.add(surfaceId);

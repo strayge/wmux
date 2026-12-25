@@ -12,7 +12,7 @@ import {
   pruneDeadQwenSessions,
 } from '../../src/main/qwen-resume';
 import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
-import { mergeResume, launchedAgent } from '../../src/renderer/hooks/agent-launcher';
+import { mergeResume, launchedAgent } from '../../src/shared/agent-launcher';
 
 const ID = '0f8e6b0c-3c1a-4a5e-9b7d-2a1c3e4f5a6b';
 const leaf = (surfaces: any[]) => ({ type: 'leaf', paneId: 'pane-1', surfaces });

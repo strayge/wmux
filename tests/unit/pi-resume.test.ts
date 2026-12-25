@@ -15,7 +15,7 @@ import {
   pruneDeadPiSessions,
   PiSeqGate,
 } from '../../src/main/pi-resume';
-import { mergeResume } from '../../src/renderer/hooks/agent-launcher';
+import { mergeResume } from '../../src/shared/agent-launcher';
 import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import type { SurfaceId, SplitLeaf, SurfaceRef, PaneId } from '../../src/shared/types';

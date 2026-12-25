@@ -8,7 +8,7 @@ import { getAgentState, resetAgentState } from '../../src/main/agent-state';
 import { handleAgentStateV2 } from '../../src/main/agent-state-rpc';
 import { stampAgentSessionIds } from '../../src/main/agent-session-persistence';
 import { isValidOmpSessionId, pruneDeadOmpSessions } from '../../src/main/omp-resume';
-import { quoteOmpArg } from '../../src/renderer/hooks/agent-launcher';
+import { quoteOmpArg } from '../../src/shared/agent-launcher';
 import { withAgentResume, resetResumedSurfaces } from '../../src/renderer/hooks/claude-resume-command';
 import { instantiateLayout } from '../../src/renderer/store/split-utils';
 import type { SurfaceId, SplitNode, SplitLeaf, SurfaceRef, PaneId } from '../../src/shared/types';

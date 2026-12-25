@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { launchedAgent, lastAgentLauncher, mergeResume, quoteOmpArg } from '../../src/renderer/hooks/agent-launcher';
+import { launchedAgent, lastAgentLauncher, mergeResume, quoteOmpArg } from '../../src/shared/agent-launcher';
 
 describe('launchedAgent', () => {
   it.each([

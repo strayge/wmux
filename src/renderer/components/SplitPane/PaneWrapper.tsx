@@ -9,7 +9,7 @@ import NativePane from '../NativeAgent/NativePane';
 import { isNativeAgent } from '../../../shared/native-agent';
 import { openNativeCodex } from '../CodexNative/open-codex';
 import { openNativePi } from '../PiNative/open-pi';
-import { scopedPiCommand } from '../../hooks/agent-launcher';
+import { scopedPiCommand } from '../../../shared/agent-launcher';
 import { ExplorerPanel } from '../Explorer/ExplorerPanel';
 import MarkdownPane from '../Markdown/MarkdownPane';
 import DiffPane from '../Diff/DiffPane';

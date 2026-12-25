@@ -45,6 +45,16 @@ describe('provider launch invariants', () => {
     expect(hasResumed('surf-1')).toBe(false);
   });
 
+  it.each(['npm run dev', 'pi -c'])('preserves only setup commands after an invalid or spent Windows Pi resume: %s', command => {
+    const base = [command];
+    const opts = { base, platform: 'win32', preferences: { restorePiSessions: true }, onPiResumeAttempt: () => {} };
+    const expected = command === 'pi -c' ? [] : base;
+    expect(call({ ...opts, surface: surface({ piSessionFile: 'relative.jsonl' }) })).toEqual(expected);
+    const valid = { ...opts, surface: surface({ piSessionFile: 'C:/sessions/a.jsonl' }) };
+    expect(call(valid)).toBe(base);
+    expect(call(valid)).toEqual(expected);
+  });
+
   it('only launches a Windows Pi POSIX path through the pane’s WSL shell', () => {
     const options = { base: ['pi --continue'], surface: surface({ piSessionFile: '/home/user/session.jsonl' }),
       preferences: { restorePiSessions: true }, platform: 'win32' };

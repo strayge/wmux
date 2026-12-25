@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { applyPiPaneEnv } from '../../src/main/pi-pane-integration';
 import { normalizeAgentPreferences } from '../../src/shared/agent-integrations';
-import { mergeResume, scopedPiCommand } from '../../src/renderer/hooks/agent-launcher';
+import { mergeResume, scopedPiCommand } from '../../src/shared/agent-launcher';
 
 const preferences = vi.hoisted(() => ({ piStatus: false, piInstructions: false }));
 vi.mock('../../src/main/agent-preferences', () => ({ agentPreferences: () => preferences }));

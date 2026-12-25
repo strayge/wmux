@@ -4,7 +4,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as nodePty from 'node-pty';
-import { PtyManager, resetShellPathCache, shellProbe } from '../../src/main/pty-manager';
+import { PtyManager, resetShellPathCache, shellEnv, shellProbe } from '../../src/main/pty-manager';
+import { scopedPiCommand } from '../../src/shared/agent-launcher';
 import { pruneDeadPiSessions } from '../../src/main/pi-resume';
 import { deliverStartupCommandsWhenReady } from '../../src/main/startup-commands';
 import { forceResumeOnSpawn, resetResumedSurfaces, withAgentResume } from '../../src/renderer/hooks/claude-resume-command';
@@ -18,6 +19,80 @@ vi.mock('../../src/main/startup-commands', async importOriginal => ({
 }));
 
 const ID = 'surf-pi-launch' as SurfaceId;
+
+describe.runIf(process.platform === 'win32')('Terminal Pi follows the shell actually spawned', () => {
+  const linuxFile = "/home/me/it's mine.jsonl";
+  const windowsFile = 'C:\\pi\\sessions\\mine.jsonl';
+  let manager: PtyManager;
+  beforeEach(() => {
+    vi.stubEnv('PI_CODING_AGENT_DIR', 'C:\\pi');
+    resetResumedSurfaces();
+    resetShellPathCache();
+    vi.spyOn(shellEnv, 'hasWsl').mockReturnValue(true);
+    vi.spyOn(shellProbe, 'onPath').mockImplementation(name => name);
+    vi.mocked(nodePty.spawn).mockReturnValue(Object.assign(new EventEmitter(), {
+      pid: 0, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), kill: vi.fn(), pause: vi.fn(), resume: vi.fn(),
+    }) as unknown as nodePty.IPty);
+    manager = new PtyManager();
+  });
+  afterEach(() => {
+    manager.killAll();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    vi.unstubAllEnvs();
+    resetShellPathCache();
+  });
+
+  it.each(['pwsh.exe -NoLogo', 'cmd.exe /d'])('substitutes WSL before formatting the %s launch', shell => {
+    const base = ['echo setup', scopedPiCommand('', shell)];
+    const options = { shell, cwd: '/home/me', env: {}, surfaceId: ID, startupCommands: base };
+    expect(manager.create(options).startupCommandsConsumed).toBe(true);
+    expect(manager.create(options).reused).toBe(true);
+    expect(nodePty.spawn).toHaveBeenCalledWith('wsl.exe', ['--cd', '/home/me'], expect.anything());
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['echo setup', scopedPiCommand('', 'wsl')]);
+    expect(base[1]).toBe(scopedPiCommand('', shell));
+  });
+
+  it('passes the raw session once and quotes it only after WSL substitution', () => {
+    const base = ['echo setup', scopedPiCommand('', 'pwsh')];
+    const onPiResumeAttempt = vi.fn();
+    const input = { base, surface: { id: ID, type: 'terminal' as const, piSessionFile: linuxFile },
+      preferences: { restorePiSessions: true }, shell: 'pwsh.exe', platform: 'win32', onPiResumeAttempt };
+    expect(withAgentResume(input)).toBe(base);
+    expect(withAgentResume(input)).toEqual([]);
+    expect(onPiResumeAttempt).toHaveBeenCalledExactlyOnceWith(linuxFile);
+    manager.create({ shell: input.shell, cwd: '/home/me', env: {}, startupCommands: base, piSessionFile: linuxFile });
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), [
+      'echo setup', scopedPiCommand("--session '/home/me/it'\\''s mine.jsonl'", 'wsl'),
+    ]);
+  });
+
+  it('preserves custom flags and merges the session into the user launcher', () => {
+    manager.create({ shell: 'cmd.exe', cwd: '/work', env: {}, startupCommands: ['pi --model local -c'], piSessionFile: '/tmp/test.jsonl' });
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), ["pi --model local --session '/tmp/test.jsonl'"]);
+  });
+
+  it.each([['wsl.exe', windowsFile], ['cmd.exe', linuxFile], ['cmd.exe', 'C:\\pi\\sessions\\%bad%.jsonl']])(
+    'opens a usable %s shell without starting a different session', (shell, piSessionFile) => {
+      const surface = { id: ID, type: 'terminal' as const, piSessionFile };
+      const onPiResumeAttempt = vi.fn();
+      const input = { base: ['pi -c'], surface, preferences: { restorePiSessions: true }, shell, platform: 'win32', onPiResumeAttempt };
+      const startupCommands = withAgentResume(input);
+      const result = manager.create({ shell, cwd: '', env: {}, startupCommands, piSessionFile });
+      expect(result).toMatchObject({ piResumeSkipped: true, startupCommandsConsumed: true });
+      expect(nodePty.spawn).toHaveBeenCalledOnce();
+      expect(deliverStartupCommandsWhenReady).not.toHaveBeenCalled();
+      expect(surface.piSessionFile).toBe(piSessionFile);
+      expect(withAgentResume(input)).toEqual([]);
+      expect(onPiResumeAttempt).toHaveBeenCalledOnce();
+    });
+
+  it('uses POSIX quoting with a Windows session in Git Bash', () => {
+    vi.spyOn(shellProbe, 'onPath').mockReturnValue('C:\\Git\\bin\\bash.exe');
+    manager.create({ shell: 'bash.exe', cwd: '', env: {}, startupCommands: [scopedPiCommand('', 'cmd')], piSessionFile: windowsFile });
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), [scopedPiCommand(`--session '${windowsFile}'`, 'bash')]);
+  });
+});
 
 describe.runIf(process.platform === 'darwin')('Mac Pi restore at the actual PTY creation boundary', () => {
   let dir: string;

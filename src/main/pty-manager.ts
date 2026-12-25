@@ -28,6 +28,7 @@ import { ctrlUDiscardsLine, deliverStartupCommandsWhenReady } from './startup-co
 import { browserEnvFor, WSL_ENV_PASSTHROUGH } from './pane-browser-env';
 import { applyClaudePaneEnv } from './claude-pane-integration';
 import { applyPiPaneEnv } from './pi-pane-integration';
+import { mergeResume, resolvePiLaunchers } from '../shared/agent-launcher';
 import { isValidPiSessionFile } from './pi-resume';
 import { automaticStatusEnabled } from './agent-preferences';
 import type { ProgramState } from '../shared/agent-integrations';
@@ -755,7 +756,7 @@ export interface CreateOptions {
    *  is ready, or suppressing them when macOS had to abandon their requested
    *  cwd — so a caller must never type them a second time. */
   startupCommands?: string[];
-  /** Mac restore intent, including handles the renderer could not safely merge. */
+  /** Raw Windows restore handle, or the exact session required by the macOS guard. */
   piSessionFile?: string;
 }
 
@@ -780,6 +781,7 @@ export interface CreateResult {
   shellFallbackFrom?: string;
   /** The requested macOS directory was unavailable; project commands are refused. */
   cwdFallback?: boolean;
+  piResumeSkipped?: boolean;
 }
 
 // Primary Device Attributes (DA1). oh-my-posh / PSReadLine probe the terminal
@@ -920,7 +922,7 @@ export class PtyManager {
     if (nativePiResume && !POSIX_RESUME_SHELL.test(path.basename(shell))) {
       throw new Error(PI_RESUME_FAILURE);
     }
-    const shellExtraArgs = extraArgsForSpec(spec, requested);
+    const shellExtraArgs = extraArgsForSpec(spec, requested === shell ? requested : undefined);
     const shellType = getShellType(shell);
     const wslLaunch = wslCwd && isWslShell(shell) ? wslUncLaunch(wslCwd, shellExtraArgs) : undefined;
     if (wslLaunch) {
@@ -1014,9 +1016,22 @@ export class PtyManager {
     const expandedRequestedCwd = process.platform === 'darwin' && expandSpawnCwd(options.cwd, process.platform, process.env);
     const cwdFallback = !!expandedRequestedCwd && spawnCwd !== expandedRequestedCwd;
     if (cwdFallback) console.warn('[wmux] requested cwd is unavailable; project commands will not run in the fallback directory');
-    const startupCommands = lostRequestedWsl(spec.command, requested, shellType) || cwdFallback
-      ? []
-      : requestedStartupCommands;
+    const suppressStartup = lostRequestedWsl(spec.command, requested, shellType) || cwdFallback;
+    let startupCommands = suppressStartup ? [] : requestedStartupCommands;
+    let piResumeSkipped = suppressStartup && options.piSessionFile !== undefined;
+    if (!suppressStartup && process.platform === 'win32') {
+      // A POSIX cwd can substitute WSL. Only the final executable determines quoting.
+      const executable = path.basename(shell);
+      startupCommands = resolvePiLaunchers(startupCommands, executable);
+      const file = options.piSessionFile;
+      if (file !== undefined) {
+        const merged = isValidPiSessionFile(file) && file.startsWith('/') === (shellType === 'wsl')
+          ? mergeResume(startupCommands, 'pi', file, executable, 'win32', !!env.WMUX_PI_EXTENSION) : null;
+        // Never run the base Pi command against a different conversation. Keep the shell usable.
+        piResumeSkipped = !merged;
+        startupCommands = merged ?? [];
+      }
+    }
     //
     // Every other shell (cmd, bash, WSL, PowerShell without the integration)
     // has no such seam and gets them TYPED — but by this class, gated on the
@@ -1030,7 +1045,7 @@ export class PtyManager {
       // (so a stray CR is harmless) and runs it via Invoke-Expression.
       env.WMUX_STARTUP_COMMANDS = startupCommands.join('\n');
     }
-    const startupCommandsConsumed = requestedStartupCommands.length > 0;
+    const startupCommandsConsumed = requestedStartupCommands.length > 0 || options.piSessionFile !== undefined;
 
     // CreateProcess fails with error 267 (ERROR_DIRECTORY) when the working dir
     // isn't a real directory, and node-pty surfaces that as an opaque "Cannot
@@ -1153,6 +1168,7 @@ export class PtyManager {
       startupCommandsConsumed,
       reused: false,
       ...(fellBack ? { shellFallbackFrom: spec.command } : {}),
+      ...(piResumeSkipped ? { piResumeSkipped: true } : {}),
       ...(cwdFallback ? { cwdFallback: true } : {}),
     };
   }

@@ -1969,10 +1969,11 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         }) : startupCommandsRef.current;
         return window.wmux.pty.create({ shell: effectiveShell, cwd: effectiveCwd,
           env: envRef.current ?? {}, surfaceId,
-          startupCommands: attemptedPiSessionFile !== undefined && spawnCommands === startupCommandsRef.current ? undefined : spawnCommands,
+          startupCommands: window.wmux.system.platform === 'darwin' && attemptedPiSessionFile !== undefined
+            && spawnCommands === startupCommandsRef.current ? undefined : spawnCommands,
           piSessionFile: attemptedPiSessionFile, cols, rows,
           conptyInheritCursor: window.wmux?.system?.platform === 'win32' && inheritCursor }) as
-          Promise<{ id: string; shell: string; launchShell: string; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean }>;
+          Promise<{ id: string; shell: string; launchShell: string; reused: boolean; shellFallbackFrom?: string; cwdFallback?: boolean; piResumeSkipped?: boolean }>;
       },
       captureCompleted: () => ({ text: serializeRemountSnapshot(serializeAddon), cols: terminal.cols, rows: terminal.rows }),
       restoreLive: restoreSurfaceState,
@@ -1981,6 +1982,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           setResolvedShellForSurface(surfaceId, created.shell, created.launchShell);
           noteShellFallback(created);
           noteCwdFallback(created);
+          if (created.piResumeSkipped) terminal.writeln('\x1b[33m[wmux] Cannot restore the saved Pi session in this shell. No startup commands ran.\x1b[0m');
         }
         attachToPty(id, retained);
       },
