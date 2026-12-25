@@ -45,6 +45,28 @@ beforeEach(() => {
   initPipeBridge();
 });
 
+it('does not replay a block or completion when a whole mute cycle fits between phone polls', () => {
+  const { toggleSurfaceNotifications, setAgentState } = useStore.getState();
+  const toggle = () => toggleSurfaceNotifications(WS, 'pane-phone' as PaneId, AGENT);
+  const poll = () => bridge().__wmux_remoteRoster()[0];
+  expect(poll()).toMatchObject({ state: 'working', notificationsMuted: false });
+  toggle();
+  setAgentState({ surfaceId: AGENT, state: 'idle' });
+  toggle();
+  expect(poll()).toMatchObject({ state: 'idle', unmutedFrom: 'idle' });
+  expect(poll()).toMatchObject({ state: 'idle', unmutedFrom: undefined });
+  setAgentState({ surfaceId: AGENT, state: 'blocked' });
+  expect(poll()).toMatchObject({ state: 'blocked', notificationsMuted: false });
+  toggle();
+  toggle();
+  expect(poll()).toMatchObject({ state: 'blocked', unmutedFrom: 'blocked' });
+  toggle();
+  setAgentState({ surfaceId: AGENT, state: 'working' });
+  toggle();
+  setAgentState({ surfaceId: AGENT, state: 'idle' });
+  expect(poll()).toMatchObject({ state: 'idle', unmutedFrom: 'working' });
+});
+
 describe('workspace names over the pipe bridge', () => {
   it('gives the phone the name the desktop shows', () => {
     announce('✳ Fix login bug');

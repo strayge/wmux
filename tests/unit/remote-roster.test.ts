@@ -8,6 +8,8 @@ import type { PaneId, SurfaceId, WorkspaceId } from '../../src/shared/types';
 // in step with the interface at compile time.
 const SOURCE_KEYS: Record<keyof RemoteRosterSource, true> = {
   surfaceId: true,
+  notificationsMuted: true,
+  unmutedFrom: true,
   workspaceId: true,
   workspaceTitle: true,
   label: true,
@@ -57,9 +59,10 @@ describe('toRemoteRosterSource', () => {
   });
 
   it('copies the allowed fields verbatim', () => {
-    const out = toRemoteRosterSource(entry());
+    const out = toRemoteRosterSource(entry({ notificationsMuted: true }));
     expect(out).toMatchObject({
       surfaceId: 'surf-1',
+      notificationsMuted: true,
       workspaceId: 'ws-1',
       workspaceTitle: 'Session 1',
       label: 'wmux',

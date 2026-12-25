@@ -236,6 +236,10 @@ export type RemoteModesResult = { bracketedPaste: boolean } | { error: 'no-termi
  */
 export interface RemoteRosterSource {
   surfaceId: string;
+  /** Local delivery preference, not part of the phone's wire roster. */
+  notificationsMuted?: boolean;
+  /** Agent state at unmute, for the first poll afterwards. Never sent to the phone. */
+  unmutedFrom?: RemoteRosterSource['state'];
   workspaceId: string;
   workspaceTitle: string;
   label: string;

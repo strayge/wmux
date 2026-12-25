@@ -1,6 +1,9 @@
 import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
-import { NotificationInfo, SurfaceId, WorkspaceId } from '../../shared/types';
+import { NotificationInfo, PaneId, SurfaceId, WorkspaceId } from '../../shared/types';
+import { findLeaf, findSurfaceInTree } from './split-utils';
+import type { SurfaceSlice } from './surface-slice';
+import { rememberRemoteUnmute } from '../utils/remote-roster';
 import { WorkspaceSlice } from './workspace-slice';
 
 export const MAX_NOTIFICATIONS = 200;
@@ -54,7 +57,8 @@ export interface NotificationSlice {
   notifications: NotificationInfo[];
   notificationFocusedSurface: SurfaceId | null;
   setNotificationFocusedSurface: (surfaceId: SurfaceId | null) => void;
-  addNotification: (notification: Omit<NotificationInfo, 'id' | 'timestamp' | 'read'>) => NotificationInfo;
+  toggleSurfaceNotifications: (workspaceId: WorkspaceId, paneId: PaneId, surfaceId: SurfaceId) => void;
+  addNotification: (notification: Omit<NotificationInfo, 'id' | 'timestamp' | 'read'>) => NotificationInfo | null;
   markRead: (surfaceId: SurfaceId) => void;
   markAllRead: (workspaceId?: WorkspaceId) => void;
   clearNotification: (id: string) => void;
@@ -67,7 +71,7 @@ export interface NotificationSlice {
 // ─── Slice creator ───────────────────────────────────────────────────────────
 
 export const createNotificationSlice: StateCreator<
-  NotificationSlice & WorkspaceSlice,
+  NotificationSlice & WorkspaceSlice & Pick<SurfaceSlice, 'updateSurface'>,
   [],
   [],
   NotificationSlice
@@ -79,8 +83,21 @@ export const createNotificationSlice: StateCreator<
     if (get().notificationFocusedSurface !== surfaceId) set({ notificationFocusedSurface: surfaceId });
   },
 
-  addNotification(notification: Omit<NotificationInfo, 'id' | 'timestamp' | 'read'>): NotificationInfo {
-    const { notificationFocusedSurface, activeWorkspaceId } = get();
+  toggleSurfaceNotifications(workspaceId, paneId, surfaceId) {
+    const { workspaces, updateSurface, markRead } = get();
+    const ws = workspaces.find(w => w.id === workspaceId);
+    const tab = ws && findLeaf(ws.splitTree, paneId)?.surfaces.find(s => s.id === surfaceId);
+    if (!tab) return;
+    const mute = tab.notificationsMuted !== true;
+    updateSurface(workspaceId, paneId, surfaceId, { notificationsMuted: mute || undefined });
+    if (mute) markRead(surfaceId);
+    else rememberRemoteUnmute(surfaceId, get());
+  },
+
+  addNotification(notification) {
+    const { notificationFocusedSurface, activeWorkspaceId, workspaces } = get();
+    const workspace = workspaces.find(w => w.id === notification.workspaceId);
+    if (workspace && notification.surfaceId && findSurfaceInTree(workspace.splitTree, notification.surfaceId)?.surface.notificationsMuted === true) return null;
     const read = !!notification.surfaceId
       && notification.surfaceId === notificationFocusedSurface
       && notification.workspaceId === activeWorkspaceId
@@ -102,7 +119,6 @@ export const createNotificationSlice: StateCreator<
     // Focused notifications enter history as read, without briefly flashing a ring.
     const { workspaceId } = notification;
     const state = get();
-    const workspace = state.workspaces.find((w) => w.id === workspaceId);
     if (!read && workspace) {
       state.updateWorkspaceMetadata(workspaceId, {
         unreadCount: workspace.unreadCount + 1,

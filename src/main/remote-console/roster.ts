@@ -59,6 +59,8 @@ export function parseRosterSource(v: unknown): RemoteRosterSource | null {
   const dwell = typeof dwellMs === 'number' && Number.isFinite(dwellMs) ? Math.max(0, dwellMs) : 0;
   return {
     surfaceId,
+    notificationsMuted: v.notificationsMuted === true,
+    unmutedFrom: isStr(v.unmutedFrom) && STATES.has(v.unmutedFrom) ? v.unmutedFrom as RemoteAgentState : undefined,
     workspaceId,
     workspaceTitle,
     label,
@@ -105,9 +107,10 @@ export class DoneTracker {
   update(list: readonly RemoteRosterSource[], now: number): void {
     const next = new Map<string, RemoteAgentState>();
     for (const e of list) {
-      const was = this.prev.get(e.surfaceId);
-      if (e.state === 'working') this.done.delete(e.surfaceId);
-      else if (was === 'working' && e.state === 'idle') this.done.set(e.surfaceId, now);
+      const previous = this.prev.get(e.surfaceId);
+      const was = previous && (e.unmutedFrom ?? previous);
+      if (e.notificationsMuted || e.unmutedFrom || e.state === 'working') this.done.delete(e.surfaceId);
+      if (!e.notificationsMuted && was === 'working' && e.state === 'idle') this.done.set(e.surfaceId, now);
       next.set(e.surfaceId, e.state);
     }
     for (const s of this.done.keys()) if (!next.has(s)) this.done.delete(s);
@@ -279,7 +282,8 @@ function stillTrue(edge: PendingEdge, entry: RemoteRosterSource | undefined): bo
  */
 function collectEdges(state: NotifyState, list: readonly RemoteRosterSource[], now: number): void {
   for (const e of list) {
-    const was = state.prev.get(e.surfaceId);
+    if (e.notificationsMuted) continue;
+    const was = e.unmutedFrom ?? state.prev.get(e.surfaceId);
     if (e.state === 'blocked' && was !== 'blocked') {
       state.pending.push({ kind: 'blocked', s: e.surfaceId, edgeAt: now, dueAt: now + NOTIFY_BLOCKED_DEBOUNCE_MS });
     } else if (was === 'working' && e.state === 'idle') {
@@ -302,6 +306,12 @@ function release(state: NotifyState, edge: PendingEdge, entry: RemoteRosterSourc
 
 export function diffNotifications(state: NotifyState, list: readonly RemoteRosterSource[], now: number): RemoteNotification[] {
   const byId = new Map(list.map((e) => [e.surfaceId, e]));
+  // Discard pre-mute alerts before collecting new transitions, even if the
+  // tab was unmuted again between polls and the old alert is not yet due.
+  state.pending = state.pending.filter(edge => {
+    const current = byId.get(edge.s);
+    return !current?.notificationsMuted && !current?.unmutedFrom;
+  });
   if (state.seeded) collectEdges(state, list, now);
   state.seeded = true;
   state.prev = new Map(list.map((e) => [e.surfaceId, e.state]));

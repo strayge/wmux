@@ -237,6 +237,57 @@ describe('rosterChangeKey', () => {
 });
 
 describe('diffNotifications', () => {
+  it('cancels pending alerts on mute without hiding live questions or alerting on unmute', () => {
+    const st = createNotifyState();
+    const blocked = src(1, { state: 'blocked', promptId: 7, choices: [{ id: 'y', label: 'Yes' }] });
+    const muted = parseRosterSource({ ...blocked, notificationsMuted: true })!;
+    diffNotifications(st, [src(1), src(2)], 0);
+    diffNotifications(st, [blocked, src(2, { state: 'blocked' })], 100);
+    diffNotifications(st, [muted, src(2, { state: 'blocked' })], 200);
+    const alerts = diffNotifications(st, [blocked, src(2, { state: 'blocked' })], 6000);
+    expect(alerts.map(n => n.s)).toEqual([sid(2)]);
+    const wire = toWire(muted, false, 7);
+    expect(wire).toMatchObject({ state: 'blocked', promptId: 7, choices: blocked.choices });
+    expect(wire).not.toHaveProperty('notificationsMuted');
+  });
+
+  it('restarts debounce from the state at unmute when polls miss the whole mute cycle', () => {
+    const st = createNotifyState();
+    const blocked = src(1, { state: 'blocked' });
+    diffNotifications(st, [src(1)], 0);
+    diffNotifications(st, [blocked], 1000);
+    const fresh = parseRosterSource({ ...blocked, unmutedFrom: 'working' })!;
+    diffNotifications(st, [fresh], 4000);
+    expect(diffNotifications(st, [blocked], 6000)).toEqual([]);
+    expect(diffNotifications(st, [blocked], 9000)).toHaveLength(1);
+    const tracker = new DoneTracker();
+    tracker.update([src(1, { unmutedFrom: 'working' })], 0);
+    expect(tracker.doneAt(sid(1))).toBeNull();
+    tracker.update([src(1, { state: 'working' })], 500);
+    tracker.update([src(1, { unmutedFrom: 'idle' })], 1000);
+    expect(tracker.doneAt(sid(1))).toBeNull();
+    tracker.update([src(1, { unmutedFrom: 'working' })], 2000);
+    expect(tracker.doneAt(sid(1))).toBe(2000);
+  });
+
+  it('does not create or retain unseen completion badges or buzzes for a muted tab', () => {
+    const st = createNotifyState();
+    const tracker = new DoneTracker();
+    function tick(now: number, entry: RemoteRosterSource) {
+      tracker.update([entry], now);
+      return diffNotifications(st, [entry], now);
+    }
+    tick(0, src(1, { state: 'working' }));
+    tick(100, src(1));
+    expect(tracker.doneAt(sid(1))).toBe(100);
+    tick(200, src(1, { notificationsMuted: true }));
+    expect(tracker.doneAt(sid(1))).toBeNull();
+    tick(300, src(1, { state: 'working', notificationsMuted: true }));
+    tick(400, src(1, { notificationsMuted: true }));
+    expect(tick(5000, src(1))).toEqual([]);
+    expect(tracker.doneAt(sid(1))).toBeNull();
+  });
+
   it('the first call only seeds: an already-blocked agent is not news', () => {
     const st = createNotifyState();
     expect(diffNotifications(st, [src(1, { state: 'blocked' })], 0)).toEqual([]);

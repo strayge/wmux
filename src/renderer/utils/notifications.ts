@@ -13,7 +13,7 @@ export function fireNotification(
   if (surfaceId && !workspaceId) return;
   if (workspaceId) {
     const notification = addNotification({ surfaceId: (surfaceId || '') as SurfaceId, workspaceId, text });
-    if (notification.read) return;
+    if (!notification || notification.read) return;
   }
   window.wmux?.notification?.fire({ surfaceId: surfaceId || '', text, title });
 }

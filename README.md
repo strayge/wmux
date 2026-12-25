@@ -89,6 +89,8 @@ wmux workspace open
 
 The sidebar gathers agent activity, working folders, Git branches and listening ports. The agent navigator lists blocked agents first, and a notification brings you back when an agent finishes or asks something.
 
+Right-click a tab and choose **Mute notifications** to silence its desktop and Remote Console alerts, including the terminal bell. Existing desktop notifications are marked read. The crossed-out bell follows the tab when you move it or restore a session. Agent status and questions stay visible. Failed SSH uploads show a quiet error inside the tab. Choose **Unmute notifications** to receive new alerts again.
+
 Activity comes from agent integrations and, for supported tools, from reading the screen. How much wmux can report depends on the agent: a recognized agent does not always expose a reliable working or waiting state.
 
 ### Native Pi (experimental)

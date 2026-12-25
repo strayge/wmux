@@ -8,7 +8,7 @@ import { resolveAnchorPane, resolveLayoutSize } from './store/agent-layout-targe
 import { isPaneLocked, isPaneSizeLocked, resizablePaneIds, sizeLockedError, sizeLockedPaneIds, unlockedPaneIds } from './store/pane-lock';
 import { surfaceTerminalRegistry, showPaneNotice } from './hooks/useTerminal';
 import { rollupAgents } from './store/agent-rollup';
-import { toRemoteRosterSource } from './utils/remote-roster';
+import { remoteRosterSnapshot } from './utils/remote-roster';
 import { selectWorkspaceLabels } from './components/SplitPane/use-osc-title';
 import { openLinkFromBridge } from './utils/open-link';
 import { readScreenReport } from './utils/screen-report';
@@ -759,9 +759,10 @@ export function initPipeBridge(): void {
   // keep the stored title.
   w.__wmux_remoteRoster = () => {
     const s = useStore.getState();
-    return rollupAgents(
+    const { roster } = rollupAgents(
       s.workspaces, s.agentStates, Date.now(), s.agentIdentities, s.agentDetections,
       selectWorkspaceLabels(s, s.workspaces),
-    ).roster.map(toRemoteRosterSource);
+    );
+    return remoteRosterSnapshot(roster);
   };
 }

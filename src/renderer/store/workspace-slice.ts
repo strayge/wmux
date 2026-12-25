@@ -2,7 +2,8 @@ import { StateCreator } from 'zustand';
 import { v4 as uuid } from 'uuid';
 import { WorkspaceId, WorkspaceInfo, SplitNode, SavedLayout } from '../../shared/types';
 import { isPosixPath } from '../../shared/paths';
-import { buildWorkspaceTree, WorkspaceLayout, instantiateLayout, freezeSurfaceCwds, dropEphemeralSurfaces, dropCodeContent, mergeStartupCommands } from './split-utils';
+import type { NotificationSlice } from './notification-slice';
+import { buildWorkspaceTree, WorkspaceLayout, findSurfaceOwner, instantiateLayout, freezeSurfaceCwds, dropEphemeralSurfaces, dropCodeContent, mergeStartupCommands } from './split-utils';
 import { killDroppedSurfaces, killTreeTerminalPtys, notifyWorkspaceClosed } from './pty-teardown';
 // The one module that owns every tab-label rule. It is pure (no React), so the
 // store importing it pulls in nothing but the label helpers.
@@ -414,7 +415,13 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
     // live terminal through the keep-alive host (#346).
     killDroppedSurfaces(get().workspaces.map((w) => w.splitTree), newWorkspaces.map((w) => w.splitTree));
 
+    // A named session can restore a muted tab over its still-live, unmuted
+    // counterpart. Retain the history but acknowledge that tab's old alerts.
+    const { notifications } = get() as WorkspaceSlice & Partial<NotificationSlice>;
+    const history = notifications?.map(n =>
+      !n.read && findSurfaceOwner(newWorkspaces, n.surfaceId)?.surface.notificationsMuted === true ? { ...n, read: true } : n);
     set({
+      ...(history && { notifications: history }),
       workspaces: newWorkspaces,
       activeWorkspaceId: newWorkspaces.length > 0 ? newWorkspaces[clampedIndex].id : null,
     });

@@ -92,6 +92,8 @@ export interface SurfaceRef {
   id: SurfaceId;
   type: SurfaceType;
   customTitle?: string;
+  /** Follows this tab on moves and session restore, not its pane or shell. */
+  notificationsMuted?: boolean;
   /**
    * The name a TEMPLATE gave this tab — a quick-launch profile's name, a
    * manifest pane's `title` (#291). Not `customTitle`: that one is a name a

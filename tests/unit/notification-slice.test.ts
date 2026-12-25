@@ -3,13 +3,16 @@ import { create } from 'zustand';
 import { createWorkspaceSlice, WorkspaceSlice } from '../../src/renderer/store/workspace-slice';
 import { createNotificationSlice, MAX_NOTIFICATIONS, NotificationSlice } from '../../src/renderer/store/notification-slice';
 import { WorkspaceId, SurfaceId } from '../../src/shared/types';
+import { createSurfaceSlice, SurfaceSlice } from '../../src/renderer/store/surface-slice';
+import { createLeaf, findSurfaceInTree, instantiateLayout } from '../../src/renderer/store/split-utils';
 import { fireNotification } from '../../src/renderer/utils/notifications';
 
-type TestStore = WorkspaceSlice & NotificationSlice;
+type TestStore = WorkspaceSlice & NotificationSlice & SurfaceSlice;
 
 function makeStore() {
   return create<TestStore>()((...args) => ({
     ...createWorkspaceSlice(...args),
+    ...createSurfaceSlice(...args),
     ...createNotificationSlice(...args),
   }));
 }
@@ -88,6 +91,58 @@ describe('notification-slice', () => {
     expect(fire).toHaveBeenCalledExactlyOnceWith({ surfaceId: target, text: 'Needs you', title: 'Agent' });
   });
 
+  it('marks only the muted tab read, drops its alerts and never replays them', () => {
+    const fire = vi.fn();
+    vi.stubGlobal('window', { wmux: { notification: { fire } } });
+    const { updateSplitTree, addSurface, toggleSurfaceNotifications, addNotification } = useStore.getState();
+    const leaf = createLeaf();
+    updateSplitTree(workspaceId, leaf);
+    const logs = leaf.surfaces[0].id;
+    const agent = addSurface(workspaceId, leaf.paneId, 'pi')!;
+    const toggle = () => toggleSurfaceNotifications(workspaceId, leaf.paneId, logs);
+    const notify = (id: string, text: string) => fireNotification(id, workspaceId, text, addNotification);
+    notify(logs, 'Before');
+    notify(agent, 'Waiting');
+    fire.mockClear();
+    toggle();
+    notify(logs, 'Muted');
+    expect(fire).not.toHaveBeenCalled();
+    expect(useStore.getState().notifications.map(n => [n.text, n.read])).toEqual([['Before', true], ['Waiting', false]]);
+    expect(useStore.getState().workspaces[0].unreadCount).toBe(1);
+    expect(useStore.getState().jumpToUnread()?.surfaceId).toBe(agent);
+    notify(agent, 'Sibling');
+    notify('', 'Global');
+    toggle();
+    notify(logs, 'After');
+    expect(fire.mock.calls.map(([n]) => n.text)).toEqual(['Sibling', 'Global', 'After']);
+  });
+
+  it('keeps mute across moves and session restore, not copies, reopened tabs or new layouts', () => {
+    const state = useStore.getState();
+    const leaf = createLeaf();
+    state.updateSplitTree(workspaceId, leaf);
+    const id = state.addSurface(workspaceId, leaf.paneId, 'terminal')!;
+    state.toggleSurfaceNotifications(workspaceId, leaf.paneId, id);
+    const dest = state.splitPane(workspaceId, leaf.paneId, 'terminal', 'horizontal')!;
+    state.moveSurface(workspaceId, leaf.paneId, id, dest);
+    const saved = JSON.parse(JSON.stringify(useStore.getState().workspaces));
+    state.toggleSurfaceNotifications(workspaceId, dest, id);
+    state.addNotification({ workspaceId, surfaceId: id, text: 'Before load' });
+    expect(state.jumpToUnread()?.surfaceId).toBe(id);
+    state.replaceAllWorkspaces(saved);
+    expect(useStore.getState().notifications[0]).toMatchObject({ text: 'Before load', read: true });
+    const ws = useStore.getState().workspaces[0];
+    const tab = (sid: SurfaceId) => findSurfaceInTree(useStore.getState().workspaces[0].splitTree, sid)!.surface;
+    expect(tab(id).notificationsMuted).toBe(true);
+    expect(state.addNotification({ workspaceId: ws.id, surfaceId: id, text: 'Restored' })).toBeNull();
+    const copy = state.duplicateSurface(ws.id, dest, id)!;
+    expect(tab(copy).notificationsMuted).toBeUndefined();
+    state.closeSurface(ws.id, dest, id);
+    const reopened = state.reopenClosedSurface(ws.id, dest)!;
+    expect(tab(reopened).notificationsMuted).toBeUndefined();
+    expect(JSON.stringify(instantiateLayout(ws.splitTree))).not.toContain('notificationsMuted');
+  });
+
   it('ignores a targeted broadcast in a window that does not own the surface', () => {
     const fire = vi.fn();
     vi.stubGlobal('window', { wmux: { notification: { fire } } });
@@ -115,7 +170,7 @@ describe('notification-slice', () => {
 
     const notification = useStore.getState().addNotification({ surfaceId, workspaceId, text: 'Finished' });
 
-    expect(notification.read).toBe(false);
+    expect(notification?.read).toBe(false);
   });
 
   it('applies focus changes only to new notifications', () => {

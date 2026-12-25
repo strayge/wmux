@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { SurfaceRef, SurfaceId, PaneId, QuickLaunchProfile, ShellInfo } from '../../../shared/types';
 import { useStore } from '../../store';
 import { useT } from '../../i18n';
 import { ShortcutAction, ShortcutBinding } from '../../store/settings-slice';
 import { surfaceAgentState } from '../../store/agent-rollup';
-import { IconAdd, IconSplit, IconSplitDown, IconClose, IconCaret, IconSurface, IconDuplicate, IconLock, IconSizeLock } from './icons';
+import { IconAdd, IconSplit, IconSplitDown, IconClose, IconCaret, IconSurface, IconDuplicate, IconLock, IconSizeLock, IconBellOff } from './icons';
 import type { SurfaceDragPayload, SurfaceDragPreviewTarget } from './drag-preview-types';
 import { parseSurfaceDragData } from './surface-drag-preview';
 import { getSurfaceLabel } from './surface-label';
@@ -149,6 +149,7 @@ export default function SurfaceTabBar({
   const scopedPi = useStore((state) => state.agentPreferences.piStatus || state.agentPreferences.piInstructions);
   const activeWorkspaceId = useStore((state) => state.activeWorkspaceId);
   const renameSurface = useStore((state) => state.renameSurface);
+  const toggleSurfaceNotifications = useStore((state) => state.toggleSurfaceNotifications);
   const surfaceProgress = useStore((state) => state.surfaceProgress);
   const getAgentMeta = (surfaceId: string) => agentMeta.get(surfaceId as any);
   // The OSC 0/2 title the pane's program set, when the tab has no name of its
@@ -216,6 +217,14 @@ export default function SurfaceTabBar({
     setRenameValue(surface.customTitle || '');
   }, [surfaces]);
 
+  useLayoutEffect(() => {
+    const menu = ctxMenuRef.current;
+    if (!ctxMenu || !menu) return;
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(4, Math.min(ctxMenu.x, window.innerWidth - rect.width - 4))}px`;
+    menu.style.top = `${Math.max(4, Math.min(ctxMenu.y, window.innerHeight - rect.height - 4))}px`;
+  }, [ctxMenu]);
+
   // Dismiss the tab context menu on outside click, Escape, or viewport change.
   useEffect(() => {
     if (!ctxMenu) return;
@@ -224,7 +233,11 @@ export default function SurfaceTabBar({
       setCtxMenu(null);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null); };
-    const onViewportChange = () => setCtxMenu(null);
+    const onViewportChange = (e: Event) => {
+      // Streaming output in another pane can scroll without moving the tab.
+      if (e.target instanceof Node && !e.target.contains(tabsRef.current)) return;
+      setCtxMenu(null);
+    };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
     window.addEventListener('resize', onViewportChange);
@@ -480,6 +493,16 @@ export default function SurfaceTabBar({
                   {getSurfaceLabel(surface, agentMeta?.label, workspaceShell, t, oscTitleFor(surface.id), browserTitleFor(surface.id))}
                 </span>
               )}
+              {surface.notificationsMuted === true && (
+                <span
+                  className="surface-tab__muted"
+                  role="img"
+                  aria-label={t('surfaceTab.notificationsMuted', 'Notifications muted')}
+                  title={t('surfaceTab.notificationsMuted', 'Notifications muted')}
+                >
+                  <IconBellOff />
+                </span>
+              )}
               {surfaces.length > 1 && !isRenaming && (
                 <button
                   className="surface-tab__close"
@@ -705,12 +728,9 @@ export default function SurfaceTabBar({
       {ctxMenu && createPortal(
         <div
           ref={ctxMenuRef}
-          className="ctx-menu"
+          className="ctx-menu surface-tab-context-menu"
           role="menu"
-          style={{
-            left: Math.min(ctxMenu.x, window.innerWidth - 200),
-            top: Math.min(ctxMenu.y, window.innerHeight - 150),
-          }}
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
         >
           <div
             className="ctx-menu__item"
@@ -748,6 +768,26 @@ export default function SurfaceTabBar({
               {t('surfaceTab.startupCommand', 'Startup command…')}
             </div>
           )}
+          <div
+            className="ctx-menu__item"
+            role="menuitem"
+            tabIndex={0}
+            onClick={(event) => {
+              event.stopPropagation(); // The portal's parent would focus the pane and read all sibling tabs.
+              if (activeWorkspaceId) toggleSurfaceNotifications(activeWorkspaceId, paneId, ctxMenu.surfaceId);
+              setCtxMenu(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.currentTarget.click();
+              }
+            }}
+          >
+            {ctxSurface?.notificationsMuted === true
+              ? t('surfaceTab.unmuteNotifications', 'Unmute notifications')
+              : t('surfaceTab.muteNotifications', 'Mute notifications')}
+          </div>
           {onToggleLock && (
             <div
               className="ctx-menu__item"

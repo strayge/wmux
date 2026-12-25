@@ -163,11 +163,17 @@ export default function PaneWrapper({
     const onKeyDown = (e: KeyboardEvent) => {
       if (keyDismissesAttention(e.key)) markPaneRead();
     };
+    const onMouseDown = (e: MouseEvent) => {
+      // Opening a tab menu to mute one tab must not acknowledge its siblings.
+      const contextClick = e.button === 2 || (e.ctrlKey && window.wmux?.system?.platform === 'darwin');
+      if (contextClick && e.target instanceof Element && e.target.closest('.surface-tab')) return;
+      markPaneRead();
+    };
     el.addEventListener('keydown', onKeyDown, true);
-    el.addEventListener('mousedown', markPaneRead, true);
+    el.addEventListener('mousedown', onMouseDown, true);
     return () => {
       el.removeEventListener('keydown', onKeyDown, true);
-      el.removeEventListener('mousedown', markPaneRead, true);
+      el.removeEventListener('mousedown', onMouseDown, true);
     };
   }, [hasUnread, markPaneRead]);
 

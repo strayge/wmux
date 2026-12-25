@@ -179,7 +179,7 @@
    outline (27), which is up to half the pane wide and would otherwise cover
    part of it; it is transient and never hit-testable, so the outline stays
    usable underneath. */
-.reset-notice {
+.reset-notice, .upload-notice {
   position: absolute;
   bottom: 60px;
   left: 50%;
@@ -197,11 +197,23 @@
   pointer-events: none;
 }
 
+.upload-notice {
+  bottom: auto;
+  top: 8px;
+  overflow-wrap: anywhere;
+  max-height: 40%;
+  overflow: hidden;
+  background: var(--ui-bg-2);
+  color: var(--ui-text-primary);
+  border: 1px solid var(--ui-border);
+}
+
 /* The live region stays mounted so screen readers announce its text; with no
    text it draws nothing. Not display:none, which takes it out of the
    accessibility tree. */
-.reset-notice:empty {
+.reset-notice:empty, .upload-notice:empty {
   padding: 0;
+  border: 0;
   background: none;
 }
 

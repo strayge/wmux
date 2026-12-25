@@ -3,7 +3,8 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTerminal } from '../../src/renderer/hooks/useTerminal';
+import { surfaceTerminalRegistry, useTerminal } from '../../src/renderer/hooks/useTerminal';
+import TerminalPane from '../../src/renderer/components/Terminal/TerminalPane';
 import { useStore } from '../../src/renderer/store';
 import { createLeaf } from '../../src/renderer/store/split-utils';
 import { DEFAULT_WORKSPACE_PREFS } from '../../src/renderer/store/settings-slice';
@@ -80,6 +81,46 @@ afterEach(() => {
   Reflect.deleteProperty(window, 'wmux');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('silences foreground bells and shows late upload failures only in the muted tab', async () => {
+  const fire = vi.fn();
+  const paste = vi.spyOn(Terminal.prototype, 'paste').mockImplementation(() => {});
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+  Object.assign(window.wmux, {
+    notification: { fire },
+    remote: { resolvePaste: async () => ({ text: null, failure: { destination: 'host', detail: 'Permission denied' } }) },
+  });
+  const render = (visible: boolean) => act(() => root.render(createElement(TerminalPane, { surfaceId: target.id, visible })));
+  render(false);
+  resolveHas(false);
+  await settle();
+  const triggerPaste = () => document.dispatchEvent(new CustomEvent('wmux:paste-terminal', { detail: { surfaceId: target.id } }));
+  const status = host.querySelector('.upload-notice[role="status"]')!;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    triggerPaste();
+    act(() => replaceTarget({ notificationsMuted: true }));
+    await settle();
+    expect(paste).not.toHaveBeenCalled();
+    expect(fire).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(6000));
+    expect(status.textContent).toBe('');
+    render(true);
+    expect(status.textContent).toBe('Upload to host failed: Permission denied');
+    act(() => vi.advanceTimersByTime(6000));
+    expect(status.textContent).toBe('');
+  } finally { vi.useRealTimers(); }
+  const terminal = surfaceTerminalRegistry.get(target.id)!;
+  const bell = () => new Promise<void>(resolve => terminal.write('\x07', resolve));
+  await bell();
+  expect(host.querySelector('.terminal-pane__container--bell')).toBeNull();
+  act(() => replaceTarget({}));
+  triggerPaste();
+  await settle();
+  expect(fire).toHaveBeenCalledOnce();
+  await bell();
+  expect(host.querySelector('.terminal-pane__container--bell')).not.toBeNull();
 });
 
 describe('terminal resume at the create boundary', () => {

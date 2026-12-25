@@ -107,6 +107,7 @@ export interface DeclaredAgentSnapshot {
 
 export interface AgentRosterEntry {
   surfaceId: SurfaceId;
+  notificationsMuted?: boolean;
   paneId: PaneId;
   workspaceId: WorkspaceId;
   /**
@@ -171,6 +172,7 @@ export interface AgentRollup {
 
 interface SurfaceEntry {
   type?: string;
+  notificationsMuted?: boolean;
   surfaceId: SurfaceId;
   paneId: PaneId;
   currentCwd?: string;
@@ -184,6 +186,7 @@ function collectSurfaces(tree: SplitNode, out: SurfaceEntry[]): void {
       out.push({
         type: s.type,
         surfaceId: s.id,
+        notificationsMuted: s.notificationsMuted,
         paneId: tree.paneId,
         currentCwd: (s as { currentCwd?: string }).currentCwd,
         customTitle: s.customTitle,
@@ -262,6 +265,7 @@ function rosterEntryFor(
 
   return {
     surfaceId: surface.surfaceId,
+    notificationsMuted: surface.notificationsMuted,
     paneId: surface.paneId,
     workspaceId: workspace.id,
     workspaceTitle,

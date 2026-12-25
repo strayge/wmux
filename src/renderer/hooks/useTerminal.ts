@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { dictationDelivery } from '../utils/dictation-delivery';
 import { Terminal, ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -115,6 +115,7 @@ interface UseTerminalOptions {
 }
 
 interface UseTerminalResult {
+  uploadError?: string;
   terminalRef: React.RefObject<HTMLDivElement | null>;
   fit: () => void;
   xtermRef: React.RefObject<Terminal | null>;
@@ -202,25 +203,25 @@ function setResolvedShellForSurface(surfaceId: SurfaceId, resolvedShell: string,
  */
 function applyInsertion(
   term: Terminal,
-  surfaceId: string | undefined,
+  surfaceId: SurfaceId,
   t: Translator,
   result: InsertionResult,
+  showInline: (notice: { text: string }) => void,
 ): void {
   if (result.failure) {
-    window.wmux?.notification?.fire({
-      surfaceId: surfaceId ?? '',
-      // Composed here rather than in main so it can be translated: main hands
-      // back the host and the transport's own complaint, and only the renderer
-      // knows the user's language.
-      text: t('terminal.uploadFailed', 'Upload to {host} failed: {reason}')
-        .replace('{host}', result.failure.destination)
-        .replace('{reason}', result.failure.detail),
-      title: 'wmux',
-    });
+    const { destination, detail } = result.failure;
+    const text = t('terminal.uploadFailed', 'Upload to {host} failed: {reason}')
+      .replace(/\{host\}|\{reason\}/g, key => key === '{host}' ? destination : detail);
+    if (notificationsMuted(surfaceId)) showInline({ text });
+    else window.wmux?.notification?.fire({ surfaceId, text, title: 'wmux' });
   }
   if (!result.text) return;
   term.paste(result.text);
   try { term.focus(); } catch { /* no-op */ }
+}
+
+function notificationsMuted(surfaceId: SurfaceId): boolean {
+  return findSurfaceOwner(useStore.getState().workspaces, surfaceId)?.surface.notificationsMuted === true;
 }
 
 /** Ctrl+click on a file path printed in the terminal; needs a surface to jail against. */
@@ -968,6 +969,15 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
   const transparencyPending = useStore((s) => s.transparencyNeedsRestart);
   const bgAlpha = terminalBgAlpha(appearance, transparencyPending);
 
+  // An upload may finish in a hidden tab. Give the user time to see the
+  // failure when they return, without writing into a running terminal app.
+  const [uploadError, setUploadError] = useState<{ text: string }>();
+  useEffect(() => {
+    if (!uploadError || !visible) return;
+    const timer = setTimeout(() => setUploadError(undefined), 6000);
+    return () => clearTimeout(timer);
+  }, [uploadError, visible]);
+
   const finishInsertion = (request: Promise<InsertionResult>): void => {
     // No `void` marker needed: the chain below ends in a .catch(), so the
     // promise is fully handled and nothing can go unobserved.
@@ -978,7 +988,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
         // the late result after disposal.
         const currentTerminal = xtermRef.current;
         if (!currentTerminal || !ptyIdRef.current) return;
-        applyInsertion(currentTerminal, surfaceId, translatorRef.current, result);
+        applyInsertion(currentTerminal, surfaceId, translatorRef.current, result, setUploadError);
       })
       .catch(() => { /* nothing pasted rather than something wrong */ });
   };
@@ -1664,6 +1674,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     // keypress, as a real terminal's bell does.
     let lastBellAt = 0;
     terminal.onBell(() => {
+      if (notificationsMuted(surfaceId)) return;
       const state = useStore.getState();
       const action = bellAction({
         visible: visibleRef.current,
@@ -2372,5 +2383,5 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     };
   }, [visible, focused, attachGeneration]);
 
-  return { terminalRef, fit, xtermRef, searchAddonRef, ptyIdRef };
+  return { terminalRef, fit, xtermRef, searchAddonRef, ptyIdRef, uploadError: uploadError?.text };
 }

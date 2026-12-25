@@ -143,6 +143,8 @@ function applyMintedIds(template: SplitNode, idMap: Map<SurfaceId, SurfaceId>): 
       paneId: `pane-${uuid()}` as PaneId,
       surfaces: template.surfaces.map((s) => {
         const next: SurfaceRef = { ...s, id: idMap.get(s.id)! };
+        // Layouts create new tabs; a session restore keeps the original ones.
+        delete next.notificationsMuted;
         delete next.codexSessionId;
         delete next.opencodeSessionId;
         delete next.agySessionId;

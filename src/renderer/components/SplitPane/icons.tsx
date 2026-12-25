@@ -67,6 +67,14 @@ export function IconLock({ className, size = 14 }: IconProps) {
   );
 }
 
+export function IconBellOff({ className, size = 12 }: IconProps) {
+  return (
+    <svg className={className} width={size} height={size} viewBox="0 0 24 24" strokeWidth={1.7} aria-hidden="true" focusable="false" {...base}>
+      <path d="M9 5a6 6 0 0 1 9 5c0 3 1 5 2 6M6 6a6 6 0 0 0 0 4c0 4-2 7-2 7h13M10 21h4M3 3l18 18" />
+    </svg>
+  );
+}
+
 /** Size-locked pane (#481) — a frame held by four corner brackets. */
 export function IconSizeLock({ className, size = 14 }: IconProps) {
   return (

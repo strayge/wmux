@@ -16,7 +16,27 @@
  * it arrives through `executeJavaScript` and is trusted no further than that.
  */
 import type { RemoteRosterSource } from '../../shared/remote-console-config';
-import type { AgentRosterEntry } from '../store/agent-rollup';
+import type { SurfaceId, WorkspaceInfo } from '../../shared/types';
+import { surfaceAgentState, type AgentRosterEntry } from '../store/agent-rollup';
+import type { AgentStateSlice } from '../store/agent-state-slice';
+import { findSurfaceOwner } from '../store/split-utils';
+
+// A whole mute/unmute can fit between phone polls. The next poll starts
+// from the state at unmute, not the last one the phone saw before mute.
+const unmuted = new Map<SurfaceId, RemoteRosterSource['state']>();
+
+export function rememberRemoteUnmute(id: SurfaceId, store: { workspaces: WorkspaceInfo[] } & Partial<AgentStateSlice>): void {
+  // There may be no paired phone to drain the map.
+  for (const old of unmuted.keys()) if (!findSurfaceOwner(store.workspaces, old)) unmuted.delete(old);
+  const state = surfaceAgentState(store.agentStates?.[id], store.agentDetections?.[id])?.state;
+  unmuted.set(id, state === 'question' ? 'idle' : state ?? 'unknown');
+}
+
+export function remoteRosterSnapshot(entries: readonly AgentRosterEntry[]): RemoteRosterSource[] {
+  const list = entries.map(toRemoteRosterSource);
+  unmuted.clear();
+  return list;
+}
 
 /** A declared choice may carry `isDefault`; AgentChoiceView does not type it. */
 type ChoiceLike = { id: string; label: string; isDefault?: unknown };
@@ -32,6 +52,8 @@ export function toRemoteRosterSource(entry: AgentRosterEntry): RemoteRosterSourc
   const asked = entry.state === 'question';
   return {
     surfaceId: entry.surfaceId,
+    notificationsMuted: entry.notificationsMuted === true,
+    unmutedFrom: unmuted.get(entry.surfaceId),
     workspaceId: entry.workspaceId,
     workspaceTitle: entry.workspaceTitle,
     label: entry.label,

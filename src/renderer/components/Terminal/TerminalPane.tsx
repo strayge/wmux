@@ -49,7 +49,7 @@ export default function TerminalPane({
   attachGeneration,
   fontZoom,
 }: TerminalPaneProps) {
-  const { terminalRef, searchAddonRef, xtermRef } = useTerminal({ surfaceId, shell, cwd, visible, focused, attachGeneration, fontZoom, colorScheme, startupCommands, env });
+  const { terminalRef, searchAddonRef, xtermRef, uploadError } = useTerminal({ surfaceId, shell, cwd, visible, focused, attachGeneration, fontZoom, colorScheme, startupCommands, env });
 
   const [_lastQuery, setLastQuery] = useState('');
 
@@ -156,6 +156,7 @@ export default function TerminalPane({
       )}
       <CopyMode active={copyModeActive} />
       {visible && surfaceId && <ResetNotice surfaceId={surfaceId} />}
+      <div className="upload-notice" role="status" aria-live="polite">{visible && uploadError}</div>
     </div>
   );
 }

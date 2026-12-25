@@ -18,19 +18,20 @@ export function useBlockedAlert(enabled: boolean): void {
   const workspaces = useStore((s) => s.workspaces);
   const agentStates = useStore((s) => s.agentStates);
   const agentDetections = useStore((s) => s.agentDetections);
-  const previous = useRef<Set<string>>(new Set());
+  const previous = useRef(new Set<string>());
+  const silenced = useRef(new Set<string>());
 
   useEffect(() => {
-    if (!enabled) {
-      // Turning the pref off mid-flash must stop the flash, not just stop
-      // future ones — the taskbar would otherwise blink until the user clicks.
-      if (previous.current.size > 0) window.wmux?.window?.flash?.(false);
-      previous.current = new Set();
-      return;
-    }
-
     const { blocked } = rollupAgents(workspaces, agentStates, Date.now(), {}, agentDetections);
-    const next = new Set(blocked.map((entry) => entry.surfaceId as string));
+    // Unmuting a still-blocked tab must not replay its old alert. Forget the
+    // suppression as soon as the block clears, without hiding it in the roster.
+    const next = new Set<string>();
+    const quiet = new Set<string>();
+    for (const { surfaceId, notificationsMuted } of blocked) {
+      if (notificationsMuted === true || silenced.current.has(surfaceId)) quiet.add(surfaceId);
+      else if (enabled) next.add(surfaceId);
+    }
+    silenced.current = quiet;
     const transition = blockedAlertTransition(previous.current, next);
     previous.current = next;
 
