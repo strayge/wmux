@@ -1,0 +1,239 @@
+import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
+import { MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES } from '../../../shared/native-agent';
+import { useT } from '../../i18n';
+import type { PiPresentation } from '../../utils/pi-native-presentation';
+import { ImageDialog } from '../PiNative/PiImage';
+
+type Screenshots = NonNullable<PiPresentation['screenshots']>;
+type Editor = HTMLTextAreaElement | HTMLDivElement;
+
+/** Both providers receive one text block followed by the images in chip order. */
+export function promptText(draft: string, screenshots: Screenshots): string {
+  if (!screenshots.length || !draft.trim()) return draft;
+  let text = '', start = 0;
+  for (const [i, { offset }] of screenshots.entries()) {
+    text += draft.slice(start, offset);
+    if (/\S$/.test(text)) text += ' ';
+    text += `[Image #${i + 1}]`;
+    if (/\S/.test(draft.charAt(offset))) text += ' ';
+    start = offset;
+  }
+  return text + draft.slice(start);
+}
+
+/** Only nodes created here represent files. Neither pasted text nor clipboard HTML can name one. */
+const chipFiles = new WeakMap<Node, File>();
+function chip(file: File) {
+  const node = document.createElement('span');
+  node.className = 'native-screenshot';
+  node.contentEditable = 'false';
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.setAttribute('aria-haspopup', 'dialog');
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.textContent = '×';
+  node.append(open, remove);
+  chipFiles.set(node, file);
+  return node;
+}
+
+/** Chromium can wrap pasted lines in divs even in plaintext-only mode. Walk the
+ * same structure for offsets, clipboard prose and send order, skipping chip UI. */
+function prose(root: Node, screenshots?: Screenshots) {
+  let text = '';
+  const visit = (parent: Node) => {
+    let previous: Node | undefined;
+    for (const node of parent.childNodes) {
+      if (node instanceof Text && !node.data) continue;
+      if (previous && (previous instanceof HTMLDivElement || node instanceof HTMLDivElement)) text += '\n';
+      previous = node;
+      if (node instanceof Text) {
+        // Shift+Enter at the end adds a second newline to host the caret.
+        if (node.data === '\n' && !node.nextSibling && text.endsWith('\n')) continue;
+        text += node.data;
+      } else if (node instanceof HTMLBRElement) {
+        if (node.nextSibling) text += '\n';
+      } else if (node instanceof HTMLElement && node.classList.contains('native-screenshot')) {
+        const file = chipFiles.get(node);
+        if (file) screenshots?.push({ file, offset: text.length });
+      } else visit(node);
+    }
+  };
+  visit(root);
+  return text;
+}
+function placeCaret(node: ChildNode, after: boolean) {
+  const parent = node.parentNode!;
+  const index = [...parent.childNodes].indexOf(node);
+  getSelection()?.collapse(parent, after ? index + 1 : index);
+}
+function caretOffset(el: HTMLDivElement) {
+  const selection = getSelection();
+  const before = document.createRange();
+  before.selectNodeContents(el);
+  if (selection?.focusNode && el.contains(selection.focusNode)) before.setEnd(selection.focusNode, selection.focusOffset);
+  return prose(before.cloneContents()).length;
+}
+function copyText(event: ClipboardEvent<HTMLDivElement>) {
+  const selection = getSelection();
+  if (!selection?.rangeCount || selection.isCollapsed) return;
+  const range = selection.getRangeAt(0);
+  if (![...event.currentTarget.querySelectorAll('.native-screenshot')].some(node => range.intersectsNode(node))) return;
+  // Cutting an in-memory attachment to the system clipboard would silently lose it.
+  event.preventDefault();
+  if (event.type === 'copy') event.clipboardData.setData('text/plain', prose(range.cloneContents()));
+}
+
+export default function NativeComposer({ presentation, editor, label, active, refresh, send }: {
+  presentation: PiPresentation; editor: RefObject<Editor | null>; label: string;
+  active: boolean; refresh: () => void; send: () => void;
+}) {
+  const t = useT();
+  const composing = useRef(false);
+  const rendered = useRef<Screenshots | undefined>(undefined);
+  const focusAfter = useRef<File | number | undefined>(undefined);
+  const setEditor = useCallback((el: Editor | null) => {
+    const previous = editor.current;
+    if (!el) composing.current = false; // A replaced editor may never receive compositionend.
+    if (!el && previous instanceof HTMLDivElement && previous.contains(document.activeElement)) {
+      focusAfter.current ??= caretOffset(previous);
+    }
+    editor.current = el;
+  }, [editor]);
+  const [preview, setPreview] = useState<File>();
+  const { draft, screenshots } = presentation;
+  const previewIndex = screenshots?.findIndex(s => s.file === preview) ?? -1;
+  const name = (i: number) => t('native.screenshot').replace('{n}', String(i + 1));
+
+  // Chromium owns selection, composition and ordinary edits. Rebuild only on mount or
+  // an external draft change, never while typing or streaming an agent response.
+  useLayoutEffect(() => {
+    if (!active || previewIndex < 0) setPreview(undefined);
+    const el = editor.current!;
+    const focus = focusAfter.current;
+    focusAfter.current = undefined;
+    if (el instanceof HTMLTextAreaElement) {
+      rendered.current = undefined;
+      if (active && typeof focus === 'number') {
+        el.focus();
+        el.setSelectionRange(focus, focus);
+      }
+      return;
+    }
+    if (!screenshots) return;
+    if (rendered.current !== screenshots) {
+      const caret = active && el === document.activeElement ? Math.min(caretOffset(el), draft.length) : undefined;
+      const nodes: Node[] = [];
+      let start = 0;
+      for (const { file, offset } of screenshots) {
+        nodes.push(document.createTextNode(draft.slice(start, offset)), chip(file));
+        start = offset;
+      }
+      nodes.push(document.createTextNode(draft.slice(start)));
+      el.replaceChildren(...nodes);
+      if (caret !== undefined) {
+        const index = screenshots.filter(s => s.offset <= caret).length;
+        getSelection()?.collapse(nodes[index * 2], caret - (screenshots[index - 1]?.offset ?? 0));
+      }
+      rendered.current = screenshots;
+    }
+    el.querySelectorAll<HTMLElement>('.native-screenshot').forEach((node, i) => {
+      const [open, remove] = node.querySelectorAll('button');
+      const text = `Image #${i + 1}`;
+      if (open.textContent !== text) open.textContent = text;
+      open.ariaLabel = name(i);
+      open.title = t('pi.image.viewFullSize');
+      remove.title = remove.ariaLabel = t('native.removeScreenshot').replace('{n}', String(i + 1));
+      node.dataset.index = String(i);
+      if (focus === chipFiles.get(node)) {
+        el.focus();
+        placeCaret(node, true);
+        node.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }, [active, draft, screenshots, previewIndex, t, editor]);
+
+  const readEditor = (el: HTMLDivElement) => {
+    const next: Screenshots = [];
+    const text = prose(el, next);
+    // Replacing the last chip during IME input must not unmount the composing element.
+    presentation.draft = text;
+    presentation.screenshots = next.length || composing.current ? next : undefined;
+    // Chromium joins editable blocks by copying the later line as text, losing its files.
+    rendered.current = !composing.current && el.querySelector('div') ? undefined : presentation.screenshots;
+    refresh();
+  };
+
+  const paste = (event: ClipboardEvent<Editor>) => {
+    const images = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
+    // A copied spreadsheet range can include a bitmap alongside the actual cells.
+    if (!active || !images.length || event.clipboardData.getData('text/plain')) return;
+    event.preventDefault();
+    const el = event.currentTarget;
+    const selection = getSelection();
+    // A live document range can also move the textarea's selection in Chromium.
+    const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
+    if (!el.contains(range.commonAncestorContainer)) { range.selectNodeContents(el); range.collapse(false); }
+    const chips = el.querySelectorAll('.native-screenshot');
+    const kept = (presentation.screenshots ?? []).filter((_, i) => range.collapsed || !chips[i] || !range.intersectsNode(chips[i]));
+    const files = [...kept.map(s => s.file), ...images];
+    if (images.some(file => file.type !== 'image/png' || !file.size)) {
+      presentation.promptNotice = { key: 'native.screenshotInvalid' };
+    } else if (files.length > MAX_SCREENSHOTS || files.reduce((sum, file) => sum + file.size, 0) > MAX_SCREENSHOT_BYTES) {
+      presentation.promptNotice = { key: 'native.screenshotLimit' };
+    } else {
+      presentation.promptNotice = '';
+      focusAfter.current = images.at(-1);
+      if (el instanceof HTMLTextAreaElement) {
+        const offset = el.selectionStart;
+        presentation.draft = el.value.slice(0, offset) + el.value.slice(el.selectionEnd);
+        presentation.screenshots = images.map(file => ({ file, offset }));
+      } else {
+        const fragment = document.createDocumentFragment();
+        fragment.append(...images.map(chip));
+        range.deleteContents();
+        range.insertNode(fragment);
+        readEditor(el);
+        return;
+      }
+    }
+    refresh();
+  };
+
+  const common = {
+    'aria-label': label, title: t('pi.sendHint'), onPaste: paste,
+    onCompositionStart: () => { composing.current = true; },
+    onCompositionEnd: (e: React.CompositionEvent<Editor>) => {
+      composing.current = false;
+      if (e.currentTarget instanceof HTMLDivElement) readEditor(e.currentTarget);
+    },
+    onKeyDown: (e: React.KeyboardEvent<Editor>) => {
+      if (e.target === e.currentTarget && e.key === 'Enter' && !e.shiftKey && !e.altKey && !composing.current && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+        e.preventDefault(); send();
+      }
+    },
+  };
+  if (!screenshots) return <textarea {...common} ref={setEditor} value={draft}
+    onChange={e => { presentation.draft = e.target.value; refresh(); }} />;
+  return <>
+    <div {...common} ref={setEditor} role="textbox" aria-multiline="true" contentEditable="plaintext-only"
+      onInput={e => readEditor(e.currentTarget)} onCopy={copyText} onCut={copyText} onDrop={e => e.preventDefault()}
+      onMouseDown={e => { if ((e.target as Element).closest('button')) e.preventDefault(); }}
+      onClick={e => {
+        const button = (e.target as Element).closest('button');
+        const node = button?.parentElement;
+        const file = node && chipFiles.get(node);
+        if (!node || !file) return;
+        const el = e.currentTarget;
+        el.focus();
+        if (button === node.firstChild) setPreview(file);
+        else {
+          placeCaret(node, false);
+          node.remove();
+          readEditor(el);
+        }
+      }} />
+    {active && preview && previewIndex >= 0 && <ImageDialog src={preview} label={name(previewIndex)} close={() => setPreview(undefined)} />}
+  </>;
+}

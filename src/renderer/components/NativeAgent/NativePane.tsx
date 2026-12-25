@@ -3,7 +3,8 @@ import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import type { PaneId, SplitNode, SurfaceRef } from '../../../shared/types';
 import type { PiSubagent } from '../../../shared/pi-native-subagents';
 import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
-import { isNativeAgent, MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES, type NativeAgent, type NativeBlock, type NativeEntry } from '../../../shared/native-agent';
+import { isNativeAgent, type NativeAgent, type NativeBlock, type NativeEntry } from '../../../shared/native-agent';
+import NativeComposer, { promptText } from './NativeComposer';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
 import { openLinkFromBridge } from '../../utils/open-link';
@@ -165,20 +166,6 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     {menu && visible && <PiPopup anchor={menu} close={closeMenu} label={t('pi.messageActions')}>{[...(menu.selection ? [[t('pi.copySelection'), menu.selection]] : []), [t('pi.copyMarkdown'), text], [t('pi.copyText'), menu.text]].map(([label, value]) => <button key={label} role="menuitem" onClick={() => { void navigator.clipboard.writeText(value).catch(() => {}); closeMenu(); menu.owner.focus({ preventScroll: true }); }}>{label}</button>)}</PiPopup>}
   </article>;
 });
-function Screenshot({ file, number, remove }: { file: File; number: number; remove: () => void }) {
-  const t = useT();
-  const image = useRef<HTMLImageElement>(null);
-  useEffect(() => {
-    const url = URL.createObjectURL(file);
-    image.current!.src = url;
-    return () => URL.revokeObjectURL(url);
-  }, [file]);
-  const label = t('native.removeScreenshot').replace('{n}', String(number));
-  return <div className="native-screenshot">
-    <img ref={image} alt={t('native.screenshot').replace('{n}', String(number))} draggable={false} />
-    <button type="button" title={label} aria-label={label} onClick={remove}>×</button>
-  </div>;
-}
 
 export type PiPaneProps = { surface: SurfaceRef; visible?: boolean; bridge?: PiNativeBridge };
 type PaneProps = { surface: SurfaceRef; visible?: boolean };
@@ -285,7 +272,7 @@ function NativeContent(props: ContentProps) {
   const focusQuestion = useRef(false);
   const [notice, setNotice] = useState('');
   const [, refreshPresentation] = useState(0);
-  const draft = presentation.draft;
+  const refresh = () => refreshPresentation(n => n + 1);
   const [models, setModels] = useState<PiModel[]>([]);
   const [modelFilter, setModelFilter] = useState('');
   const filteredModels = useMemo(() => models.filter(model => `${model.provider} ${model.name ?? ''} ${model.id}`.toLowerCase().includes(modelFilter.trim().toLowerCase())), [models, modelFilter]);
@@ -294,7 +281,7 @@ function NativeContent(props: ContentProps) {
   const [selectionPending, setSelectionPending] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const [questionPanelFull, setQuestionPanelFull] = useState(false);
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const editor = useRef<HTMLTextAreaElement | HTMLDivElement>(null);
   const [editorHeight, setEditorHeight] = useState(58);
   const maxEditor = () => Math.max(58, (pane.current?.clientHeight || 600) * .4);
   const resizeEditor = (height: number) => { presentation.editorHeight = Math.max(58, Math.min(maxEditor(), height)); setEditorHeight(presentation.editorHeight); };
@@ -314,7 +301,6 @@ function NativeContent(props: ContentProps) {
   }, [presentation]);
   const [following, setFollowing] = useState(presentation.follow);
   useEffect(() => { setFollowing(presentation.follow); }, [conversation, presentation]);
-  const composing = useRef(false);
   const log = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -349,7 +335,7 @@ function NativeContent(props: ContentProps) {
     el.style.height = '100%';
     setEditorHeight(height);
   };
-  useLayoutEffect(fitEditor, [draft, visible, presentation, presentation.editorHeight, childSelected]);
+  useLayoutEffect(fitEditor, [presentation.draft, presentation.screenshots, visible, presentation, presentation.editorHeight, childSelected]);
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -360,29 +346,14 @@ function NativeContent(props: ContentProps) {
     return () => observer.disconnect();
   }, [id, visible]);
   const action = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { setNotice(String(e)); } };
-  const paste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const images = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'));
-    // A copied spreadsheet range can include a bitmap alongside the actual cells.
-    if (!images.length || event.clipboardData.getData('text/plain') || childSelected || !visible || snapshot?.phase !== 'live') return;
-    event.preventDefault();
-    const next = [...(presentation.screenshots ?? []), ...images];
-    if (images.some(file => file.type !== 'image/png' || !file.size)) {
-      presentation.promptNotice = { key: 'native.screenshotInvalid' };
-    } else if (next.length > MAX_SCREENSHOTS || next.reduce((sum, file) => sum + file.size, 0) > MAX_SCREENSHOT_BYTES) {
-      presentation.promptNotice = { key: 'native.screenshotLimit' };
-    } else {
-      presentation.screenshots = next;
-      presentation.promptNotice = '';
-    }
-    refreshPresentation(n => n + 1);
-  };
   const send = async () => {
-    const files = presentation.screenshots ?? [];
+    const { draft, screenshots = [] } = presentation;
+    const files = screenshots.map(s => s.file);
     if (childSelected || presentation.promptPending || (!draft.trim() && !files.length) || snapshot?.phase !== 'live') return;
     presentation.promptPending = true;
     presentation.promptNotice = '';
     refreshPresentation(n => n + 1);
-    const sent = draft;
+    const sent = promptText(draft, screenshots);
     const sameConversation = () => isCurrentPiPresentation(id, presentation) && presentation.subagents?.generation === conversation;
     // Pi text commands can themselves change the conversation before their reply arrives.
     const acceptsReply = () => provider === 'pi' && !files.length ? isCurrentPiPresentation(id, presentation) : sameConversation();
@@ -391,7 +362,7 @@ function NativeContent(props: ContentProps) {
       if (files.length) {
         try { pngs = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer()))); }
         catch { if (sameConversation()) presentation.promptNotice = { key: 'native.screenshotInvalid' }; return; }
-        if (!sameConversation() || !files.every(file => presentation.screenshots?.includes(file))) return;
+        if (!sameConversation() || !files.every(file => presentation.screenshots?.some(s => s.file === file))) return;
       }
       if (props.provider === 'pi') {
         const disposition = pngs ? await props.bridge.prompt(id, sent, { pngs, generation: snapshot.generation, conversation: conversation! })
@@ -414,8 +385,14 @@ function NativeContent(props: ContentProps) {
         if (!sameConversation() || current?.generation !== observed.generation || current.projection.threadId !== observed.projection.threadId) return;
         presentation.promptNotice = { key: 'codex.accepted' };
       }
-      if (presentation.draft === sent) presentation.draft = '';
-      if (files.length) presentation.screenshots = presentation.screenshots?.filter(file => !files.includes(file));
+      const remaining = presentation.screenshots?.filter(s => !files.includes(s.file));
+      // A screenshot pasted while a text-only prompt is in flight outlives that text.
+      if (presentation.draft === draft) {
+        presentation.draft = '';
+        presentation.screenshots = remaining?.length ? remaining.map(s => ({ ...s, offset: 0 })) : undefined;
+      } else if (files.length) {
+        presentation.screenshots = remaining?.length ? remaining : undefined;
+      }
     } catch (e) {
       if (!acceptsReply()) return;
       presentation.promptNotice = String(e);
@@ -537,21 +514,13 @@ function NativeContent(props: ContentProps) {
     {(busy || presentation.promptPending) && <div className="pi-native__busy">{presentation.promptPending ? t('pi.submitting') : t(provider === 'pi' ? 'pi.workingSteer' : 'codex.workingSteer')}</div>}
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
-    {snapshot?.phase === 'live' && !!presentation.screenshots?.length && <div className="native-screenshots">
-      {presentation.screenshots.map((file, i) => <Screenshot key={i} file={file} number={i + 1} remove={() => {
-        presentation.screenshots = presentation.screenshots?.filter(item => item !== file);
-        refreshPresentation(n => n + 1);
-        editor.current?.focus();
-      }} />)}
-    </div>}
     <div className="pi-native__composer" style={{ height: editorHeight }}>
       <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={() => { presentation.editorHeight = undefined; setEditorHeight(58); }} />
       <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={58} aria-valuemax={Math.round(maxEditor())} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={() => { presentation.editorHeight = undefined; setEditorHeight(58); refreshPresentation(n => n + 1); }} onKeyDown={e => {
         if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') { presentation.editorHeight = undefined; setEditorHeight(58); } else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }
       }}>↕</button>
-    <textarea ref={editor} onPaste={paste} aria-label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')} title={t('pi.sendHint')} value={draft} onChange={e => { presentation.draft = e.target.value; refreshPresentation(n => n + 1); }} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onKeyDown={e => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !composing.current && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); void send(); }
-    }} />
+    <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
+      active={visible && !childSelected && !questionPanelFull && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
     {provider === 'pi' && <><div className="pi-native__controls">

@@ -87,13 +87,18 @@
 .pi-native__latest { align-self:center; }
 .pi-native__dock { flex-shrink:0; min-width:0; padding:0 13px 10px; }
 .pi-native__busy { color:var(--ui-text-primary); font-size:.92em; padding:4px 0 10px; }
-.native-screenshots { display:flex; gap:8px; overflow-x:auto; padding:6px 10px 9px; }
-.native-screenshot { position:relative; flex:none; }
-.native-screenshot img { display:block; width:88px; height:56px; object-fit:contain; background:var(--ui-bg-2); border:1px solid rgba(var(--ui-overlay-rgb),.2); border-radius:5px; }
-.native-screenshot button { position:absolute; top:-4px; right:-4px; width:20px; height:20px; padding:0; border-radius:50%; line-height:1; }
-.native-screenshot button:hover { border-color:var(--ui-accent); }
+.native-screenshot { --chip:var(--ui-accent); display:inline-flex; vertical-align:middle; margin:1px 3px; white-space:nowrap; border-radius:6px; overflow:hidden; background:color-mix(in srgb,var(--chip) 13%,var(--ui-bg-1)); border:1px solid color-mix(in srgb,var(--chip) 45%,transparent); color:color-mix(in srgb,var(--chip) 65%,var(--ui-text-primary)); }
+.native-screenshot[data-index="1"] { --chip:#e69651; }
+.native-screenshot[data-index="2"] { --chip:#4ab693; }
+.native-screenshot[data-index="3"] { --chip:#b594ec; }
+.pi-native .native-screenshot button { display:inline-flex; align-items:center; gap:5px; padding:0 6px; font:600 .94em/1.65 'Segoe UI',sans-serif; background:none; border:0; border-radius:0; outline-offset:-2px; }
+.native-screenshot button:first-child::before { content:''; width:.9em; height:.75em; border:1px solid; border-radius:2px; background:radial-gradient(circle at 30% 28%,currentColor 10%,transparent 12%),linear-gradient(135deg,transparent 54%,currentColor 55%) bottom right / 85% 90% no-repeat; }
+.pi-native .native-screenshot button:last-child { padding:0 5px; font-size:1.13em; line-height:1; border-left:1px solid color-mix(in srgb,var(--chip) 35%,transparent); }
+.pi-native .native-screenshot button:hover { background:color-mix(in srgb,var(--chip) 22%,transparent); }
+.pi-native .native-screenshot button:last-child:hover { background:#983e4b; color:white; }
 .pi-native__composer { position:relative; border-top:1px solid color-mix(in srgb,var(--ui-accent) 65%,var(--ui-bg-1)); min-height:58px; }
-.pi-native__composer textarea { display:block; box-sizing:border-box; width:100%; height:100%; min-height:0; resize:none; margin:0; padding:12px 32px 10px 10px; background:transparent; border:0; outline:none; }
+.pi-native__composer [role="textbox"] { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; user-select:text; cursor:text; }
+.pi-native__composer :is(textarea,[role="textbox"]) { display:block; box-sizing:border-box; width:100%; height:100%; min-height:0; resize:none; margin:0; padding:12px 32px 10px 10px; background:transparent; border:0; outline:none; }
 .pi-native__resize-edge { position:absolute; left:0; right:0; top:-5px; height:10px; cursor:ns-resize; touch-action:none; }
 .pi-native button.pi-native__grip { position:absolute; right:0; top:-10px; width:28px; height:19px; padding:0; border:0; background:var(--ui-bg-1); color:var(--ui-accent); cursor:ns-resize; touch-action:none; }
 .pi-native__controls { display:flex; align-items:center; gap:5px; border-top:1px solid rgba(var(--ui-overlay-rgb),.12); padding:4px 0 0; min-width:0; font-size:.92em; }

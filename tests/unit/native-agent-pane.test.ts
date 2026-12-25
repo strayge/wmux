@@ -57,7 +57,8 @@ async function draft(text: string) {
     editor.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
-const enter = () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+const editor = () => container.querySelector<HTMLElement>('.pi-native__composer :is(textarea,[role="textbox"])')!;
+const enter = () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
 describe('shared native conversation pane', () => {
   it('routes both providers through shared transcript and composer without starting or stopping runtimes', async () => {
@@ -98,10 +99,10 @@ describe('shared native conversation pane', () => {
       const event = new Event('paste', { bubbles: true, cancelable: true });
       const files = items.filter(item => item instanceof File);
       Object.defineProperty(event, 'clipboardData', { value: { files, getData: () => items.find(item => typeof item === 'string') ?? '' } });
-      container.querySelector('textarea')!.dispatchEvent(event);
+      editor().dispatchEvent(event);
       return event.defaultPrevented;
     };
-    const previews = () => [...container.querySelectorAll<HTMLImageElement>('.native-screenshot img')];
+    const chips = () => [...container.querySelectorAll<HTMLButtonElement>('.native-screenshot button:first-child')];
     beforeEach(() => {
       vi.stubGlobal('URL', class extends URL {
         static createObjectURL = vi.fn(() => 'blob:preview');
@@ -115,39 +116,150 @@ describe('shared native conversation pane', () => {
       expect(paste('text')).toBe(false);
       expect(paste('cells', shot())).toBe(false);
       act(() => { expect(paste(shot('one'), shot('two'))).toBe(true); });
-      expect(previews().map(img => img.alt)).toEqual(['Screenshot 1', 'Screenshot 2']);
+      expect(chips().map(b => b.textContent)).toEqual(['Image #1', 'Image #2']);
+      expect(container.querySelector('img')).toBeNull();
       expect(pi.prompt).not.toHaveBeenCalled();
       act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
-      expect(document.activeElement).toBe(container.querySelector('textarea'));
+      expect(document.activeElement).toBe(editor());
+      expect(chips()[0].textContent).toBe('Image #1');
       await act(async () => { enter(); });
       expect(pi.prompt).toHaveBeenCalledExactlyOnceWith(piId, '', {
         generation: 'pi-generation', conversation: 'pi-generation', pngs: [new Uint8Array([116, 119, 111])],
       });
-      expect(previews()).toHaveLength(0);
-      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(vi.mocked(URL.createObjectURL).mock.calls.length);
+      expect(chips()).toHaveLength(0);
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+    });
+
+    it('replaces selections at the caret and sends matching references and bytes in document order', async () => {
+      await mount(); await draft('Before: ...\nAfter: here');
+      (editor() as HTMLTextAreaElement).setSelectionRange(19, 23);
+      act(() => { paste(shot('B')); });
+      const selection = getSelection()!;
+      selection.setBaseAndExtent(editor().firstChild!, 8, editor().firstChild!, 11);
+      act(() => { paste(shot('A')); });
+      expect(chips().map(b => b.textContent)).toEqual(['Image #1', 'Image #2']);
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', 'Before: [Image #1]\nAfter: [Image #2]', undefined, [new Uint8Array([65]), new Uint8Array([66])]);
+      expect(editor()).toBeInstanceOf(HTMLTextAreaElement);
+      expect(document.activeElement).toBe(editor());
+    });
+
+    it('keeps pasted multiline blocks, nested chips and Shift+Enter line breaks in the sent prompt', async () => {
+      await mount();
+      act(() => { paste(shot('A')); });
+      const line = document.createElement('div');
+      line.append('After: ');
+      act(() => {
+        const first = document.createElement('div');
+        first.append(chips()[0].parentElement!, ' Before');
+        editor().replaceChildren(document.createTextNode(''), first, document.createElement('div'), line, 'details', '\n', '\n');
+        getSelection()!.collapse(line, 1);
+        paste(shot('B'));
+      });
+      expect(editor().querySelector('div')).toBeNull();
+      expect(chips()).toHaveLength(2);
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', '[Image #1] Before\n\nAfter: [Image #2]\ndetails\n', undefined, [new Uint8Array([65]), new Uint8Array([66])]);
+    });
+
+    it('retains a new chip but not the acknowledged text underneath it', async () => {
+      let finish!: () => void;
+      vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await mount(); await draft('first');
+      await act(async () => { enter(); });
+      act(() => { paste(shot('B')); });
+      await act(async () => finish());
+      expect(editor().textContent).not.toContain('first');
+      expect(piPresentation(id).screenshots?.[0].offset).toBe(0);
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', '', undefined, [new Uint8Array([66])]);
+    });
+
+    it('preserves the next draft caret when an acknowledgement removes the last chip', async () => {
+      let finish!: () => void;
+      vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await mount();
+      act(() => { paste(shot()); });
+      await act(async () => { enter(); });
+      act(() => {
+        editor().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        editor().append('next');
+        getSelection()!.collapse(editor().lastChild!, 3);
+        editor().dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => finish());
+      expect((editor() as HTMLTextAreaElement).value).toBe('next');
+      expect((editor() as HTMLTextAreaElement).selectionStart).toBe(3);
+      // The removed editor never receives compositionend.
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'next', undefined);
+    });
+
+    it('keeps the editor mounted while IME composition replaces the last chip', async () => {
+      await mount();
+      act(() => { paste(shot()); });
+      const composing = editor();
+      act(() => {
+        composing.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        composing.textContent = 'あ';
+        composing.dispatchEvent(new Event('input', { bubbles: true }));
+        enter();
+      });
+      expect(editor()).toBe(composing);
+      expect(bridge.prompt).not.toHaveBeenCalled();
+      act(() => { composing.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
+      expect((editor() as HTMLTextAreaElement).value).toBe('あ');
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', 'あ', undefined);
+    });
+
+    it('previews only the clicked file, revokes it on dismissal, and keeps prose when the last chip is removed', async () => {
+      Object.defineProperties(HTMLDialogElement.prototype, {
+        showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } },
+        close: { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } },
+      });
+      await mount(); await draft('Keep [Image #2] literal');
+      const second = shot('B');
+      act(() => { paste(shot('A'), second); });
+      act(() => chips()[1].click());
+      expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(second);
+      expect(container.querySelector('dialog img')?.getAttribute('src')).toBe('blob:preview');
+      act(() => { container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+      expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:preview');
+      expect(container.querySelector('dialog')).toBeNull();
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
+      expect((editor() as HTMLTextAreaElement).value).toBe('Keep [Image #2] literal');
+      expect(document.activeElement).toBe(editor());
+      expect(bridge.prompt).not.toHaveBeenCalled();
     });
 
     it('keeps unsent screenshots across remount and rejection and removes only those acknowledged by Codex', async () => {
       await mount(); await draft('inspect');
       act(() => { paste(shot()); });
       await act(async () => root.render(null)); await mount();
-      expect(previews()).toHaveLength(1);
+      expect(chips()).toHaveLength(1);
       vi.mocked(bridge.prompt).mockRejectedValueOnce(Error('Rejected'));
       await act(async () => { enter(); });
-      expect(previews()).toHaveLength(1);
-      expect(container.querySelector('textarea')?.value).toBe('inspect');
+      expect(chips()).toHaveLength(1);
+      expect(editor().textContent).toContain('inspect');
       let finish!: () => void;
       vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
       await act(async () => { emit({ type: 'state', patch: { turnId: 'steer' } }); });
       await act(async () => { enter(); enter(); });
       expect(bridge.prompt).toHaveBeenCalledTimes(2);
-      expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'inspect', 'steer', [new Uint8Array([80, 78, 71])]);
-      act(() => { paste(shot('next')); }); await draft('later');
+      expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'inspect [Image #1]', 'steer', [new Uint8Array([80, 78, 71])]);
+      act(() => { paste(shot('next')); });
+      act(() => {
+        editor().firstChild!.textContent = 'later';
+        editor().dispatchEvent(new Event('input', { bubbles: true }));
+      });
       await act(async () => finish());
-      expect(previews()).toHaveLength(1);
-      expect(container.querySelector('textarea')?.value).toBe('later');
+      expect(chips()).toHaveLength(1);
+      expect(editor().textContent).toContain('later');
       await act(async () => emit({ type: 'state', patch: { threadId: 'replacement' } }));
-      expect(previews()).toHaveLength(0);
+      expect(chips()).toHaveLength(0);
+      expect((editor() as HTMLTextAreaElement).value).toBe('later');
     });
 
     it('does not send a caption alone or deliver a delayed read to a different conversation', async () => {
@@ -159,13 +271,14 @@ describe('shared native conversation pane', () => {
       await act(async () => emit({ type: 'state', patch: { threadId: 'new-thread' } }));
       await act(async () => finish(new ArrayBuffer(3)));
       expect(bridge.prompt).not.toHaveBeenCalled();
-      expect(previews()).toHaveLength(0);
+      expect(chips()).toHaveLength(0);
     });
 
     it('rejects an oversized paste as a whole without replacing earlier attachments', async () => {
       await mount();
-      act(() => { paste(shot()); paste(shot(), shot(), shot(), shot()); });
-      expect(previews()).toHaveLength(1);
+      act(() => { paste(shot()); });
+      act(() => { paste(shot(), shot(), shot(), shot()); });
+      expect(chips()).toHaveLength(1);
       expect(container.textContent).toContain('8 MiB');
     });
   });

@@ -2,34 +2,38 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 
+export function ImageDialog({ src, label, close }: { src: string | File; label: string; close: () => void }) {
+  const t = useT();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const image = useRef<HTMLImageElement>(null);
+  useLayoutEffect(() => {
+    const el = dialog.current!;
+    const url = typeof src === 'string' ? src : URL.createObjectURL(src);
+    image.current!.src = url;
+    el.showModal();
+    return () => {
+      if (el.open) el.close();
+      if (typeof src !== 'string') URL.revokeObjectURL(url);
+    };
+  }, [src]);
+  return <dialog ref={dialog} className="pi-native__image-dialog" aria-label={label}
+    onCancel={e => { e.preventDefault(); close(); }} onClose={e => { if (!e.currentTarget.open) close(); }}>
+    <button autoFocus onClick={close}>{t('pi.image.close')}</button>
+    <div className="pi-native__image-scroll"><img ref={image} alt={label} /></div>
+  </dialog>;
+}
+
 export default function PiImage({ src, visible }: { src: string; visible: boolean }) {
   const t = useT();
   const [enlarged, setEnlarged] = useState(false);
-  const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  const dismiss = () => {
-    dialog.current?.close();
-    setEnlarged(false);
-    if (visible) opener.current?.focus();
-  };
-
-  useLayoutEffect(() => {
-    const el = dialog.current;
-    if (!el || !enlarged || !visible) {
-      if (!visible) setEnlarged(false);
-      return;
-    }
-    el.showModal();
-    return () => { if (el.open) el.close(); };
-  }, [enlarged, visible]);
-
+  useLayoutEffect(() => { if (!visible) setEnlarged(false); }, [visible]);
   return <>
     <img src={src} alt={t('pi.image.output')} />
     <button ref={opener} onClick={() => setEnlarged(true)}>{t('pi.image.viewFullSize')}</button>
-    {enlarged && visible && <dialog ref={dialog} className="pi-native__image-dialog" aria-label={t('pi.image.fullSize')}
-      onCancel={e => { e.preventDefault(); dismiss(); }} onClose={() => setEnlarged(false)}>
-      <button autoFocus onClick={dismiss}>{t('pi.image.close')}</button>
-      <div className="pi-native__image-scroll"><img src={src} alt={t('pi.image.fullSize')} /></div>
-    </dialog>}
+    {enlarged && visible && <ImageDialog src={src} label={t('pi.image.fullSize')} close={() => {
+      setEnlarged(false);
+      opener.current?.focus();
+    }} />}
   </>;
 }

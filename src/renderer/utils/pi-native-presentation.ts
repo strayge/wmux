@@ -62,7 +62,8 @@ export interface PiQuestionsPresentation {
 }
 export interface PiPresentation {
   draft: string;
-  screenshots?: File[];
+  /** Offsets into the plain draft, in document order. Typed labels never become attachments. */
+  screenshots?: { file: File; offset: number }[];
   questions?: PiQuestionsPresentation;
   subagents?: {
     generation: string;

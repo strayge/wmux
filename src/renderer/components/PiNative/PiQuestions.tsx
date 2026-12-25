@@ -152,7 +152,7 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
         const option = target.closest('[data-option-index]');
         (option?.querySelector<HTMLElement>('[data-note]') ?? option?.querySelector<HTMLElement>('input'))?.focus();
       }
-      if (!editing || !active.options.length) pane.current?.querySelector<HTMLElement>('.pi-native__composer textarea')?.focus();
+      if (!editing || !active.options.length) pane.current?.querySelector<HTMLElement>('.pi-native__composer :is(textarea,[role="textbox"])')?.focus();
       return;
     }
     if (editing || e.repeat || state.pending) return;
