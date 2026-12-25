@@ -105,14 +105,14 @@ export default function CommandPalette({ onClose, handlers, focusedPaneId }: Com
       switch (action) {
         case 'copy': return false; // The palette input has already taken the selection.
         case 'openHub': return appearancePrefs.hubEnabled;
-        case 'newNativePi': return !!ws && unlockedPaneIds(ws.splitTree).length > 0;
+        case 'newNativePi': case 'newNativeCodex': return !!ws && unlockedPaneIds(ws.splitTree).length > 0;
         case 'jumpToUnread': return notifications.some(n => !n.read);
         case 'nextWorkspace': case 'prevWorkspace': return workspaces.length > 1;
         case 'nextSurface': case 'prevSurface': return !!leaf && leaf.surfaces.length > 1;
         case 'splitRight': case 'splitDown': case 'splitBrowserRight': case 'splitBrowserDown':
           return !!leaf && !leaf.sizeLocked;
         case 'toggleMarkdownSource': return type === 'markdown';
-        case 'refreshSurface': return !!type && !['pi', 'explorer', 'prompts'].includes(type);
+        case 'refreshSurface': return !!type && !['pi', 'codex', 'explorer', 'prompts'].includes(type);
         case 'paste': case 'findNext': case 'findPrevious': case 'resetTerminal':
         case RESET_TERMINAL_LEAVE_ALT_ACTION: case 'clearTerminalBuffer':
         case 'togglePromptOutline': case 'togglePinnedPrompt': case 'followOutput':

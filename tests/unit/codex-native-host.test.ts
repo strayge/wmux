@@ -1,0 +1,706 @@
+import { EventEmitter } from 'node:events';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { PassThrough, Writable } from 'node:stream';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CodexNativeHost } from '../../src/main/codex-native-host';
+import { NativeJsonl } from '../../src/main/native-host';
+import type { CodexBatch } from '../../src/shared/codex-native-state';
+import type { NativeTarget } from '../../src/shared/native-agent';
+
+const owner = { windowId: 'win-test', webContentsId: 1 };
+const target = { host: 'windows' as const, cwd: 'C:\\work' };
+const threadId = '01900000-0000-7000-8000-000000abc001';
+const otherThread = '01900000-0000-7000-8000-000000000002';
+const forkId = '01900000-0000-7000-8000-000000000003';
+const turnId = '01900000-0000-7000-8000-000000000011';
+const nextTurn = '01900000-0000-7000-8000-000000000012';
+type Json = Record<string, any>;
+const deferred = <T = void>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+};
+
+// Wire fixtures follow the generated Codex 0.180.0 schema/v2, not Pi RPC shapes.
+const turn = (id = turnId, status = 'inProgress', items: Json[] = []) => ({
+  id, clientTurnId: null, rootTurnId: null, items, itemsView: 'full', status, error: null,
+  startedAt: 1, completedAt: status === 'inProgress' ? null : 2, durationMs: status === 'inProgress' ? null : 1000,
+});
+const thread = (id = threadId, patch: Json = {}) => ({
+  id, sessionId: id, forkedFromId: null, parentThreadId: null, preview: 'Fixture conversation', ephemeral: false,
+  section: null, sectionEnteredAt: null, projectId: null, historyMode: 'paginated', modelProvider: 'openai',
+  model: 'fixture-model', reasoningEffort: 'medium', createdAt: 1, updatedAt: 2, recencyAt: null,
+  status: { type: 'notLoaded' }, path: `C:\\fixtures\\${id}.jsonl`, cwd: target.cwd, cliVersion: '0.180.0',
+  originator: 'wmux', source: 'appServer', threadSource: null, agentNickname: null, agentRole: null,
+  gitInfo: null, name: null, turns: [], ...patch,
+});
+const opened = (value = thread()) => ({
+  thread: value, model: 'fixture-model', modelProvider: 'openai', serviceTier: null, disabledPluginIds: [],
+  cwd: target.cwd, instructionSources: [], approvalPolicy: 'on-request', approvalsReviewer: 'user',
+  sandbox: { type: 'workspaceWrite', writableRoots: [target.cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+  reasoningEffort: 'medium',
+});
+const command = (patch: Json = {}) => ({
+  kind: 'command', threadId, turnId, itemId: 'command-1', startedAtMs: 1000, approvalId: null,
+  environmentId: null, reason: null, networkApprovalContext: null, command: 'printf fixture', cwd: target.cwd,
+  commandActions: [{ type: 'unknown', command: 'printf fixture' }], proposedExecpolicyAmendment: null,
+  proposedNetworkPolicyAmendments: null, ...patch,
+});
+const questions = () => ({
+  threadId, turnId, itemId: 'questions-1', isBlocking: true, autoResolutionMs: null,
+  questions: [
+    { id: 'choice', header: 'Direction', question: 'Choose a direction', isOther: false, isSecret: false,
+      options: [{ label: 'North', description: 'First option' }, { label: 'South', description: 'Second option' }] },
+    { id: 'secret', header: 'Value', question: 'Enter a value', isOther: false, isSecret: true, options: null },
+  ],
+});
+const model = (patch: Json = {}) => ({
+  id: 'catalog-id', model: 'fixture-model', upgrade: null, upgradeInfo: null, availabilityNux: null,
+  displayName: 'Fixture model', description: 'Offline fixture', modelSpecialty: null, hidden: false,
+  supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'Low' }, { reasoningEffort: 'medium', description: 'Medium' }],
+  defaultReasoningEffort: 'medium', inputModalities: ['text'], supportsPersonality: false, multiAgentVersion: null,
+  additionalSpeedTiers: [], serviceTiers: [], defaultServiceTier: null, availableAccessPrograms: null, isDefault: true, ...patch,
+});
+
+function fakeChild() {
+  const child = new EventEmitter() as ChildProcessWithoutNullStreams & { stdout: PassThrough; stderr: PassThrough };
+  Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
+  const sent: Json[] = [];
+  const handlers = new Map<string, (request: Json) => Json | undefined>();
+  const record = (value: Json) => child.stdout.write(JSON.stringify(value) + '\n');
+  const reply = (request: Json, result: Json) => record({ id: request.id, result });
+  const defaults = (request: Json): Json => {
+    switch (request.method) {
+      case 'initialize': return { userAgent: 'codex/0.180.0', codexHome: 'C:\\fixtures\\codex-home', platformFamily: 'windows', platformOs: 'windows' };
+      case 'thread/start': return opened();
+      case 'thread/read': return { thread: thread(request.params.threadId) };
+      case 'thread/resume': return opened(thread(request.params.threadId));
+      case 'thread/fork': return opened(thread(forkId, { forkedFromId: request.params.threadId }));
+      case 'thread/turns/list': return { data: [turn(turnId, 'completed', [{ type: 'userMessage', id: 'history-user', clientId: null,
+        content: [{ type: 'text', text: 'Recorded fixture', text_elements: [] }] }])], nextCursor: null };
+      case 'turn/start': return { turn: turn() };
+      case 'turn/steer': return { turnId: request.params.expectedTurnId };
+      case 'model/list': return { data: [model()], nextCursor: null };
+      case 'thread/list': return { data: [thread(otherThread)], nextCursor: null };
+      case 'account/rateLimits/read': return { ordinaryUsageAllowed: null,
+        rateLimits: { limitId: 'codex', limitName: 'Codex', normalModelSlug: null, primary: null, secondary: null,
+          credits: null, individualLimit: null, spendControlReached: null, planType: null, rateLimitReachedType: null },
+        rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: null, rateLimitUpsell: null };
+      default: return {};
+    }
+  };
+  let held: ((error?: Error | null) => void) | undefined;
+  let holdMethod: string | undefined;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    child.stdout.end(); child.stderr.end();
+    Object.assign(child, { exitCode: 0 }); child.emit('close', 0);
+  };
+  child.stdin = new Writable({ write(bytes, _encoding, done) {
+    const request = JSON.parse(bytes.toString()); sent.push(request);
+    if (request.method && Object.hasOwn(request, 'id')) {
+      const result = handlers.has(request.method) ? handlers.get(request.method)!(request) : defaults(request);
+      if (result !== undefined) reply(request, result);
+    }
+    if (holdMethod !== undefined && request.method === holdMethod) { holdMethod = undefined; held = done; }
+    else done();
+  } });
+  child.stdin.on('finish', close);
+  return { child, sent, handlers, record, reply, close, holdWrite: (method: string) => { holdMethod = method; },
+    releaseWrite: () => { const pending = held; held = undefined; pending?.(); },
+    request: (method: string) => sent.filter(value => value.method === method).at(-1)!,
+  };
+}
+const hosts: CodexNativeHost[] = [];
+function fixture() {
+  const children: ReturnType<typeof fakeChild>[] = [];
+  const prepare = vi.fn<(child: ReturnType<typeof fakeChild>, index: number) => void>();
+  const invocation = vi.fn(async (_target: NativeTarget) => ({ file: 'C:\\codex.exe', args: ['app-server'], cwd: target.cwd, env: {} }));
+  const spawn = vi.fn(() => {
+    const child = fakeChild(); prepare(child, children.length); children.push(child); return child.child;
+  });
+  const force = vi.fn(async (child: ChildProcessWithoutNullStreams, _target: NativeTarget, _root?: unknown) => {
+    children.find(value => value.child === child)!.close();
+  });
+  const resolveTarget = vi.fn(async () => target as NativeTarget);
+  const ledger = { add: vi.fn(), remove: vi.fn() };
+  const publish = vi.fn<(_owner: unknown, batch: CodexBatch) => void>();
+  const report = vi.fn();
+  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, requestMs: 300 });
+  hosts.push(host);
+  const snapshot = () => host.attach('s', owner);
+  const start = () => host.start('s', owner, target, async () => {});
+  const active = () => { children.at(-1)!.record({ method: 'turn/started', params: { threadId, turn: turn() } }); };
+  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, start, snapshot, active };
+}
+afterEach(async () => {
+  await Promise.all(hosts.splice(0).map(host => host.stopAll()));
+});
+const waitForRequest = async (child: ReturnType<typeof fakeChild>, method: string) => {
+  await vi.waitFor(() => expect(child.request(method)).toBeDefined(), { interval: 1 });
+  return child.request(method);
+};
+
+describe('Codex native lifecycle and JSONL', () => {
+  it('uses fatal UTF-8, LF framing and CRLF without splitting Unicode separators', () => {
+    const records: Json[] = [];
+    const parser = new NativeJsonl(value => records.push(value));
+    for (const byte of Buffer.from('{"text":"é\u2028\u2029"}\r\n\n')) parser.push(Buffer.from([byte]));
+    parser.push(new Uint8Array(), true);
+    expect(records).toEqual([{ text: 'é\u2028\u2029' }]);
+    expect(() => new NativeJsonl(() => {}).push(Buffer.from([255]))).toThrow();
+    for (const value of ['[]\n', 'null\n', '1\n', 'not json\n']) expect(() => new NativeJsonl(() => {}).push(Buffer.from(value))).toThrow();
+    expect(() => new NativeJsonl(() => {}).push(Buffer.from('{}'), true)).toThrow(/Truncated/);
+  });
+
+  it('handshakes before creating a thread, and attach/start are read-only for a live owner', async () => {
+    const f = fixture();
+    f.prepare.mockImplementation(child => child.handlers.set('initialize', () => undefined));
+    expect(f.host.attachIfPresent('s', owner)).toBeUndefined();
+    const launch = f.start();
+    await vi.waitFor(() => expect(f.children).toHaveLength(1), { interval: 1 });
+    const init = await waitForRequest(f.child, 'initialize');
+    expect(init.params).toMatchObject({ clientInfo: { name: 'wmux' }, capabilities: { experimentalApi: true, requiredHumanApproval: true } });
+    expect(f.child.sent.map(value => value.method)).toEqual(['initialize']);
+    f.child.reply(init, { userAgent: 'codex/0.180.0', codexHome: 'C:\\fixtures\\codex-home', platformFamily: 'windows', platformOs: 'windows' });
+    const snapshot = await launch;
+    expect(f.child.sent.slice(0, 3).map(value => value.method)).toEqual(['initialize', 'initialized', 'thread/start']);
+    expect(f.child.request('thread/start').params).toEqual({ cwd: target.cwd });
+    expect(snapshot).toMatchObject({ phase: 'live', sessionId: null, target, projection: { threadId } });
+    snapshot.projection.entries.push({ id: 'mutated', complete: true, message: { role: 'user', content: 'not shared' } });
+    expect(f.snapshot().projection.entries).toEqual([]);
+    await f.start();
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.ledger.add).toHaveBeenCalledWith(123, 'codex.exe');
+  });
+
+  it('does not resurrect a turn completed before the turn/start response', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => undefined);
+    const pending = f.host.prompt('s', owner, generation, 'Begin');
+    const request = await waitForRequest(f.child, 'turn/start');
+    f.active();
+    f.child.record({ method: 'item/agentMessage/delta', params: { threadId, turnId, itemId: 'reply', delta: 'early text' } });
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    f.child.reply(request, { turn: turn() });
+    await pending;
+    expect(request.params).toEqual({ threadId, input: [{ type: 'text', text: 'Begin', text_elements: [] }] });
+    expect(f.snapshot().projection.turnId).toBeUndefined();
+    expect(f.snapshot().projection.entries[0]).toMatchObject({ complete: true, message: { content: 'early text' } });
+    expect(f.snapshot().sessionId).toBe(threadId);
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ runDepth: 0, awaitingHuman: false }));
+  });
+
+  it('keeps early turn notifications and approvals when turn/start finally replies', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => undefined);
+    const pending = f.host.prompt('s', owner, generation, 'Begin');
+    const request = await waitForRequest(f.child, 'turn/start');
+    f.active();
+    f.child.record({ method: 'turn/plan/updated', params: { threadId, turnId, explanation: 'Fixture plan', plan: [{ step: 'Inspect', status: 'inProgress' }] } });
+    f.child.record({ id: 5, method: 'item/commandExecution/requestApproval', params: command() });
+    const before = f.snapshot().projection;
+    f.child.reply(request, { turn: turn() }); await pending;
+    expect(f.snapshot().projection).toEqual(before);
+    expect(f.snapshot().projection).toMatchObject({ turnId, requests: [{ kind: 'command' }], plan: [{ step: 'Inspect', status: 'inProgress' }] });
+  });
+
+  it('requires intentional steer against the exact active turn and never retries a pending prompt', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => undefined);
+    const pending = f.host.prompt('s', owner, generation, 'Begin');
+    const request = await waitForRequest(f.child, 'turn/start');
+    await expect(f.host.prompt('s', owner, generation, 'Duplicate')).rejects.toThrow(/pending/);
+    f.active(); f.child.reply(request, { turn: turn() }); await pending;
+    await expect(f.host.prompt('s', owner, generation, 'Accidental')).rejects.toThrow(/Stale/);
+    await expect(f.host.prompt('s', owner, generation, 'Old', nextTurn)).rejects.toThrow(/Stale/);
+    await f.host.prompt('s', owner, generation, 'Intentional', turnId);
+    expect(f.child.request('turn/steer').params).toEqual({ threadId, expectedTurnId: turnId,
+      input: [{ type: 'text', text: 'Intentional', text_elements: [] }] });
+    expect(f.child.sent.filter(value => value.method === 'turn/start')).toHaveLength(1);
+    f.child.handlers.set('turn/steer', () => ({ turnId: nextTurn }));
+    await expect(f.host.prompt('s', owner, generation, 'Wrong reply', turnId)).rejects.toThrow(/Unexpected/);
+  });
+
+  it('awaits the exact interrupt acknowledgement before EOF and still verifies cleanup', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    await expect(f.host.abort('s', owner, generation, nextTurn)).rejects.toThrow(/Stale/);
+    await f.host.abort('s', owner, generation, turnId);
+    expect(f.child.request('turn/interrupt').params).toEqual({ threadId, turnId });
+    expect(f.child.child.stdin.writableEnded).toBe(false);
+    f.child.handlers.set('turn/interrupt', () => undefined);
+    const stop = f.host.stop('s', owner);
+    await vi.waitFor(() => expect(f.child.sent.filter(value => value.method === 'turn/interrupt')).toHaveLength(2), { interval: 1 });
+    expect(f.child.child.stdin.writableEnded).toBe(false);
+    f.child.reply(f.child.request('turn/interrupt'), {});
+    await stop;
+    expect(f.child.child.stdin.writableEnded).toBe(true);
+    expect(f.force).toHaveBeenCalledTimes(1);
+    expect(f.ledger.remove).toHaveBeenCalledWith(123);
+    expect(f.host.pendingCount).toBe(0);
+    expect(f.snapshot()).toMatchObject({ phase: 'stopped', projection: { entries: [], requests: [] } });
+  });
+
+  it('still sends EOF and cleans the child after an interrupt RPC error', async () => {
+    const f = fixture(); await f.start(); f.active();
+    f.child.handlers.set('turn/interrupt', request => {
+      f.child.record({ id: request.id, error: { code: -32000, message: 'Fixture interrupt rejected' } });
+      return undefined;
+    });
+    await f.host.stop('s', owner);
+    expect(f.child.child.stdin.writableEnded).toBe(true);
+    expect(f.force).toHaveBeenCalledTimes(1);
+    expect(f.host.pendingCount).toBe(0);
+  });
+
+  it('keeps WSL cleanup pending after wrapper close and passes the captured Linux identity', async () => {
+    const f = fixture();
+    const wsl = { host: 'wsl' as const, distro: 'FixtureLinux', cwd: '/work' };
+    f.prepare.mockImplementation(child => child.handlers.set('thread/start', () => ({ ...opened(thread(threadId, { cwd: '/work' })), cwd: '/work' })));
+    await f.host.start('s', owner, wsl, async () => {});
+    f.child.child.stderr.write('wmux-native-root:{"pid":321,"startTime":"12345"}\n');
+    const cleanup = deferred();
+    f.force.mockImplementationOnce(async () => cleanup.promise);
+    const stopping = f.host.stop('s', owner);
+    await vi.waitFor(() => expect(f.force).toHaveBeenCalled(), { interval: 1 });
+    expect(f.child.child.exitCode).toBe(0);
+    expect(f.force).toHaveBeenCalledWith(f.child.child, wsl, { pid: 321, startTime: '12345' });
+    expect(f.host.pendingCount).toBe(1);
+    cleanup.resolve(); await stopping;
+    expect(f.host.pendingCount).toBe(0);
+  });
+
+  it('fences ownership, generations and late turns without writing stale actions', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    const sent = f.child.sent.length;
+    for (const badOwner of [{ ...owner, windowId: 'other' }, { ...owner, webContentsId: 2 }]) {
+      expect(() => f.host.attach('s', badOwner)).toThrow(/Unauthorized/);
+      await expect(f.host.prompt('s', badOwner, generation, 'bad', turnId)).rejects.toThrow(/Unauthorized/);
+      expect(() => f.host.stop('s', badOwner)).toThrow(/Unauthorized/);
+    }
+    await expect(f.host.prompt('s', owner, 'old-generation', 'bad', turnId)).rejects.toThrow(/Stale/);
+    await expect(f.host.abort('s', owner, generation, nextTurn)).rejects.toThrow(/Stale/);
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(nextTurn, 'completed') } });
+    f.child.record({ method: 'item/agentMessage/delta', params: { threadId: otherThread, turnId, itemId: 'wrong-thread', delta: 'ignored' } });
+    f.child.record({ method: 'item/agentMessage/delta', params: { threadId, turnId: nextTurn, itemId: 'wrong-turn', delta: 'ignored' } });
+    expect(f.snapshot().projection).toMatchObject({ turnId, entries: [] });
+    expect(f.child.sent).toHaveLength(sent);
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } }); f.active();
+    expect(f.snapshot().projection.turnId).toBeUndefined();
+  });
+
+  it.each(['{invalid}\n', '[]\n', '{"method":"request","id":null}\n', 'utf8', 'truncated'])('fails closed on malformed input: %s', async input => {
+    const f = fixture(); await f.start();
+    if (input === 'truncated') { f.child.child.stdout.write('{"method":'); f.child.close(); }
+    else f.child.child.stdout.write(input === 'utf8' ? Buffer.from([255]) : input);
+    await vi.waitFor(() => expect(f.host.pendingCount).toBe(0), { interval: 1 });
+    expect(f.snapshot().phase).toBe('failed');
+    expect(f.snapshot().projection.requests).toEqual([]);
+    expect(f.force).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Codex incoming requests', () => {
+  it('keeps string/number incoming IDs separate from outbound response correlation', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.handlers.set('turn/steer', () => undefined);
+    const steering = f.host.prompt('s', owner, generation, 'Steer', turnId);
+    const outbound = await waitForRequest(f.child, 'turn/steer');
+    for (const id of [1, '1', outbound.id]) f.child.record({ id, method: 'item/commandExecution/requestApproval', params: command() });
+    const requests = f.snapshot().projection.requests;
+    expect(requests).toHaveLength(3);
+    f.child.reply(outbound, { turnId }); await steering;
+    for (const request of requests) await f.host.respond('s', owner, generation, request.token, { decision: 'decline' });
+    expect(f.child.sent.filter(value => Object.hasOwn(value, 'result')).map(value => value.id)).toEqual([1, '1', outbound.id]);
+    expect(f.snapshot().projection.requests).toEqual([]);
+  });
+
+  it('matches resolved IDs by type, and refuses stale owners/generations without consuming the request', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    for (const id of [1, '1']) f.child.record({ id, method: 'item/commandExecution/requestApproval', params: command() });
+    const [numeric, textual] = f.snapshot().projection.requests;
+    await expect(f.host.respond('s', { ...owner, webContentsId: 2 }, generation, numeric.token, { decision: 'allow' })).rejects.toThrow(/Unauthorized/);
+    await expect(f.host.respond('s', owner, 'old-generation', numeric.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    expect(f.snapshot().projection.requests).toHaveLength(2);
+    f.child.record({ method: 'serverRequest/resolved', params: { threadId, requestId: 1 } });
+    expect(f.snapshot().projection.requests.map(value => value.token)).toEqual([textual.token]);
+    await expect(f.host.respond('s', owner, generation, numeric.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    await f.host.respond('s', owner, generation, textual.token, { decision: 'decline' });
+    expect(f.child.sent.filter(value => Object.hasOwn(value, 'result'))).toEqual([{ id: '1', result: { decision: 'decline' } }]);
+  });
+
+  it('makes approval tokens single-use, validates answer types and rejects wrong-turn requests', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.record({ id: 8, method: 'item/commandExecution/requestApproval', params: command({ proposedExecpolicyAmendment: ['printf'] }) });
+    const request = f.snapshot().projection.requests[0];
+    expect(request).toMatchObject({ kind: 'command', canAllow: true });
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: true }));
+    await expect(f.host.respond('s', owner, generation, request.token, { answers: [] })).rejects.toThrow(/Invalid/);
+    expect(f.snapshot().projection.requests).toHaveLength(1);
+    const response = f.host.respond('s', owner, generation, request.token, { decision: 'allow' });
+    await expect(f.host.respond('s', owner, generation, request.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    await response;
+    expect(f.child.sent.find(value => value.id === 8)).toEqual({ id: 8, result: { decision: 'accept' } });
+    f.child.record({ id: 9, method: 'item/commandExecution/requestApproval', params: command({ turnId: nextTurn }) });
+    f.child.record({ id: 10, method: 'account/login/start', params: {} });
+    await vi.waitFor(() => expect(f.child.sent.filter(value => value.error)).toHaveLength(2), { interval: 1 });
+    expect(f.child.sent.filter(value => value.error).every(value => value.error.code === -32601)).toBe(true);
+    expect(f.snapshot().projection.requests).toEqual([]);
+  });
+
+  it('only allows declining incomplete commands or stdin approval, and rejects unknown request fields', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    for (const [id, patch] of [[15, { command: null }], [16, { kind: 'writeStdin' }]] as const) {
+      f.child.record({ id, method: 'item/commandExecution/requestApproval', params: command(patch) });
+      const request = f.snapshot().projection.requests[0];
+      expect(request).toMatchObject({ kind: 'command', canAllow: false });
+      await expect(f.host.respond('s', owner, generation, request.token, { decision: 'allow' })).rejects.toThrow(/Invalid/);
+      await f.host.respond('s', owner, generation, request.token, { decision: 'decline' });
+      expect(f.child.sent.find(value => value.id === id)).toEqual({ id, result: { decision: 'decline' } });
+    }
+    f.child.record({ id: 17, method: 'item/commandExecution/requestApproval', params: command({ unexpectedGrant: true }) });
+    await vi.waitFor(() => expect(f.child.sent.find(value => value.id === 17)).toMatchObject({ error: { code: -32601 } }), { interval: 1 });
+    expect(f.snapshot().projection.requests).toEqual([]);
+  });
+
+  it('approves exact unabridged current-item file changes and refuses missing changes or root grants', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    const changes = [{ path: 'C:\\work\\fixture.ts', kind: { type: 'update', move_path: null }, diff: '-old\n+new\n' + 'x'.repeat(40000) }];
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item: { type: 'fileChange', id: 'patch', changes, status: 'inProgress' } } });
+    f.child.record({ id: 'patch-approval', method: 'item/fileChange/requestApproval', params: { threadId, turnId, itemId: 'patch', startedAtMs: 1000, reason: null, grantRoot: null } });
+    const request = f.snapshot().projection.requests[0];
+    expect(request).toMatchObject({ kind: 'file', canAllow: true });
+    if (request.kind !== 'questions') expect(JSON.parse(request.detail.slice(request.detail.indexOf('{'))).changes).toEqual(changes);
+    await f.host.respond('s', owner, generation, request.token, { decision: 'allow' });
+    expect(f.child.sent.find(value => value.id === 'patch-approval')).toEqual({ id: 'patch-approval', result: { decision: 'accept' } });
+    for (const [id, itemId, grantRoot] of [[11, 'missing', null], [12, 'patch', 'C:\\work']] as const) {
+      f.child.record({ id, method: 'item/fileChange/requestApproval', params: { threadId, turnId, itemId, startedAtMs: 1000, reason: null, grantRoot } });
+      const denied = f.snapshot().projection.requests[0];
+      expect(denied).toMatchObject({ kind: 'file', canAllow: false });
+      await expect(f.host.respond('s', owner, generation, denied.token, { decision: 'allow' })).rejects.toThrow(/Invalid/);
+      await f.host.respond('s', owner, generation, denied.token, { decision: 'decline' });
+    }
+  });
+
+  it.each(['item/fileChange/patchUpdated', 'item/completed'])('revokes an approval queued before %s changes the reviewed patch', async method => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    const changes = [{ path: 'file.txt', kind: { type: 'add' }, diff: '+one' }];
+    const item = { type: 'fileChange', id: 'patch', changes, status: 'inProgress' };
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item } });
+    f.child.record({ id: 8, method: 'item/fileChange/requestApproval', params: { threadId, turnId, itemId: item.id, startedAtMs: 42 } });
+    const [reviewed] = f.snapshot().projection.requests;
+    f.child.holdWrite('turn/steer');
+    const steer = f.host.prompt('s', owner, generation, 'Hold transport', turnId);
+    await waitForRequest(f.child, 'turn/steer');
+    const stale = expect(f.host.respond('s', owner, generation, reviewed.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    f.child.record({ method, params: { threadId, turnId, itemId: item.id, item: { ...item, status: 'completed' }, changes: [{ ...changes[0], diff: '+two' }] } });
+    f.child.releaseWrite(); await steer; await stale;
+    const [replacement] = f.snapshot().projection.requests;
+    expect(replacement.token).not.toBe(reviewed.token);
+    expect(replacement).toMatchObject({ canAllow: false });
+    expect(f.child.sent.some(value => value.id === 8)).toBe(false);
+  });
+
+  it('keeps nonblocking questions available without triggering a blocked alert', async () => {
+    const f = fixture(); await f.start(); f.active();
+    f.child.record({ id: 1, method: 'item/tool/requestUserInput', params: { ...questions(), isBlocking: false } });
+    expect(f.snapshot().projection.requests).toMatchObject([{ isBlocking: false }]);
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: false, runDepth: 1 }));
+    f.child.record({ id: 2, method: 'item/commandExecution/requestApproval', params: command() });
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: true }));
+    f.child.record({ method: 'serverRequest/resolved', params: { threadId, requestId: 2 } });
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: false, runDepth: 1 }));
+  });
+
+  it('isolates child patch approvals from same-ID parent items and revokes them on child completion', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: [otherThread] } } });
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(nextTurn) } });
+    for (const [source, active, diff] of [[threadId, turnId, '+parent'], [otherThread, nextTurn, '+child']]) {
+      f.child.record({ method: 'item/started', params: { threadId: source, turnId: active, item: { type: 'fileChange', id: 'patch', status: 'inProgress', changes: [{ path: 'file.ts', kind: { type: 'add' }, diff }] } } });
+    }
+    f.child.record({ id: 8, method: 'item/fileChange/requestApproval', params: { threadId: otherThread, turnId: nextTurn, itemId: 'patch', startedAtMs: 42 } });
+    const [review] = f.snapshot().projection.requests;
+    expect(review).toMatchObject({ kind: 'file', canAllow: true, detail: expect.stringContaining('+child') });
+    f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(nextTurn, 'completed') } });
+    await expect(f.host.respond('s', owner, generation, review.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+  });
+
+  it('allows exactly one matching Codex tool confirmation, not arbitrary elicitation or persistence', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    const item = { type: 'mcpToolCall', id: 'call', status: 'inProgress', server: 'fx', environmentId: null, tool: 'show', arguments: { path: '/test' } };
+    const params = { threadId, turnId, serverName: 'fx', environmentId: null, message: 'Allow?', mode: 'form', requestedSchema: { type: 'object', properties: {} },
+      _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: item.tool, tool_params: item.arguments, persist: ['always'] } };
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item } });
+    const method = 'mcpServer/elicitation/request';
+    f.child.record({ id: 0, method, params });
+    const [review] = f.snapshot().projection.requests;
+    expect(review).toMatchObject({ canAllow: true, kind: 'mcp', reason: 'Allow?', detail: expect.stringContaining('/test') });
+    await f.host.respond('s', owner, generation, review.token, { decision: 'allow' });
+    expect(f.child.sent.find(value => value.id === 0)).toEqual({ id: 0, result: { action: 'accept', content: {}, _meta: null } });
+    f.child.record({ id: 1, method, params: { ...params, _meta: { ...params._meta, tool_params: { path: '/other' } } } });
+    expect(f.snapshot().projection.requests[0]).toMatchObject({ canAllow: false });
+    f.child.record({ id: 2, method, params: { ...params, requestedSchema: { type: 'object', properties: { secret: {} } } } });
+    f.child.record({ id: 3, method, params: { ...params, requestedSchema: { ...params.requestedSchema, additionalProperties: true } } });
+    await vi.waitFor(() => expect(f.child.sent.find(value => value.id === 3)).toHaveProperty('error'), { interval: 1 });
+    expect(f.child.sent.find(value => value.id === 2)).toHaveProperty('error');
+    const message = 'Different consent?\n<literal> **untrusted**';
+    const empty = { ...params, message, _meta: { ...params._meta, tool_params: undefined } };
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item: { ...item, id: 'empty', arguments: null } } });
+    f.child.record({ id: 4, method, params: empty });
+    const noArgs = f.snapshot().projection.requests.at(-1)!;
+    expect(noArgs).toMatchObject({ canAllow: true, reason: message });
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item: { ...item, id: 'same', arguments: null } } });
+    await expect(f.host.respond('s', owner, generation, noArgs.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    expect(f.snapshot().projection.requests.at(-1)).toMatchObject({ canAllow: false, reason: message });
+  });
+
+  it('never sends a queued approval after Stop fails before dispatch', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.record({ id: 11, method: 'item/commandExecution/requestApproval', params: command() });
+    const [review] = f.snapshot().projection.requests;
+    f.child.holdWrite('turn/steer');
+    const steer = f.host.prompt('s', owner, generation, 'Hold transport', turnId);
+    await waitForRequest(f.child, 'turn/steer');
+    const queued = expect(f.host.respond('s', owner, generation, review.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    const pending = Promise.all(Array.from({ length: 64 }, () => f.host.models('s', owner, generation)));
+    try { await expect(f.host.abort('s', owner, generation, turnId)).rejects.toThrow(/Too many pending/); }
+    finally { f.child.releaseWrite(); }
+    await Promise.all([steer, queued, pending]);
+    expect(f.child.sent.some(value => value.id === 11)).toBe(false);
+    expect(f.snapshot().projection.requests[0].token).not.toBe(review.token);
+  });
+
+  it('suspends approvals immediately on interrupt and needs a new token after rejection', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.record({ id: 11, method: 'item/commandExecution/requestApproval', params: command() });
+    const [review] = f.snapshot().projection.requests;
+    f.child.handlers.set('turn/interrupt', () => undefined);
+    const interrupted = f.host.abort('s', owner, generation, turnId);
+    expect(f.snapshot().projection.requests).toEqual([]);
+    await expect(f.host.respond('s', owner, generation, review.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    const pending = await waitForRequest(f.child, 'turn/interrupt');
+    f.child.record({ id: pending.id, error: { code: -32000, message: 'not interrupted' } });
+    await expect(interrupted).rejects.toThrow(/not interrupted/);
+    const [replacement] = f.snapshot().projection.requests;
+    expect(replacement.token).not.toBe(review.token);
+    await f.host.respond('s', owner, generation, replacement.token, { decision: 'decline' });
+    f.child.handlers.delete('turn/interrupt');
+  });
+
+  it('replies with exact turn-scoped permissions, never session or network grants', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    const permissions = { network: { enabled: false }, fileSystem: { read: ['C:\\work\\fixture.ts'], write: null } };
+    for (const [id, value, canAllow] of [[21, permissions, true], [22, { ...permissions, network: { enabled: true } }, false]] as const) {
+      f.child.record({ id, method: 'item/permissions/requestApproval', params: { threadId, turnId, itemId: 'permission', startedAtMs: 1000,
+        environmentId: null, cwd: target.cwd, reason: null, permissions: value } });
+      const request = f.snapshot().projection.requests[0];
+      expect(request).toMatchObject({ kind: 'permissions', canAllow });
+      if (!canAllow) await expect(f.host.respond('s', owner, generation, request.token, { decision: 'allow' })).rejects.toThrow(/Invalid/);
+      await f.host.respond('s', owner, generation, request.token, { decision: canAllow ? 'allow' : 'decline' });
+      expect(f.child.sent.find(value => value.id === id)).toEqual({ id, result: { permissions: canAllow ? permissions : {}, scope: 'turn' } });
+    }
+  });
+
+  it('validates complete question answers, preserves wire labels and keeps secret answers out of snapshots/batches', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.record({ id: 'question', method: 'item/tool/requestUserInput', params: questions() });
+    const request = f.snapshot().projection.requests[0];
+    expect(request).toMatchObject({ kind: 'questions', questions: [{ id: 'choice', other: false }, { id: 'secret', other: true, secret: true }] });
+    for (const answers of [[], [{ id: 'choice', value: 'North' }], [{ id: 'choice', value: 'forged' }, { id: 'secret', value: 'fake-secret-value' }],
+      [{ id: 'choice', value: 'North' }, { id: 'choice', value: 'South' }]]) {
+      await expect(f.host.respond('s', owner, generation, request.token, { answers })).rejects.toThrow(/Invalid/);
+    }
+    await f.host.respond('s', owner, generation, request.token, { answers: [{ id: 'secret', value: 'fake-secret-value' }, { id: 'choice', value: 'South' }] });
+    expect(f.child.sent.find(value => value.id === 'question')).toEqual({ id: 'question', result: { answers: {
+      secret: { answers: ['fake-secret-value'] }, choice: { answers: ['South'] },
+    } } });
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalled(), { interval: 1 });
+    expect(JSON.stringify([f.snapshot(), f.publish.mock.calls])).not.toContain('fake-secret-value');
+    await expect(f.host.respond('s', owner, generation, request.token, { answers: [] })).rejects.toThrow(/Stale/);
+  });
+
+  it('projects only public settings and suppresses raw reasoning, question tool arguments and secret outputs', async () => {
+    const f = fixture();
+    f.prepare.mockImplementation(child => child.handlers.set('thread/start', () => ({ ...opened(),
+      config: { apiKey: 'fake-config-secret' }, auth: { accessToken: 'fake-auth-secret' },
+    })));
+    await f.start(); f.active();
+    const notify = (method: string, extra: Json) => f.child.record({ method, params: { threadId, turnId, ...extra } });
+    notify('item/reasoning/textDelta', { itemId: 'reasoning', contentIndex: 0, delta: 'fake-private-reasoning' });
+    notify('item/completed', { item: { type: 'reasoning', id: 'reasoning', summary: ['Public summary'], content: ['fake-raw-reasoning'] } });
+    notify('item/completed', { item: { type: 'functionCallOutput', id: 'secret-output', name: 'request_user_input', namespace: null,
+      output: 'fake-answer-secret' } });
+    notify('item/completed', { item: { type: 'dynamicToolCall', id: 'secret-tool', namespace: null, tool: 'ask_user',
+      arguments: { secret: 'fake-argument-secret' }, status: 'completed', contentItems: [{ type: 'inputText', text: 'fake-tool-secret' }], success: true, durationMs: 1 } });
+    await vi.waitFor(() => expect(f.publish).toHaveBeenCalled(), { interval: 1 });
+    const serialized = JSON.stringify([f.snapshot(), f.publish.mock.calls]);
+    expect(serialized).toContain('Public summary');
+    for (const secret of ['fake-config-secret', 'fake-auth-secret', 'fake-private-reasoning', 'fake-raw-reasoning', 'fake-answer-secret', 'fake-argument-secret', 'fake-tool-secret']) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it('invalidates resolved, completed and closed tokens, including answers queued behind a write', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    f.child.record({ id: 31, method: 'item/tool/requestUserInput', params: questions() });
+    const token = f.snapshot().projection.requests[0].token;
+    f.child.record({ method: 'serverRequest/resolved', params: { threadId: otherThread, requestId: 31 } });
+    expect(f.snapshot().projection.requests).toHaveLength(1);
+    f.child.record({ method: 'serverRequest/resolved', params: { threadId, requestId: 31 } });
+    await expect(f.host.respond('s', owner, generation, token, { answers: [] })).rejects.toThrow(/Stale/);
+    f.child.holdWrite('turn/steer');
+    const steer = f.host.prompt('s', owner, generation, 'Hold transport', turnId);
+    await waitForRequest(f.child, 'turn/steer');
+    f.child.record({ id: 32, method: 'item/commandExecution/requestApproval', params: command() });
+    const queuedToken = f.snapshot().projection.requests[0].token;
+    const answer = f.host.respond('s', owner, generation, queuedToken, { decision: 'allow' });
+    const rejected = expect(answer).rejects.toThrow(/Stale/);
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    f.child.releaseWrite(); await steer; await rejected;
+    expect(f.child.sent.some(value => value.id === 32)).toBe(false);
+    f.child.record({ method: 'turn/started', params: { threadId, turn: turn(nextTurn) } });
+    f.child.record({ id: 33, method: 'item/tool/requestUserInput', params: { ...questions(), turnId: nextTurn } });
+    const closedToken = f.snapshot().projection.requests[0].token;
+    await f.host.stop('s', owner);
+    await expect(f.host.respond('s', owner, generation, closedToken, { answers: [] })).rejects.toThrow(/Unauthorized|Stale/);
+    expect(f.child.sent.some(value => value.id === 33)).toBe(false);
+  });
+
+  it('fails closed on duplicate incoming IDs rather than choosing an approval owner', async () => {
+    const f = fixture(); await f.start(); f.active();
+    for (let i = 0; i < 2; i++) f.child.record({ id: 41, method: 'item/commandExecution/requestApproval', params: command() });
+    await vi.waitFor(() => expect(f.host.pendingCount).toBe(0), { interval: 1 });
+    expect(f.snapshot()).toMatchObject({ phase: 'failed', projection: { requests: [] } });
+    expect(f.child.sent.some(value => value.id === 41)).toBe(false);
+  });
+});
+
+describe('Codex exact conversations and launch ownership', () => {
+  it('rejects terminal-style non-UUID handles before launch and refuses a busy destination without dropping the current tab', async () => {
+    const f = fixture();
+    await expect(f.host.start('s', owner, target, async () => {}, { sessionId: 'thread-saved' })).rejects.toThrow(/Invalid/);
+    expect(f.spawn).not.toHaveBeenCalled();
+    const { generation } = await f.start();
+    const original = f.child;
+    original.handlers.set('thread/list', () => ({ data: [thread(otherThread)], nextCursor: null }));
+    expect(await f.host.threads('s', owner, generation)).toHaveLength(1);
+    await f.host.start('other', owner, target, async () => {}, { sessionId: otherThread });
+    await expect(f.host.switchThread('s', owner, generation, 'resume', otherThread, async () => {})).rejects.toThrow(/writer/);
+    expect(original.child.stdin.writableEnded).toBe(false);
+    expect(f.snapshot()).toMatchObject({ generation, phase: 'live' });
+    expect(await f.host.threads('s', owner, generation)).toEqual([]);
+  });
+
+  it('reserves an exact resume before authorization, hydrates it and never supplies cwd on resume', async () => {
+    const f = fixture(); const gate = deferred();
+    const launch = f.host.start('s', owner, target, () => gate.promise, { sessionId: threadId });
+    await expect(f.host.start('other', owner, target, async () => {}, { sessionId: threadId.toUpperCase() })).rejects.toThrow(/writer/);
+    expect(f.spawn).not.toHaveBeenCalled();
+    gate.resolve(); const snapshot = await launch;
+    expect(f.child.request('thread/resume').params).toEqual({ threadId, excludeTurns: true });
+    expect(f.child.sent.some(value => value.method === 'thread/start')).toBe(false);
+    expect(snapshot).toMatchObject({ sessionId: threadId, projection: { threadId, entries: [expect.objectContaining({ complete: true })] } });
+    expect(f.child.sent.filter(value => value.method === 'thread/read')).toHaveLength(2);
+    await f.host.stop('s', owner);
+    await expect(f.host.start('other', owner, target, async () => {}, { restart: true, sessionId: threadId })).resolves.toMatchObject({ sessionId: threadId });
+  });
+
+  it.each(['missing', 'wrong-folder', 'wrong-id', 'active', 'empty-history'])('refuses %s resume without falling back to a new conversation', async scenario => {
+    const f = fixture();
+    f.prepare.mockImplementation(child => {
+      if (scenario === 'missing') child.handlers.set('thread/read', request => { child.record({ id: request.id, error: { code: -32000, message: 'Thread unavailable' } }); return undefined; });
+      if (scenario === 'wrong-folder') child.handlers.set('thread/read', () => ({ thread: thread(threadId, { cwd: 'C:\\elsewhere' }) }));
+      if (scenario === 'wrong-id') child.handlers.set('thread/read', () => ({ thread: thread(otherThread) }));
+      if (scenario === 'active') child.handlers.set('thread/read', () => ({ thread: thread(threadId, { status: { type: 'active', activeFlags: [] } }) }));
+      if (scenario === 'empty-history') child.handlers.set('thread/turns/list', () => ({ data: [], nextCursor: null }));
+    });
+    await expect(f.host.start('s', owner, target, async () => {}, { sessionId: threadId })).rejects.toThrow();
+    await vi.waitFor(() => expect(f.host.pendingCount).toBe(0), { interval: 1 });
+    expect(f.child.sent.some(value => value.method === 'thread/start')).toBe(false);
+    expect(f.snapshot().phase).toBe('failed');
+  });
+
+  it('cancels partial discovery before spawn and refuses restart until deferred cleanup completes', async () => {
+    const f = fixture(); const gate = deferred<NativeTarget>();
+    f.resolveTarget.mockImplementation(() => gate.promise);
+    const launch = f.host.start('s', owner, { host: 'context', cwd: target.cwd }, async () => {});
+    const rejected = expect(launch).rejects.toThrow(/cancelled/);
+    await vi.waitFor(() => expect(f.resolveTarget).toHaveBeenCalled(), { interval: 1 });
+    await f.host.stop('s', owner); gate.resolve(target); await rejected;
+    expect(f.spawn).not.toHaveBeenCalled();
+    expect(f.host.pendingCount).toBe(0);
+    await f.host.start('s', owner, target, async () => {}, { restart: true });
+    const cleanup = deferred();
+    f.force.mockImplementationOnce(async () => cleanup.promise);
+    const stopping = f.host.stop('s', owner, false);
+    await vi.waitFor(() => expect(f.force).toHaveBeenCalled(), { interval: 1 });
+    await expect(f.host.start('s', owner, target, async () => {}, { restart: true })).rejects.toThrow(/safely closed/);
+    expect(f.host.pendingCount).toBe(1);
+    cleanup.resolve(); await stopping;
+    expect(f.host.pendingCount).toBe(0);
+  });
+
+  it('cleans a child spawned before initialization fails, and closeOwner cancels an outstanding authorization', async () => {
+    const f = fixture();
+    f.prepare.mockImplementationOnce(child => child.handlers.set('initialize', request => {
+      child.record({ id: request.id, error: { code: -32000, message: 'Fixture handshake failure' } }); return undefined;
+    }));
+    await expect(f.start()).rejects.toThrow(/handshake failure/);
+    await vi.waitFor(() => expect(f.host.pendingCount).toBe(0), { interval: 1 });
+    expect(f.child.child.stdin.writableEnded).toBe(true);
+    expect(f.force).toHaveBeenCalledTimes(1);
+    expect(f.snapshot().phase).toBe('failed');
+    const authorize = deferred();
+    const launch = f.host.start('waiting', owner, target, () => authorize.promise);
+    const rejected = expect(launch).rejects.toThrow(/cancelled/);
+    await f.host.closeOwner({ ...owner, webContentsId: 2 });
+    expect(f.host.attach('waiting', owner).phase).toBe('starting');
+    await f.host.closeOwner(owner); authorize.resolve(); await rejected;
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.host.pendingCount).toBe(0);
+  });
+
+  it('retains the writer reservation across failed cleanup and releases it only after successful cleanup', async () => {
+    const f = fixture(); await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    f.force.mockRejectedValueOnce(new Error('Fixture cleanup failure'));
+    await expect(f.host.stop('s', owner, false)).rejects.toThrow(/cleanup failure/);
+    await expect(f.host.start('other', owner, target, async () => {}, { sessionId: threadId })).rejects.toThrow(/writer/);
+    await f.host.stop('s', owner, false);
+    await expect(f.host.start('other', owner, target, async () => {}, { restart: true, sessionId: threadId })).resolves.toMatchObject({ sessionId: threadId });
+  });
+
+  it('filters models/threads, sends selected model effort only on a new turn, and forks into a new generation', async () => {
+    const f = fixture(); const { generation } = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    f.child.handlers.set('model/list', () => ({ data: [model(), model({ model: 'hidden-model', hidden: true })], nextCursor: null }));
+    const models = await f.host.models('s', owner, generation);
+    expect(models).toEqual([{ id: 'fixture-model', name: 'Fixture model', efforts: ['low', 'medium'], defaultEffort: 'medium' }]);
+    expect(() => f.host.configure('s', owner, generation, 'catalog-id')).toThrow(/Invalid/);
+    expect(() => f.host.configure('s', owner, generation, 'fixture-model', 'xhigh')).toThrow(/Invalid/);
+    f.host.configure('s', owner, generation, 'fixture-model', 'low');
+    await f.host.prompt('s', owner, generation, 'Begin');
+    expect(f.child.request('turn/start').params).toMatchObject({ model: 'fixture-model', effort: 'low' });
+    expect(() => f.host.configure('s', owner, generation, 'fixture-model')).toThrow(/Invalid/);
+    await expect(f.host.switchThread('s', owner, generation, 'fork', undefined, async () => {})).rejects.toThrow(/busy/);
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    f.child.handlers.set('thread/list', () => ({ data: [thread(otherThread), thread(forkId, { cwd: 'C:\\elsewhere' }), thread(forkId, { parentThreadId: threadId })], nextCursor: null }));
+    expect(await f.host.threads('s', owner, generation)).toEqual([{ id: otherThread, title: 'Fixture conversation', updatedAt: 2000 }]);
+    await expect(f.host.switchThread('s', owner, generation, 'resume', forkId, async () => {})).rejects.toThrow(/Invalid/);
+    const oldChild = f.child;
+    await f.host.switchThread('s', owner, generation, 'fork', threadId, async () => {});
+    const replacement = f.snapshot();
+    expect(replacement.generation).not.toBe(generation);
+    expect(replacement).toMatchObject({ phase: 'live', sessionId: forkId, projection: { threadId: forkId } });
+    expect(oldChild.child.stdin.writableEnded).toBe(true);
+    expect(f.child.request('thread/fork').params).toEqual({ threadId, excludeTurns: true });
+    expect(f.child.sent.some(value => value.method === 'turn/start')).toBe(false);
+    await expect(f.host.prompt('s', owner, generation, 'stale')).rejects.toThrow(/Stale/);
+    const before = f.snapshot();
+    oldChild.child.stdout.emit('data', Buffer.from('{"method":"turn/started","params":{"threadId":"ignored"}}\n'));
+    oldChild.child.emit('close', 0);
+    expect(f.snapshot()).toEqual(before);
+  });
+});

@@ -63,6 +63,8 @@ describe('surface labels', () => {
   });
 
   it('uses stable labels for non-terminal surface types', () => {
+    expect(getSurfaceLabel(surface('surf-pi', { type: 'pi' }))).toBe('Native Pi');
+    expect(getSurfaceLabel(surface('surf-codex', { type: 'codex' }))).toBe('Native Codex');
     expect(getSurfaceLabel(surface('surf-browser', { type: 'browser' }))).toBe('Browser');
     expect(getSurfaceLabel(surface('surf-markdown', { type: 'markdown' }))).toBe('Markdown');
     expect(getSurfaceLabel(surface('surf-diff', { type: 'diff' }))).toBe('Diff');

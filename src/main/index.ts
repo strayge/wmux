@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
-import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, piNativeHost, reapOrphanedNativePi, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
+import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, nativeHosts, reapOrphanedNativePi, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
 import { prepareAgentSpawn } from './agent-spawn-window';
 import { sequenceFrom, splitSequencedReport } from './ssh-detect';
 import { handleDetectionV2 } from './detection-rpc';
@@ -277,7 +277,7 @@ const windowManager = new WindowManager();
 // *last* window, which is how most people quit wmux and must still persist
 // everything for the next launch.
 windowManager.onWindowClosed = (id, webContentsId) => {
-  void piNativeHost.closeOwner({ windowId: id, webContentsId });
+  for (const host of nativeHosts) void host.closeOwner({ windowId: id, webContentsId });
   clearFileGrants(webContentsId);
   terminalHistory.closeWindow(id, webContentsId, isQuitting, windowManager.getCount());
 };
@@ -1765,7 +1765,7 @@ app.whenReady().then(async () => {
     // each window keeps only notifications for surfaces it owns, so that one
     // would be dropped everywhere; sent surface-less, the active workspace
     // takes it as before. Only main knows which surfaces still exist.
-    if (cmd.command === 'notify' && cmd.surfaceId && !ptyManager.has(cmd.surfaceId as SurfaceId) && !piNativeHost.has(cmd.surfaceId)) {
+    if (cmd.command === 'notify' && cmd.surfaceId && !ptyManager.has(cmd.surfaceId as SurfaceId) && !nativeHosts.some(host => host.has(cmd.surfaceId!))) {
       broadcastMetadataUpdate({ ...cmd, surfaceId: '' });
       return;
     }
@@ -2427,7 +2427,7 @@ app.on('browser-window-created', (_event, win) => {
   win.on('session-end', () => {
     if (sessionEndHandled) return;
     sessionEndHandled = true;
-    void piNativeHost.stopAll().then(() => piNativeHost.forceAll());
+    for (const host of nativeHosts) void host.stopAll().then(() => host.forceAll());
     logDiagnostic('session-end', { ptys: ptyManager.count(), guard: isPtyCrashGuardInstalled() });
     ptyManager.killAll();
   });
@@ -2472,7 +2472,7 @@ app.on('will-quit', (event) => {
   try { closeSshMasters(listSshTargets()); } catch { /* quit must go on */ }
 
   const agentBrowserPending = browserDriversPending();
-  const nativePending = piNativeHost.pendingCount > 0;
+  const nativePending = nativeHosts.some(host => host.pendingCount > 0);
   const plan = planQuit({ ptysAtQuit, agentBrowserPending, nativePending, alreadyDeferred: quitDeferred });
 
   if (!plan.defer) return;   // nothing outstanding — let Electron unwind normally
@@ -2492,8 +2492,8 @@ app.on('will-quit', (event) => {
   };
 
   // stopAll synchronously cancels reserved starts and begins abort-before-EOF.
-  const nativeShutdown = piNativeHost.stopAll().then(() => piNativeHost.forceAll());
-  const forceNative = setTimeout(() => { void piNativeHost.forceAll(); }, QUIT_TEARDOWN_BUDGET_MS);
+  const nativeShutdown = nativeHosts.map(host => host.stopAll().then(() => host.forceAll()));
+  const forceNative = setTimeout(() => { for (const host of nativeHosts) void host.forceAll(); }, QUIT_TEARDOWN_BUDGET_MS);
   const forceQuit = setTimeout(leave, QUIT_TEARDOWN_BUDGET_MS + 2_000);
   const finish = (): void => {
     clearTimeout(forceNative);
@@ -2504,7 +2504,7 @@ app.on('will-quit', (event) => {
     setTimeout(leave, plan.drainMs);
   };
   void Promise.allSettled([
-    nativeShutdown,
+    ...nativeShutdown,
     ...(agentBrowserPending ? [stopBrowserDrivers()] : []),
   ]).then(finish, finish);
 });

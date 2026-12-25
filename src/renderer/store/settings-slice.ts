@@ -169,6 +169,7 @@ export type ShortcutAction =
   | 'jumpToBlocked'
   | 'openAgentNavigator'
   | 'newNativePi'
+  | 'newNativeCodex'
   | 'openHub'
   | 'showNotifications'
   | 'flashFocused'
@@ -320,6 +321,7 @@ const WINDOWS_SHORTCUTS: Record<ShortcutAction, ShortcutBinding> = {
   jumpToBlocked:          { key: 'b', ctrl: true, shift: true },
   openAgentNavigator:     { key: 'a', ctrl: true, shift: true },
   newNativePi:            { key: '' },
+  newNativeCodex:         { key: '' },
   // Ctrl+Shift+O was unbound (bare Ctrl+O already opens a folder).
   openHub:                { key: 'o', ctrl: true, shift: true },
   // ─── issue #207 ─────────────────────────────────────────────────────────────

@@ -86,7 +86,18 @@ describe('SurfaceTabBar Terminal Pi action', () => {
     renderBar(false);
     act(() => (container.querySelector('[aria-haspopup="menu"]') as HTMLElement).click());
     expect(document.body.textContent).toContain('Native Pi');
+    expect(document.body.textContent).toContain('Native Codex');
     expect(document.body.textContent).not.toContain('Terminal Pi');
+  });
+
+  it.each([['Native Pi', 'pi'], ['Native Codex', 'codex']])('opens the explicit %s action without provider side effects on mount', (label, type) => {
+    const onNewTyped = vi.fn();
+    renderBar(false, vi.fn(), onNewTyped);
+    expect(onNewTyped).not.toHaveBeenCalled();
+    act(() => (container.querySelector('[aria-haspopup="menu"]') as HTMLElement).click());
+    const action = [...document.body.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!;
+    act(() => action.click());
+    expect(onNewTyped).toHaveBeenCalledExactlyOnceWith(type);
   });
 
   it('offers the explicit action when either scoped Pi feature is enabled', () => {

@@ -67,6 +67,7 @@ export interface SurfaceSlice {
     type: SurfaceType,
     options?: {
       piTarget?: SurfaceRef['piTarget'];
+      codexTarget?: SurfaceRef['codexTarget'];
       colorScheme?: string;
       customTitle?: string;
       /** A template's name for the tab (#291) — yields to a program's OSC title. */
@@ -272,6 +273,7 @@ type SliceState = SurfaceSlice & WorkspaceSlice;
 // nothing renders. Bounded so a long session can't grow it unboundedly.
 interface ClosedSurface {
   piTarget?: SurfaceRef['piTarget'];
+  codexTarget?: SurfaceRef['codexTarget'];
   explorerRootSurfaceId?: SurfaceId;
   type: SurfaceType;
   colorScheme?: string;
@@ -378,6 +380,7 @@ function pushClosedSurface(workspaceId: WorkspaceId, surface: SurfaceRef, get: (
     customTitle: surface.customTitle,
     defaultTitle: surface.defaultTitle,
     piTarget: surface.piTarget,
+    codexTarget: surface.codexTarget,
     shell: surface.shell,
     cwd: surface.cwd,
     startupCommands: surface.startupCommands,
@@ -447,6 +450,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
       ...(options?.customTitle ? { customTitle: options.customTitle } : {}),
       ...(options?.defaultTitle ? { defaultTitle: options.defaultTitle } : {}),
       ...(options?.piTarget ? { piTarget: options.piTarget } : {}),
+      ...(options?.codexTarget ? { codexTarget: options.codexTarget } : {}),
       ...(options?.shell ? { shell: options.shell } : {}),
       ...(cwd ? { cwd } : {}),
       ...(options?.startupCommands?.length ? { startupCommands: options.startupCommands } : {}),
@@ -482,6 +486,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
     // NOT replayed — duplicating an agent tab shouldn't relaunch the agent.
     const id = get().addSurface(workspaceId, paneId, src.type, {
       piTarget: src.piTarget,
+      codexTarget: src.codexTarget,
       shell: src.shell,
       cwd: src.currentCwd || src.cwd,
       colorScheme: src.colorScheme,
@@ -766,6 +771,7 @@ export const createSurfaceSlice: StateCreator<SliceState, [], [], SurfaceSlice> 
       ...(restored.customTitle ? { customTitle: restored.customTitle } : {}),
       ...(restored.defaultTitle ? { defaultTitle: restored.defaultTitle } : {}),
       ...(restored.piTarget ? { piTarget: restored.piTarget } : {}),
+      ...(restored.codexTarget ? { codexTarget: restored.codexTarget } : {}),
       ...(restored.shell ? { shell: restored.shell } : {}),
       ...(restored.cwd ? { cwd: restored.cwd } : {}),
       ...(restored.startupCommands ? { startupCommands: restored.startupCommands } : {}),

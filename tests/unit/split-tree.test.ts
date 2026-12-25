@@ -454,6 +454,16 @@ describe('instantiateLayout', () => {
     expect(result.surfaces[0].startupCommands).toEqual(['npm run dev']);
   });
 
+  it('preserves Native Codex targets but drops session handles in a fresh layout', () => {
+    const template = createLeaf(undefined, 'codex');
+    template.surfaces[0].codexTarget = { host: 'darwin', cwd: '/repo' };
+    template.surfaces[0].codexSessionId = 'saved-session';
+    const result = instantiateLayout(template);
+    if (result.type !== 'leaf') throw new Error('Expected leaf');
+    expect(result.surfaces[0]).toMatchObject({ type: 'codex', codexTarget: template.surfaces[0].codexTarget });
+    expect(result.surfaces[0].codexSessionId).toBeUndefined();
+  });
+
   it('produces distinct ids on repeated calls against the same template', () => {
     const template = createLeaf('pane-tpl' as any, 'terminal');
     const a = instantiateLayout(template) as any;

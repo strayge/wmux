@@ -76,9 +76,11 @@ export interface PiPresentation {
   editorHeight?: number;
   startPending?: boolean;
   startOwner?: string;
+  startMode?: 'new' | 'restore' | 'retry';
   startError?: string;
-  requestTarget?: import('../../shared/pi-native-state').PiNativeStart;
+  requestTarget?: import('../../shared/native-agent').NativeStart;
   metadataToken?: number;
+  metadataSnapshot?: { generation: string; seq: number; retired: Set<string> };
   startRevision?: number;
   dialogs: Map<string, { value: string; pending?: boolean }>;
   dialogNotice?: PiNotice;

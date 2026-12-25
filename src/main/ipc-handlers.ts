@@ -15,7 +15,11 @@ import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
 import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
-import { PiNativeHost, piNativeProcessDeps, type PiNativeOwner } from './pi-native-host';
+import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
+import type { NativeOwner } from './native-host';
+import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
+import type { NativeAgent, NativeStart } from '../shared/native-agent';
+import type { CodexStartOptions } from '../shared/codex-native-state';
 import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
 import { SshDetector } from './ssh-detect';
@@ -341,21 +345,24 @@ export function isAgentDesktopSender(
     && event.senderFrame === event.sender.mainFrame && !event.sender.isDestroyed();
 }
 
-// PTY killAll must never clear ownership of a native Pi subprocess.
+// Keep the existing ledger path across upgrades, separate from PTY killAll.
 let nativeLedger: PtyLedger | undefined;
-export const piNativeHost = new PiNativeHost({
-  ...piNativeProcessDeps,
-  resolveTarget: resolvePiNativeTarget,
-  report: (id, params) => { if (params) reportAgent(id as SurfaceId, params); else clearAgentState(id as SurfaceId); },
+const nativeServices = {
+  report: (id: string, params?: Parameters<typeof reportAgent>[1]) => { if (params) reportAgent(id as SurfaceId, params); else clearAgentState(id as SurfaceId); },
   ledger: {
-    add: (pid, image) => { if (!nativeLedger) throw new Error('Native ledger not initialized'); nativeLedger.add(pid, image); },
-    remove: pid => nativeLedger?.remove(pid),
+    add: (pid: number, image: string) => { if (!nativeLedger) throw new Error('Native ledger not initialized'); nativeLedger.add(pid, image); },
+    remove: (pid: number) => nativeLedger?.remove(pid),
   },
-  publish: (owner, batch) => {
+};
+function publishNative(channel: string) {
+  return (owner: NativeOwner, batch: unknown) => {
     const sender = webContents.fromId(owner.webContentsId);
-    if (sender && !sender.isDestroyed()) sender.send(IPC_CHANNELS.PI_NATIVE_EVENTS, batch);
-  },
-});
+    if (sender && !sender.isDestroyed()) sender.send(channel, batch);
+  };
+}
+export const piNativeHost = new PiNativeHost({ ...nativeServices, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget, publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS) });
+export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...codexProcessDeps, publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
+export const nativeHosts = [piNativeHost, codexNativeHost];
 
 export function reapOrphanedNativePi(): void {
   nativeLedger = new PtyLedger(path.join(getAppDataDir(), 'pi-native-ledger.json'));
@@ -363,28 +370,39 @@ export function reapOrphanedNativePi(): void {
 }
 
 export function registerIpcHandlers(windowManager: WindowManager): void {
-  const nativeOwner = (event: Electron.IpcMainInvokeEvent, id: unknown): PiNativeOwner => {
-    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id)) throw new Error('Unauthorized native Pi owner');
+  const nativeOwner = (event: Electron.IpcMainInvokeEvent, id: unknown, action = false): NativeOwner => {
+    if (!isAgentDesktopSender(event, windowManager) || typeof id !== 'string' || !SURFACE_ID_RE.test(id) || action && getAppLock().isLocked()) throw new Error('Unauthorized native agent owner');
     return { windowId: windowManager.idForWebContents(event.sender)!, webContentsId: event.sender.id };
   };
-  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (event, id: string, target: PiNativeStart, options?: PiNativeStartOptions) => {
-    const owner = nativeOwner(event, id);
-    return piNativeHost.start(id, owner, target, async () => {
-      const found = await event.sender.executeJavaScript(`(() => {
-        const id = ${JSON.stringify(id)};
-        const location = window.__wmux_locateSurface?.(id);
-        if (!location) return false;
-        const panes = window.__wmux_listPanes?.(location.workspaceId);
-        return !!panes?.some(p => p.surfaces?.some(s => s.id === id && s.type === 'pi'));
-      })()`);
-      if (found !== true || !isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized native Pi surface');
-      if (target?.host === 'context' && target.originSurfaceId !== undefined) {
-        const origin = target.originSurfaceId;
-        if (typeof origin !== 'string' || !SURFACE_ID_RE.test(origin) || !ownsLiveSurface(origin, event.sender)) throw new Error('Unauthorized native Pi origin');
-        if (sshDetector.remoteHint(origin) || sshDetector.detect(origin)) throw new Error('Native Pi does not support SSH origins');
-      }
-    }, options);
-  });
+  const authorizeNative = (event: Electron.IpcMainInvokeEvent, id: string, type: NativeAgent, target?: NativeStart) => async () => {
+    const found = await event.sender.executeJavaScript(`(() => {
+      const id = ${JSON.stringify(id)};
+      const location = window.__wmux_locateSurface?.(id);
+      if (!location) return false;
+      const panes = window.__wmux_listPanes?.(location.workspaceId);
+      return !!panes?.some(p => p.surfaces?.some(s => s.id === id && s.type === ${JSON.stringify(type)}));
+    })()`);
+    const name = type === 'pi' ? 'Pi' : 'Codex';
+    if (found !== true || !isAgentDesktopSender(event, windowManager) || type === 'codex' && getAppLock().isLocked()) throw new Error(`Unauthorized native ${name} surface`);
+    if (target?.host === 'context' && target.originSurfaceId !== undefined) {
+      const origin = target.originSurfaceId;
+      if (typeof origin !== 'string' || !SURFACE_ID_RE.test(origin) || !ownsLiveSurface(origin, event.sender)) throw new Error(`Unauthorized native ${name} origin`);
+      if (sshDetector.remoteHint(origin) || sshDetector.detect(origin)) throw new Error(`Native ${name} does not support SSH origins`);
+    }
+  };
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_START, (e, id: string, target: NativeStart, options?: CodexStartOptions) =>
+    codexNativeHost.start(id, nativeOwner(e, id), target, authorizeNative(e, id, 'codex', target), options));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ATTACH, (e, id) => codexNativeHost.attachIfPresent(id, nativeOwner(e, id)));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_PROMPT, (e, id, gen, text, turn) => codexNativeHost.prompt(id, nativeOwner(e, id, true), gen, text, turn));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ABORT, (e, id, gen, turn) => codexNativeHost.abort(id, nativeOwner(e, id), gen, turn));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_RESPOND, (e, id, gen, token, answer) => codexNativeHost.respond(id, nativeOwner(e, id, true), gen, token, answer));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_MODELS, (e, id, gen) => codexNativeHost.models(id, nativeOwner(e, id), gen));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_CONFIGURE, (e, id, gen, model, effort) => codexNativeHost.configure(id, nativeOwner(e, id, true), gen, model, effort));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_THREADS, (e, id, gen) => codexNativeHost.threads(id, nativeOwner(e, id), gen));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_SWITCH, (e, id, gen, action, thread) => codexNativeHost.switchThread(id, nativeOwner(e, id, true), gen, action, thread, authorizeNative(e, id, 'codex')));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_STOP, (e, id) => codexNativeHost.stop(id, nativeOwner(e, id)));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (e, id: string, target: PiNativeStart, options?: PiNativeStartOptions) =>
+    piNativeHost.start(id, nativeOwner(e, id), target, authorizeNative(e, id, 'pi', target), options));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ATTACH, (e, id: string) => piNativeHost.attachIfPresent(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string) => piNativeHost.prompt(id, nativeOwner(e, id), text));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, (e, id: string, generation: string, conversation: string, answers) =>

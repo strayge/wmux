@@ -1,5 +1,11 @@
 import { useStore } from '../store';
-import { Language, makeT, Translator } from './core';
+import { useMemo } from 'react';
+import { builtinT, Language, makeT, Translator } from './core';
+
+export function useBuiltinT(): Translator {
+  const lang = useStore(s => s.language);
+  return useMemo(() => builtinT(lang), [lang]);
+}
 
 // Re-export the pure core so components can `import { useT, LANGUAGES, ... }
 // from '../i18n'` in one place. The store-free pieces live in ./core to avoid a

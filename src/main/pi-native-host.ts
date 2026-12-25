@@ -2,24 +2,21 @@
  * Main-owned Pi RPC (Windows 1.6.0 / Linux 1.6.1 / macOS 1.10.0). Attach is read-only;
  * destructive store/window transitions own lifetime. No SDK or user-config writes.
  */
-import type { ReportAgentParams } from './agent-state';
+import { NativeHost, NativeJsonl, launchDeadline, type NativeRuntime, type NativeHostDeps, type NativeOwner as PiNativeOwner } from './native-host';
+export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
 import { isPiSubagentRecord } from '../shared/pi-native-subagents';
 import { randomUUID } from 'crypto';
 import { realpathSync } from 'fs';
-import { TextDecoder } from 'util';
 import { win32, posix } from 'path';
-import type { ChildProcessWithoutNullStreams } from 'child_process';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeLaunchContext, type PiNativeSnapshot, type PiNativeBatch, type PiPromptDisposition, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
+import { forceNative } from './native-launch';
+import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
 import {
   validatePiNativeSession, piNativeSessionExists, windowsPiInvocation, wslPiInvocation, darwinPiInvocation,
-  bindPiSurface, spawnPiNative, stopPiNative, forceDarwinPi, forceWindowsPi, forceWslPi, parsePiNativeLinuxRoot,
-  type PiNativeInvocation, type PiNativeLinuxRoot,
+  bindPiSurface, spawnPiNative, parsePiNativeLinuxRoot, type PiNativeInvocation,
 } from './pi-native-launch';
-import { isWslDistroName } from '../shared/wsl-distro';
 
-export interface PiNativeOwner { windowId: string; webContentsId: number }
 const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
 type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
@@ -27,33 +24,18 @@ type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown;
 class PiSessionIdentityError extends Error {}
 class PiRpcRejection extends Error {}
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
-interface Runtime {
-  controller: AbortController; target?: PiNativeTarget;
-  sessionKey?: string; initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
+interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
+  pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
+  initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
   detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
   ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; rebinding: boolean };
   declared?: string; reportedAt?: number;
-  owner: PiNativeOwner; snapshot: PiNativeSnapshot; child?: ChildProcessWithoutNullStreams;
-  root?: PiNativeLinuxRoot; pending: Map<string, Pending>; writes: Promise<void>;
-  launch?: Promise<PiNativeSnapshot>; stop?: Promise<void>; closed: boolean; stopping?: boolean;
-  destructive?: boolean; cleanup?: Promise<void>; cleanupDone?: boolean;
-  dialogs: Map<string, ReturnType<typeof setTimeout>>;
-  writeTimers: Set<ReturnType<typeof setTimeout>>;
-  diagnostics: string; batch: PiNativeBatch['events']; timer?: ReturnType<typeof setTimeout>;
 }
-export interface PiNativeHostDeps {
-  platform?: NodeJS.Platform;
-  resolveTarget?(context: PiNativeLaunchContext, signal: AbortSignal): Promise<PiNativeTarget>;
+export interface PiNativeHostDeps extends NativeHostDeps<PiRecord> {
   invocation(target: PiNativeTarget, sessionFile?: string): Promise<PiNativeInvocation>;
   sessionExists?(target: PiNativeTarget, file: string): Promise<boolean>;
-  spawn(invocation: PiNativeInvocation, surfaceId: string, target: PiNativeTarget): ChildProcessWithoutNullStreams;
-  force(child: ChildProcessWithoutNullStreams, target: PiNativeTarget, root?: PiNativeLinuxRoot): Promise<void>;
-  ledger: { add(pid: number, image: string): void; remove(pid: number): void };
-  publish(owner: PiNativeOwner, batch: PiNativeBatch): void;
-  report?(surfaceId: string, params?: ReportAgentParams): void;
-  requestMs?: number;
 }
 export const piNativeProcessDeps = {
   platform: process.platform,
@@ -65,197 +47,68 @@ export const piNativeProcessDeps = {
   sessionExists: piNativeSessionExists,
   spawn: (invocation: PiNativeInvocation, surfaceId: string, target: PiNativeTarget) =>
     spawnPiNative(bindPiSurface(invocation, surfaceId, target.host)),
-  force: async (child: ChildProcessWithoutNullStreams, target: PiNativeTarget, root?: PiNativeLinuxRoot) => {
-    if (target.host === 'darwin') return forceDarwinPi(child);
-    if (target.host === 'windows') await forceWindowsPi(child, 1500);
-    else {
-      if (!root) {
-        await forceWindowsPi(child, 1500);
-        throw new Error('Linux Pi identity unavailable; wrapper exit does not prove cleanup');
-      }
-      await Promise.all([forceWslPi(target, root, process.env, 1500), forceWindowsPi(child, 1500)]);
-    }
-  },
+  force: forceNative,
 };
 
-/** Fatal UTF-8 decoding and LF-only framing, including split multibyte characters. */
-export class PiJsonl {
-  private decoder = new TextDecoder('utf-8', { fatal: true });
-  private buffer = '';
-  constructor(private accept: (record: PiRecord) => void) {}
-  push(bytes: Uint8Array, final = false): void {
-    this.buffer += this.decoder.decode(bytes, { stream: !final });
-    let at: number;
-    while ((at = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, at).replace(/\r$/, '');
-      this.buffer = this.buffer.slice(at + 1);
-      if (!line) continue;
-      const value = JSON.parse(line);
-      if (!value || Array.isArray(value) || typeof value.type !== 'string') throw new Error('Invalid Pi RPC record');
-      this.accept(value);
-    }
-    if (this.buffer.length > 32 * 1024 * 1024) throw new Error('Pi RPC record too large');
-    if (final && this.buffer) throw new Error('Truncated Pi RPC record');
+export class PiJsonl extends NativeJsonl {
+  constructor(accept: (record: PiRecord) => void) {
+    super(value => {
+      if (typeof value.type !== 'string') throw new Error('Invalid Pi RPC record');
+      accept(value as PiRecord);
+    });
   }
 }
 
-function launchDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Native Pi launch deadline')), ms);
-    work.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
-  });
-}
-
-export class PiNativeHost {
-  private records = new Map<string, Runtime>();
-  private tombstones = new Map<string, { owner: PiNativeOwner; snapshot: PiNativeSnapshot }>();
-  private quitting = false;
-  constructor(private deps: PiNativeHostDeps) {}
-  get pendingCount(): number { return [...this.records.values()].filter(r => r.snapshot.phase === 'starting' || !!r.child && (!r.closed || !r.cleanupDone) || r.stopping).length; }
-  has(id: string): boolean {
-    const r = this.records.get(id);
-    return !!r?.child && !r.closed && !r.stopping;
+export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime, PiNativeHostDeps> {
+  constructor(deps: PiNativeHostDeps) { super(deps, 'Pi'); }
+  protected empty = emptyPiProjection;
+  protected parseRoot = parsePiNativeLinuxRoot;
+  protected parser(r: Runtime): NativeJsonl { return new PiJsonl(event => this.receive(r, event)); }
+  protected phase(r: Runtime): void { this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error }); }
+  protected clear(r: Runtime): void {
+    for (const timer of r.dialogs.values()) clearTimeout(timer);
+    r.dialogs.clear();
   }
-  private owned(id: string, owner: PiNativeOwner): Runtime {
-    const r = this.records.get(id);
-    if (!r || r.owner.windowId !== owner.windowId || r.owner.webContentsId !== owner.webContentsId) throw new Error('Unauthorized native Pi owner');
-    return r;
-  }
-  /** The renderer can mount before an explicit launch, or restore an unused tab. */
-  attachIfPresent(id: string, owner: PiNativeOwner): PiNativeSnapshot | undefined {
-    if (!this.records.has(id) && !this.tombstones.has(id)) return undefined;
-    return this.attach(id, owner);
-  }
-  attach(id: string, owner: PiNativeOwner): PiNativeSnapshot {
-    const tombstone = this.tombstones.get(id);
-    if (tombstone) {
-      if (tombstone.owner.windowId !== owner.windowId || tombstone.owner.webContentsId !== owner.webContentsId) throw new Error('Unauthorized native Pi owner');
-      return structuredClone(tombstone.snapshot);
-    }
-    return structuredClone(this.owned(id, owner).snapshot);
-  }
+  protected closed(r: Runtime): void { this.clear(r); this.emit(r, { type: 'runtime_closed' }); }
+  protected async shutdown(r: Runtime): Promise<void> { await this.cancelDialogs(r); await this.request(r, 'abort', {}, 500); }
   start(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>, options: PiNativeStartOptions = {}): Promise<PiNativeSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
-    if (this.quitting) return Promise.reject(new Error('Native Pi is shutting down'));
-    const tombstone = this.tombstones.get(id);
-    const displaced = tombstone && (tombstone.owner.windowId !== owner.windowId || tombstone.owner.webContentsId !== owner.webContentsId) ? tombstone : undefined;
-    if (tombstone) {
-      if (!displaced && !options.restart) return Promise.resolve(this.attach(id, owner));
-      this.tombstones.delete(id);
-    }
-    const existing = this.records.get(id);
-    if (existing) {
-      const old = this.owned(id, owner);
-      if (!options.restart || old.launch) return old.launch ?? Promise.resolve(this.attach(id, owner));
-      if (old.stopping || !['failed', 'stopped'].includes(old.snapshot.phase) || old.child && (!old.closed || !old.cleanupDone)) return Promise.reject(new Error('Native Pi runtime is not safely closed'));
-      old.destructive = true; this.release(old); this.tombstones.delete(id);
-    }
-    // Reserve BEFORE any await: close/quit can cancel authorization and discovery.
     const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
-    this.records.set(id, r);
-    let authorized = false;
-    r.launch = (async () => {
-      try {
-        if (options.sessionFile !== undefined) {
-          if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
-          this.validateTarget(input);
-          validatePiNativeSession(input, options.sessionFile);
-          if (input.host !== 'darwin') this.reserveSession(r, input, options.sessionFile);
-        }
-        await launchDeadline(authorize(), this.deps.requestMs ?? 30000);
-        this.checkStarting(r);
-        authorized = true;
-        const target = input?.host === 'context'
-          ? await launchDeadline(this.deps.resolveTarget ? this.deps.resolveTarget(input, r.controller.signal) : Promise.reject(new Error('Native Pi target resolver unavailable')), this.deps.requestMs ?? 30000)
-          : input;
-        this.checkStarting(r);
-        this.validateTarget(target);
-        r.target = target; r.snapshot.target = target;
-        if (options.sessionFile !== undefined && target.host === 'darwin') this.reserveSession(r, target, options.sessionFile);
-        this.emit(r, { type: 'runtime_target', target });
-        if (options.sessionFile !== undefined && target.host === 'windows' && !await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(target, options.sessionFile), this.deps.requestMs ?? 30000)) throw new Error('Native Pi session missing, empty or not a regular file');
-        this.checkStarting(r);
-        const invocation = await launchDeadline(this.deps.invocation(target, options.sessionFile), this.deps.requestMs ?? 30000);
-        this.checkStarting(r);
-        const child = r.child = this.deps.spawn(invocation, id, target);
-        const parser = new PiJsonl(event => this.receive(r, event));
-        child.stdout.on('data', (data: Buffer) => { if (this.records.get(id) !== r) return; try { parser.push(data); } catch (e) { this.fail(r, e); void this.stop(id, owner, false).catch(() => {}); } });
-        let stderr = '';
-        child.stderr.on('data', (data: Buffer) => {
-          if (this.records.get(id) !== r) return;
-          const text = data.toString('utf8');
-          r.diagnostics = (r.diagnostics + text).slice(-8192);
-          if (target.host !== 'wsl') return;
-          stderr += text;
-          let at: number;
-          while ((at = stderr.indexOf('\n')) >= 0) {
-            const line = stderr.slice(0, at).replace(/\r$/, ''); stderr = stderr.slice(at + 1);
-            try {
-              const root = parsePiNativeLinuxRoot(line);
-              if (root && !r.root) {
-                r.root = root;
-                // A failed wrapper-only stop must not strand a subsequently captured group.
-                if (!r.stopping && (r.stop || r.destructive || r.snapshot.phase === 'failed') && !r.cleanupDone) {
-                  void this.forceRuntime(r).then(() => this.finishStop(r)).catch(() => {});
-                }
-              }
-            } catch (e) { this.fail(r, e); }
-          }
-          stderr = stderr.slice(-8192);
-        });
-        child.stdin.on('error', e => this.fail(r, e));
-        child.on('error', e => this.fail(r, e));
-        child.once('close', () => {
-          if (this.records.get(id) !== r) return;
-          r.closed = true;
-          try { parser.push(new Uint8Array(), true); } catch (e) { this.fail(r, e); }
-          this.rejectPending(r, new Error('Native Pi exited: ' + r.diagnostics));
-          if (child.pid && target.host !== 'darwin') this.deps.ledger.remove(child.pid);
-          for (const timer of r.dialogs.values()) clearTimeout(timer);
-          r.dialogs.clear();
-          this.emit(r, { type: 'runtime_closed' });
-          if (!r.stopping && !r.destructive) { r.snapshot.phase = 'failed'; r.snapshot.error ??= 'Native Pi exited'; }
-          this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error });
-          if (!r.stop) void this.stop(id, owner, false).catch(() => {});
-          this.release(r);
-        });
-        if (child.pid && target.host !== 'darwin') this.deps.ledger.add(child.pid, invocation.file.replaceAll('\\', '/').split('/').pop()!);
-        const initialDetailsVersion = r.detailsVersion;
-        const state = await this.request(r, 'get_state') as SessionState;
-        if (options.sessionFile !== undefined && (typeof state?.sessionFile !== 'string'
-          || this.sessionKey(target, state.sessionFile) !== this.sessionKey(target, options.sessionFile))) throw new PiSessionIdentityError('Native Pi restored a different or missing session');
-        if (state?.sessionFile !== undefined && state.sessionFile !== null) this.checkedSessionFile(target, state.sessionFile);
-        this.setConversation(r, state);
-        this.emit(r, { type: 'initial_state', busy: !!state?.isStreaming || !!state?.isCompacting, model: state?.model });
-        for (const event of r.startupEvents ?? []) this.receive(r, event);
-        r.startupEvents = undefined;
-        await this.loadHistory(r);
-        this.checkStarting(r);
-        r.snapshot.phase = 'live';
-        this.emit(r, { type: 'runtime_phase', phase: 'live' });
-        if (options.sessionFile === undefined) this.emit(r, { type: 'session_metadata', sessionFile: null });
-        await this.updateMetadata(r, state?.sessionFile).catch(error => { if (error instanceof PiSessionIdentityError) throw error; /* An unavailable metadata probe is not a failed launch. */ });
-        r.initialized = true;
-        await this.refreshDetails(r, initialDetailsVersion === r.detailsVersion ? state as DetailsState : undefined);
-        if (r.metadataDirty) this.refreshMetadata(r);
-        return this.attach(id, owner);
-      } catch (error) {
-        r.controller.abort();
-        if (r.snapshot.phase === 'starting' || r.snapshot.phase === 'live') this.fail(r, error);
-        if (r.child && !r.stop) void this.stop(id, owner, false).catch(() => {});
-        throw error;
+    return this.launch(r, input, authorize, !!options.restart, () => {
+      if (options.sessionFile !== undefined) {
+        if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
+        this.validateTarget(input);
+        validatePiNativeSession(input, options.sessionFile);
+        if (input.host !== 'darwin') this.reserveSession(r, input, options.sessionFile);
       }
-    })().finally(() => {
-      r.launch = undefined;
-      // A rejected or cancelled claim must not replace the previous owner's closed lifetime.
-      if (displaced && !authorized && this.records.get(id) === r) {
-        clearTimeout(r.timer); r.batch = [];
-        this.records.delete(id);
-        this.tombstones.set(id, displaced);
-      } else this.release(r);
+    }, async target => {
+      if (options.sessionFile !== undefined && target.host === 'darwin') this.reserveSession(r, target, options.sessionFile);
+      this.emit(r, { type: 'runtime_target', target });
+      if (options.sessionFile !== undefined && target.host === 'windows' && !await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(target, options.sessionFile), this.deps.requestMs ?? 30000)) throw new Error('Native Pi session missing, empty or not a regular file');
+      this.checkStarting(r);
+      return this.deps.invocation(target, options.sessionFile);
+    }, async () => {
+      const target = r.target!;
+      const initialDetailsVersion = r.detailsVersion;
+      const state = await this.request(r, 'get_state') as SessionState;
+      if (options.sessionFile !== undefined && (typeof state?.sessionFile !== 'string'
+        || this.sessionKey(target, state.sessionFile) !== this.sessionKey(target, options.sessionFile))) throw new PiSessionIdentityError('Native Pi restored a different or missing session');
+      if (state?.sessionFile !== undefined && state.sessionFile !== null) this.checkedSessionFile(target, state.sessionFile);
+      this.setConversation(r, state);
+      this.emit(r, { type: 'initial_state', busy: !!state?.isStreaming || !!state?.isCompacting, model: state?.model });
+      for (const event of r.startupEvents ?? []) this.receive(r, event);
+      r.startupEvents = undefined;
+      await this.loadHistory(r);
+      this.checkStarting(r);
+      r.snapshot.phase = 'live';
+      this.emit(r, { type: 'runtime_phase', phase: 'live' });
+      if (options.sessionFile === undefined) this.emit(r, { type: 'session_metadata', sessionFile: null });
+      await this.updateMetadata(r, state?.sessionFile).catch(error => { if (error instanceof PiSessionIdentityError) throw error; /* An unavailable metadata probe is not a failed launch. */ });
+      r.initialized = true;
+      await this.refreshDetails(r, initialDetailsVersion === r.detailsVersion ? state as DetailsState : undefined);
+      if (r.metadataDirty) this.refreshMetadata(r);
     });
-    return r.launch;
   }
   private checkedSessionFile(target: PiNativeTarget, file: unknown): string {
     try { validatePiNativeSession(target, file); return file; }
@@ -277,7 +130,6 @@ export class PiNativeHost {
     }
     r.sessionKey = key;
   }
-  private currentLive(r: Runtime): boolean { return this.records.get(r.snapshot.surfaceId) === r && r.snapshot.phase === 'live' && !r.closed && !r.stopping; }
   private setConversation(r: Runtime, state: SessionState): boolean {
     const next = { id: typeof state?.sessionId === 'string' ? state.sessionId : undefined, file: typeof state?.sessionFile === 'string' ? this.sessionKey(r.target!, state.sessionFile) : undefined };
     const old = r.conversation;
@@ -392,25 +244,13 @@ export class PiNativeHost {
     })().finally(() => { r.detailsRefresh = undefined; });
     return r.detailsRefresh;
   }
-  private checkStarting(r: Runtime): void { if (r.snapshot.phase !== 'starting' || this.quitting) throw new Error('Native Pi launch cancelled'); }
-  private validateTarget(t: PiNativeTarget): void {
-    if (!t || typeof t.cwd !== 'string' || /[\0\r\n]/.test(t.cwd)) throw new Error('Invalid native Pi target');
-    const platform = this.deps.platform;
-    if (platform && platform !== (t.host === 'darwin' ? 'darwin' : 'win32')) throw new Error('Native Pi target is unavailable on this platform');
-    if (t.host === 'darwin' && posix.isAbsolute(t.cwd) && !t.cwd.startsWith('//')) return;
-    if (t.host === 'windows' && win32.isAbsolute(t.cwd) && win32.parse(t.cwd).root.length > 1 && !/^\\\\wsl(?:\$|\.localhost)\\/i.test(win32.normalize(t.cwd))) return;
-    if (t.host === 'wsl' && typeof t.distro === 'string' && isWslDistroName(t.distro) && t.cwd.startsWith('/') && (t.user === undefined || typeof t.user === 'string' && /^[A-Za-z0-9_][A-Za-z0-9_.-]*\$?$/.test(t.user))) return;
-    throw new Error('Native Pi requires an explicit macOS, Windows or WSL target');
-  }
   private emit(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
     const seq = ++r.snapshot.seq;
     if (event.type === 'session_metadata') r.snapshot.sessionFile = event.sessionFile as string | null;
     r.snapshot.projection = reducePiEvent(r.snapshot.projection, event, `${r.snapshot.generation}:${seq}`);
     this.declare(r, event);
-    r.batch.push({ seq, event });
-    if (!r.timer) r.timer = setTimeout(() => this.flush(r), 16);
-    if (r.batch.length >= 128) this.flush(r);
+    this.queue(r, seq, event);
   }
   private declare(r: Runtime, event: PiRecord): void {
     const closed = event.type === 'runtime_closed' || event.type === 'runtime_phase' && ['failed', 'stopped', 'stopping'].includes(String(event.phase));
@@ -446,12 +286,6 @@ export class PiNativeHost {
     if (signature === r.declared && Date.now() - (r.reportedAt ?? 0) < 60000) return;
     r.declared = signature; r.reportedAt = Date.now();
     this.deps.report?.(r.snapshot.surfaceId, { awaitingHuman: r.attention.size > 0, runDepth: r.snapshot.projection.busy ? 1 : 0, reason: r.attention.size ? 'Answer in the native Pi pane' : undefined, choices: [] });
-  }
-  private flush(r: Runtime): void {
-    clearTimeout(r.timer); r.timer = undefined;
-    if (this.records.get(r.snapshot.surfaceId) !== r || !r.batch.length) return;
-    const events = r.batch; r.batch = [];
-    this.deps.publish(r.owner, { surfaceId: r.snapshot.surfaceId, generation: r.snapshot.generation, events });
   }
   private receive(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
@@ -520,44 +354,24 @@ export class PiNativeHost {
       }
     }
   }
-  private rejectPending(r: Runtime, error: Error): void {
+  protected rejectPending(r: Runtime, error: Error): void {
     for (const p of r.pending.values()) { clearTimeout(p.timer); p.reject(error); }
     r.pending.clear();
   }
-  private fail(r: Runtime, error: unknown): void {
-    if (this.records.get(r.snapshot.surfaceId) !== r) return;
-    r.snapshot.error = String(error); r.snapshot.phase = 'failed';
-    this.rejectPending(r, new Error(String(error)));
-    this.emit(r, { type: 'runtime_phase', phase: 'failed', error: r.snapshot.error });
-  }
   private write(r: Runtime, record: PiRecord, beforeWrite?: () => void): Promise<void> {
     const conversation = r.conversationVersion;
-    const write = r.writes.then(() => new Promise<void>((resolve, reject) => {
-      if (record.type === 'extension_ui_response' && conversation !== r.conversationVersion) { reject(new Error('Stale Pi dialog')); return; }
-      if (record.type !== 'extension_ui_response' && !r.pending.has(String(record.id))) { resolve(); return; }
-      if (this.records.get(r.snapshot.surfaceId) !== r || !r.child || r.closed || r.child.stdin.destroyed) { reject(new Error('Native Pi is not connected')); return; }
+    return this.send(r, record, () => {
+      if (record.type === 'extension_ui_response' && conversation !== r.conversationVersion) throw new Error('Stale Pi dialog');
+      if (record.type !== 'extension_ui_response' && !r.pending.has(String(record.id))) return false;
       beforeWrite?.();
-      // Serialize through completion callbacks rather than growing stdin's buffer.
-      const timer = setTimeout(() => {
-        r.writeTimers.delete(timer);
-        if (this.records.get(r.snapshot.surfaceId) !== r) { reject(new Error('Native Pi closed')); return; }
-        const error = new Error('Native Pi stdin deadline'); reject(error); this.fail(r, error);
-        void this.stop(r.snapshot.surfaceId, r.owner, false).catch(() => {});
-      }, 5000);
-      r.writeTimers.add(timer);
-      r.child.stdin.write(JSON.stringify(record) + '\n', error => {
-        clearTimeout(timer); r.writeTimers.delete(timer);
-        if (error) { reject(error); return; }
-        // This is handoff to stdin, not acknowledgment that Pi consumed the answer.
-        if (record.type === 'extension_ui_response' && conversation === r.conversationVersion && !r.closed && !r.stopping && r.snapshot.phase === 'live') {
-          r.attention.delete(String(record.id));
-          this.reportStatus(r);
-        }
-        resolve();
-      });
-    }));
-    r.writes = write.catch(() => {});
-    return write;
+      return true;
+    }, () => {
+      // This is handoff to stdin, not acknowledgment that Pi consumed the answer.
+      if (record.type === 'extension_ui_response' && conversation === r.conversationVersion && !r.closed && !r.stopping && r.snapshot.phase === 'live') {
+        r.attention.delete(String(record.id));
+        this.reportStatus(r);
+      }
+    });
   }
   private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms = this.deps.requestMs ?? 30000, beforeWrite?: () => void): Promise<unknown> {
     const id = randomUUID();
@@ -656,76 +470,4 @@ export class PiNativeHost {
     }
     for (const d of dialogs) await this.write(r, { type: 'extension_ui_response', id: d.id, cancelled: true });
   }
-  private forceRuntime(r: Runtime): Promise<void> {
-    if (r.cleanup) return r.cleanup;
-    if (r.cleanupDone || !r.child) return Promise.resolve();
-    const target = r.target!;
-    const root = r.root;
-    r.cleanup = (async () => {
-      try { await this.deps.force(r.child!, target, root); }
-      catch (error) {
-        // taskkill can drain the tagged identity while its bounded wait is in flight.
-        if (target.host !== 'wsl' || root || !r.root) throw error;
-      }
-      if (target.host === 'wsl' && !root) {
-        if (!r.root) throw new Error('Linux Pi identity unavailable; wrapper exit does not prove cleanup');
-        await this.deps.force(r.child!, target, r.root);
-      }
-      r.cleanupDone = true;
-      // The stop waiter can time out before the bounded cleanup attempts finish.
-      if (!r.stopping && r.closed) this.finishStop(r);
-    })().finally(() => { r.cleanup = undefined; });
-    return r.cleanup;
-  }
-  private finishStop(r: Runtime): void {
-    if (this.records.get(r.snapshot.surfaceId) !== r) return;
-    if (r.destructive || r.snapshot.phase !== 'failed') r.snapshot.phase = 'stopped';
-    this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error });
-    this.release(r);
-  }
-  private release(r: Runtime): void {
-    if (this.records.get(r.snapshot.surfaceId) !== r || !r.destructive || r.launch || r.stopping || r.child && (!r.closed || !r.cleanupDone)) return;
-    this.rejectPending(r, new Error('Native Pi closed'));
-    for (const timer of r.dialogs.values()) clearTimeout(timer);
-    r.dialogs.clear();
-    for (const timer of r.writeTimers) clearTimeout(timer);
-    r.writeTimers.clear();
-    this.flush(r);
-    if (r.child) {
-      r.child.removeAllListeners();
-      r.child.stdout.removeAllListeners(); r.child.stderr.removeAllListeners(); r.child.stdin.removeAllListeners();
-    }
-    this.tombstones.set(r.snapshot.surfaceId, { owner: r.owner, snapshot: { ...r.snapshot, projection: emptyPiProjection() } });
-    this.records.delete(r.snapshot.surfaceId);
-    r.child = undefined; r.root = undefined; r.diagnostics = ''; r.snapshot.projection = emptyPiProjection();
-  }
-  stop(id: string, owner: PiNativeOwner, destructive = true): Promise<void> {
-    if (this.tombstones.has(id)) { this.attach(id, owner); return Promise.resolve(); }
-    const r = this.owned(id, owner);
-    r.destructive ||= destructive;
-    r.controller.abort();
-    if (r.stop) { if (!r.stopping && r.cleanupDone) this.finishStop(r); return r.stop; }
-    r.stopping = true;
-    if (destructive || r.snapshot.phase !== 'failed') r.snapshot.phase = 'stopping';
-    this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error });
-    let succeeded = false;
-    r.stop = (async () => {
-      if (r.child) {
-        const force = () => this.forceRuntime(r);
-        // close means both pipes drained; a WSL wrapper can still leave its Linux root.
-        if (r.closed) await force();
-        else await stopPiNative(r.child, async () => { await this.cancelDialogs(r); await this.request(r, 'abort', {}, 500); }, force, 1700);
-      }
-      succeeded = true;
-      this.finishStop(r);
-    })().catch(error => { if (!r.snapshot.error) this.fail(r, error); throw error; }).finally(() => {
-      r.stopping = false;
-      if (!succeeded) r.stop = undefined;
-      this.release(r);
-    });
-    return r.stop;
-  }
-  closeOwner(owner: PiNativeOwner): Promise<unknown[]> { return Promise.allSettled([...this.records].filter(([, r]) => r.owner.windowId === owner.windowId && r.owner.webContentsId === owner.webContentsId).map(([id]) => this.stop(id, owner))); }
-  stopAll(): Promise<unknown[]> { this.quitting = true; return Promise.allSettled([...this.records].map(([id, r]) => this.stop(id, r.owner))); }
-  forceAll(): Promise<unknown[]> { this.quitting = true; return Promise.allSettled([...this.records.values()].filter(r => !!r.child && !r.cleanupDone).map(r => this.forceRuntime(r).then(() => this.finishStop(r)))); }
 }

@@ -160,6 +160,14 @@ describe('nonblocking Native Pi questions', () => {
     expect(reducePiEvent(emptyPiProjection(), { type: 'initial_history', messages: current.entries.map(e => e.message) }, 'old').questions).toBeUndefined();
     await f.host.stopAll();
   });
+  it('keeps unsent answers when stdin was already disconnected before the attempted write', async () => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    f.child.stdin.destroy();
+    await expect(f.reply()).rejects.toThrow(/not connected/);
+    expect(f.snapshot().projection.questions).toHaveLength(1);
+    f.close(); await f.host.stopAll();
+  });
   it('requires the full observed batch, declared choices, matching owner, generation and conversation', async () => {
     const f = await live();
     f.record(update('chart')); f.record(finish('chart'));

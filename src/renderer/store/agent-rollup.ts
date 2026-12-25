@@ -17,7 +17,8 @@
  * idle. Adding a screen-detection source later means adding a field here, not
  * widening what `state` means.
  */
-import { SplitNode, SurfaceId, PaneId, WorkspaceId, WorkspaceInfo } from '../../shared/types';
+import { SplitNode, SurfaceId, SurfaceType, PaneId, WorkspaceId, WorkspaceInfo } from '../../shared/types';
+import { isNativeAgent } from '../../shared/native-agent';
 import type { AgentChoiceView } from './claude-session-view';
 
 /**
@@ -171,7 +172,7 @@ export interface AgentRollup {
 }
 
 interface SurfaceEntry {
-  type?: string;
+  type: SurfaceType;
   notificationsMuted?: boolean;
   surfaceId: SurfaceId;
   paneId: PaneId;
@@ -227,12 +228,12 @@ function rosterEntryFor(
   detection: DetectionSnapshot | undefined,
   now: number,
 ): AgentRosterEntry | null {
-  const native = surface.type === 'pi';
+  const native = isNativeAgent(surface.type);
   if (native && (!declared || declared.state === 'unknown')) return null;
   if (native) { identity = undefined; detection = undefined; }
   const declaredState = declared && declared.state !== 'unknown' ? declared.state : null;
   const detectedState = detection && detection.state !== 'unknown' ? detection.state : null;
-  const kind = native ? 'pi' : identity?.kind ?? detection?.agent ?? (declared?.sessionId ? declared.sessionProvider : null) ?? null;
+  const kind = native ? surface.type : identity?.kind ?? detection?.agent ?? (declared?.sessionId ? declared.sessionProvider : null) ?? null;
 
   // Three independent ways to be an agent pane: the agent said so, wmux
   // identified the process, or the screen carries an agent's chrome. Any one is
@@ -276,7 +277,7 @@ function rosterEntryFor(
     blockedReason: blocked ? (declared?.blockedReason ?? null) : null,
     promptId: blocked && !native ? declared?.promptId ?? null : null,
     choices,
-    answerPending: blocked && choices.length === 0 && !!declared?.answeredAt,
+    answerPending: blocked && !native && choices.length === 0 && !!declared?.answeredAt,
     dwellMs: Math.max(0, now - since),
     kind,
     identitySource: identity?.source ?? null,

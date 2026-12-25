@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { killSurfacePty, killTreeTerminalPtys, killDroppedSurfaces } from '../../src/renderer/store/pty-teardown';
 import { SplitNode, SurfaceRef, SurfaceId, PaneId } from '../../src/shared/types';
+import { isCurrentPiPresentation, piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 
 // Regression coverage for issue #65: PTY teardown must run on every destructive
 // close transition. These helpers are the shared reaping primitives the store
@@ -39,6 +40,34 @@ describe('pty-teardown', () => {
     stop.mockClear();
     killTreeTerminalPtys(tree);
     expect(stop).toHaveBeenCalledExactlyOnceWith(pi.id);
+    expect(kill).not.toHaveBeenCalled();
+  });
+
+  it.each(['pi', 'codex'] as const)('releases %s resources on destructive closes and changed same-ID session/target/provider', (type) => {
+    const stop = vi.fn(async () => {});
+    (globalThis as any).window.wmux[type === 'pi' ? 'piNative' : 'codexNative'] = { stop };
+    const target = { host: 'darwin' as const, cwd: '/repo' };
+    const native: SurfaceRef = { id: 'surf-native' as SurfaceId, type,
+      ...(type === 'pi' ? { piTarget: target, piSessionFile: '/old.jsonl' } : { codexTarget: target, codexSessionId: 'old' }) };
+    const outgoing = leaf('pane-old', [native]);
+    const presentation = piPresentation(native.id);
+    killDroppedSurfaces([outgoing], [leaf('pane-moved', [{ ...native }])]);
+    expect(stop).not.toHaveBeenCalled();
+    expect(isCurrentPiPresentation(native.id, presentation)).toBe(true);
+    const changes: Partial<SurfaceRef>[] = [
+      { type: type === 'pi' ? 'codex' : 'pi' },
+      type === 'pi' ? { piSessionFile: '/new.jsonl' } : { codexSessionId: 'new' },
+      type === 'pi' ? { piTarget: { ...target, cwd: '/other' } } : { codexTarget: { ...target, cwd: '/other' } },
+    ];
+    for (const change of changes) {
+      stop.mockClear();
+      killDroppedSurfaces([outgoing], [leaf('pane-new', [{ ...native, ...change }])]);
+      expect(stop).toHaveBeenCalledExactlyOnceWith(native.id);
+    }
+    expect(isCurrentPiPresentation(native.id, presentation)).toBe(false);
+    stop.mockClear();
+    killTreeTerminalPtys(outgoing);
+    expect(stop).toHaveBeenCalledExactlyOnceWith(native.id);
     expect(kill).not.toHaveBeenCalled();
   });
 

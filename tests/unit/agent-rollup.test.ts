@@ -29,15 +29,19 @@ const declared = (over: Partial<DeclaredAgentSnapshot> = {}): DeclaredAgentSnaps
 });
 
 describe('rollupAgents', () => {
-  it('identifies only declared live native Pi and never offers terminal choices', () => {
+  it.each(['pi', 'codex'] as const)('identifies only declared live native %s and never offers terminal choices', (type) => {
     const tree = leaf('pane-1', [{ id: 'surf-native', customTitle: 'Human title' }]);
     if (tree.type !== 'leaf') throw new Error('leaf');
-    tree.surfaces[0].type = 'pi';
+    tree.surfaces[0].type = type;
     const workspaces = [ws('ws-1', 'alpha', tree)];
     expect(rollupAgents(workspaces, {}, NOW).roster).toEqual([]);
     expect(rollupAgents(workspaces, { 'surf-native': declared({ state: 'unknown' }) }, NOW).roster).toEqual([]);
-    const result = rollupAgents(workspaces, { 'surf-native': declared({ state: 'blocked', choices: [{ id: 'yes', label: 'Yes' }] }) }, NOW);
-    expect(result.roster[0]).toMatchObject({ kind: 'pi', label: 'Human title', choices: [], identitySource: null, state: 'blocked' });
+    const result = rollupAgents(workspaces, { 'surf-native': declared({
+      state: 'blocked', promptId: 7, answeredAt: NOW, sessionId: 'stale', sessionProvider: 'claude', choices: [{ id: 'yes', label: 'Yes' }],
+    }) }, NOW, { 'surf-native': { kind: 'claude', source: 'probe' } }, { 'surf-native': { agent: 'claude', state: 'blocked' } });
+    expect(result.roster[0]).toMatchObject({ kind: type, label: 'Human title', choices: [], promptId: null,
+      answerPending: false, identitySource: null, detectedState: null, state: 'blocked' });
+    expect(toRemoteRosterSource(result.roster[0])).toMatchObject({ kind: type, promptId: null, choices: [], answerPending: false });
   });
   it('reports nothing when no surface has declared a state', () => {
     const out = rollupAgents([ws('ws-1', 'alpha', leaf('pane-1', [{ id: 'surf-a' }]))], {}, NOW);

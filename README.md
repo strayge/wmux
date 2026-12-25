@@ -93,6 +93,14 @@ Right-click a tab and choose **Mute notifications** to silence its desktop and R
 
 Activity comes from agent integrations and, for supported tools, from reading the screen. How much wmux can report depends on the agent: a recognized agent does not always expose a reliable working or waiting state.
 
+### Native Codex (experimental)
+
+Choose **Native Codex** beside **+** or **New Native Codex** in the command palette. You can assign a shortcut in **Settings → Shortcuts → Agents**. Install `codex` and `node` on PATH and sign in with the CLI first. Use the selected WSL distro’s own installations for WSL. Native tabs support macOS, Windows and WSL, not SSH. Run `codex` in a terminal for the full TUI.
+
+Each tab starts fresh. Use **⋯** for recent sessions in the current folder or to fork the current conversation. Sending during a turn steers it; **Stop** interrupts it. Questions and approvals appear above the composer. [Saved native tabs](docs/codex-session-restore.md) reopen their exact recorded thread independently of the terminal resume switch.
+
+**Permissions:** wmux uses your existing Codex sandbox and approval settings, including unrestricted configurations and automatic review. Expand **Effective Codex CLI configuration** to check them. Like Native Pi, Codex receives authenticated wmux CLI access that can control other panes and embedded browsers. Its sandbox can still block the local connection. Review any request to run a command outside the sandbox before approving it. Only use this with trusted projects. wmux does not change your Codex config or handle login.
+
 ### Native Pi (experimental)
 
 Run `pi` in a terminal for the full TUI, or choose **Native Pi** beside **+** or **New Native Pi** in the command palette for a conversation pane. Both options use your installed Pi. You can assign **New Native Pi** a shortcut under **Settings → Shortcuts → Agents**. Native Pi opens in the current folder on macOS, Windows or WSL. Install Pi with npm and make `node` and `pi` available on PATH (inside the selected distro for WSL). SSH origins are unsupported.
@@ -273,7 +281,7 @@ The main process lives in `src/main`, the UI in `src/renderer` and the CLI in `s
 
 ### Local macOS build (Apple Silicon, experimental)
 
-Use Git, Node.js 22.12 or newer, npm and Xcode Command Line Tools. macOS includes zsh. Install fish and any agent CLIs separately. Pi can run in a terminal or a Native Pi pane. Manual browsing and tab management work without `agent-browser`.
+Use Git, Node.js 22.12 or newer, npm and Xcode Command Line Tools. macOS includes zsh. Install fish and any agent CLIs separately. Pi and Codex can run in terminals or native panes. Manual browsing and tab management work without `agent-browser`.
 
 ```sh
 npm ci

@@ -14,6 +14,7 @@ import { claimsKeyEvent, matchesBinding, shortcutPlatform, type ShortcutKeyEvent
 import { followOutputFor, togglePinnedPromptFor, togglePromptOutlineFor } from '../store/prompt-actions';
 import { openGitView } from '../components/Git/open-git';
 import { openNativePi } from '../components/PiNative/open-pi';
+import { openNativeCodex } from '../components/CodexNative/open-codex';
 import { unlockedPaneIds } from '../store/pane-lock';
 import { RESET_TERMINAL_LEAVE_ALT_ACTION } from '../utils/alt-screen-owner';
 import { useT } from '../i18n';
@@ -334,6 +335,13 @@ export function useKeyboardShortcuts(
         const panes = unlockedPaneIds(ws.splitTree);
         const pane = panes.find(id => id === focusedPaneId) ?? panes[0];
         if (pane && openNativePi(ws.id, pane) && pane !== focusedPaneId) onFocusPane?.(pane);
+      },
+      newNativeCodex: () => {
+        const ws = activeWs();
+        if (!ws) return;
+        const panes = unlockedPaneIds(ws.splitTree);
+        const pane = panes.find(id => id === focusedPaneId) ?? panes[0];
+        if (pane && openNativeCodex(ws.id, pane) && pane !== focusedPaneId) onFocusPane?.(pane);
       },
       newWorkspace: () => selectWorkspace(createWorkspace(undefined, t)),
       newWindow: () => window.wmux?.window?.create?.(),

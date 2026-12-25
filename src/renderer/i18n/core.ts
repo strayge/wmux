@@ -225,6 +225,12 @@ export type Translator = (key: TranslationKey, fallback?: string) => string;
 const translators = new Map<Language, Translator>();
 
 /** The translator for `lang` — same function object on every call. */
+/** Authorization controls must not be relabeled by community locale files. */
+export function builtinT(lang: Language): Translator {
+  const dict: Translation = BUILTIN.find(item => item.code === lang)?.dict ?? en;
+  return (key, fallback) => dict[key] ?? en[key] ?? fallback ?? key;
+}
+
 export function makeT(lang: Language): Translator {
   let t = translators.get(lang);
   if (!t) {

@@ -122,6 +122,8 @@ export function getSurfaceLabel(
     }
     case 'pi':
       return 'Native Pi';
+    case 'codex':
+      return t('codex.title', 'Native Codex');
     case 'browser':
       return pageTitle || browserUrlLabel(surface.url) || t('surfaceLabel.browser', 'Browser');
     case 'explorer':

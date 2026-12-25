@@ -1,29 +1,26 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
 import type { PiQuestion, PiQuestionAnswer } from './pi-questions';
 import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
-export type PiNativeTarget = { host: 'darwin'; cwd: string } | { host: 'windows'; cwd: string } | { host: 'wsl'; distro: string; cwd: string; user?: string };
-/** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
-export interface PiNativeLaunchContext { host: 'context'; shell?: string; cwd?: string; originSurfaceId?: string }
-export type PiNativeStart = PiNativeTarget | PiNativeLaunchContext;
+import type { NativeBatch, NativeBlock, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
+export type { NativeTarget as PiNativeTarget, NativeLaunchContext as PiNativeLaunchContext } from './native-agent';
+import type { NativeTarget as PiNativeTarget } from './native-agent';
+export type PiNativeStart = NativeStart;
 export interface PiNativeStartOptions { sessionFile?: string; restart?: boolean }
-export type PiRecord = { [key: string]: unknown; type: string };
-export interface PiMessage { role: string; content: string | PiRecord[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
-export interface PiEntry { id: string; message: PiMessage; complete: boolean }
+export type PiRecord = NativeBlock;
+export type PiMessage = NativeMessage;
+export type PiEntry = NativeEntry;
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
 export interface PiProjection { conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
-export interface PiNativeSnapshot {
-  surfaceId: string; generation: string; seq: number; target?: PiNativeTarget;
+export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
-  phase: 'starting' | 'live' | 'stopping' | 'failed' | 'stopped'; projection: PiProjection; error?: string;
 }
-export interface PiNativeBatch { surfaceId: string; generation: string; events: { seq: number; event: PiRecord }[] }
+export type PiNativeBatch = NativeBatch<PiRecord>;
 export type PiPromptDisposition = 'started' | 'queued' | 'handled';
-export interface PiNativeBridge {
+export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiNativeBatch> {
   start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
-  attach(id: string): Promise<PiNativeSnapshot | undefined>;
   prompt(id: string, message: string): Promise<PiPromptDisposition>;
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
@@ -31,9 +28,6 @@ export interface PiNativeBridge {
   setModel(id: string, provider: string, modelId: string): Promise<PiModel>;
   setThinking(id: string, level: PiThinkingLevel): Promise<void>;
   dialog(id: string, generation: string, requestId: string, answer: { cancelled: true } | { value: string } | { confirmed: boolean }): Promise<void>;
-  stop(id: string): Promise<void>;
-  /** Subscribe BEFORE attach; discard sequences <= snapshot.seq, require the same generation. */
-  onEvents(callback: (batch: PiNativeBatch) => void): () => void;
 }
 export const emptyPiProjection = (): PiProjection => ({ entries: [], busy: false, dialogs: [] });
 

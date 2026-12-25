@@ -26,7 +26,7 @@ interface SurfaceTabBarProps {
   onNew: () => void;
   /** Open a copy of the active tab in this pane (`+` dropdown). */
   onDuplicate?: () => void;
-  onNewTyped?: (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'terminal-pi') => void;
+  onNewTyped?: (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'codex' | 'terminal-pi') => void;
   /** Detected shells surfaced in the `+` caret dropdown (PR #43). */
   shells?: ShellInfo[];
   onNewShell?: (shell: ShellInfo) => void;
@@ -301,7 +301,7 @@ export default function SurfaceTabBar({
     };
   }, [openMenu]);
 
-  const pickNew = useCallback((type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'terminal-pi') => {
+  const pickNew = useCallback((type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'codex' | 'terminal-pi') => {
     setOpenMenu(null);
     if (onNewTyped) onNewTyped(type);
     else onNew();
@@ -660,6 +660,9 @@ export default function SurfaceTabBar({
               )}
               <button role="menuitem" onClick={() => pickNew('pi')}>
                 <span className="surface-tab-menu__icon">{surfaceIcon('pi', false)}</span> Native Pi
+              </button>
+              <button role="menuitem" onClick={() => pickNew('codex')}>
+                <span className="surface-tab-menu__icon">{surfaceIcon('codex', false)}</span> {t('codex.title', 'Native Codex')}
               </button>
               {scopedPi && (
                 <button role="menuitem" onClick={() => pickNew('terminal-pi')}>

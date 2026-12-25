@@ -18,6 +18,7 @@
  * stays testable in Node.
  */
 import { SplitNode, SurfaceRef } from '../../shared/types';
+import { isNativeAgent, sameNativeTarget } from '../../shared/native-agent';
 import { disposePiPresentation } from '../utils/pi-native-presentation';
 
 /**
@@ -41,10 +42,11 @@ export const SURFACE_CLOSED_EVENT = 'wmux:surface-closed';
 export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type'>): void {
   disposePiPresentation(surface.id);
   announceSurfaceClosed(surface.id);
-  if (surface.type === 'pi') {
+  if (isNativeAgent(surface.type)) {
     try {
-      void (globalThis as { window?: { wmux?: { piNative?: { stop?: (id: string) => Promise<void> } } } }).window
-        ?.wmux?.piNative?.stop?.(surface.id)?.catch(() => {});
+      const wmux = (globalThis as { window?: { wmux?: { piNative?: { stop?: (id: string) => Promise<void> }; codexNative?: { stop?: (id: string) => Promise<void> } } } }).window?.wmux;
+      const bridge = surface.type === 'pi' ? wmux?.piNative : wmux?.codexNative;
+      void bridge?.stop?.(surface.id)?.catch(() => {});
     } catch { /* preload unavailable */ }
     return;
   }
@@ -103,6 +105,17 @@ function collectSurfaces(tree: SplitNode, into: Map<string, SurfaceRef>): void {
   }
 }
 
+/** A retained ID cannot retain another provider's runtime or saved conversation. */
+function nativeIdentityChanged(previous: SurfaceRef, next: SurfaceRef): boolean {
+  if (!isNativeAgent(previous.type) && !isNativeAgent(next.type)) return false;
+  if (previous.type !== next.type) return true;
+  const pi = previous.type === 'pi';
+  const before = pi ? previous.piTarget : previous.codexTarget;
+  const after = pi ? next.piTarget : next.codexTarget;
+  return (pi ? previous.piSessionFile !== next.piSessionFile : previous.codexSessionId !== next.codexSessionId)
+    || !sameNativeTarget(before, after);
+}
+
 /** Close every surface of `outgoing` that `incoming` does not also hold (#361).
  *  Used when the whole layout is swapped at once (Load session): a surface the
  *  incoming layout keeps is re-parented by the keep-alive host (#346) and must
@@ -114,7 +127,7 @@ export function killDroppedSurfaces(outgoing: SplitNode[], incoming: SplitNode[]
     if (tree.type === 'leaf') {
       for (const surface of tree.surfaces) {
         const next = kept.get(surface.id);
-        if (!next || surface.type === 'pi' && next.type !== 'pi') killSurfacePty(surface);
+        if (!next || nativeIdentityChanged(surface, next)) killSurfacePty(surface);
       }
       return;
     }

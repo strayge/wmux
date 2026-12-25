@@ -49,6 +49,8 @@ afterEach(() => {
 describe('Mac shortcut defaults', () => {
   it('uses Command for app actions, not a global Control translation', () => {
     const mac = defaultShortcutsForPlatform('darwin');
+    expect(mac.newNativeCodex).toEqual({ key: '' });
+    expect(DEFAULT_SHORTCUTS.newNativeCodex).toEqual({ key: '' });
     expect(mac.splitRight).toEqual({ key: 'd', meta: true });
     expect(mac.splitDown).toEqual({ key: 'd', meta: true, shift: true });
     expect(mac.closeSurfaceOrPane).toEqual({ key: 'w', meta: true });

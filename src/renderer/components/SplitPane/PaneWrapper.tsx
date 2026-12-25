@@ -5,7 +5,9 @@ import { activeTerminalShell, findLeaf } from '../../store/split-utils';
 import { isPaneLocked, isPaneSizeLocked } from '../../store/pane-lock';
 import KeptAliveTerminal from '../Terminal/KeptAliveTerminal';
 import HibernatingBrowserPane from '../Browser/HibernatingBrowserPane';
-import PiNativePane from '../PiNative/PiNativePane';
+import NativePane from '../NativeAgent/NativePane';
+import { isNativeAgent } from '../../../shared/native-agent';
+import { openNativeCodex } from '../CodexNative/open-codex';
 import { openNativePi } from '../PiNative/open-pi';
 import { scopedPiCommand } from '../../hooks/agent-launcher';
 import { ExplorerPanel } from '../Explorer/ExplorerPanel';
@@ -179,7 +181,7 @@ export default function PaneWrapper({
 
   // Keyboard shortcut listeners for find (Ctrl+F) and copy mode (Ctrl+Alt+[)
   useEffect(() => {
-    if (!isFocused || leaf.surfaces[leaf.activeSurfaceIndex]?.type === 'pi') return;
+    if (!isFocused || isNativeAgent(leaf.surfaces[leaf.activeSurfaceIndex]?.type)) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape' && copyModeActive) {
@@ -381,7 +383,7 @@ export default function PaneWrapper({
               baseRef={worktreeDiffBase(surface.cwd ?? workspace?.cwd, workspace?.worktree)}
             />
           )}
-          {surface.type === 'pi' && <PiNativePane surface={surface} visible={isVisible} />}
+          {isNativeAgent(surface.type) && <NativePane surface={surface} visible={isVisible} />}
           {surface.type === 'code' && <CodePane surfaceId={surface.id} />}
           {surface.type === 'explorer' && (
             <ExplorerPanel docked workspaceId={workspaceId} rootSurfaceId={surface.explorerRootSurfaceId}
@@ -407,8 +409,9 @@ export default function PaneWrapper({
     }
   };
 
-  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'terminal-pi') => {
+  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'codex' | 'terminal-pi') => {
     if (type === 'pi') { openNativePi(workspaceId, paneId); return; }
+    if (type === 'codex') { openNativeCodex(workspaceId, paneId); return; }
     if (type === 'terminal-pi') {
       if (!activeWorkspaceId) return;
       const state = useStore.getState();

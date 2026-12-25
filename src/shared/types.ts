@@ -42,7 +42,7 @@ export type SplitNode =
  * actually requires. Both drive the same per-surface prompt log, so neither is a
  * second implementation of anything.
  */
-export type SurfaceType = 'pi' | 'terminal' | 'browser' | 'markdown' | 'diff' | 'code' | 'prompts' | 'git' | 'explorer';
+export type SurfaceType = 'pi' | 'codex' | 'terminal' | 'browser' | 'markdown' | 'diff' | 'code' | 'prompts' | 'git' | 'explorer';
 
 /** Existing on-disk fields for terminal resume. Native Pi owns its session separately. */
 export const AGENT_SESSION_FIELD = {
@@ -88,7 +88,8 @@ export interface WorktreeInspectResult {
 }
 
 export interface SurfaceRef {
-  piTarget?: import('./pi-native-state').PiNativeTarget;
+  piTarget?: import('./native-agent').NativeTarget;
+  codexTarget?: import('./native-agent').NativeTarget;
   id: SurfaceId;
   type: SurfaceType;
   customTitle?: string;
@@ -777,6 +778,17 @@ export interface SessionSaveRequest {
 
 // IPC channel names
 export const IPC_CHANNELS = {
+  CODEX_NATIVE_START: 'codex-native:start',
+  CODEX_NATIVE_ATTACH: 'codex-native:attach',
+  CODEX_NATIVE_PROMPT: 'codex-native:prompt',
+  CODEX_NATIVE_ABORT: 'codex-native:abort',
+  CODEX_NATIVE_RESPOND: 'codex-native:respond',
+  CODEX_NATIVE_MODELS: 'codex-native:models',
+  CODEX_NATIVE_CONFIGURE: 'codex-native:configure',
+  CODEX_NATIVE_THREADS: 'codex-native:threads',
+  CODEX_NATIVE_SWITCH: 'codex-native:switch',
+  CODEX_NATIVE_STOP: 'codex-native:stop',
+  CODEX_NATIVE_EVENTS: 'codex-native:events',
   PI_NATIVE_START: 'pi-native:start',
   PI_NATIVE_ATTACH: 'pi-native:attach',
   PI_NATIVE_PROMPT: 'pi-native:prompt',

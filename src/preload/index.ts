@@ -9,6 +9,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
 } from '../shared/types';
 import type { AgentPreferences, IntegrationFeature, IntegrationTarget, ProgramState } from '../shared/agent-integrations';
 import { createIdDispatcher } from '../shared/id-dispatcher';
+import type { CodexBridge, CodexBatch } from '../shared/codex-native-state';
 import type { PiNativeBridge, PiNativeBatch } from '../shared/pi-native-state';
 import type { BrowserViewApi, BrowserViewEvent } from '../shared/browser-view';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
@@ -108,6 +109,23 @@ contextBridge.exposeInMainWorld('wmux', {
       return () => { ipcRenderer.removeListener(IPC_CHANNELS.PI_PREVIEW_ESCAPE, listener); };
     },
   } satisfies PiQuestionPreviewApi,
+  codexNative: {
+    start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_START, id, target, options),
+    attach: id => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ATTACH, id),
+    prompt: (id, generation, text, turn) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn),
+    abort: (id, generation, turn) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ABORT, id, generation, turn),
+    respond: (id, generation, token, answer) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_RESPOND, id, generation, token, answer),
+    models: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_MODELS, id, generation),
+    configure: (id, generation, model, effort) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_CONFIGURE, id, generation, model, effort),
+    threads: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_THREADS, id, generation),
+    switchThread: (id, generation, action, thread) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_SWITCH, id, generation, action, thread),
+    stop: id => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_STOP, id),
+    onEvents: callback => {
+      const handler = (_event: Electron.IpcRendererEvent, batch: CodexBatch) => callback(batch);
+      ipcRenderer.on(IPC_CHANNELS.CODEX_NATIVE_EVENTS, handler);
+      return () => { ipcRenderer.removeListener(IPC_CHANNELS.CODEX_NATIVE_EVENTS, handler); };
+    },
+  } satisfies CodexBridge,
   piNative: {
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),

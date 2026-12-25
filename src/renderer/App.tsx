@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
+import { restoreNativeCodexSessions, subscribeCodexMetadata } from './components/CodexNative/open-codex';
 import { restoreNativePiSessions, subscribePiMetadata } from './components/PiNative/open-pi';
 import { pinBrowserProfile } from './utils/browser-keep-rendering';
 import { startGpuProbe } from './utils/gpu-watchdog';
@@ -210,6 +211,7 @@ async function restoreAutoSaved(t: T, setWidth: SetWidth): Promise<'restored' | 
     if (autoSaved && Array.isArray(autoSaved.workspaces) && autoSaved.workspaces.length > 0) {
       useStore.getState().replaceAllWorkspaces(autoSaved.workspaces, autoSaved.activeIndex, t);
       restoreNativePiSessions();
+      restoreNativeCodexSessions();
       if (autoSaved.sidebarWidth) setWidth(autoSaved.sidebarWidth);
       return 'restored';
     }
@@ -237,6 +239,7 @@ async function restoreNamedSession(t: T, setWidth: SetWidth): Promise<boolean> {
     if (!session) return false;
     useStore.getState().replaceAllWorkspaces(session.workspaces, undefined, t);
     restoreNativePiSessions();
+    restoreNativeCodexSessions();
     if (session.sidebarWidth) setWidth(session.sidebarWidth);
     if (session.terminalPrefs) useStore.getState().setTerminalPrefs(session.terminalPrefs);
     return true;
@@ -767,7 +770,9 @@ export default function App() {
 
   useEffect(() => {
     const bridge = window.wmux?.piNative;
-    if (bridge) return subscribePiMetadata(bridge);
+    const pi = bridge && subscribePiMetadata(bridge);
+    const codex = window.wmux?.codexNative && subscribeCodexMetadata(window.wmux.codexNative);
+    return () => { pi?.(); codex?.(); };
   }, []);
 
   // Remote console (#254): answer main's terminal snapshot / modes requests for
@@ -1561,6 +1566,7 @@ export default function App() {
     const { replaceAllWorkspaces, setTerminalPrefs } = useStore.getState();
     replaceAllWorkspaces(session.workspaces, undefined, t);
     restoreNativePiSessions();
+    restoreNativeCodexSessions();
     if (session.sidebarWidth) setSidebarWidth(session.sidebarWidth);
     if (session.terminalPrefs) setTerminalPrefs(session.terminalPrefs);
   }, [t]);

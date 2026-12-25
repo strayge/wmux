@@ -31,23 +31,23 @@ describe('app quit wiring', () => {
     expect(kill).toBeLessThan(body.indexOf('event.preventDefault()'));
   });
 
-  it('finishes native Pi and conditional browser cleanup on either outcome', () => {
+  it('finishes all native agents and conditional browser cleanup on either outcome', () => {
     const body = willQuit();
-    expect(body).toContain('const nativeShutdown = piNativeHost.stopAll().then(() => piNativeHost.forceAll())');
-    expect(body).toMatch(/Promise\.allSettled\(\[\s*nativeShutdown,\s*\.\.\.\(agentBrowserPending \? \[stopBrowserDrivers\(\)\] : \[\]\),?\s*\]\)\.then\(finish, finish\)/);
+    expect(body).toContain('const nativeShutdown = nativeHosts.map(host => host.stopAll().then(() => host.forceAll()))');
+    expect(body).toMatch(/Promise\.allSettled\(\[\s*\.\.\.nativeShutdown,\s*\.\.\.\(agentBrowserPending \? \[stopBrowserDrivers\(\)\] : \[\]\),?\s*\]\)\.then\(finish, finish\)/);
   });
 
   it('bounds native and overall teardown even when a cleanup promise never returns', () => {
     const body = willQuit();
-    expect(body).toMatch(/const forceNative = setTimeout\(\(\) => \{ void piNativeHost\.forceAll\(\); \}, [^;\n]+\);/);
+    expect(body).toMatch(/const forceNative = setTimeout\(\(\) => \{ for \(const host of nativeHosts\) void host\.forceAll\(\); \}, [^;\n]+\);/);
     expect(body).toMatch(/const forceQuit = setTimeout\(leave, [^;\n]+\);/);
     expect(body).toContain('clearTimeout(forceNative)');
     expect(body).toContain('clearTimeout(forceQuit)');
   });
 
-  it('does not defer an idle process when neither PTYs nor native Pi need draining', () => {
+  it('does not defer an idle process when neither PTYs nor native agents need draining', () => {
     const body = willQuit();
-    expect(body).toContain('const nativePending = piNativeHost.pendingCount > 0');
+    expect(body).toContain('const nativePending = nativeHosts.some(host => host.pendingCount > 0)');
     expect(body).toContain('planQuit({ ptysAtQuit, agentBrowserPending, nativePending, alreadyDeferred: quitDeferred })');
     expect(body).toContain('if (!plan.defer) return;');
   });

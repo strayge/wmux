@@ -33,7 +33,7 @@ vi.mock('electron', () => ({
 }));
 
 import { initPipeBridge } from '../../src/renderer/pipe-bridge';
-import { piNativeHost, registerIpcHandlers } from '../../src/main/ipc-handlers';
+import { piNativeHost, codexNativeHost, registerIpcHandlers } from '../../src/main/ipc-handlers';
 import { IPC_CHANNELS } from '../../src/shared/types';
 
 const WS = 'ws-1' as WorkspaceId;
@@ -81,6 +81,21 @@ describe('desktop IPC ownership', () => {
       await expect(handle(h.event, SURF, {})).rejects.toThrow('Unauthorized');
       h.sender.executeJavaScript.mockImplementation(async () => { h.event.senderFrame = {}; return true; });
       await expect(handle(h.event, SURF, {})).rejects.toThrow('Unauthorized');
+    } finally { start.mockRestore(); delete (globalThis as any).window; }
+  });
+
+  it('requires an actual Codex surface for launch and an owned desktop frame for responses', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    const start = vi.spyOn(codexNativeHost, 'start').mockImplementation(async (_id, _owner, _target, authorize) => { await authorize(); return {} as any; });
+    try {
+      const handle = registeredIpc.handles.get(IPC_CHANNELS.CODEX_NATIVE_START)!;
+      const respond = registeredIpc.handles.get(IPC_CHANNELS.CODEX_NATIVE_RESPOND)!;
+      expect(() => respond({ ...h.event, senderFrame: {} }, SURF, 'g', 'token', { decision: 'allow' })).toThrow('Unauthorized');
+      h.sender.executeJavaScript.mockImplementation(async (script: string) => (0, eval)(script));
+      seed([surface(SURF, { type: 'pi' })]);
+      await expect(handle(h.event, SURF, {})).rejects.toThrow('Unauthorized');
+      seed([surface(SURF, { type: 'codex' })]);
+      await expect(handle(h.event, SURF, { host: 'darwin', cwd: '/tmp' })).resolves.toEqual({});
     } finally { start.mockRestore(); delete (globalThis as any).window; }
   });
 

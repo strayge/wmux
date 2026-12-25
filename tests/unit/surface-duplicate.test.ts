@@ -57,6 +57,20 @@ describe('duplicateSurface', () => {
     expect(dup.colorScheme).toBe('prod');
   });
 
+  it('keeps the native target but never copies the Codex session when duplicating or reopening', () => {
+    const target = { host: 'wsl' as const, distro: 'Ubuntu', cwd: '/repo', user: 'alice' };
+    const source = useStore.getState().addSurface(workspaceId, paneId, 'codex', { codexTarget: target })!;
+    useStore.getState().updateSurface(workspaceId, paneId, source, { codexSessionId: 'old-session' });
+    const duplicate = useStore.getState().duplicateSurface(workspaceId, paneId, source)!;
+    expect(currentLeaf().surfaces.find(s => s.id === duplicate)).toMatchObject({ type: 'codex', codexTarget: target });
+    expect(currentLeaf().surfaces.find(s => s.id === duplicate)?.codexSessionId).toBeUndefined();
+    useStore.getState().closeSurface(workspaceId, paneId, source);
+    const reopened = useStore.getState().reopenClosedSurface(workspaceId, paneId)!;
+    expect(reopened).not.toBe(source);
+    expect(currentLeaf().surfaces.find(s => s.id === reopened)).toMatchObject({ type: 'codex', codexTarget: target });
+    expect(currentLeaf().surfaces.find(s => s.id === reopened)?.codexSessionId).toBeUndefined();
+  });
+
   it('uses the source live directory (currentCwd) when present', () => {
     const srcId = currentLeaf().surfaces[0].id;
     useStore.getState().updateSurface(workspaceId, paneId, srcId, {

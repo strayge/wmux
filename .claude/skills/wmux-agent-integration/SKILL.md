@@ -1,6 +1,6 @@
 ---
 name: wmux-agent-integration
-description: How to add or change wmux's integration with a coding agent (Claude Code, Codex, OpenCode, Kiro, Grok, omp, Pi, agy, Qwen, Hermes) - consent, launch-local resources, instruction blocks, hooks, Native Pi RPC and session restore. Use when editing src/main/*-context.ts, *-resume.ts, *-pane-integration.ts, pi-native-*.ts, agent-integration*.ts, agent preferences, codex-launcher.ts, src/cli/wmux-hook.ts, resources/opencode-plugin or resources/pi-extension, or adding an agent.
+description: How to add or change wmux's integration with a coding agent (Claude Code, Codex, OpenCode, Kiro, Grok, omp, Pi, agy, Qwen, Hermes) - consent, launch-local resources, instruction blocks, hooks, Native Pi RPC, Native Codex app-server and session restore. Use when editing src/main/*-context.ts, *-resume.ts, *-pane-integration.ts, pi-native-*.ts, codex-native-*.ts, native-host.ts, agent-integration*.ts, agent preferences, codex-launcher.ts, src/cli/wmux-hook.ts, resources/opencode-plugin or resources/pi-extension, or adding an agent.
 ---
 
 # wmux agent integrations
@@ -52,6 +52,12 @@ Rules every provider follows:
 - **Late reports.** Reports from a previous session can land after a release. If your agent can do this, gate on a sequence number as `PiSeqGate` does.
 - **Never substitute a new conversation for a missing one.** Check each provider's pruning rules. On macOS `pruneRestoredPiSessions` retains Terminal Pi's requested session through PTY creation so a missing or empty file causes an explicit refusal, not an unintended new session.
 - **Respect the user's launcher.** A launcher already in the pane's startup commands keeps its args, and one that means something else (`--no-session`) is left alone. See `mergePiResume`.
+
+## Native agents are not terminal sessions
+
+Share process supervision (`native-host.ts`, `native-launch.ts`, `native-target.ts`) and renderer attachment, presentation and composer (`NativeAgent/`). Launch only on explicit actions or exact saved-session hydration. Mounts attach read-only. Keep raw protocol objects in main and grant the same authenticated wmux CLI environment as Native Pi, including in the selected WSL distro. Never reuse credentials from the parent shell.
+
+Native Codex uses one installed `codex app-server` stdio child per `codex` surface. Preserve effective CLI sandbox, approvals and reviewer; never inject terminal `--yolo` settings. Use the observed `thread.id` and pinned folder, not the latest rollout. An unused thread ID is not a restore handle. Treat `item/tool/requestUserInput` and approval requests as separate from terminal answers. Claim only the exact live request and never replay a response. Exercise `codex-native-*` tests and an isolated CLI with synthetic local responses before changing wire behavior.
 
 ## Native Pi is not a terminal session
 
