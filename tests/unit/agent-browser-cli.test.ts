@@ -114,7 +114,7 @@ describe('resolveAgentBrowserBinary', () => {
     '/opt/homebrew/lib/node_modules/agent-browser/node_modules/@agent-browser/cli-darwin-arm64/bin/agent-browser',
     '/opt/homebrew/bin/agent-browser',
   ])('finds %s without a shell-provided PATH', (binary) => {
-    expect(resolveAgentBrowserBinary({ env: {}, platform: 'darwin', arch: 'arm64', exists: existsIn([binary]) })).toBe(binary);
+    expect(norm(resolveAgentBrowserBinary({ env: {}, platform: 'darwin', arch: 'arm64', exists: existsIn([binary]) }))).toBe(binary);
   });
 
   it('refuses relative configured paths on Darwin without falling back to Homebrew', () => {

@@ -124,8 +124,11 @@ describe('isolated Native Pi previews', () => {
     expect(initial.preventDefault).toHaveBeenCalledOnce();
     const source = readFileSync('src/main/index.ts', 'utf8');
     const hook = source.slice(source.indexOf("app.on('web-contents-created'"), source.indexOf('// Lifecycle truth'));
-    expect(hook.indexOf('piQuestionPreviews.isCreating(contents)')).toBeLessThan(hook.indexOf('browserViews.isCreating(contents)'));
-    expect(hook).toContain("contents.on('will-navigate', event => event.preventDefault());\n      return;");
+    const preview = hook.indexOf('piQuestionPreviews.isCreating(contents)');
+    const browser = hook.indexOf('browserViews.isCreating(contents)');
+    expect(preview).toBeGreaterThanOrEqual(0);
+    expect(preview).toBeLessThan(browser);
+    expect(hook.slice(preview, browser)).toMatch(/contents\.on\('will-navigate', event => event\.preventDefault\(\)\);\s+return;/);
   });
 
   it('clips the native viewport, compensates iframe offset and zoom, and preserves hidden state', async () => {

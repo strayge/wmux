@@ -76,7 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const key of ['WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME']) {
+  for (const key of ['WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME', 'USERPROFILE']) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
   }
@@ -113,7 +113,8 @@ describe('#231 pi extension: activation', () => {
   it('finds a bridge installed after the pane launched in the default Pi profile', async () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-default-'));
     try {
-      await extensionWith({ HOME: home, PI_CODING_AGENT_DIR: undefined, WMUX_PI_STATUS: '1' });
+      await extensionWith({ HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: undefined, WMUX_PI_STATUS: '1' });
+      expect(os.homedir()).toBe(home);
       const factory = (await load()).default;
       delete factory.config;
       const before = fakePi(); factory(before.api);

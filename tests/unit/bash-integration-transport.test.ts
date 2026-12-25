@@ -178,7 +178,7 @@ async function gitBashSession(login: boolean, commands: string[]): Promise<{ out
     socket.on('data', (d) => {
       buf += d.toString();
       if (buf.includes('\n')) {
-        lines.push(buf.trim().replace(/^auth \S+ /, ''));
+        lines.push(buf.trim());
         socket.end('ok\n');
       }
     });
@@ -207,7 +207,7 @@ async function gitBashSession(login: boolean, commands: string[]): Promise<{ out
     });
     // The reports are backgrounded node processes; give the last ones time.
     const deadline = Date.now() + 15_000;
-    while (Date.now() < deadline && !lines.some((l) => l.startsWith(`report_pwd surf-gitbash ${target}`))) {
+    while (Date.now() < deadline && !lines.some(l => l.endsWith(` idle ${target}`))) {
       await new Promise((r) => setTimeout(r, 100));
     }
     await new Promise((r) => setTimeout(r, 1500));
@@ -222,9 +222,9 @@ async function gitBashSession(login: boolean, commands: string[]): Promise<{ out
 describe.skipIf(!hasGitBash)('a Git Bash pane reports a cwd wmux can restore (#427)', () => {
   it('reports the cwd after `cd` as a Windows path, through the pipe', async () => {
     const { lines } = await gitBashSession(true, []);
-    expect(lines).toContain('report_pwd surf-gitbash <target>');
+    expect(lines).toContainEqual(expect.stringMatching(/^auth tok report_shell_state surf-gitbash seq=\d+ idle <target>$/));
     // Never the MSYS spelling, which isPosixPath reads as a WSL path.
-    expect(lines.filter((l) => /^report_pwd surf-gitbash \//.test(l))).toEqual([]);
+    expect(lines.filter(l => / (?:idle|interrupted) \//.test(l))).toEqual([]);
   }, 60_000);
 
   it('reads the login files for a login pane, ~/.bashrc otherwise, and clears its own variables', async () => {
@@ -241,9 +241,10 @@ describe.skipIf(!hasGitBash)('a Git Bash pane reports a cwd wmux can restore (#4
 
   it('reports "running" once per command line, not once per simple command', async () => {
     const { lines } = await gitBashSession(false, ['true; true; true']);
-    const running = lines.filter((l) => / running$/.test(l)).length;
-    const idle = lines.filter((l) => / idle$/.test(l)).length;
-    // One per command line typed (cd, the loop, exit), never more than the prompts.
+    const running = lines.filter(l => /^auth tok report_shell_state surf-gitbash seq=\d+ running$/.test(l)).length;
+    const idle = lines.filter(l => /^auth tok report_shell_state surf-gitbash seq=\d+ idle <target>$/.test(l)).length;
+    // One per command line typed (cd, the compound command, exit), never per simple command.
+    expect(running).toBeGreaterThanOrEqual(2);
     expect(running).toBeLessThanOrEqual(3);
     expect(idle).toBeGreaterThanOrEqual(2);
   }, 60_000);
