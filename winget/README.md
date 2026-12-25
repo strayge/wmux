@@ -46,6 +46,7 @@ Compute the installer hash from the release zip:
 
 ## Ongoing releases
 
-After the bootstrap PR merges, `.github/workflows/winget.yml` opens a winget-pkgs
-PR automatically on every published GitHub release (requires the one-time
-`WINGET_TOKEN` secret + a winget-pkgs fork — see the workflow header).
+`.github/workflows/winget.yml` only runs its publish job in `amirlehmam/wmux`,
+not in forks. It requires a bootstrapped package, a winget-pkgs fork and
+`WINGET_TOKEN`. A release created with GitHub Actions’ `GITHUB_TOKEN` does not
+trigger this workflow. Check for an actual winget-pkgs PR before assuming an update.
