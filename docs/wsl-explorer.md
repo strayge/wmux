@@ -73,8 +73,9 @@ inside the distro does it:
 
 wmux sets `WMUX_BASH_SCRIPT` in every WSL pane it opens, already translated to its
 `/mnt/...` path, so the line keeps working when wmux moves or updates. The
-integration reports through Windows `node.exe` (the runtime wmux found for its own
-CLI), so nothing has to be installed in the distro. With it, a `cd` in the pane is
+integration reports through the selected Windows JS runtime via WSL interop
+(`node.exe`, or wmux's Electron binary in Node mode), so nothing has to be
+installed in the distro. With it, a `cd` in the pane is
 saved and a restored WSL pane starts there, which is also where `claude --resume`
 looks for its session.
 
@@ -111,8 +112,10 @@ Each hook command looks like this:
 ```
 
 Outside a wmux WSL pane it does nothing. Inside one, `wmux-hook-wsl.sh` runs wmux's hook
-script with Windows `node.exe` through WSL interop, as the bash integration does for its
-reports, so nothing has to be installed in the distro. The command names no install path,
+script with the pane's selected Windows JS runtime (`WMUX_WSL_NODE`) through WSL
+interop, as the bash integration does for its reports. When that runtime is wmux's
+Electron binary, the helper enables `ELECTRON_RUN_AS_NODE=1`. Nothing has to be
+installed in the distro. The command names no install path,
 so it keeps working when wmux moves or updates.
 
 If you added wmux hooks by hand, review their ownership state in Settings → Agents.

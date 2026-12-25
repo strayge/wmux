@@ -139,7 +139,7 @@ Keeping terminal output across restarts is also opt-in, under **Settings → Ter
 
 The optional Remote Console shows agent activity and mirrors terminal panes in a phone browser. Send text, use the key bar, or answer a choice an agent is waiting on.
 
-Turn it on in **Settings → Remote**, reach it through Tailscale or an SSH tunnel, then pair your phone. It is off by default and listens on loopback only. The settings page has the connection steps and lets you revoke a device.
+Remote Console is off by default. Turn it on in **Settings → Remote**. It listens on loopback by default; use Tailscale or an SSH tunnel, then pair your phone. You can also bind to the LAN, but plain HTTP is viewer-only unless you explicitly allow insecure control. The settings page has the connection steps and lets you revoke a device.
 
 ## Bring your own agents
 

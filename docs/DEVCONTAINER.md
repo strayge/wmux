@@ -9,7 +9,8 @@ never leaves "Running", and `wmux agent spawn` cannot reach the app at all.
 
 This guide sets up a path from the container to that pipe. It needs no extra
 feature, no vendor tooling and no code you have to write: one binary, one
-long-running command, and two environment variables.
+long-running command, and two transport environment variables. Per-pane reporting
+also needs the live host pane's identity; see [Verify](#6-verify).
 
 ## How it fits together
 
@@ -120,13 +121,15 @@ On WSL too old to answer, `--wsl` also refuses rather than assuming NAT, and
 
 ### 3. Read the instance token
 
-On Windows, or in any WSL2 shell that can reach the pipe:
+Run this on Windows, or in a wmux-created WSL2 pane with its injected token:
 
 ```bash
 wmux token
 ```
 
-This is the running instance's pipe token. It changes when wmux restarts.
+`wmux token` reads its environment or the local instance's `pipe-token` file;
+it does not fetch a token from the pipe or bridge. An arbitrary WSL2 shell may
+have neither. The token changes when wmux restarts.
 
 ### 4. Point the container at the bridge
 
@@ -182,7 +185,9 @@ printf 'wmux() { node "$WMUX_CLI" "$@"; }\nexport -f wmux\n' >> ~/.bashrc
 ```
 
 Copying instead of mounting works equally well and survives the host path
-moving; mounting keeps the container in step when wmux updates.
+moving; mounting keeps the container in step when wmux updates. For optional
+`wmux opencode-tui` installation/removal, also mount or copy
+`resources/opencode-plugin/` to `/opt/wmux/opencode-plugin/`, beside `cli/`.
 
 ### 6. Verify
 
@@ -191,9 +196,24 @@ wmux ping           # → pong
 wmux list-workspaces
 ```
 
-`pong` means all three hops are up. A hang or `ECONNREFUSED` means the bridge
-is not listening or `host.docker.internal` does not resolve; `unauthorized`
-means the token is stale — wmux was restarted, so re-read `wmux token`.
+`pong` checks transport only; `list-workspaces` also checks authentication.
+A hang or `ECONNREFUSED` means the bridge is not listening or
+`host.docker.internal` does not resolve; `unauthorized` means the token is
+missing or stale — re-read it on Windows or in an injected WSL pane.
+
+Transport and token alone do not identify a pane. For each container attachment,
+pass that live host pane's `WMUX_SURFACE_ID` explicitly, for example from that
+wmux host pane:
+
+```bash
+docker exec -it -e WMUX=1 -e WMUX_SURFACE_ID="$WMUX_SURFACE_ID" <container> bash
+```
+
+Never put one shared surface ID in `devcontainer.json` or an image: different
+attached panes need their own IDs. Before enabling shell integration or agent
+reports in the container, run `wmux current-workspace` there and verify it names
+the attaching host pane's workspace. A missing/stale ID is an error; if the
+workspace is wrong, correct the ID before reporting. Repeat after reattachment.
 
 ## Unix socket instead of a port
 
@@ -269,7 +289,8 @@ through 9P instead is not covered, and this has not been tried on one.
 
 ## What now works
 
-Once configured, CLI, shell integration and agent-hook requests share the same transport:
+Once configured and the per-pane identity verified above, CLI, shell integration
+and agent-hook requests share the same transport:
 
 | In the container | Reaches wmux via |
 |---|---|
@@ -344,22 +365,24 @@ A restored pane is a fresh WSL shell on the Windows host. It has no idea it
 used to be inside a container, so by default it comes back as a plain WSL
 prompt and the container session is gone.
 
-`report_startup_command` is how a shell says how to bring itself back. Report
-it once, from inside the container, and wmux stores it on that surface and
+`report_startup_command` is how a shell says how to bring itself back. First run
+`wmux current-workspace` inside the container and verify the live host pane's
+workspace, as above. Then report it once; wmux stores it on that surface and
 replays it into the pane it restores:
 
 ```bash
 _wmux_report "report_startup_command ${WMUX_SURFACE_ID} cd '/home/me/project' && ./relaunch.sh"
 ```
 
-Or from anywhere with a CLI:
+Or with the CLI from the same verified attachment:
 
 ```bash
 wmux raw-v1 "report_startup_command $WMUX_SURFACE_ID cd '/home/me/project' && ./relaunch.sh"
 ```
 
-It is stored per surface, so two containers sharing one pane restore to two
-different containers. Sending it with no command clears it.
+It is stored per surface: separate attached terminal tabs need separate surface
+IDs and commands; reports using one shared ID overwrite each other. Sending it
+with no command clears it.
 
 > **The command must be cwd-independent.** This is a hard requirement, not a
 > precaution.
