@@ -257,8 +257,11 @@ export class CodexItems {
       ...(args ? { args } : {}),
     });
     switch (raw.type) {
-      case 'userMessage':
-        message = { role: 'user', content: output(raw.content, ['text']) }; break;
+      case 'userMessage': {
+        // A screenshot-only turn must stay visible without exposing provider URLs or local paths.
+        const imageCount = array(raw.content).filter(part => object(part)?.type === 'image' || object(part)?.type === 'localImage').length;
+        message = { role: 'user', content: output(raw.content, ['text']), ...(imageCount && { imageCount }) }; break;
+      }
       case 'agentMessage': case 'plan':
         message = { role: 'assistant', content: text(raw.text) ?? '' }; break;
       case 'reasoning':

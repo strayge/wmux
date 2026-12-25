@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { NativeStart, NativeTarget } from '../shared/native-agent';
 import { blocksCodexTurn, reduceCodexEvent, type CodexAnswer, type CodexEvent, type CodexModel, type CodexProjection, type CodexSnapshot, type CodexStartOptions, type CodexThread } from '../shared/codex-native-state';
-import { NativeHost, NativeJsonl, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
+import { NativeHost, NativeJsonl, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
 import { forceNative, parseNativeLinuxRoot, spawnNative, type NativeInvocation } from './native-launch';
 import { resolveNativeTarget } from './native-target';
 import { bindCodexSurface, codexInvocation } from './codex-native-launch';
@@ -15,7 +15,7 @@ type RequestId = string | number;
 const object = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 const requestId = (v: unknown): v is RequestId => typeof v === 'string' || Number.isSafeInteger(v);
 const empty = (): CodexProjection => ({ entries: [], requests: [], subagents: [] });
-type Pending = { resolve(value: Json): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
+type Pending = { resolve(value: Json): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout>; history?: 'codex' };
 type Incoming = NonNullable<ReturnType<typeof codexRequest>> & {
   claimed?: boolean; sent?: boolean; review?: { method: string; params: Json; current: () => boolean };
 };
@@ -36,7 +36,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   constructor(deps: Deps) { super(deps, 'Codex'); }
   protected empty = empty;
   protected parseRoot = parseNativeLinuxRoot;
-  protected parser(r: Runtime): NativeJsonl { return new NativeJsonl(record => this.receive(r, record)); }
+  protected parser(r: Runtime): NativeJsonl { return new NativeJsonl(record => this.receive(r, record), r.pending); }
   protected clear(r: Runtime): void { r.incoming.clear(); r.children.clear(); }
   protected closed(r: Runtime): void { this.clear(r); }
   protected phase(r: Runtime): void {
@@ -122,7 +122,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     if (r.pending.size >= 64) return Promise.reject(new Error('Too many pending Codex requests'));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { r.pending.delete(id); reject(new Error(`Codex ${method} deadline; delivery unknown`)); }, ms);
-      r.pending.set(id, { resolve, reject, timer });
+      r.pending.set(id, { resolve, reject, timer, history: method === 'thread/turns/list' || method === 'thread/items/list' ? 'codex' : undefined });
       void this.send(r, { id, method, params }, () => {
         if (!r.pending.has(id)) return false;
         if (method !== 'turn/interrupt' && !this.currentLive(r)) this.checkStarting(r);
@@ -287,16 +287,20 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
     }
   }
-  async prompt(id: string, owner: NativeOwner, generation: string, text: string, expectedTurnId?: string): Promise<void> {
+  async prompt(id: string, owner: NativeOwner, generation: string, text: string, expectedTurnId?: string, pngs?: Uint8Array[]): Promise<void> {
     const r = this.live(id, owner, generation);
-    if (typeof text !== 'string' || !text.trim() || text.length > 1000000) throw new Error('Invalid Codex prompt');
+    if (typeof text !== 'string' || (!text.trim() && pngs === undefined) || text.length > 1000000) throw new Error('Invalid Codex prompt');
     const check = () => {
       if (expectedTurnId !== r.snapshot.projection.turnId || r.switching || r.interrupting) throw new Error('Stale Codex turn');
     };
     check();
     if (r.sending) throw new Error('Codex prompt already pending');
+    const input = [
+      ...(text.trim() ? [{ type: 'text', text, text_elements: [] }] : []),
+      ...promptScreenshots(pngs).map(data => ({ type: 'image', url: `data:image/png;base64,${data}` })),
+    ];
     r.sending = true;
-    const params = { threadId: r.snapshot.projection.threadId, input: [{ type: 'text', text, text_elements: [] }] };
+    const params = { threadId: r.snapshot.projection.threadId, input };
     try {
       if (expectedTurnId) {
         const data = await this.call(r, 'turn/steer', { ...params, expectedTurnId }, undefined, check);

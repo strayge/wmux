@@ -393,7 +393,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_START, (e, id: string, target: NativeStart, options?: CodexStartOptions) =>
     codexNativeHost.start(id, nativeOwner(e, id), target, authorizeNative(e, id, 'codex', target), options));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ATTACH, (e, id) => codexNativeHost.attachIfPresent(id, nativeOwner(e, id)));
-  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_PROMPT, (e, id, gen, text, turn) => codexNativeHost.prompt(id, nativeOwner(e, id, true), gen, text, turn));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_PROMPT, (e, id, gen, text, turn, pngs) => codexNativeHost.prompt(id, nativeOwner(e, id, true), gen, text, turn, pngs));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ABORT, (e, id, gen, turn) => codexNativeHost.abort(id, nativeOwner(e, id), gen, turn));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_RESPOND, (e, id, gen, token, answer) => codexNativeHost.respond(id, nativeOwner(e, id, true), gen, token, answer));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_MODELS, (e, id, gen) => codexNativeHost.models(id, nativeOwner(e, id), gen));
@@ -404,7 +404,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (e, id: string, target: PiNativeStart, options?: PiNativeStartOptions) =>
     piNativeHost.start(id, nativeOwner(e, id), target, authorizeNative(e, id, 'pi', target), options));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ATTACH, (e, id: string) => piNativeHost.attachIfPresent(id, nativeOwner(e, id)));
-  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string) => piNativeHost.prompt(id, nativeOwner(e, id), text));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string, screenshots) => piNativeHost.prompt(id, nativeOwner(e, id, true), text, screenshots));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, (e, id: string, generation: string, conversation: string, answers) =>
     piNativeHost.answerQuestions(id, nativeOwner(e, id), generation, conversation, answers));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));

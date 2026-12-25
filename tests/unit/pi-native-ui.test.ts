@@ -380,6 +380,18 @@ describe('native Pi surface', () => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(raw);
     } finally { highlight.mockRestore(); }
   });
+  it.each(['handled', 'rejected'])('keeps the reply to a Pi command that changes branches before it is %s', async result => {
+    let finish!: () => void;
+    vi.mocked(rpc.bridge.prompt).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => result === 'handled' ? resolve('handled') : reject(Error('Command rejected'));
+    }));
+    await mount(); await draft('/new'); await click('Send');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
+    await act(async () => finish());
+    expect(container.querySelector('textarea')?.value).toBe(result === 'handled' ? '' : '/new');
+    expect(container.textContent).toContain(result === 'handled' ? 'Accepted: handled' : 'Command rejected');
+  });
+
   it('sends steering, handles acceptance/rejection without losing draft, aborts not stops, selects models', async () => {
     await mount(); await draft('steer'); await click('Send');
     expect(rpc.bridge.prompt).toHaveBeenCalledWith('surf-pi', 'steer'); expect(container.textContent).toContain('Accepted: queued');

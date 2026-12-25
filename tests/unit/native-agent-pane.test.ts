@@ -42,6 +42,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove();
+  vi.unstubAllGlobals();
   disposePiPresentation(id); disposePiPresentation('surf-shared-pi');
 });
 const mount = async (visible = true) => act(async () => root.render(React.createElement(NativePane, { surface, visible })));
@@ -89,6 +90,84 @@ describe('shared native conversation pane', () => {
     expect(request.closest('.pi-native__auxiliary')).toBeNull();
     expect(request.compareDocumentPosition(container.querySelector('.pi-native__composer')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pi.dialog).not.toHaveBeenCalled(); expect(pi.answerQuestions).not.toHaveBeenCalled();
+  });
+
+  describe('clipboard screenshots', () => {
+    const shot = (bytes = 'PNG') => new File([bytes], 'image.png', { type: 'image/png' });
+    const paste = (...items: (File | string)[]) => {
+      const event = new Event('paste', { bubbles: true, cancelable: true });
+      const files = items.filter(item => item instanceof File);
+      Object.defineProperty(event, 'clipboardData', { value: { files, getData: () => items.find(item => typeof item === 'string') ?? '' } });
+      container.querySelector('textarea')!.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const previews = () => [...container.querySelectorAll<HTMLImageElement>('.native-screenshot img')];
+    beforeEach(() => {
+      vi.stubGlobal('URL', class extends URL {
+        static createObjectURL = vi.fn(() => 'blob:preview');
+        static revokeObjectURL = vi.fn();
+      });
+    });
+
+    it('lets the editor paste text normally and sends only the remaining screenshot to Pi without a caption', async () => {
+      const piId = 'surf-shared-pi' as SurfaceId;
+      await act(async () => root.render(React.createElement(NativePane, { surface: { id: piId, type: 'pi' } })));
+      expect(paste('text')).toBe(false);
+      expect(paste('cells', shot())).toBe(false);
+      act(() => { expect(paste(shot('one'), shot('two'))).toBe(true); });
+      expect(previews().map(img => img.alt)).toEqual(['Screenshot 1', 'Screenshot 2']);
+      expect(pi.prompt).not.toHaveBeenCalled();
+      act(() => container.querySelector<HTMLButtonElement>('[aria-label="Remove screenshot 1"]')!.click());
+      expect(document.activeElement).toBe(container.querySelector('textarea'));
+      await act(async () => { enter(); });
+      expect(pi.prompt).toHaveBeenCalledExactlyOnceWith(piId, '', {
+        generation: 'pi-generation', conversation: 'pi-generation', pngs: [new Uint8Array([116, 119, 111])],
+      });
+      expect(previews()).toHaveLength(0);
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(vi.mocked(URL.createObjectURL).mock.calls.length);
+    });
+
+    it('keeps unsent screenshots across remount and rejection and removes only those acknowledged by Codex', async () => {
+      await mount(); await draft('inspect');
+      act(() => { paste(shot()); });
+      await act(async () => root.render(null)); await mount();
+      expect(previews()).toHaveLength(1);
+      vi.mocked(bridge.prompt).mockRejectedValueOnce(Error('Rejected'));
+      await act(async () => { enter(); });
+      expect(previews()).toHaveLength(1);
+      expect(container.querySelector('textarea')?.value).toBe('inspect');
+      let finish!: () => void;
+      vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await act(async () => { emit({ type: 'state', patch: { turnId: 'steer' } }); });
+      await act(async () => { enter(); enter(); });
+      expect(bridge.prompt).toHaveBeenCalledTimes(2);
+      expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'inspect', 'steer', [new Uint8Array([80, 78, 71])]);
+      act(() => { paste(shot('next')); }); await draft('later');
+      await act(async () => finish());
+      expect(previews()).toHaveLength(1);
+      expect(container.querySelector('textarea')?.value).toBe('later');
+      await act(async () => emit({ type: 'state', patch: { threadId: 'replacement' } }));
+      expect(previews()).toHaveLength(0);
+    });
+
+    it('does not send a caption alone or deliver a delayed read to a different conversation', async () => {
+      await mount(); await draft('look');
+      const file = shot();
+      let finish!: (value: ArrayBuffer) => void;
+      vi.spyOn(file, 'arrayBuffer').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+      act(() => { paste(file); enter(); });
+      await act(async () => emit({ type: 'state', patch: { threadId: 'new-thread' } }));
+      await act(async () => finish(new ArrayBuffer(3)));
+      expect(bridge.prompt).not.toHaveBeenCalled();
+      expect(previews()).toHaveLength(0);
+    });
+
+    it('rejects an oversized paste as a whole without replacing earlier attachments', async () => {
+      await mount();
+      act(() => { paste(shot()); paste(shot(), shot(), shot(), shot()); });
+      expect(previews()).toHaveLength(1);
+      expect(container.textContent).toContain('8 MiB');
+    });
   });
 
   it('submits idle prompts and deliberately steers only the observed active turn', async () => {

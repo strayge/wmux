@@ -1166,6 +1166,36 @@ describe('native Pi host lifetime', () => {
     await f.host.stopAll(); expect(f.force).toHaveBeenCalledTimes(1);
     expect(f.ledger.remove).toHaveBeenCalledWith(123);
   });
+  it('sends PNGs through the observed conversation, including image-only prompts and queued steering', async () => {
+    const f = fixture(); const { generation } = await f.host.start('s', owner, target, async () => {});
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const screenshots = { generation, conversation: generation, pngs: [Buffer.from(data, 'base64')] };
+    await expect(f.host.prompt('s', owner, '', { ...screenshots, generation: 'old' })).rejects.toThrow(/Stale/);
+    await expect(f.host.prompt('s', owner, 'caption', { ...screenshots, conversation: 'old' })).rejects.toThrow(/Stale/);
+    f.rpcData.set('prompt', { disposition: 'queued' });
+    expect(await f.host.prompt('s', owner, '', screenshots)).toBe('queued');
+    expect(f.sent.filter(m => m.type === 'prompt')).toEqual([expect.objectContaining({
+      message: '', streamingBehavior: 'steer', images: [{ type: 'image', data, mimeType: 'image/png' }],
+    })]);
+    await f.host.stopAll();
+  });
+
+  it('rechecks the Pi branch before writing queued screenshots', async () => {
+    const f = fixture(); const { generation } = await f.host.start('s', owner, target, async () => {});
+    const bind = (statusText: string) => f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText });
+    bind('11111111-2222-4333-8444-555555555555');
+    f.holdNextWrite('get_available_models');
+    f.rpcData.set('get_available_models', { models: [] });
+    const models = f.host.models('s', owner); await f.held;
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const pending = f.host.prompt('s', owner, 'caption', { generation, conversation: generation, pngs: [png] });
+    bind('11111111-2222-4333-8444-666666666666');
+    f.releaseWrite(); await models;
+    await expect(pending).rejects.toThrow(/Stale Pi conversation/);
+    expect(f.sent.some(m => m.type === 'prompt')).toBe(false);
+    await f.host.stopAll();
+  });
+
   it('correlates out-of-order replies and sends every prompt through atomic steer semantics', async () => {
     const f = fixture(); await f.host.start('surf-1', owner, target, async () => {});
     f.manual();

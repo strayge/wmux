@@ -225,6 +225,15 @@ describe('Codex chronological history hydration', () => {
     }
   });
 
+  it('counts inline screenshots separately from the text budget, with a combined history cap', async () => {
+    const url = `data:image/png;base64,${'A'.repeat(4 * 1024 * 1024)}`;
+    const images = (count: number) => fixture({ 'thread/turns/list': () => page([turn('shots', { items: [
+      { id: 'shots', type: 'userMessage', content: Array(count).fill({ type: 'image', url }) },
+    ] })]) });
+    expect((await openCodexThread(images(10).call, target, 'resume', ID)).turns).toHaveLength(1);
+    await expect(openCodexThread(images(32).call, target, 'resume', ID)).rejects.toThrow('size limit');
+  });
+
   it('bounds item pages and oversized history', async () => {
     let count = 0;
     const { call } = fixture({

@@ -62,6 +62,7 @@ export interface PiQuestionsPresentation {
 }
 export interface PiPresentation {
   draft: string;
+  screenshots?: File[];
   questions?: PiQuestionsPresentation;
   subagents?: {
     generation: string;

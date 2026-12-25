@@ -112,7 +112,7 @@ contextBridge.exposeInMainWorld('wmux', {
   codexNative: {
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ATTACH, id),
-    prompt: (id, generation, text, turn) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn),
+    prompt: (id, generation, text, turn, pngs) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn, pngs),
     abort: (id, generation, turn) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ABORT, id, generation, turn),
     respond: (id, generation, token, answer) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_RESPOND, id, generation, token, answer),
     models: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_MODELS, id, generation),
@@ -129,7 +129,7 @@ contextBridge.exposeInMainWorld('wmux', {
   piNative: {
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),
-    prompt: (id, text) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text),
+    prompt: (id, text, screenshots) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text, screenshots),
     answerQuestions: (id, generation, conversation, answers) =>
       ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, id, generation, conversation, answers),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),

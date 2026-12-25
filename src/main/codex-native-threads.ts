@@ -1,7 +1,7 @@
 /** Codex app-server 0.180.0 only. Metadata/continuations never start a turn or override CLI permissions. */
 import { realpath } from 'fs/promises';
 import { posix, win32 } from 'path';
-import type { NativeTarget } from '../shared/native-agent';
+import { MAX_NATIVE_HISTORY_BYTES, type NativeTarget } from '../shared/native-agent';
 import type { CodexModel, CodexProjection, CodexThread } from '../shared/codex-native-state';
 
 export type CodexCall = (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -42,7 +42,7 @@ async function checkedThread(response: RecordValue, target: NativeTarget, cwd: s
   return thread;
 }
 
-interface Budget { pages: number; records: number; bytes: number }
+interface Budget { pages: number; records: number; bytes: number; imageBytes: number }
 async function* pages(call: CodexCall, method: string, params: RecordValue, budget: Budget, maxPages = 200): AsyncGenerator<RecordValue[]> {
   let cursor: string | undefined;
   const seen = new Set<string>();
@@ -51,8 +51,17 @@ async function* pages(call: CodexCall, method: string, params: RecordValue, budg
     const response = await call(method, { ...params, limit: 100, ...(cursor ? { cursor } : {}) });
     if (!Array.isArray(response.data)) throw new Error('Invalid Codex page');
     budget.records += response.data.length;
-    budget.bytes += Buffer.byteLength(JSON.stringify(response.data));
-    if (budget.records > 50_000 || budget.bytes > 32 * 1024 * 1024) throw new Error('Codex history exceeds the size limit');
+    // Keep the existing text budget. Only inline image bytes get the extra history allowance.
+    budget.bytes += Buffer.byteLength(JSON.stringify(response.data, function (key, value) {
+      if (key === 'url' && this.type === 'image' && typeof value === 'string' && value.startsWith('data:image/')) {
+        budget.imageBytes += Buffer.byteLength(value);
+        return '';
+      }
+      return value;
+    }));
+    if (budget.records > 50_000 || budget.bytes > 32 * 1024 * 1024 || budget.bytes + budget.imageBytes > MAX_NATIVE_HISTORY_BYTES) {
+      throw new Error('Codex history exceeds the size limit');
+    }
     yield response.data.map(record);
     if (response.nextCursor === null) return;
     if (!text(response.nextCursor) || seen.has(response.nextCursor)) throw new Error('Invalid Codex pagination cursor');
@@ -61,7 +70,7 @@ async function* pages(call: CodexCall, method: string, params: RecordValue, budg
   }
   throw new Error('Codex history exceeds the page limit');
 }
-const budget = (): Budget => ({ pages: 0, records: 0, bytes: 0 });
+const budget = (): Budget => ({ pages: 0, records: 0, bytes: 0, imageBytes: 0 });
 
 async function history(call: CodexCall, id: string): Promise<unknown[]> {
   const limits = budget();

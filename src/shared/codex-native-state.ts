@@ -33,7 +33,7 @@ export type CodexBatch = NativeBatch<CodexEvent>;
 export interface CodexStartOptions { sessionId?: string; restart?: boolean }
 export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatch> {
   start(id: string, target: NativeStart, options?: CodexStartOptions): Promise<CodexSnapshot>;
-  prompt(id: string, generation: string, text: string, expectedTurnId?: string): Promise<void>;
+  prompt(id: string, generation: string, text: string, expectedTurnId?: string, pngs?: Uint8Array[]): Promise<void>;
   abort(id: string, generation: string, turnId: string): Promise<void>;
   respond(id: string, generation: string, token: string, answer: CodexAnswer): Promise<void>;
   models(id: string, generation: string): Promise<CodexModel[]>;

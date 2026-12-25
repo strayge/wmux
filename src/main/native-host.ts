@@ -2,7 +2,7 @@
 import { TextDecoder } from 'util';
 import { win32, posix } from 'path';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
-import type { NativeBatch, NativeLaunchContext, NativeSnapshot, NativeStart, NativeTarget } from '../shared/native-agent';
+import { MAX_NATIVE_HISTORY_BYTES, MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES, type NativeBatch, type NativeLaunchContext, type NativeSnapshot, type NativeStart, type NativeTarget } from '../shared/native-agent';
 import { isWslDistroName } from '../shared/wsl-distro';
 import type { ReportAgentParams } from './agent-state';
 import { stopNative, type NativeInvocation, type NativeLinuxRoot } from './native-launch';
@@ -28,24 +28,59 @@ export interface NativeHostDeps<E> {
   requestMs?: number;
 }
 
+/** Only bounded PNG bytes cross the prompt bridge, never renderer-chosen paths or URLs. */
+export function promptScreenshots(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.length || value.length > MAX_SCREENSHOTS) throw new Error('Invalid screenshots');
+  let total = 0;
+  const images: string[] = [];
+  for (const bytes of value) {
+    if (!(bytes instanceof Uint8Array)) throw new Error('Invalid screenshot bytes');
+    total += bytes.byteLength;
+    if (total > MAX_SCREENSHOT_BYTES) throw new Error('Screenshots too large');
+    const png = Buffer.from(bytes);
+    if (png.length < 45 || png.toString('hex', 0, 16) !== '89504e470d0a1a0a0000000d49484452'
+      || png.toString('hex', png.length - 12) !== '0000000049454e44ae426082') throw new Error('Invalid screenshot PNG');
+    const width = png.readUInt32BE(16), height = png.readUInt32BE(20);
+    if (!width || !height || width * height > 40_000_000) throw new Error('Invalid screenshot dimensions');
+    images.push(png.toString('base64'));
+  }
+  return images;
+}
+
 /** Fatal UTF-8 decoding and LF-only framing, including split multibyte characters. */
 export class NativeJsonl {
   private decoder = new TextDecoder('utf-8', { fatal: true });
   private buffer = '';
-  constructor(private accept: (record: Record<string, unknown>) => void) {}
+  private size = 0;
+  constructor(private accept: (record: Record<string, unknown>) => void,
+    private pending?: ReadonlyMap<string, { history?: 'pi' | 'codex' }>) {}
   push(bytes: Uint8Array, final = false): void {
-    this.buffer += this.decoder.decode(bytes, { stream: !final });
-    let at: number;
-    while ((at = this.buffer.indexOf('\n')) >= 0) {
-      const line = this.buffer.slice(0, at).replace(/\r$/, '');
-      this.buffer = this.buffer.slice(at + 1);
+    // Search each incoming byte once, not the entire history prefix on every pipe read.
+    let start = 0;
+    while (start < bytes.length || final) {
+      const at = bytes.indexOf(10, start);
+      const part = bytes.subarray(start, at < 0 ? bytes.length : at);
+      this.size += part.length;
+      const large = this.size > 32 * 1024 * 1024;
+      if (large && (this.size > MAX_NATIVE_HISTORY_BYTES || !this.pending || ![...this.pending.values()].some(p => p.history))) {
+        throw new Error('RPC record too large');
+      }
+      this.buffer += this.decoder.decode(part, { stream: at < 0 && !final });
+      if (at < 0) break;
+      const line = this.buffer.replace(/\r$/, '');
+      this.buffer = ''; this.size = 0; start = at + 1;
       if (!line) continue;
-      if (line.length > 32 * 1024 * 1024) throw new Error('RPC record too large');
       const value = JSON.parse(line);
       if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('Invalid RPC record');
+      if (large) {
+        const history = this.pending?.get(value.id)?.history;
+        const reply = history === 'pi' ? value.type === 'response' && value.command === 'get_messages'
+          : history === 'codex' && !Object.hasOwn(value, 'method') && Object.hasOwn(value, 'result');
+        if (!reply) throw new Error('RPC record too large');
+      }
       this.accept(value);
     }
-    if (this.buffer.length > 32 * 1024 * 1024) throw new Error('RPC record too large');
     if (final && this.buffer) throw new Error('Truncated RPC record');
   }
 }

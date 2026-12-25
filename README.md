@@ -93,6 +93,8 @@ Right-click a tab and choose **Mute notifications** to silence its desktop and R
 
 Activity comes from agent integrations and, for supported tools, from reading the screen. How much wmux can report depends on the agent: a recognized agent does not always expose a reliable working or waiting state.
 
+In **Native Codex** and **Native Pi**, paste a screenshot with **Ctrl+V** (**Cmd+V** on macOS). Review or remove thumbnails before pressing **Enter** to send, with or without a caption. You can attach up to four PNGs per message (8 MiB total). Use an image-capable model. Your agent may save sent images in its conversation history.
+
 ### Native Codex (experimental)
 
 Choose **Native Codex** beside **+** or **New Native Codex** in the command palette. You can assign a shortcut in **Settings → Shortcuts → Agents**. Install `codex` and `node` on PATH and sign in with the CLI first. Use the selected WSL distro’s own installations for WSL. Native tabs support macOS, Windows and WSL, not SSH. Run `codex` in a terminal for the full TUI.
@@ -107,7 +109,7 @@ Run `pi` in a terminal for the full TUI, or choose **Native Pi** beside **+** or
 
 Native Pi includes `wmux_ask` without changing terminal Pi or installing global hooks. Pi can post questions and keep working. Review them above the composer, add notes even on options you didn't choose, then **Send all** to reply in one message. Questions aren't approvals. Unsent drafts and questions last only for the live conversation.
 
-Drag the divider up for more room; double-click it to reset. Small offline HTML examples run inline; **Open ↗** shows a temporary preview panel. Click once to activate a preview. Exploring it never selects an answer. Attachments are snapshots of files under Pi's working directory, not live files.
+Drag the divider up for more room; double-click it to reset. Small offline HTML examples run inline; **Open ↗** shows a temporary preview panel. Click once to activate a preview. Exploring it never selects an answer. Question attachments are snapshots of files under Pi's working directory, not live files.
 
 Other custom TUI widgets, including pi-ask, are unavailable over RPC. Extensions whose `session_start` hooks await UI before RPC stdin is installed (known with Windows Pi 1.6.0) can prevent initialization.
 

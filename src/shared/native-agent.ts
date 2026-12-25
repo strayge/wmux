@@ -19,6 +19,10 @@ export interface NativeLaunchContext {
   resolvedShell?: string;
 }
 export type NativeStart = NativeTarget | NativeLaunchContext;
+export const MAX_NATIVE_HISTORY_BYTES = 128 * 1024 * 1024;
+export const MAX_SCREENSHOTS = 4;
+export const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
+
 export type NativePhase = 'starting' | 'live' | 'stopping' | 'failed' | 'stopped';
 export interface NativeSnapshot<P> {
   surfaceId: string; generation: string; seq: number; target?: NativeTarget;

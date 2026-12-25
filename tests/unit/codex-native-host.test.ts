@@ -183,6 +183,44 @@ describe('Codex native lifecycle and JSONL', () => {
     expect(f.ledger.add).toHaveBeenCalledWith(123, 'codex.exe');
   });
 
+  it('allows large replies only for pending history requests, not unrelated notifications', () => {
+    const pending = new Map([['history', { history: 'codex' as const }], ['pi-history', { history: 'pi' as const }]]);
+    const chunk = Buffer.alloc(64 * 1024, 65);
+    const accepted: unknown[] = [];
+    const feed = (id: string, fields = '', body = 'result') => {
+      const parser = new NativeJsonl(record => accepted.push(record.id), pending);
+      parser.push(Buffer.from(`{"id":"${id}",${fields}"${body}":{"url":"data:image/png;base64,`));
+      for (let i = 0; i < 512; i++) parser.push(chunk);
+      parser.push(Buffer.from('"}}\n'));
+    };
+    feed('history');
+    feed('pi-history', '"type":"response","command":"get_messages",', 'data');
+    expect(() => feed('unrelated')).toThrow('RPC record too large');
+    expect(() => feed('history', '"method":"item/completed",')).toThrow('RPC record too large');
+    expect(() => feed('pi-history', '"type":"tool_execution_end",')).toThrow('RPC record too large');
+    expect(accepted).toEqual(['history', 'pi-history']);
+  });
+
+  it('starts and steers with inline PNGs, never file paths or silently stripped attachments', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const png = Buffer.from(data, 'base64');
+    const huge = Buffer.from(png); huge.writeUInt32BE(0xffffffff, 16);
+    for (const bad of [[], [Buffer.from('file:///secret')], [huge], Array(5).fill(png), [new Uint8Array(8 * 1024 * 1024 + 1)]]) {
+      await expect(f.host.prompt('s', owner, generation, 'caption', undefined, bad)).rejects.toThrow(/screenshot/i);
+    }
+    expect(f.child.sent.some(r => r.method === 'turn/start')).toBe(false);
+    await f.host.prompt('s', owner, generation, '', undefined, [png]);
+    const image = { type: 'image', url: `data:image/png;base64,${data}` };
+    expect(f.child.request('turn/start').params).toEqual({ threadId, input: [image] });
+    await f.host.prompt('s', owner, generation, 'compare', turnId, [png, png]);
+    expect(f.child.request('turn/steer').params).toEqual({ threadId, expectedTurnId: turnId,
+      input: [{ type: 'text', text: 'compare', text_elements: [] }, image, image] });
+    f.child.record({ method: 'item/completed', params: { threadId, turnId, item: { id: 'user', type: 'userMessage', content: [image] } } });
+    expect(f.snapshot().projection.entries[0].message).toMatchObject({ role: 'user', imageCount: 1 });
+    expect(JSON.stringify(f.snapshot())).not.toContain(data);
+  });
+
   it('does not resurrect a turn completed before the turn/start response', async () => {
     const f = fixture(); const { generation } = await f.start();
     f.child.handlers.set('turn/start', () => undefined);

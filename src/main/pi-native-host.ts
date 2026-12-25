@@ -2,7 +2,7 @@
  * Main-owned Pi RPC (Windows 1.6.0 / Linux 1.6.1 / macOS 1.10.0). Attach is read-only;
  * destructive store/window transitions own lifetime. No SDK or user-config writes.
  */
-import { NativeHost, NativeJsonl, launchDeadline, type NativeRuntime, type NativeHostDeps, type NativeOwner as PiNativeOwner } from './native-host';
+import { NativeHost, NativeJsonl, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner as PiNativeOwner } from './native-host';
 export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
@@ -11,7 +11,7 @@ import { randomUUID } from 'crypto';
 import { realpathSync } from 'fs';
 import { win32, posix } from 'path';
 import { forceNative } from './native-launch';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
+import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiScreenshots, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
 import {
   validatePiNativeSession, piNativeSessionExists, windowsPiInvocation, wslPiInvocation, darwinPiInvocation,
   bindPiSurface, spawnPiNative, parsePiNativeLinuxRoot, type PiNativeInvocation,
@@ -23,7 +23,7 @@ type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
 type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown; isStreaming?: boolean; isCompacting?: boolean };
 class PiSessionIdentityError extends Error {}
 class PiRpcRejection extends Error {}
-interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
+interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout>; history?: 'pi' }
 interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
   initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
@@ -51,11 +51,11 @@ export const piNativeProcessDeps = {
 };
 
 export class PiJsonl extends NativeJsonl {
-  constructor(accept: (record: PiRecord) => void) {
+  constructor(accept: (record: PiRecord) => void, pending?: ReadonlyMap<string, Pending>) {
     super(value => {
       if (typeof value.type !== 'string') throw new Error('Invalid Pi RPC record');
       accept(value as PiRecord);
-    });
+    }, pending);
   }
 }
 
@@ -63,7 +63,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   constructor(deps: PiNativeHostDeps) { super(deps, 'Pi'); }
   protected empty = emptyPiProjection;
   protected parseRoot = parsePiNativeLinuxRoot;
-  protected parser(r: Runtime): NativeJsonl { return new PiJsonl(event => this.receive(r, event)); }
+  protected parser(r: Runtime): NativeJsonl { return new PiJsonl(event => this.receive(r, event), r.pending); }
   protected phase(r: Runtime): void { this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error }); }
   protected clear(r: Runtime): void {
     for (const timer of r.dialogs.values()) clearTimeout(timer);
@@ -377,17 +377,26 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { r.pending.delete(id); reject(new Error(`Native Pi ${type} deadline`)); }, ms);
-      r.pending.set(id, { resolve, reject, timer });
+      r.pending.set(id, { resolve, reject, timer, history: type === 'get_messages' ? 'pi' : undefined });
       void this.write(r, { ...fields, type, id }, beforeWrite).catch(error => { const p = r.pending.get(id); if (p) { clearTimeout(timer); r.pending.delete(id); reject(error); } });
     });
   }
   private live(id: string, owner: PiNativeOwner): Runtime { const r = this.owned(id, owner); if (r.snapshot.phase !== 'live') throw new Error('Native Pi is not live'); return r; }
-  async prompt(id: string, owner: PiNativeOwner, message: string): Promise<PiPromptDisposition> {
-    if (typeof message !== 'string' || !message.trim() || message.length > 1000000) throw new Error('Invalid Pi prompt');
-    return this.sendPrompt(this.live(id, owner), message);
+  async prompt(id: string, owner: PiNativeOwner, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition> {
+    const r = this.live(id, owner);
+    if (typeof message !== 'string' || (!message.trim() && screenshots === undefined) || message.length > 1000000) throw new Error('Invalid Pi prompt');
+    if (screenshots === undefined) return this.sendPrompt(r, message);
+    const check = () => {
+      if (!this.currentLive(r) || screenshots?.generation !== r.snapshot.generation
+        || screenshots.conversation !== (r.snapshot.projection.conversation ?? r.snapshot.generation)) throw new Error('Stale Pi conversation');
+    };
+    check();
+    const images = promptScreenshots(screenshots.pngs).map(data => ({ type: 'image', data, mimeType: 'image/png' }));
+    if (!images.length) throw new Error('Invalid screenshots');
+    return this.sendPrompt(r, message, check, images);
   }
-  private async sendPrompt(r: Runtime, message: string, beforeWrite?: () => void): Promise<PiPromptDisposition> {
-    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer' }, undefined, beforeWrite) as { disposition?: PiPromptDisposition };
+  private async sendPrompt(r: Runtime, message: string, beforeWrite?: () => void, images?: { type: string; data: string; mimeType: string }[]): Promise<PiPromptDisposition> {
+    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer', ...(images && { images }) }, undefined, beforeWrite) as { disposition?: PiPromptDisposition };
     const disposition = data?.disposition;
     if (disposition !== 'started' && disposition !== 'queued' && disposition !== 'handled') throw new Error('Invalid Pi prompt disposition');
     return disposition;
