@@ -1,14 +1,21 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexNativeHost } from '../../src/main/codex-native-host';
 import { NativeJsonl } from '../../src/main/native-host';
 import type { CodexBatch } from '../../src/shared/codex-native-state';
 import type { NativeTarget } from '../../src/shared/native-agent';
 
 const owner = { windowId: 'win-test', webContentsId: 1 };
-const target = { host: 'windows' as const, cwd: 'C:\\work' };
+const folder = mkdtempSync(join(tmpdir(), 'wmux-codex-native-host-'));
+const target = { host: 'windows' as const, cwd: process.platform === 'win32' ? folder : 'C:\\work' };
+const otherFolder = process.platform === 'win32' ? join(folder, 'other') : 'C:\\elsewhere';
+mkdirSync(join(folder, 'other'));
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
 const threadId = '01900000-0000-7000-8000-000000abc001';
 const otherThread = '01900000-0000-7000-8000-000000000002';
 const forkId = '01900000-0000-7000-8000-000000000003';
@@ -613,12 +620,12 @@ describe('Codex exact conversations and launch ownership', () => {
     const f = fixture();
     f.prepare.mockImplementation(child => {
       if (scenario === 'missing') child.handlers.set('thread/read', request => { child.record({ id: request.id, error: { code: -32000, message: 'Thread unavailable' } }); return undefined; });
-      if (scenario === 'wrong-folder') child.handlers.set('thread/read', () => ({ thread: thread(threadId, { cwd: 'C:\\elsewhere' }) }));
+      if (scenario === 'wrong-folder') child.handlers.set('thread/read', () => ({ thread: thread(threadId, { cwd: otherFolder }) }));
       if (scenario === 'wrong-id') child.handlers.set('thread/read', () => ({ thread: thread(otherThread) }));
       if (scenario === 'active') child.handlers.set('thread/read', () => ({ thread: thread(threadId, { status: { type: 'active', activeFlags: [] } }) }));
       if (scenario === 'empty-history') child.handlers.set('thread/turns/list', () => ({ data: [], nextCursor: null }));
     });
-    await expect(f.host.start('s', owner, target, async () => {}, { sessionId: threadId })).rejects.toThrow();
+    await expect(f.host.start('s', owner, target, async () => {}, { sessionId: threadId })).rejects.toThrow(scenario === 'wrong-folder' ? 'different folder' : undefined);
     await vi.waitFor(() => expect(f.host.pendingCount).toBe(0), { interval: 1 });
     expect(f.child.sent.some(value => value.method === 'thread/start')).toBe(false);
     expect(f.snapshot().phase).toBe('failed');

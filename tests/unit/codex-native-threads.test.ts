@@ -267,6 +267,22 @@ describe('Codex pinned folders', () => {
     }
   });
 
+  it.skipIf(process.platform !== 'win32')('compares real Windows folders and junction aliases without bypassing missing-folder checks', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'wmux-codex-threads-test-')); roots.push(root);
+    const real = join(root, 'Project'); await mkdir(real);
+    const other = join(root, 'Other'); await mkdir(other);
+    const alias = join(root, 'alias'); await symlink(real, alias, 'junction');
+    const actual = real.toUpperCase().replaceAll('\\', '/') + '/';
+    const { call } = fixture({ 'thread/start': () => response({ cwd: actual, thread: thread({ cwd: actual }) }) });
+    await expect(openCodexThread(call, { host: 'windows', cwd: alias }, 'new')).resolves.toMatchObject({ threadId: ID });
+    expect(call).toHaveBeenCalledWith('thread/start', { cwd: alias });
+    const bad = fixture({ 'thread/start': () => response({ cwd: other, thread: thread({ cwd: other }) }) });
+    await expect(openCodexThread(bad.call, { host: 'windows', cwd: real }, 'new')).rejects.toThrow('different folder');
+    const missing = fixture();
+    await expect(openCodexThread(missing.call, { host: 'windows', cwd: join(root, 'missing') }, 'new')).rejects.toThrow();
+    expect(missing.call).not.toHaveBeenCalled();
+  });
+
   it.skipIf(process.platform !== 'darwin')('compares real macOS folders, including /tmp and arbitrary symlink aliases', async () => {
     const root = await mkdtemp(join(tmpdir(), 'wmux-codex-threads-test-')); roots.push(root);
     const real = join(root, 'real'); await mkdir(real);
