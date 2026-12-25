@@ -43,6 +43,7 @@ beforeEach(() => {
     attach: vi.fn(async () => snapshot), start: vi.fn(async () => snapshot), prompt: vi.fn(async () => 'queued'),
     steer: vi.fn(), command: vi.fn(), commands: vi.fn(async () => []), branch: vi.fn(),
     answerQuestions: vi.fn(async () => 'queued'), dialog: vi.fn(async () => {}), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => []), setThinking: vi.fn(async () => {}), setModel: vi.fn(async () => ({ provider: 'Provider', id: 'model-id' })), onEvents: () => () => {},
   };
   (window as any).wmux = { piNative: bridge };
@@ -68,7 +69,7 @@ describe('Native Pi application-owned translations', () => {
     expect(button(localized('pi.thinking.high'))).toBeDefined();
     expect(button('future-level')).toBeDefined();
     await act(async () => button(localized('pi.thinking.high')).click());
-    expect(bridge.setThinking).toHaveBeenCalledWith(id, 'high');
+    expect(bridge.setThinking).toHaveBeenCalledWith(id, 'high', expect.objectContaining({ generation: 'g', conversation: 'g' }));
     await click(`[aria-label="${localized('pi.selectModel')}"]`);
     expect(find('input[type="search"]').getAttribute('placeholder')).toBe(localized('pi.filterModels'));
     expect(document.body.textContent).toContain(localized('pi.noModels'));

@@ -19,7 +19,7 @@ export default function PiDialogs({ snapshot, bridge }: { snapshot: PiNativeSnap
   const keys = new Set(snapshot.projection.dialogs.map(d => `${snapshot.generation}:${String(d.id)}`));
   for (const key of state.dialogs.keys()) if (!keys.has(key)) state.dialogs.delete(key);
   return <div className="pi-native__dialogs">
-    {snapshot.phase === 'live' && snapshot.projection.dialogs.map(d => {
+    {(snapshot.phase === 'live' || snapshot.phase === 'starting') && snapshot.projection.dialogs.map(d => {
       const key = `${snapshot.generation}:${String(d.id)}`;
       let draft = state.dialogs.get(key);
       if (!draft) { draft = { value: d.method === 'editor' ? String(d.prefill ?? '') : d.method === 'select' ? String((d.options as string[])?.[0] ?? '') : '' }; state.dialogs.set(key, draft); }

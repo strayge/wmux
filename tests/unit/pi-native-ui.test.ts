@@ -30,6 +30,7 @@ function fake() {
     answerQuestions: vi.fn(async () => 'queued' as const),
     prompt: vi.fn(async () => 'queued' as const), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
     setThinking: vi.fn(async () => {}),
+    modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => [{ id: 'model', provider: 'provider' }]), setModel: vi.fn(async () => ({ id: 'model', provider: 'provider' })),
     dialog: vi.fn(async () => {}), onEvents: cb => { listeners.add(cb); return () => { listeners.delete(cb); }; },
   };
@@ -61,7 +62,11 @@ const click = async (text: string) => {
   if (text === 'Copy Markdown') await act(async () => container.querySelector('[data-entry]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
   await act(async () => button(text).click());
 };
-const chooseModel = async () => act(async () => document.querySelector<HTMLButtonElement>('[role="option"]')!.click());
+const expandProvider = async () => act(async () => document.querySelector<HTMLButtonElement>('.native-models__provider')!.click());
+const chooseModel = async () => {
+  await expandProvider();
+  await act(async () => document.querySelector<HTMLButtonElement>('.native-models__select')!.click());
+};
 async function draft(value: string) {
   await act(async () => {
     const el = container.querySelector('textarea')!;
@@ -434,7 +439,7 @@ describe('native Pi surface', () => {
     await click('Stop'); expect(rpc.bridge.abort).toHaveBeenCalledWith('surf-pi'); expect(rpc.bridge.stop).not.toHaveBeenCalled();
     await click('Models');
     await chooseModel();
-    expect(rpc.bridge.setModel).toHaveBeenCalledWith('surf-pi', 'provider', 'model');
+    expect(rpc.bridge.setModel).toHaveBeenCalledWith('surf-pi', 'provider', 'model', expect.objectContaining({ generation: 'g', conversation: 'g' }));
   });
   it('retains model-action errors across unrelated streamed output', async () => {
     await mount(); await click('Models');
@@ -694,7 +699,7 @@ describe('native Pi surface', () => {
     await act(async () => control().click());
     expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['off', 'high', 'max']);
     let resolve!: () => void; vi.mocked(rpc.bridge.setThinking).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
-    await act(async () => button('max').click()); expect(rpc.bridge.setThinking).toHaveBeenCalledWith('surf-pi', 'max');
+    await act(async () => button('max').click()); expect(rpc.bridge.setThinking).toHaveBeenCalledWith('surf-pi', 'max', expect.objectContaining({ generation: 'g', conversation: 'g' }));
     expect(control().disabled).toBe(true); expect(container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.disabled).toBe(true);
     await act(async () => resolve()); expect(control().textContent).toContain('high');
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'thinking_level_changed', level: 'off' } }] }));
@@ -770,12 +775,28 @@ describe('native Pi surface', () => {
     await click('Models'); await act(async () => window.dispatchEvent(new Event('scroll'))); expect(document.querySelector('[aria-label="Filter models"]')).toBeNull();
     killSurfacePty(surface('surf-other'));
   });
+  it('closes a model picker when the same Pi process replaces its conversation', async () => {
+    await mount(); await click('Models'); await expandProvider();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
+    expect(document.querySelector('.native-models')).toBeNull();
+    expect(rpc.bridge.setModel).not.toHaveBeenCalled();
+  });
+  it('allows startup extension dialogs without enabling the composer or picker', async () => {
+    const starting = snapshot(); starting.phase = 'starting';
+    starting.projection.dialogs = [{ type: 'extension_ui_request', id: 'confirm-model', method: 'confirm', title: 'Switch model?' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(starting);
+    await mount(); expect(container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.disabled).toBe(true);
+    await click('Cancel');
+    expect(rpc.bridge.dialog).toHaveBeenCalledWith('surf-pi', 'g', 'confirm-model', { cancelled: true });
+    expect(rpc.bridge.prompt).not.toHaveBeenCalled();
+  });
   it('clears cached models when a new generation cannot load its own list', async () => {
-    await mount(); await click('Models'); expect(document.querySelector('[role="option"]')?.textContent).toBe('provider · model');
+    await mount(); await click('Models'); await expandProvider();
+    expect(document.querySelector('.native-models__select')?.getAttribute('title')).toBe('provider · model');
     vi.mocked(rpc.bridge.attach).mockResolvedValue({ ...snapshot(), generation: 'new' });
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'new', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
     vi.mocked(rpc.bridge.models).mockRejectedValueOnce(Error('Current model list unavailable'));
-    await click('Models'); expect(document.querySelector('[role="option"]')).toBeNull();
+    await click('Models'); expect(document.querySelector('[data-model-item]')).toBeNull();
     expect(container.textContent).toContain('Current model list unavailable'); expect(document.querySelector('.pi-native__popup')?.textContent).toContain('No models available');
   });
   it('does not replace a new-generation model list with a delayed old-generation reply', async () => {
@@ -784,9 +805,10 @@ describe('native Pi surface', () => {
     await mount(); await click('Models');
     vi.mocked(rpc.bridge.attach).mockResolvedValue({ ...snapshot(), generation: 'new' });
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'new', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
-    await click('Models'); expect(document.querySelector('[role="option"]')?.textContent).toBe('new · current');
+    await click('Models'); await expandProvider();
+    expect(document.querySelector('.native-models__select')?.getAttribute('title')).toBe('new · current');
     await act(async () => resolveOld([{ provider: 'old', id: 'stale' }]));
-    expect(document.querySelector('[role="option"]')?.textContent).toBe('new · current');
+    expect(document.querySelector('.native-models__select')?.getAttribute('title')).toBe('new · current');
   });
   it('filters model provider, name and ID without stealing focus on list updates', async () => {
     let resolve!: (models: Awaited<ReturnType<PiNativeBridge['models']>>) => void;
@@ -797,12 +819,12 @@ describe('native Pi surface', () => {
     await act(async () => resolve([{ provider: 'alpha', id: 'one', name: 'First' }, { provider: 'beta', id: 'two', name: 'Second' }]));
     for (const filter of ['BETA', 'Second', 'two']) {
       await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, filter); search.dispatchEvent(new Event('input', { bubbles: true })); });
-      expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['beta · Second']);
+      expect(Array.from(document.querySelectorAll('.native-models__select .native-models__name')).map(el => el.textContent)).toEqual(['Second']);
     }
     expect(focus).not.toHaveBeenCalled(); expect(document.activeElement).toBe(search);
     for (const key of ['Home', 'End']) { const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); await act(async () => search.dispatchEvent(event)); expect(event.defaultPrevented).toBe(false); }
     await act(async () => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
-    const option = document.querySelector<HTMLButtonElement>('[role="option"]')!; expect(document.activeElement).toBe(option);
+    const option = document.querySelector<HTMLButtonElement>('.native-models__select')!; expect(document.activeElement).toBe(option);
     await act(async () => option.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
     expect(document.querySelector('[aria-label="Filter models"]')).toBeNull(); expect(document.activeElement).toBe(container.querySelector('[aria-label="Select model"]'));
   });

@@ -1,7 +1,7 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
 import type { PiQuestion, PiQuestionAnswer } from './pi-questions';
 import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
-import type { NativeActions, NativeBatch, NativeBlock, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
+import type { NativeActions, NativeBatch, NativeBlock, NativeContext, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
 export type { NativeTarget as PiNativeTarget, NativeLaunchContext as PiNativeLaunchContext } from './native-agent';
 import type { NativeTarget as PiNativeTarget } from './native-agent';
 export type PiNativeStart = NativeStart;
@@ -26,8 +26,8 @@ export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiN
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
   models(id: string): Promise<PiModel[]>;
-  setModel(id: string, provider: string, modelId: string): Promise<PiModel>;
-  setThinking(id: string, level: PiThinkingLevel): Promise<void>;
+  setModel(id: string, provider: string, modelId: string, context: NativeContext): Promise<PiModel>;
+  setThinking(id: string, level: PiThinkingLevel, context: NativeContext): Promise<void>;
   dialog(id: string, generation: string, requestId: string, answer: { cancelled: true } | { value: string } | { confirmed: boolean }): Promise<void>;
 }
 export const emptyPiProjection = (): PiProjection => ({ entries: [], busy: false, dialogs: [] });

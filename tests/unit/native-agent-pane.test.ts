@@ -27,6 +27,7 @@ beforeEach(() => {
     steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => initial()), attach: vi.fn(async () => initial()), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
+    modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => []), threads: vi.fn(async () => []), configure: vi.fn(async () => {}), switchThread: vi.fn(async () => {}),
     onEvents: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; },
   };
@@ -35,6 +36,7 @@ beforeEach(() => {
     steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => piSnapshot), attach: vi.fn(async () => piSnapshot), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => 'started' as const), answerQuestions: vi.fn(async () => 'started' as const), abort: vi.fn(async () => {}), dialog: vi.fn(async () => {}),
+    modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => []), setModel: vi.fn(async () => ({ id: 'model', provider: 'provider' })), setThinking: vi.fn(async () => {}), onEvents: () => () => {},
   };
   Object.defineProperty(window, 'wmux', { configurable: true, value: { codexNative: bridge, piNative: pi } });

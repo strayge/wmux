@@ -11,6 +11,7 @@ import { codexRequest } from './codex-native-requests';
 import { isCodexThreadId, listCodexModels, listCodexThreads, openCodexThread, openCodexBranch, readCodexBranch, type CodexCall } from './codex-native-threads';
 import type { CodexBranchPlan } from './codex-native-branch';
 import { codexCompact, listCodexSkills } from './codex-native-commands';
+import { nativeModelKey } from '../shared/native-model-preferences';
 
 type Json = Record<string, unknown>;
 type RequestId = string | number;
@@ -84,17 +85,17 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     return key;
   }
   start(id: string, owner: NativeOwner, input: NativeStart, authorize: () => Promise<void>, options: CodexStartOptions = {}, fork?: string): Promise<CodexSnapshot> {
-    return this.startWith(id, owner, input, authorize, options, fork);
+    return this.startWith(id, owner, input, authorize, options, { fork });
   }
-  private startWith(id: string, owner: NativeOwner, input: NativeStart, authorize: () => Promise<void>, options: CodexStartOptions, fork?: string,
-    branch?: { plan: CodexBranchPlan; check: () => void; selection?: Runtime['selection'] }): Promise<CodexSnapshot> {
+  private startWith(id: string, owner: NativeOwner, input: NativeStart, authorize: () => Promise<void>, options: CodexStartOptions,
+    { fork, branch, selection }: { fork?: string; branch?: { plan: CodexBranchPlan; check: () => void }; selection?: Runtime['selection'] }): Promise<CodexSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionId') && !isCodexThreadId(options.sessionId)) return Promise.reject(new Error('Invalid Native Codex start options'));
     const session = options.sessionId;
     const r: Runtime = {
       controller: new AbortController(), owner, closed: false, diagnostics: '', writes: Promise.resolve(), writeTimers: new Set(), batch: [],
       snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, phase: 'starting', projection: empty() },
-      pending: new Map(), incoming: new Map(), children: new Map(), heldThreads: new Set(), launchGuard: branch?.check, selection: branch?.selection,
+      pending: new Map(), incoming: new Map(), children: new Map(), heldThreads: new Set(), launchGuard: branch?.check, selection,
       call: (method, params) => this.call(r, method, params), items: new CodexItems(event => this.emit(r, event)),
     };
     return this.launch(r, input, authorize, !!options.restart, () => {
@@ -116,6 +117,8 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
         : await openCodexThread(r.call, target, fork ? 'fork' : session ? 'resume' : 'new', fork ?? session);
       this.checkStarting(r); r.launchGuard?.();
       r.sessionKey = this.reserve(r, target, thread.threadId);
+      if (!branch && !fork && !session) await this.defaultSelection(r, thread.settings);
+      this.checkStarting(r); r.launchGuard?.();
       this.emit(r, { type: 'state', patch: { ...thread.settings, ...r.selection, threadId: thread.threadId } });
       r.items.history(thread.turns);
       this.emit(r, { type: 'session_metadata', sessionId: thread.persisted ? thread.threadId : null });
@@ -387,6 +390,11 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
     } finally { r.sending = false; }
   }
+  private sourceSelection(r: Runtime): Runtime['selection'] {
+    // Resumed chats can have an effective model without a local override.
+    const { model, effort } = r.snapshot.projection;
+    return r.selection ?? (model ? { model, effort } : undefined);
+  }
   async branch(id: string, owner: NativeOwner, request: NativeBranchRequest, authorize: () => Promise<void>): Promise<NativeBranchResult> {
     const r = this.actionRuntime(id, owner, request), target = structuredClone(r.target!);
     this.idle(r);
@@ -400,9 +408,10 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       const call: CodexCall = (method, params) => this.call(r, method, params, undefined, check);
       const plan = await readCodexBranch(call, target, request.conversation, request.entryId);
       check();
+      const selection = this.sourceSelection(r);
       if (destination !== id) {
         if (this.records.has(destination)) throw new Error('Codex branch destination already exists');
-        const snapshot = await this.startWith(destination, owner, target, async () => { await authorize(); check(); }, { restart: true }, undefined, { plan, check, selection: r.selection ? { ...r.selection } : undefined });
+        const snapshot = await this.startWith(destination, owner, target, async () => { await authorize(); check(); }, { restart: true }, { branch: { plan, check }, selection });
         try { check(); }
         catch (error) { await this.stop(destination, owner).catch(() => {}); throw error; }
         return { generation: snapshot.generation, conversation: snapshot.projection.threadId!, ...(plan.draft ? { draft: plan.draft } : {}) };
@@ -415,7 +424,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       // A batch never mixes the old generation's transcript with its replacement.
       clearTimeout(r.timer); r.timer = undefined; r.batch = [];
       r.snapshot = { ...r.snapshot, generation: randomUUID(), seq: 0, projection: empty() };
-      r.completed = undefined; r.threads = undefined;
+      r.completed = undefined; r.threads = undefined; r.selection = selection;
       this.emit(r, { type: 'state', patch: { ...opened.settings, ...r.selection, threadId: opened.threadId } });
       r.items.history(opened.turns);
       this.emit(r, { type: 'session_metadata', sessionId: opened.persisted ? opened.threadId : null });
@@ -429,6 +438,28 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       return { generation, conversation: opened.threadId, ...(plan.draft ? { draft: plan.draft } : {}) };
     } finally { r.switching = false; }
   }
+  /** Only fresh conversations inherit local defaults; existing threads retain their own settings. */
+  private async defaultSelection(r: Runtime, settings: Partial<CodexProjection>): Promise<void> {
+    const prefs = this.deps.modelPreferences?.();
+    const providerKey = settings.model && nativeModelKey('codex', settings.model);
+    if (!prefs || !prefs.defaultModel && !(prefs.remember && providerKey && prefs.levels[providerKey])) return;
+    // Catalog failures are an unavailable preference, not a reason to block the agent's own default.
+    const deadline = Date.now() + Math.min(this.deps.requestMs ?? 5000, 5000);
+    const models = await listCodexModels((method, params) => {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('Codex catalog deadline');
+      return this.call(r, method, params, remaining);
+    }).catch(() => []);
+    this.checkStarting(r);
+    r.models = models;
+    const saved = models.find(model => nativeModelKey('codex', model.id) === prefs.defaultModel);
+    const resulting = saved ?? models.find(model => model.id === settings.model);
+    if (!resulting) return;
+    const remembered = prefs.remember ? prefs.levels[nativeModelKey('codex', resulting.id)] : undefined;
+    const effort = remembered && resulting.efforts.includes(remembered) ? remembered : undefined;
+    if (saved) r.selection = { model: saved.id, effort: effort ?? saved.defaultEffort };
+    else if (effort) r.selection = { model: resulting.id, effort };
+  }
   async models(id: string, owner: NativeOwner, generation: string): Promise<CodexModel[]> {
     const r = this.live(id, owner, generation);
     return r.models = await listCodexModels(r.call);
@@ -437,8 +468,11 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     const r = this.live(id, owner, generation);
     const selected = r.models?.find(item => item.id === model);
     if (!selected || effort !== undefined && !selected.efforts.includes(effort) || r.sending || r.snapshot.projection.turnId) throw new Error('Invalid Codex model or reasoning effort');
+    // A compatible effort carried over from a different model is not a user preference for this one.
+    const chosenEffort = model === r.snapshot.projection.model ? effort : undefined;
     r.selection = { model, effort: effort ?? selected.defaultEffort };
     this.emit(r, { type: 'state', patch: r.selection });
+    this.deps.recordModel?.(nativeModelKey('codex', selected.id), chosenEffort);
   }
   async threads(id: string, owner: NativeOwner, generation: string): Promise<CodexThread[]> {
     const r = this.live(id, owner, generation);
@@ -453,12 +487,13 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       || action === 'fork' && source && (thread === undefined || thread === source))) throw new Error('Invalid Codex thread selection');
     // Reserve the destination before releasing the source, including races after opening the picker.
     if (action === 'resume') r.switchingTo = this.reserve(r, r.target!, thread!);
+    const origin = action === 'fork' ? { fork: source!, selection: this.sourceSelection(r) } : {};
     r.switching = true;
     try {
       // A new process generation fences every in-flight operation and releases the previous writer.
       await this.stop(id, owner, false);
       if (r.destructive || this.records.get(id) !== r) throw new Error('Codex tab closed');
-      await this.start(id, owner, r.target!, authorize, { restart: true, ...(action === 'resume' ? { sessionId: thread } : {}) }, action === 'fork' ? source! : undefined);
+      await this.startWith(id, owner, r.target!, authorize, { restart: true, ...(action === 'resume' ? { sessionId: thread } : {}) }, origin);
     } finally { r.switchingTo = undefined; }
   }
 }

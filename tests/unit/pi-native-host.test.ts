@@ -5,7 +5,8 @@ import { join } from 'path';
 import { PassThrough, Writable } from 'stream';
 import type { ChildProcessWithoutNullStreams } from 'child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { PiJsonl, PiNativeHost } from '../../src/main/pi-native-host';
+import { PiJsonl, PiNativeHost, type PiNativeHostDeps } from '../../src/main/pi-native-host';
+import { nativeModelKey, type NativeModelPreferences } from '../../src/shared/native-model-preferences';
 import { piSessionsDir } from '../../src/main/pi-resume';
 import { planQuit } from '../../src/main/quit-sequence';
 import { applyPiNativeBatch, emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeBatch } from '../../src/shared/pi-native-state';
@@ -18,19 +19,20 @@ vi.mock('../../src/main/pi-context', async importOriginal => ({
 const owner = { windowId: 'win-1', webContentsId: 1 };
 const target = { host: 'windows' as const, cwd: 'C:\\work' };
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
-function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativeHostDeps['resolveTarget']) {
+function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel'> = {}) {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams;
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
   const rpcData = new Map<string, unknown>();
   let auto = true;
   let autoDetails = true;
+  let onRequest: ((request: PiRecord) => void) | undefined;
   let heldType: string | undefined;
   let releaseWrite!: (error?: Error) => void;
   const held = deferred();
   const record = (value: object) => child.stdout.write(JSON.stringify(value) + '\n');
   child.stdin = new Writable({ write(bytes, _encoding, done) {
-    const request = JSON.parse(bytes.toString()); sent.push(request);
+    const request = JSON.parse(bytes.toString()); sent.push(request); onRequest?.(request);
     if ((auto || autoDetails && ['get_available_thinking_levels', 'get_session_stats'].includes(request.type)) && request.type !== 'extension_ui_response') record({ type: 'response', command: request.type, id: request.id, success: true, data: rpcData.get(request.type) ?? (request.type === 'prompt' ? { disposition: 'handled' } : { messages: [] }) });
     if (request.type === heldType) {
       heldType = undefined; releaseWrite = error => done(error); held.resolve();
@@ -48,8 +50,8 @@ function fixture(resolveTarget?: import('../../src/main/pi-native-host').PiNativ
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const report = vi.fn();
   const sessionExists = vi.fn(async (_target: unknown, _file: string) => true);
-  const host = new PiNativeHost({ resolveTarget, invocation, sessionExists, spawn, force, ledger, publish, report, requestMs: 200 });
-  return { rpcData, sessionExists, host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, manual: () => { auto = false; }, manualDetails: () => { autoDetails = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
+  const host = new PiNativeHost({ resolveTarget, invocation, sessionExists, spawn, force, ledger, publish, report, requestMs: 200, ...preferences });
+  return { rpcData, sessionExists, host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, onRequest: (handler: (request: PiRecord) => void) => { onRequest = handler; }, manual: () => { auto = false; }, manualDetails: () => { autoDetails = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -414,6 +416,229 @@ describe('native Pi session controls and footer', () => {
     const closed = f.host.attach('s', owner);
     for (const request of pending) f.child.stdout.emit('data', Buffer.from(JSON.stringify({ type: 'response', command: request.type, id: request.id, success: true, data: { cost: 999, levels: ['max'] } }) + '\n'));
     await tick(); expect(f.host.attach('s', owner)).toEqual(closed);
+  });
+});
+
+describe('native Pi model preferences', () => {
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const original = { provider: 'provider', id: 'default' };
+  const selected = { provider: 'other/provider', id: 'preferred/id' };
+  const originalKey = nativeModelKey(original.provider, original.id);
+  const selectedKey = nativeModelKey(selected.provider, selected.id);
+  function preferred(overrides: Partial<NativeModelPreferences> = {}) {
+    const preferences: NativeModelPreferences = { favorites: [], hidden: [], recent: [], remember: true, levels: {}, ...overrides };
+    const recordModel = vi.fn(), modelPreferences = vi.fn(() => preferences);
+    const f = fixture(undefined, { modelPreferences, recordModel });
+    const state = { sessionId: 'conversation-1', model: original, thinkingLevel: 'low' };
+    f.rpcData.set('get_state', state);
+    f.rpcData.set('get_available_models', { models: [original, { provider: 'different', id: selected.id }, selected] });
+    f.rpcData.set('get_available_thinking_levels', { levels: ['off', 'low', 'high'] });
+    f.onRequest(request => {
+      if (request.type === 'set_model') {
+        state.model = { provider: request.provider as string, id: request.modelId as string };
+        state.thinkingLevel = 'low';
+        f.rpcData.set('set_model', state.model);
+      }
+      if (request.type === 'set_thinking_level') {
+        state.thinkingLevel = request.level as string;
+        f.record({ type: 'thinking_level_changed', level: state.thinkingLevel });
+      }
+    });
+    return { ...f, preferences, state, modelPreferences, recordModel };
+  }
+  it('adds no startup RPCs without preferences and never writes on reattachment', async () => {
+    const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    expect(f.sent.map(request => request.type)).toEqual(['get_state', 'get_messages', 'get_available_thinking_levels', 'get_session_stats']);
+    const count = f.sent.length;
+    f.host.attach('s', owner); await f.host.start('s', owner, target, async () => {});
+    expect(f.sent).toHaveLength(count);
+    await f.host.stopAll();
+  });
+  it('applies the exact opaque default and supported remembered level before live without recording startup', async () => {
+    const f = preferred({ defaultModel: selectedKey, levels: { [selectedKey]: 'high' } });
+    const phases: string[] = [];
+    f.onRequest(request => {
+      if (request.type === 'set_model') {
+        phases.push(f.host.attach('s', owner).phase);
+        f.state.model = selected; f.rpcData.set('set_model', selected);
+      }
+      if (request.type === 'set_thinking_level') {
+        phases.push(f.host.attach('s', owner).phase);
+        f.state.thinkingLevel = request.level as string;
+      }
+    });
+    const snapshot = await f.host.start('s', owner, target, async () => {});
+    expect(snapshot.projection).toMatchObject({ model: selected, thinkingLevel: 'high' });
+    expect(phases).toEqual(['starting', 'starting']);
+    expect(f.sent.filter(request => request.type.startsWith('set_'))).toEqual([
+      { type: 'set_model', id: expect.any(String), provider: selected.provider, modelId: selected.id },
+      { type: 'set_thinking_level', id: expect.any(String), level: 'high' },
+    ]);
+    expect(f.recordModel).not.toHaveBeenCalled();
+    const count = f.sent.length;
+    f.host.attach('s', owner); await f.host.start('s', owner, target, async () => {});
+    expect(f.sent).toHaveLength(count);
+    await f.host.stopAll();
+  });
+  it('silently keeps the provider default when unavailable and restores its own supported remembered level', async () => {
+    const f = preferred({ defaultModel: nativeModelKey('missing', selected.id), levels: { [originalKey]: 'high', [selectedKey]: 'off' } });
+    const snapshot = await f.host.start('s', owner, target, async () => {});
+    expect(snapshot.projection).toMatchObject({ model: original, thinkingLevel: 'high' });
+    expect(snapshot.error).toBeUndefined();
+    expect(f.sent.filter(request => request.type === 'set_model')).toHaveLength(0);
+    expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+  it.each([false, true])('leaves unsupported or disabled remembered thinking alone (remember=%s)', async remember => {
+    const f = preferred({ remember, levels: { [originalKey]: remember ? 'max' : 'high' } });
+    const snapshot = await f.host.start('s', owner, target, async () => {});
+    expect(snapshot.projection.thinkingLevel).toBe('low');
+    expect(f.sent.filter(request => request.type.startsWith('set_'))).toHaveLength(0);
+    expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+  it('does not trust an initial detail seed invalidated while optional preferences are inspected', async () => {
+    const f = preferred();
+    f.modelPreferences.mockImplementation(() => {
+      f.state.thinkingLevel = 'high';
+      f.record({ type: 'thinking_level_changed', level: 'high' });
+      return f.preferences;
+    });
+    const snapshot = await f.host.start('s', owner, target, async () => {});
+    expect(snapshot.projection.thinkingLevel).toBe('high');
+    expect(f.sent.filter(request => request.type === 'get_state')).toHaveLength(2);
+    await f.host.stopAll();
+  });
+  it('allows exact startup dialog answers while model_select awaits confirmation, but no ordinary operations', async () => {
+    const f = preferred({ defaultModel: selectedKey });
+    let selection: PiRecord | undefined;
+    f.onRequest(request => {
+      if (request.type === 'set_model') {
+        selection = request; f.manual(); f.state.model = selected;
+        f.record({ type: 'extension_ui_request', method: 'confirm', id: 'startup-confirm', title: 'Switch model?' });
+      }
+    });
+    const starting = f.host.start('s', owner, target, async () => {}); await tick();
+    const snapshot = f.host.attach('s', owner);
+    expect(snapshot.phase).toBe('starting');
+    expect(snapshot.projection.dialogs.map(dialog => dialog.id)).toEqual(['startup-confirm']);
+    await expect(f.host.prompt('s', owner, 'not yet')).rejects.toThrow('not live');
+    await expect(f.host.setThinking('s', owner, 'high')).rejects.toThrow('not live');
+    await expect(f.host.dialog('s', { ...owner, webContentsId: 99 }, snapshot.generation, 'startup-confirm', { confirmed: true })).rejects.toThrow('Unauthorized');
+    await expect(f.host.dialog('s', owner, 'stale', 'startup-confirm', { confirmed: true })).rejects.toThrow('Stale');
+    await expect(f.host.dialog('s', owner, snapshot.generation, 'missing', { confirmed: true })).rejects.toThrow('Stale');
+    await f.host.dialog('s', owner, snapshot.generation, 'startup-confirm', { confirmed: true });
+    expect(f.sent.find(request => request.type === 'extension_ui_response')).toEqual({ type: 'extension_ui_response', id: 'startup-confirm', confirmed: true });
+    f.automatic(); f.record({ type: 'response', command: 'set_model', id: selection!.id, success: true, data: selected });
+    expect((await starting).projection.model).toEqual(selected);
+    await expect(f.host.dialog('s', owner, snapshot.generation, 'startup-confirm', { confirmed: true })).rejects.toThrow('Stale');
+    expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+  it.each(['model', 'thinking'])('rejects stale %s context at receipt without writing or recording', async operation => {
+    const f = preferred(); const snapshot = await f.host.start('s', owner, target, async () => {});
+    const count = f.sent.length;
+    const context = { generation: snapshot.generation, conversation: 'stale-conversation' };
+    await expect(operation === 'model'
+      ? f.host.setModel('s', owner, selected.provider, selected.id, context)
+      : f.host.setThinking('s', owner, 'high', context)).rejects.toThrow('Stale');
+    expect(f.sent).toHaveLength(count); expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+  it('does not even inspect preferences on resume', async () => {
+    const f = preferred({ defaultModel: selectedKey, levels: { [originalKey]: 'high' } });
+    const sessionFile = piSessionsDir() + '\\project\\saved.jsonl';
+    f.rpcData.set('get_state', { ...f.state, sessionFile });
+    const snapshot = await f.host.start('s', owner, target, async () => {}, { sessionFile });
+    expect(snapshot.projection).toMatchObject({ model: original, thinkingLevel: 'low' });
+    expect(f.modelPreferences).not.toHaveBeenCalled();
+    expect(f.sent.some(request => request.type === 'get_available_models' || request.type.startsWith('set_'))).toBe(false);
+    await f.host.stopAll();
+  });
+  it('restores a supported remembered level on explicit selection and records the confirmed result once', async () => {
+    const f = preferred({ levels: { [selectedKey]: 'high' } });
+    await f.host.start('s', owner, target, async () => {});
+    expect(await f.host.setModel('s', owner, selected.provider, selected.id)).toEqual(selected);
+    expect(f.host.attach('s', owner).projection).toMatchObject({ model: selected, thinkingLevel: 'high' });
+    expect(f.sent.filter(request => request.type === 'set_thinking_level')).toHaveLength(1);
+    expect(f.recordModel.mock.calls).toEqual([[selectedKey]]);
+    await f.host.stopAll();
+  });
+  it.each([false, true])('records selection without restoring unsupported or disabled levels (remember=%s)', async remember => {
+    const f = preferred({ remember, levels: { [selectedKey]: remember ? 'max' : 'high' } });
+    await f.host.start('s', owner, target, async () => {});
+    await f.host.setModel('s', owner, selected.provider, selected.id);
+    expect(f.sent.filter(request => request.type === 'set_thinking_level')).toHaveLength(0);
+    expect(f.recordModel).toHaveBeenCalledExactlyOnceWith(selectedKey);
+    await f.host.stopAll();
+  });
+  it('records the supported actual clamp from explicit thinking, not the requested level', async () => {
+    const f = preferred(); await f.host.start('s', owner, target, async () => {});
+    f.onRequest(request => { if (request.type === 'set_thinking_level') f.state.thinkingLevel = 'high'; });
+    await f.host.setThinking('s', owner, 'max');
+    expect(f.recordModel).toHaveBeenCalledExactlyOnceWith(originalKey, 'high');
+    expect(f.sent.filter(request => request.type === 'set_thinking_level')).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it('records no invented level when the provider cannot report capabilities', async () => {
+    const f = preferred(); await f.host.start('s', owner, target, async () => {});
+    f.rpcData.set('get_available_thinking_levels', {});
+    await f.host.setThinking('s', owner, 'high');
+    expect(f.recordModel).toHaveBeenCalledExactlyOnceWith(originalKey, undefined);
+    await f.host.stopAll();
+  });
+  it.each(['set_model', 'set_thinking_level'])('never records or replays rejected explicit %s', async command => {
+    const f = preferred(); await f.host.start('s', owner, target, async () => {}); f.manual();
+    const operation = command === 'set_model'
+      ? f.host.setModel('s', owner, selected.provider, selected.id) : f.host.setThinking('s', owner, 'high');
+    const rejected = expect(operation).rejects.toThrow('selection failed');
+    await tick();
+    const request = f.sent.findLast(request => request.type === command)!;
+    f.automatic(); f.record({ type: 'response', command, id: request.id, success: false, error: 'selection failed' });
+    for (const pending of f.sent.filter(request => request.type === 'get_state').slice(1)) {
+      f.record({ type: 'response', command: pending.type, id: pending.id, success: true, data: f.state });
+    }
+    await rejected;
+    expect(f.recordModel).not.toHaveBeenCalled();
+    expect(f.sent.filter(request => request.type === command)).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it.each(['set_model', 'set_thinking_level'])('refuses queued %s after conversation replacement', async command => {
+    const f = preferred(); await f.host.start('s', owner, target, async () => {});
+    f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText: '11111111-2222-4333-8444-555555555555' });
+    f.holdNextWrite('get_available_models'); const blocker = f.host.models('s', owner); await f.held;
+    const operation = command === 'set_model'
+      ? f.host.setModel('s', owner, selected.provider, selected.id) : f.host.setThinking('s', owner, 'high');
+    const rejected = expect(operation).rejects.toThrow('Stale');
+    f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText: '22222222-2222-4333-8444-555555555555' });
+    f.releaseWrite(); await blocker; await rejected;
+    expect(f.sent.some(request => request.type === command)).toBe(false);
+    expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+  it('never restores or records an older model selection after a newer confirmed selection', async () => {
+    const f = preferred({ levels: { [selectedKey]: 'high' } });
+    await f.host.start('s', owner, target, async () => {}); f.manual();
+    const older = f.host.setModel('s', owner, selected.provider, selected.id);
+    const rejected = expect(older).rejects.toThrow('Stale');
+    await tick(); const request = f.sent.at(-1)!;
+    f.automatic(); await f.host.setModel('s', owner, original.provider, original.id);
+    f.record({ type: 'response', command: 'set_model', id: request.id, success: true, data: selected });
+    await rejected;
+    expect(f.sent.filter(request => request.type === 'set_thinking_level')).toHaveLength(0);
+    expect(f.recordModel.mock.calls).toEqual([[originalKey]]);
+    await f.host.stopAll();
+  });
+  it('does not restore or record a confirmed model response after shutdown', async () => {
+    const f = preferred({ levels: { [selectedKey]: 'high' } });
+    await f.host.start('s', owner, target, async () => {}); f.manual();
+    const operation = f.host.setModel('s', owner, selected.provider, selected.id);
+    const rejected = expect(operation).rejects.toThrow();
+    await tick(); f.close(); await rejected;
+    expect(f.sent.filter(request => request.type === 'set_thinking_level')).toHaveLength(0);
+    expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.stopAll();
   });
 });
 

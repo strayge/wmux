@@ -143,6 +143,38 @@ describe('Pi native explicit commands', () => {
 });
 
 describe('Pi native immutable branches', () => {
+  it.each([['s', 0], ['other', 3]] as const)('inherits the source model and level in a verified branch in %s', async (destination, index) => {
+    const f = fixture(); await f.start();
+    const model = { provider: 'local', id: 'chosen' };
+    Object.assign(f.runtimes[0].state, { model, thinkingLevel: 'high' });
+    f.intercept((r, q) => {
+      if (q.type === 'fork') Object.assign(r.state, { model: undefined, thinkingLevel: 'low' });
+      if (q.type === 'set_model') { expect(q).toMatchObject({ provider: 'local', modelId: 'chosen' }); r.state.model = model; }
+      if (q.type === 'set_thinking_level') r.state.thinkingLevel = q.level;
+      if (q.type !== 'get_available_models' && q.type !== 'get_available_thinking_levels') return false;
+      const data = q.type === 'get_available_models' ? { models: [model] } : { levels: ['low', 'high'] };
+      r.record({ type: 'response', command: q.type, id: q.id, success: true, data }); return true;
+    });
+    await f.host.branch('s', owner, f.request(index, destination), async () => {});
+    expect(f.host.attach(destination, owner).projection).toMatchObject({ model, thinkingLevel: 'high' });
+    const commands = f.runtimes.at(-1)!.sent.map(q => q.type);
+    expect(commands.indexOf('set_model')).toBeGreaterThan(commands.lastIndexOf('get_entries'));
+    expect(commands.filter(type => type === 'set_thinking_level')).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it('does not publish an adjacent branch if the provider acknowledges but ignores the inherited model', async () => {
+    const f = fixture(); await f.start();
+    const model = { provider: 'local', id: 'chosen' };
+    f.runtimes[0].state.model = model;
+    f.intercept((r, q) => {
+      if (q.type !== 'get_available_models') return false;
+      r.record({ type: 'response', command: q.type, id: q.id, success: true, data: { models: [model] } }); return true;
+    });
+    await expect(f.host.branch('s', owner, f.request(3, 'other'), async () => {})).rejects.toThrow('preserve the source model');
+    expect(f.host.attach('s', owner).phase).toBe('live');
+    expect(f.host.attachIfPresent('other', owner)?.sessionFile).toBeFalsy();
+    await f.host.stopAll();
+  });
   it('rewinds before a specific user, restores its exact draft and leaves the original in-memory copy unchanged', async () => {
     const f = fixture(); await f.start(); const before = structuredClone(f.runtimes[0].chain);
     const result = await f.host.branch('s', owner, f.request(2), async () => {});

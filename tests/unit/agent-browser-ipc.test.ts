@@ -57,6 +57,14 @@ function owner() {
 }
 
 describe('desktop IPC ownership', () => {
+  it('limits model preferences to desktop main frames and known agent namespaces', () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    const handle = registeredIpc.handles.get(IPC_CHANNELS.NATIVE_MODEL_PREFERENCES)!;
+    expect(() => handle({ ...h.event, senderFrame: {} }, 'pi')).toThrow('Unauthorized');
+    expect(() => handle(h.event, '__proto__')).toThrow('Unauthorized');
+    expect(handle(h.event, 'codex')).toHaveProperty('favorites');
+    expect(() => handle(h.event, 'pi', { kind: 'remember', enabled: 1 })).toThrow('Invalid');
+  });
   it('native start checks the exact desktop main frame before reserving a launch', () => {
     const h = owner(); registerIpcHandlers(h.manager as any);
     const start = vi.spyOn(piNativeHost, 'start');

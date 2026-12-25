@@ -9,6 +9,7 @@ import { CodexNativeHost } from '../../src/main/codex-native-host';
 import { NativeJsonl, NativeRpcRejection, promptScreenshots } from '../../src/main/native-host';
 import type { CodexBatch } from '../../src/shared/codex-native-state';
 import type { NativeTarget } from '../../src/shared/native-agent';
+import { nativeModelKey, type NativeModelPreferences } from '../../src/shared/native-model-preferences';
 
 // Real 1x1/2x2 files encoded offline with ImageMagick; WebP covers lossy, lossless, extended and animated containers.
 const tinyImages = [
@@ -131,7 +132,7 @@ function fakeChild() {
   };
 }
 const hosts: CodexNativeHost[] = [];
-function fixture() {
+function fixture(preferences?: NativeModelPreferences) {
   const children: ReturnType<typeof fakeChild>[] = [];
   const prepare = vi.fn<(child: ReturnType<typeof fakeChild>, index: number) => void>();
   const invocation = vi.fn(async (_target: NativeTarget) => ({ file: 'C:\\codex.exe', args: ['app-server'], cwd: target.cwd, env: {} }));
@@ -144,13 +145,14 @@ function fixture() {
   const resolveTarget = vi.fn(async () => target as NativeTarget);
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const publish = vi.fn<(_owner: unknown, batch: CodexBatch) => void>();
-  const report = vi.fn();
-  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, requestMs: 300 });
+  const report = vi.fn(), modelPreferences = vi.fn(() => preferences!), recordModel = vi.fn();
+  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel,
+    ...(preferences ? { modelPreferences } : {}), requestMs: 300 });
   hosts.push(host);
   const snapshot = () => host.attach('s', owner);
   const start = () => host.start('s', owner, target, async () => {});
   const active = () => { children.at(-1)!.record({ method: 'turn/started', params: { threadId, turn: turn() } }); };
-  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, start, snapshot, active };
+  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, start, snapshot, active };
 }
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map(host => host.stopAll()));
@@ -727,6 +729,156 @@ describe('Codex incoming requests', () => {
   });
 });
 
+const modelPreferences = (patch: Partial<NativeModelPreferences> = {}): NativeModelPreferences => ({
+  favorites: [], hidden: [], recent: [], remember: true, levels: {}, ...patch,
+});
+const savedModelKey = nativeModelKey('codex', 'saved-model');
+const providerModelKey = nativeModelKey('codex', 'fixture-model');
+
+describe('Codex local model preferences', () => {
+  it('validates an exact saved model before going live and applies it to the first turn without changing permissions', async () => {
+    const f = fixture(modelPreferences({ defaultModel: savedModelKey, levels: { [savedModelKey]: 'low' } }));
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', () => undefined));
+    const launch = f.start();
+    await vi.waitFor(() => expect(f.children).toHaveLength(1), { interval: 1 });
+    const request = await waitForRequest(f.child, 'model/list');
+    expect(f.snapshot().phase).toBe('starting');
+    f.child.reply(request, { data: [model(), model({ model: 'saved-model' })], nextCursor: null });
+    const snapshot = await launch;
+    expect(snapshot).toMatchObject({ phase: 'live', projection: { model: 'saved-model', effort: 'low',
+      approvalPolicy: 'on-request', reviewer: 'user', sandbox: expect.stringContaining('workspaceWrite') } });
+    expect(f.child.request('thread/start').params).toEqual({ cwd: target.cwd });
+    expect(request.params).toMatchObject({ includeHidden: false });
+    expect(f.recordModel).not.toHaveBeenCalled();
+    await f.host.prompt('s', owner, snapshot.generation, 'Begin');
+    expect(f.child.request('turn/start').params).toMatchObject({ model: 'saved-model', effort: 'low' });
+  });
+
+  it('re-reads preferences for a fresh conversation selected with New', async () => {
+    const preferences = modelPreferences({ defaultModel: savedModelKey });
+    const f = fixture(preferences);
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', () => ({ data: [model(), model({ model: 'saved-model' })], nextCursor: null })));
+    const { generation } = await f.start();
+    preferences.defaultModel = providerModelKey; preferences.levels[providerModelKey] = 'low';
+    const authorize = vi.fn(async () => {});
+    await f.host.switchThread('s', owner, generation, 'new', undefined, authorize);
+    const replacement = f.snapshot();
+    expect(replacement.generation).not.toBe(generation);
+    expect(replacement).toMatchObject({ phase: 'live', projection: { model: 'fixture-model', effort: 'low' } });
+    expect(f.modelPreferences).toHaveBeenCalledTimes(2);
+    expect(authorize).toHaveBeenCalledOnce();
+    await f.host.prompt('s', owner, replacement.generation, 'Begin');
+    expect(f.child.request('turn/start').params).toMatchObject({ model: 'fixture-model', effort: 'low' });
+  });
+
+  it.each(['missing', 'catalog-id', 'hidden', 'catalog-error'])('silently keeps agent defaults when the saved model is %s', async scenario => {
+    const key = nativeModelKey('codex', scenario === 'catalog-id' ? 'catalog-id' : 'saved-model');
+    const f = fixture(modelPreferences({ defaultModel: key }));
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', request => {
+      if (scenario === 'catalog-error') {
+        child.record({ id: request.id, error: { code: -32000, message: 'Catalog unavailable' } }); return undefined;
+      }
+      return { data: [model(), ...(scenario === 'hidden' ? [model({ model: 'saved-model', hidden: true })] : [])], nextCursor: null };
+    }));
+    const snapshot = await f.start();
+    expect(snapshot).toMatchObject({ phase: 'live', projection: { model: 'fixture-model', effort: 'medium' } });
+    expect(snapshot.error).toBeUndefined(); expect(snapshot.projection.notice).toBeUndefined();
+    await f.host.prompt('s', owner, snapshot.generation, 'Begin');
+    expect(f.child.request('turn/start').params).not.toHaveProperty('model');
+    expect(f.child.request('turn/start').params).not.toHaveProperty('effort');
+    expect(f.recordModel).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { label: 'saved model with remembering off', saved: true, remember: false, level: 'low', effort: 'medium' },
+    { label: 'saved model with unsupported effort', saved: true, remember: true, level: 'xhigh', effort: 'medium' },
+    { label: 'agent default with supported effort', saved: false, remember: true, level: 'low', effort: 'low' },
+    { label: 'agent default with unsupported effort', saved: false, remember: true, level: 'xhigh', effort: 'medium' },
+  ])('uses only compatible enabled effort for $label', async ({ saved, remember, level, effort }) => {
+    const key = saved ? savedModelKey : providerModelKey;
+    const f = fixture(modelPreferences({ defaultModel: saved ? savedModelKey : nativeModelKey('codex', 'unavailable'), remember, levels: { [key]: level } }));
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', () => ({ data: [model(), model({ model: 'saved-model' })], nextCursor: null })));
+    const snapshot = await f.start();
+    expect(snapshot.projection).toMatchObject({ model: saved ? 'saved-model' : 'fixture-model', effort });
+    await f.host.prompt('s', owner, snapshot.generation, 'Begin');
+    if (saved || effort === 'low') expect(f.child.request('turn/start').params.effort).toBe(effort);
+    else expect(f.child.request('turn/start').params).not.toHaveProperty('effort');
+  });
+
+  it('remembers effort for the agent default without requiring a saved default model', async () => {
+    const f = fixture(modelPreferences({ levels: { [providerModelKey]: 'low' } }));
+    const snapshot = await f.start();
+    expect(snapshot.projection).toMatchObject({ model: 'fixture-model', effort: 'low' });
+    await f.host.prompt('s', owner, snapshot.generation, 'Begin');
+    expect(f.child.request('turn/start').params).toMatchObject({ model: 'fixture-model', effort: 'low' });
+  });
+
+  it.each([
+    undefined, modelPreferences(),
+    modelPreferences({ favorites: [providerModelKey], hidden: [providerModelKey], recent: [providerModelKey] }),
+    modelPreferences({ levels: { [savedModelKey]: 'low' } }),
+    modelPreferences({ remember: false, levels: { [providerModelKey]: 'low' } }),
+  ])('does not query the catalog for irrelevant preferences %#', async preferences => {
+    const f = fixture(preferences); await f.start();
+    expect(f.child.request('model/list')).toBeUndefined();
+  });
+
+  it.each(['resume', 'fork'] as const)('leaves %s settings and reattachment unchanged', async action => {
+    const f = fixture(modelPreferences({ defaultModel: savedModelKey, levels: { [providerModelKey]: 'low' } }));
+    const snapshot = await f.host.start('s', owner, target, async () => {}, action === 'resume' ? { sessionId: threadId } : {}, action === 'fork' ? threadId : undefined);
+    expect(snapshot.projection).toMatchObject({ model: 'fixture-model', effort: 'medium' });
+    expect(f.child.request('model/list')).toBeUndefined();
+    expect(f.modelPreferences).not.toHaveBeenCalled();
+    f.host.attach('s', owner); await f.start();
+    expect(f.modelPreferences).not.toHaveBeenCalled();
+    await f.host.prompt('s', owner, snapshot.generation, 'Continue');
+    expect(f.child.request('turn/start').params).not.toHaveProperty('model');
+    expect(f.child.request('turn/start').params).not.toHaveProperty('effort');
+  });
+
+  it('records a switch as recent without adopting the previous model’s compatible effort', async () => {
+    const f = fixture(modelPreferences({ defaultModel: savedModelKey }));
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', () => ({ data: [model(), model({ model: 'saved-model' })], nextCursor: null })));
+    const { generation } = await f.start();
+    f.host.configure('s', owner, generation, 'fixture-model', 'medium');
+    expect(f.recordModel).toHaveBeenLastCalledWith(providerModelKey, undefined);
+    f.host.configure('s', owner, generation, 'fixture-model', 'low');
+    expect(f.recordModel).toHaveBeenLastCalledWith(providerModelKey, 'low');
+  });
+
+  it('records only validated user choices and never overrides explicit effort with a remembered level', async () => {
+    const f = fixture(modelPreferences({ levels: { [providerModelKey]: 'low' } }));
+    const { generation } = await f.start();
+    expect(() => f.host.configure('s', owner, generation, 'catalog-id')).toThrow('Invalid');
+    expect(() => f.host.configure('s', owner, generation, 'fixture-model', 'xhigh')).toThrow('Invalid');
+    expect(() => f.host.configure('s', { ...owner, webContentsId: 2 }, generation, 'fixture-model')).toThrow('Unauthorized');
+    expect(() => f.host.configure('s', owner, 'stale', 'fixture-model')).toThrow('Stale');
+    expect(f.recordModel).not.toHaveBeenCalled();
+    f.host.configure('s', owner, generation, 'fixture-model', 'medium');
+    expect(f.snapshot().projection.effort).toBe('medium');
+    expect(f.recordModel).toHaveBeenLastCalledWith(providerModelKey, 'medium');
+    f.host.configure('s', owner, generation, 'fixture-model');
+    expect(f.recordModel).toHaveBeenLastCalledWith(providerModelKey, undefined);
+    expect(f.recordModel).toHaveBeenCalledTimes(2);
+    await f.host.prompt('s', owner, generation, 'Begin');
+    expect(f.child.request('turn/start').params).toMatchObject({ model: 'fixture-model', effort: 'medium' });
+    expect(() => f.host.configure('s', owner, generation, 'fixture-model', 'low')).toThrow('Invalid');
+    expect(f.recordModel).toHaveBeenCalledTimes(2);
+  });
+
+  it('cannot go live after shutdown cancels preference validation', async () => {
+    const f = fixture(modelPreferences({ defaultModel: savedModelKey }));
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', () => undefined));
+    const launch = f.start(), outcome = expect(launch).rejects.toThrow(/cancelled/);
+    await vi.waitFor(() => expect(f.children).toHaveLength(1), { interval: 1 });
+    await waitForRequest(f.child, 'model/list');
+    await f.host.stop('s', owner); await outcome;
+    expect(f.snapshot().phase).not.toBe('live');
+    expect(f.host.pendingCount).toBe(0);
+    expect(f.child.request('turn/start')).toBeUndefined();
+  });
+});
+
 describe('Codex exact conversations and launch ownership', () => {
   it('rejects terminal-style non-UUID handles before launch and refuses a busy destination without dropping the current tab', async () => {
     const f = fixture();
@@ -841,7 +993,7 @@ describe('Codex exact conversations and launch ownership', () => {
     await f.host.switchThread('s', owner, generation, 'fork', threadId, async () => {});
     const replacement = f.snapshot();
     expect(replacement.generation).not.toBe(generation);
-    expect(replacement).toMatchObject({ phase: 'live', sessionId: forkId, projection: { threadId: forkId } });
+    expect(replacement).toMatchObject({ phase: 'live', sessionId: forkId, projection: { threadId: forkId, model: 'fixture-model', effort: 'low' } });
     expect(oldChild.child.stdin.writableEnded).toBe(true);
     expect(f.child.request('thread/fork').params).toEqual({ threadId, excludeTurns: true });
     expect(f.child.sent.some(value => value.method === 'turn/start')).toBe(false);
@@ -850,6 +1002,8 @@ describe('Codex exact conversations and launch ownership', () => {
     oldChild.child.stdout.emit('data', Buffer.from('{"method":"turn/started","params":{"threadId":"ignored"}}\n'));
     oldChild.child.emit('close', 0);
     expect(f.snapshot()).toEqual(before);
+    await f.host.prompt('s', owner, replacement.generation, 'Continue the fork');
+    expect(f.child.request('turn/start').params).toMatchObject({ model: 'fixture-model', effort: 'low' });
   });
 });
 
@@ -902,6 +1056,35 @@ describe('Codex native commands and exact branches', () => {
     f.child.reply(request, { data: [{ cwd: target.cwd, skills: [{ name: 'review', description: 'Review', path: 'C:\\skills\\review\\SKILL.md', enabled: true }] }] });
     await outcome;
     expect(f.child.request('turn/start')).toBeUndefined();
+  });
+  it.each([['s', 'prompt-1'], ['adjacent', 'reply-1']])('keeps the active model and effort in %s when defaults change', async (destination, entryId) => {
+    const prefs = modelPreferences({ defaultModel: savedModelKey, levels: { [savedModelKey]: 'low' } });
+    const f = fixture(prefs);
+    f.prepare.mockImplementation(child => child.handlers.set('model/list', () => ({ data: [model({ model: 'saved-model' })], nextCursor: null })));
+    await f.start(); prefs.defaultModel = providerModelKey;
+    branchPages(f.child); f.prepare.mockImplementation(child => branchPages(child));
+    f.child.handlers.set('thread/start', () => opened(thread(forkId, { status: { type: 'idle' } })));
+    f.child.handlers.set('thread/unsubscribe', () => ({ status: 'unsubscribed' }));
+    const result = await f.host.branch('s', owner, { ...branchContext(f), entryId, destination }, async () => {});
+    expect(f.host.attach(destination, owner).projection).toMatchObject({ model: 'saved-model', effort: 'low' });
+    expect(f.modelPreferences).toHaveBeenCalledOnce();
+    await f.host.prompt(destination, owner, result.generation, 'Continue');
+    expect(f.children.at(-1)!.request('turn/start').params).toMatchObject({ model: 'saved-model', effort: 'low' });
+  });
+  it.each(['s', 'adjacent'])('preserves a resumed chat’s effective model before its first prompt in %s', async destination => {
+    const f = fixture();
+    const prepare = (child: ReturnType<typeof fakeChild>) => {
+      branchPages(child);
+      child.handlers.set('thread/resume', () => ({ ...opened(), model: 'resumed', reasoningEffort: 'low' }));
+      child.handlers.set('thread/start', () => opened(thread(forkId, { status: { type: 'idle' } })));
+      child.handlers.set('thread/unsubscribe', () => ({ status: 'unsubscribed' }));
+    };
+    f.prepare.mockImplementation(prepare);
+    await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const result = await f.host.branch('s', owner, { ...branchContext(f), entryId: 'prompt-1', destination }, async () => {});
+    expect(f.host.attach(destination, owner).projection).toMatchObject({ model: 'resumed', effort: 'low' });
+    await f.host.prompt(destination, owner, result.generation, 'New first prompt');
+    expect(f.children.at(-1)!.request('turn/start').params).toMatchObject({ model: 'resumed', effort: 'low' });
   });
   it('rewinds only after verified fork hydration, restores a prompt draft, and ignores old-thread events', async () => {
     const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child);

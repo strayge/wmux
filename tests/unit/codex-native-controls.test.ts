@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodexControls, CodexRequests } from '../../src/renderer/components/CodexNative/CodexControls';
 import type { CodexBridge, CodexRequest, CodexSnapshot } from '../../src/shared/codex-native-state';
+import { nativeModelKey } from '../../src/shared/native-model-preferences';
 
 vi.mock('../../src/renderer/i18n', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/renderer/i18n')>(), useBuiltinT: () => (key: string) => ({
@@ -49,6 +50,7 @@ beforeEach(() => {
     start: vi.fn(async () => current), attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
     configure: vi.fn(async () => {}), switchThread: vi.fn(async () => {}),
+    modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => [
       { id: 'model-a', name: 'Model A', efforts: ['low', 'high'], defaultEffort: 'low' },
       { id: 'model-b', name: 'Model B', efforts: ['medium', 'high'], defaultEffort: 'medium' },
@@ -151,12 +153,25 @@ describe('Codex session controls', () => {
   it('fetches models only on demand and applies a compatible effort without optimistic selection', async () => {
     await render(); await click('codex.selectModel');
     expect(bridge.models).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1');
-    await input('[type="search"]', 'Model B'); expect(document.querySelectorAll('[role="option"]')).toHaveLength(1);
+    await input('[type="search"]', 'Model B'); expect(document.querySelectorAll('.native-models__select')).toHaveLength(1);
     await click('Model B'); expect(bridge.configure).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'model-b', 'medium');
     expect(button('codex.selectModel').textContent).toBe('model-a ⌃');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await click('codex.selectEffort'); await click('high');
     expect(bridge.configure).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'model-a', 'high');
+  });
+  it('does not turn a click on the current model into an explicit effort choice', async () => {
+    await render(); await click('codex.selectModel');
+    await input('[type="search"]', 'Model A'); await click('Model A');
+    expect(bridge.configure).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+  it.each([['high', 'high'], ['unsupported', 'medium']])('restores a remembered effort only if compatible: %s', async (remembered, expected) => {
+    const key = nativeModelKey('codex', 'model-b');
+    vi.mocked(bridge.modelPreferences).mockResolvedValue({ favorites: [key], recent: [], hidden: [], remember: true, levels: { [key]: remembered } });
+    await render(); await click('codex.selectModel');
+    await act(async () => find<HTMLButtonElement>('.native-models__select').click());
+    expect(bridge.configure).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'model-b', expected);
   });
   it('expires open selections when the observed model changes, and ignores old-generation fetches', async () => {
     await render(); await click('codex.selectModel');

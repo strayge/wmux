@@ -17,6 +17,7 @@ import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
 import { NativeRpcRejection, type NativeOwner } from './native-host';
+import { modelSettingsKeys, nativeModelSettings } from './native-model-preferences';
 import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
 import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart } from '../shared/native-agent';
 import type { CodexStartOptions } from '../shared/codex-native-state';
@@ -360,8 +361,9 @@ function publishNative(channel: string) {
     if (sender && !sender.isDestroyed()) sender.send(channel, batch);
   };
 }
-export const piNativeHost = new PiNativeHost({ ...nativeServices, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget, publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS) });
-export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...codexProcessDeps, publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
+const modelSettings = { pi: nativeModelSettings('pi'), codex: nativeModelSettings('codex') };
+export const piNativeHost = new PiNativeHost({ ...nativeServices, ...modelSettings.pi, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget, publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS) });
+export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...modelSettings.codex, ...codexProcessDeps, publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
 export const nativeHosts = [piNativeHost, codexNativeHost];
 
 export function reapOrphanedNativePi(): void {
@@ -412,6 +414,11 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
       return { written, started: !context.turnId };
     } catch (error) { return { written, rejected: error instanceof NativeRpcRejection, error: String(error) }; }
   });
+  ipcMain.handle(IPC_CHANNELS.NATIVE_MODEL_PREFERENCES, (e, provider: NativeAgent, change) => {
+    if (!isAgentDesktopSender(e, windowManager) || getAppLock().isLocked() || (provider !== 'pi' && provider !== 'codex')) throw new Error('Unauthorized model preferences');
+    const settings = modelSettings[provider];
+    return change === undefined ? settings.modelPreferences() : settings.changeModelPreference(change);
+  });
   ipcMain.handle(IPC_CHANNELS.NATIVE_COMMANDS, (e, provider, id, context) =>
     nativeHost(provider).commands(id, nativeOwner(e, id, true), context));
   ipcMain.handle(IPC_CHANNELS.NATIVE_COMMAND, (e, provider, id, context, text) =>
@@ -443,8 +450,14 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     piNativeHost.answerQuestions(id, nativeOwner(e, id), generation, conversation, answers));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_MODELS, (e, id: string) => piNativeHost.models(id, nativeOwner(e, id)));
-  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_MODEL, (e, id: string, provider: string, model: string) => piNativeHost.setModel(id, nativeOwner(e, id), provider, model));
-  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_THINKING, (e, id: string, level: PiThinkingLevel) => piNativeHost.setThinking(id, nativeOwner(e, id), level));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_MODEL, (e, id: string, provider: string, model: string, context: NativeContext) => {
+    if (!context?.generation || !context.conversation) throw new Error('Missing Pi model context');
+    return piNativeHost.setModel(id, nativeOwner(e, id, true), provider, model, context);
+  });
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_THINKING, (e, id: string, level: PiThinkingLevel, context: NativeContext) => {
+    if (!context?.generation || !context.conversation) throw new Error('Missing Pi thinking context');
+    return piNativeHost.setThinking(id, nativeOwner(e, id, true), level, context);
+  });
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_DIALOG, (e, id: string, generation: string, request: string, answer) => piNativeHost.dialog(id, nativeOwner(e, id), generation, request, answer));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_STOP, (e, id: string) => piNativeHost.stop(id, nativeOwner(e, id)));
 
@@ -1109,7 +1122,8 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     event.returnValue = loadSettings();
   });
   ipcMain.on(IPC_CHANNELS.SETTINGS_SET, (event, key: string, value: unknown) => {
-    if (typeof key !== 'string' || key === TERMINAL_HISTORY_SETTINGS_KEY || key === 'agentIntegration'
+    if (typeof key !== 'string' || key === modelSettingsKeys.pi || key === modelSettingsKeys.codex
+      || key === TERMINAL_HISTORY_SETTINGS_KEY || key === 'agentIntegration'
       || key === 'integrationOwnership' || key === 'hermesIntegrationRouting' || key === AGENT_PREFERENCES_KEY) return;
     const saved = saveSetting(key, value);
     if (key !== UPDATE_PREFS_KEY || process.platform !== 'win32') return;

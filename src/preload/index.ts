@@ -28,6 +28,7 @@ if (typeof window !== 'undefined') installBrowserInputFocusGuard();
 function nativeActions(provider: NativeAgent): NativeActions {
   return {
     steer: (id, context, text, images) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_STEER, provider, id, context, text, images),
+    modelPreferences: change => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_MODEL_PREFERENCES, provider, change),
     commands: (id, context) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMANDS, provider, id, context),
     command: (id, context, text) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMAND, provider, id, context, text),
     branch: (id, request) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_BRANCH, provider, id, request),
@@ -146,8 +147,8 @@ contextBridge.exposeInMainWorld('wmux', {
       ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, id, generation, conversation, answers),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),
     models: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_MODELS, id),
-    setModel: (id, provider, model) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_MODEL, id, provider, model),
-    setThinking: (id, level) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_THINKING, id, level),
+    setModel: (id, provider, model, context) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_MODEL, id, provider, model, context),
+    setThinking: (id, level, context) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_THINKING, id, level, context),
     dialog: (id, generation, request, answer) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_DIALOG, id, generation, request, answer),
     stop: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_STOP, id),
     onEvents: callback => {

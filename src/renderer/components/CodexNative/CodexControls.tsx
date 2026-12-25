@@ -4,6 +4,7 @@ import { blocksCodexTurn } from '../../../shared/codex-native-state';
 import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot, CodexThread } from '../../../shared/codex-native-state';
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
+import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
@@ -147,7 +148,7 @@ function Controls(props: CodexControlProps) {
   const open = async (kind: Picker['kind'], owner: HTMLElement) => {
     if (!mutable() || locked.current) return;
     const rect = owner.getBoundingClientRect();
-    const next = { kind, owner, x: rect.right - 240, y: rect.top - 4, model: p.model, effort: p.effort };
+    const next = { kind, owner, x: rect.right - (kind === 'model' ? 360 : 240), y: rect.top - 4, model: p.model, effort: p.effort };
     setPicker(next); setFilter(''); setModels([]); setThreads([]); setFailure(''); setLoading(true);
     const request = ++loadId.current;
     try {
@@ -170,7 +171,6 @@ function Controls(props: CodexControlProps) {
   const target = snapshot.target;
   const targetText = target ? `${target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : target.host === 'darwin' ? 'macOS' : 'Windows'} · ${target.cwd}` : t('codex.targetResolving');
   const status = snapshot.phase === 'live' ? p.requests.some(blocksCodexTurn) ? t('codex.waiting') : p.turnId ? t('codex.working') : t('codex.phase.live') : t(`codex.phase.${snapshot.phase}`);
-  const modelOptions = models.filter(model => `${model.name} ${model.id}`.toLowerCase().includes(filter.trim().toLowerCase()));
   const threadOptions = threads.filter(thread => `${thread.title} ${thread.id}`.toLowerCase().includes(filter.trim().toLowerCase()));
   const currentModel = models.find(model => model.id === p.model);
   const usage = p.usage;
@@ -201,18 +201,25 @@ function Controls(props: CodexControlProps) {
     {snapshot.error && <div className="codex-native__feedback" role="alert">{snapshot.error}</div>}
     {failure && <div className="codex-native__feedback" role="alert">{t('codex.actionFailed').replace('{error}', failure)}</div>}
     {picker && visible && canChange && <PiPopup anchor={picker} above close={close} role={picker.kind === 'effort' ? 'listbox' : 'dialog'} label={t(picker.kind === 'model' ? 'codex.selectModel' : picker.kind === 'effort' ? 'codex.selectEffort' : 'codex.sessionActions')}>
-      {picker.kind === 'threads' && <>
+      {picker.kind === 'model' ? <NativeModelPicker agent="codex" bridge={bridge} t={t} models={models} loading={loading || pending}
+        current={model => model.id === p.model} select={(model, remembered) => {
+          if (model.id === p.model) { close(); return; }
+          const effort = [remembered, p.effort].find((level): level is string => !!level && model.efforts.includes(level));
+          select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, model.id, effort ?? model.defaultEffort));
+        }} /> : picker.kind === 'threads' ? <>
         <button type="button" disabled={pending} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'new'))}>{t('codex.newThread')}</button>
         <button type="button" disabled={pending || !snapshot.sessionId || snapshot.sessionId !== p.threadId} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'fork', p.threadId))}>{t('codex.forkThread')}</button>
         <strong className="codex-native__picker-heading">{t('codex.recentThreads')}</strong>
-      </>}
-      {picker.kind !== 'effort' && <input type="search" aria-label={t(picker.kind === 'model' ? 'codex.filterModels' : 'codex.filterThreads')} placeholder={t(picker.kind === 'model' ? 'codex.filterModels' : 'codex.filterThreads')} value={filter} onChange={event => setFilter(event.target.value)} />}
-      <div className="pi-native__model-options" role={picker.kind === 'effort' ? undefined : 'listbox'} aria-label={t(picker.kind === 'model' ? 'codex.models' : picker.kind === 'threads' ? 'codex.recentThreads' : 'codex.selectEffort')}>
-        {picker.kind === 'model' && modelOptions.map(model => <button type="button" role="option" key={model.id} aria-selected={p.model === model.id} disabled={pending || loading} title={model.id} onClick={() => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, model.id, model.efforts.includes(p.effort ?? '') ? p.effort : model.defaultEffort))}>{model.name || model.id}</button>)}
-        {picker.kind === 'effort' && currentModel?.efforts.map(effort => <button type="button" role="option" key={effort} aria-selected={p.effort === effort} disabled={pending || loading} onClick={() => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))}>{effort}</button>)}
-        {picker.kind === 'threads' && threadOptions.map(thread => <button type="button" role="option" key={thread.id} aria-selected={p.threadId === thread.id} disabled={pending || loading || p.threadId === thread.id} title={`${thread.id}\n${new Date(thread.updatedAt).toLocaleString()}`} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'resume', thread.id))}>{thread.title || thread.id}{p.threadId === thread.id ? ` · ${t('codex.currentThread')}` : ''}</button>)}
-      </div>
-      {loading ? <span role="status">{t('codex.loading')}</span> : picker.kind === 'model' && !modelOptions.length ? <span>{t(models.length ? 'codex.noMatchingModels' : 'codex.noModels')}</span> : picker.kind === 'effort' && !currentModel?.efforts.length ? <span>{t('codex.noEfforts')}</span> : picker.kind === 'threads' && !threadOptions.length ? <span>{t(threads.length ? 'codex.noMatchingThreads' : 'codex.noThreads')}</span> : null}
+        <input type="search" aria-label={t('codex.filterThreads')} placeholder={t('codex.filterThreads')} value={filter} onChange={event => setFilter(event.target.value)} />
+        <div className="pi-native__model-options" role="listbox" aria-label={t('codex.recentThreads')}>
+          {threadOptions.map(thread => <button type="button" role="option" key={thread.id} aria-selected={p.threadId === thread.id} disabled={pending || loading || p.threadId === thread.id} title={`${thread.id}\n${new Date(thread.updatedAt).toLocaleString()}`} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'resume', thread.id))}>{thread.title || thread.id}{p.threadId === thread.id ? ` · ${t('codex.currentThread')}` : ''}</button>)}
+        </div>
+        {!loading && !threadOptions.length && <span>{t(threads.length ? 'codex.noMatchingThreads' : 'codex.noThreads')}</span>}
+      </> : <div className="pi-native__model-options" aria-label={t('codex.selectEffort')}>
+        {currentModel?.efforts.map(effort => <button type="button" role="option" key={effort} aria-selected={p.effort === effort} disabled={pending || loading} onClick={() => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))}>{effort}</button>)}
+        {!loading && !currentModel?.efforts.length && <span>{t('codex.noEfforts')}</span>}
+      </div>}
+      {loading && picker.kind !== 'model' && <span role="status">{t('codex.loading')}</span>}
     </PiPopup>}
   </div>;
 }

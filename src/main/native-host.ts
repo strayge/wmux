@@ -7,6 +7,7 @@ import { isWslDistroName } from '../shared/wsl-distro';
 import type { ReportAgentParams } from './agent-state';
 import { stopNative, type NativeInvocation, type NativeLinuxRoot } from './native-launch';
 import { nativeImageMime } from './native-image';
+import type { NativeModelPreferences } from '../shared/native-model-preferences';
 
 export interface NativeOwner { windowId: string; webContentsId: number }
 /** An explicit negative RPC reply is not a timeout or a missing acknowledgement. */
@@ -28,6 +29,8 @@ export interface NativeHostDeps<E> {
   ledger: { add(pid: number, image: string): void; remove(pid: number): void };
   publish(owner: NativeOwner, batch: NativeBatch<E>): void;
   report?(surfaceId: string, params?: ReportAgentParams): void;
+  modelPreferences?(): NativeModelPreferences;
+  recordModel?(key: string, level?: string): void;
   requestMs?: number;
 }
 

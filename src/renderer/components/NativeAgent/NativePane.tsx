@@ -3,10 +3,11 @@ import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import type { PaneId, SplitNode, SurfaceRef } from '../../../shared/types';
 import type { PiSubagent } from '../../../shared/pi-native-subagents';
 import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
-import { isNativeAgent, type NativeAgent, type NativeBlock, type NativeEntry } from '../../../shared/native-agent';
+import { isNativeAgent, type NativeAgent, type NativeBlock, type NativeContext, type NativeEntry } from '../../../shared/native-agent';
 import NativeComposer, { promptText } from './NativeComposer';
 import { NativeSteers, nativeContext, slashName } from './native-steers';
 import NativeSteerList from './NativeSteerList';
+import NativeModelPicker from './NativeModelPicker';
 import { branchNative, restoreBranchDraft } from './native-branch';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
@@ -310,9 +311,7 @@ function NativeContent(props: ContentProps) {
   const [, refreshPresentation] = useState(0);
   const refresh = () => refreshPresentation(n => n + 1);
   const [models, setModels] = useState<PiModel[]>([]);
-  const [modelFilter, setModelFilter] = useState('');
-  const filteredModels = useMemo(() => models.filter(model => `${model.provider} ${model.name ?? ''} ${model.id}`.toLowerCase().includes(modelFilter.trim().toLowerCase())), [models, modelFilter]);
-  const [picker, setPicker] = useState<{ kind: 'model' | 'thinking'; x: number; y: number; owner: HTMLElement }>();
+  const [picker, setPicker] = useState<{ kind: 'model' | 'thinking'; x: number; y: number; owner: HTMLElement; context: NativeContext }>();
   const closePicker = useCallback(() => setPicker(undefined), []);
   const [selectionPending, setSelectionPending] = useState(false);
   const pane = useRef<HTMLElement>(null);
@@ -322,7 +321,7 @@ function NativeContent(props: ContentProps) {
   const maxEditor = () => Math.max(58, (pane.current?.clientHeight || 600) * .4);
   const resizeEditor = (height: number) => { presentation.editorHeight = Math.max(58, Math.min(maxEditor(), height)); setEditorHeight(presentation.editorHeight); };
   useEffect(() => { if (!visible) closePicker(); }, [visible, closePicker]);
-  useEffect(() => { closePicker(); setSelectionPending(false); setModels([]); setModelFilter(''); }, [snapshot?.generation, closePicker]);
+  useEffect(() => { closePicker(); setSelectionPending(false); setModels([]); }, [snapshot?.generation, conversation, closePicker]);
   const startResize = (e: PointerEvent<HTMLElement>) => {
     e.preventDefault(); const owner = e.currentTarget; const start = e.clientY; const height = editorHeight; owner.setPointerCapture(e.pointerId);
     owner.onpointermove = ev => resizeEditor(height + start - ev.clientY);
@@ -529,20 +528,22 @@ function NativeContent(props: ContentProps) {
     .map(e => e.message.toolCallId)), [snapshot?.projection.entries]);
   const executions = useMemo(() => new Set<string>(JSON.parse(executionIds)), [executionIds]);
   const targetText = target ? `${target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : target.host === 'darwin' ? 'macOS' : 'Windows'} · ${target.cwd}` : t('pi.targetResolving');
+  const currentPicker = () => isCurrentPiPresentation(id, presentation) && snapshot?.generation === currentGeneration.current
+    && presentation.subagents?.generation === conversation;
   const mutate = async (fn: () => Promise<unknown>) => {
-    const generation = snapshot?.generation;
     setSelectionPending(true);
-    try { await fn(); } catch (e) { if (isCurrentPiPresentation(id, presentation) && generation === currentGeneration.current) setNotice(String(e)); }
-    finally { if (isCurrentPiPresentation(id, presentation) && generation === currentGeneration.current) setSelectionPending(false); }
+    try { await fn(); } catch (e) { if (currentPicker()) setNotice(String(e)); }
+    finally { if (currentPicker()) setSelectionPending(false); }
   };
   const openPicker = (kind: 'model' | 'thinking', owner: HTMLElement) => {
-    const rect = owner.getBoundingClientRect(); setPicker({ kind, owner, x: rect.right - 240, y: rect.top - 4 });
+    if (!piSnapshot || piSnapshot.phase !== 'live') return;
+    const rect = owner.getBoundingClientRect();
+    setPicker({ kind, owner, context: nativeContext(piSnapshot), x: rect.right - (kind === 'model' ? 360 : 240), y: rect.top - 4 });
     if (kind === 'model') {
-      setModelFilter('');
-      const generation = snapshot?.generation;
+      setModels([]);
       void mutate(async () => {
         const available = await bridge!.models(id);
-        if (isCurrentPiPresentation(id, presentation) && generation === currentGeneration.current) setModels(available);
+        if (currentPicker()) setModels(available);
       });
     }
   };
@@ -630,12 +631,11 @@ function NativeContent(props: ContentProps) {
     </footer></>}
     </div>
     </div>
-    {picker && visible && !childSelected && <PiPopup anchor={picker} above close={closePicker} role={picker.kind === 'model' ? 'dialog' : 'listbox'} label={picker.kind === 'model' ? t('pi.selectModel') : t('pi.thinkingLevels')}>
-      {picker.kind === 'model' ? <>
-        <input type="search" aria-label={t('pi.filterModels')} placeholder={t('pi.filterModels')} value={modelFilter} onChange={e => setModelFilter(e.target.value)} />
-        <div className="pi-native__model-options" role="listbox" aria-label={t('pi.models')}>{filteredModels.map(model => <button role="option" key={`${model.provider}/${model.id}`} aria-selected={projection?.model?.id === model.id && projection?.model?.provider === model.provider} disabled={selectionPending} onClick={() => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setModel(id, model.provider, model.id)); }}>{model.provider} · {model.name ?? model.id}</button>)}</div>
-        {!filteredModels.length && <span>{selectionPending ? t('pi.loading') : models.length ? t('pi.noMatchingModels') : t('pi.noModels')}</span>}
-      </> : projection?.thinkingLevels?.map(level => <button key={level} role="option" aria-selected={projection.thinkingLevel === level} disabled={selectionPending} onClick={() => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setThinking(id, level)); }}>{thinkingText(level, t)}</button>)}
+    {picker && visible && !childSelected && piSnapshot?.phase === 'live' && picker.context.conversation === conversation && <PiPopup anchor={picker} above close={closePicker} role={picker.kind === 'model' ? 'dialog' : 'listbox'} label={picker.kind === 'model' ? t('pi.selectModel') : t('pi.thinkingLevels')}>
+      {picker.kind === 'model' ? <NativeModelPicker agent="pi" bridge={bridge!} t={t} models={models} loading={selectionPending}
+        current={model => projection?.model?.id === model.id && projection.model.provider === model.provider}
+        select={model => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setModel(id, model.provider, model.id, picker.context)); }} />
+      : projection?.thinkingLevels?.map(level => <button key={level} role="option" aria-selected={projection.thinkingLevel === level} disabled={selectionPending} onClick={() => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setThinking(id, level, picker.context)); }}>{thinkingText(level, t)}</button>)}
     </PiPopup>}
   </section>;
 }

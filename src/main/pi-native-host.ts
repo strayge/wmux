@@ -1,12 +1,14 @@
 /**
  * Main-owned Pi RPC (Windows 1.10.0 forks/commands; Linux 1.6.1 / macOS 1.10.0 launch). Attach is read-only;
- * destructive store/window transitions own lifetime. No SDK or user-config writes.
+ * destructive store/window transitions own lifetime. Pi 1.10.0 RPC model/thinking setters
+ * default to session-only persistence; no SDK or user-config writes.
  */
 import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner as PiNativeOwner } from './native-host';
 export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
 import { isPiSubagentRecord } from '../shared/pi-native-subagents';
+import { nativeModelKey } from '../shared/native-model-preferences';
 import { randomUUID } from 'crypto';
 import { sameNativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
 import { piActiveChain, piBranchBoundary, samePiEntries, assertPiBranchRetained } from './pi-native-branches';
@@ -21,6 +23,7 @@ import {
 
 const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
+const modelKey = (model?: PiModel): string | undefined => typeof model?.provider === 'string' && typeof model.id === 'string' ? nativeModelKey(model.provider, model.id) : undefined;
 type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
 type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown; isStreaming?: boolean; isCompacting?: boolean; pendingMessageCount?: number };
 class PiSessionIdentityError extends Error {}
@@ -29,7 +32,7 @@ interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
   initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
-  detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState;
+  detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState; modelVersion?: number;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
   ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; rebinding: boolean };
   declared?: string; reportedAt?: number; action?: symbol; historyVersion?: number; branching?: boolean;
@@ -101,7 +104,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     }, async () => {
       const target = r.target!;
       const initialDetailsVersion = r.detailsVersion;
-      const state = await this.request(r, 'get_state') as SessionState;
+      let state = await this.request(r, 'get_state') as SessionState;
       if (options.sessionFile !== undefined && (typeof state?.sessionFile !== 'string'
         || (this.sessionKey(target, state.sessionFile) === this.sessionKey(target, options.sessionFile)) === !!fork)) throw new PiSessionIdentityError('Native Pi restored a different or missing session');
       if (state?.sessionFile !== undefined && state.sessionFile !== null) {
@@ -109,6 +112,9 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         this.reserveSession(r, target, file);
       }
       this.setConversation(r, state);
+      if (!fork && options.sessionFile === undefined && this.deps.modelPreferences) {
+        state = await this.applyModelPreferences(r, state);
+      }
       this.emit(r, { type: 'initial_state', busy: !!state?.isStreaming || !!state?.isCompacting, model: state?.model });
       for (const event of r.startupEvents ?? []) this.receive(r, event);
       r.startupEvents = undefined;
@@ -122,6 +128,57 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       await this.refreshDetails(r, initialDetailsVersion === r.detailsVersion ? state as DetailsState : undefined);
       if (r.metadataDirty) this.refreshMetadata(r);
     });
+  }
+  private async applyModelPreferences(r: Runtime, initial: SessionState, branch?: { source: DetailsState; check(): void }): Promise<SessionState> {
+    // Pi rebuilds the runtime on fork, potentially restoring an earlier model. Use the source
+    // selection, not the current wmux default, only after the new branch has been verified.
+    const preferences = branch ? undefined : this.deps.modelPreferences?.();
+    const desired = branch ? modelKey(branch.source.model) : preferences?.defaultModel;
+    if (!desired && !preferences?.remember) return initial;
+    const conversation = r.conversationVersion, context = r.snapshot.projection.conversation;
+    const check = () => {
+      if (branch) branch.check(); else this.checkStarting(r);
+      if (r.closed || r.stopping || this.records.get(r.snapshot.surfaceId) !== r
+        || conversation !== r.conversationVersion || context !== r.snapshot.projection.conversation) throw new Error('Stale Pi conversation');
+    };
+    let state = initial, dirty = false;
+    const readState = async () => {
+      const actual = await this.request(r, 'get_state') as SessionState;
+      check();
+      if (actual?.sessionId !== initial?.sessionId || actual?.sessionFile !== initial?.sessionFile) throw new PiSessionIdentityError('Native Pi model selection changed the session');
+      return actual;
+    };
+    try {
+      if (desired && desired !== modelKey(state.model)) {
+        const data = await this.request(r, 'get_available_models', {}, Math.min(this.deps.requestMs ?? 30000, 5000)) as { models?: PiModel[] };
+        check();
+        const preferred = Array.isArray(data?.models) ? data.models.find(model => modelKey(model) === desired) : undefined;
+        if (preferred) {
+          await this.request(r, 'set_model', { provider: preferred.provider, modelId: preferred.id }, undefined, () => { check(); dirty = true; });
+          state = await readState();
+          dirty = false;
+        }
+      }
+      const key = modelKey(state.model);
+      const level = branch ? key === desired && branch.source.thinkingLevel : key && preferences?.remember && preferences.levels[key];
+      if (isThinkingLevel(level) && level !== state.thinkingLevel) {
+        const available = await this.request(r, 'get_available_thinking_levels') as { levels?: unknown };
+        check();
+        if (Array.isArray(available?.levels) && available.levels.includes(level)) {
+          await this.request(r, 'set_thinking_level', { level }, undefined, () => { check(); dirty = true; });
+        }
+      }
+    } catch (error) {
+      if (error instanceof PiSessionIdentityError) throw error;
+      // Optional preferences never turn provider defaults into a failed launch.
+    }
+    check();
+    // Observe clamps and extension changes, including failures after a provider mutation.
+    if (dirty) state = await readState();
+    if (branch && (modelKey(state.model) !== desired || isThinkingLevel(branch.source.thinkingLevel) && state.thinkingLevel !== branch.source.thinkingLevel)) {
+      throw new Error('Pi could not preserve the source model and thinking level on this branch');
+    }
+    return state;
   }
   private checkedSessionFile(target: PiNativeTarget, file: unknown): string {
     try { validatePiNativeSession(target, file); return file; }
@@ -524,7 +581,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     let copiedVersion: number | undefined, copiedHistory: number | undefined, copiedContext: string | undefined;
     try {
       await launchDeadline(authorize(), this.deps.requestMs ?? 30000); checkSource();
-      const original = this.branchState(source, await this.request(source, 'get_state') as SessionState);
+      const sourceState = await this.request(source, 'get_state') as SessionState;
+      const original = this.branchState(source, sourceState);
       checkSource();
       const chain = piActiveChain(await this.request(source, 'get_entries'));
       checkSource();
@@ -549,7 +607,13 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         if (!samePiEntries(chain, piActiveChain(await this.request(destination, 'get_entries')))) throw new Error('Pi fork did not preserve the active branch IDs');
         await revalidateState();
       }
-      const before = this.branchState(destination, await this.request(destination, 'get_state') as SessionState);
+      const beforeState = await this.request(destination, 'get_state') as SessionState;
+      const before = this.branchState(destination, beforeState);
+      const inherit = (state: SessionState) => this.applyModelPreferences(destination, state, { source: sourceState, check: () => {
+        if (adjacent) checkSource();
+        if (!this.currentLive(destination) || destination.action !== action || !sameNativeTarget(target, destination.target)
+          || destination.conversation?.id !== state.sessionId) throw new Error('Stale Pi branch destination');
+      } });
       if (adjacent && (copiedVersion !== destination.conversationVersion || copiedHistory !== destination.historyVersion
         || copiedContext !== destination.snapshot.projection.conversation)) throw new Error('Pi copied branch changed during validation');
       if (adjacent && boundary.type === 'clone') {
@@ -557,6 +621,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         // that child again would create a redundant intermediate session.
         checkSource();
         if (!this.currentLive(destination) || destination.action !== action || !sameNativeTarget(target, destination.target)) throw new Error('Stale Pi branch destination');
+        const inherited = await inherit(beforeState);
+        if (inherited !== beforeState) await this.refreshDetails(destination, inherited);
+        checkSource();
+        if (!this.currentLive(destination) || destination.action !== action || destination.conversation?.id !== before.id) throw new Error('Stale Pi branch destination');
         this.commitBranchMetadata(destination);
         return { generation: destination.snapshot.generation, conversation: destination.snapshot.projection.conversation ?? destination.snapshot.generation };
       }
@@ -585,10 +653,11 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       if (!this.currentLive(destination) || destination.action !== action) throw new Error('Stale Pi branch destination');
       this.reserveSession(destination, target, state.sessionFile);
       this.setConversation(destination, state);
-      this.emit(destination, { type: 'initial_state', busy: false, model: state.model });
+      const inherited = await inherit(confirmed);
+      this.emit(destination, { type: 'initial_state', busy: false, model: inherited.model });
       await this.loadHistory(destination);
       await this.updateMetadata(destination, state.sessionFile);
-      await this.refreshDetails(destination, state);
+      await this.refreshDetails(destination, inherited);
       if (!this.currentLive(destination) || this.owned(request.destination, owner) !== destination || destination.action !== action
         || destination.conversation?.id !== state.sessionId || destination.conversation.file !== this.sessionKey(target, state.sessionFile)) throw new Error('Stale Pi branch destination');
       this.commitBranchMetadata(destination);
@@ -645,40 +714,77 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (!Array.isArray(data?.models)) throw new Error('Invalid Pi model list');
     return data.models;
   }
-  async setModel(id: string, owner: PiNativeOwner, provider: string, modelId: string): Promise<PiModel> {
+  private modelGuard(r: Runtime, context?: NativeContext): (expected?: string) => void {
+    if (context) this.checkContext(r, r.owner, context);
+    const version = r.modelVersion = (r.modelVersion ?? 0) + 1;
+    const conversation = r.conversationVersion, observedContext = r.snapshot.projection.conversation;
+    return expected => {
+      if (context) this.checkContext(r, r.owner, context);
+      if (!this.currentLive(r) || this.quitting || r.action || version !== r.modelVersion
+        || conversation !== r.conversationVersion || observedContext !== r.snapshot.projection.conversation
+        || expected !== undefined && expected !== modelKey(r.snapshot.projection.model)) throw new Error('Stale Pi model selection');
+    };
+  }
+  private recordModel(r: Runtime): void {
+    const { model, thinkingLevel, thinkingLevels } = r.snapshot.projection;
+    const key = modelKey(model);
+    if (key) this.deps.recordModel?.(key, isThinkingLevel(thinkingLevel) && thinkingLevels?.includes(thinkingLevel) ? thinkingLevel : undefined);
+  }
+  async setModel(id: string, owner: PiNativeOwner, provider: string, modelId: string, context?: NativeContext): Promise<PiModel> {
     if (typeof provider !== 'string' || typeof modelId !== 'string' || !provider || !modelId) throw new Error('Invalid model');
     const r = this.live(id, owner);
     if (r.action) throw new Error('Native Pi action already in progress');
+    const check = this.modelGuard(r, context), previous = modelKey(r.snapshot.projection.model), key = nativeModelKey(provider, modelId);
     this.invalidateDetails(r);
-    const version = r.detailsVersion;
+    let model: PiModel;
     try {
-      const model = await this.request(r, 'set_model', { provider, modelId }) as PiModel;
-      if (this.currentLive(r) && version === r.detailsVersion) this.emit(r, { type: 'model_changed', model });
-      return model;
+      model = await this.request(r, 'set_model', { provider, modelId }, undefined, () => check(previous)) as PiModel;
+      check();
+      if (modelKey(model) !== key) throw new Error('Invalid Pi model selection');
+      this.emit(r, { type: 'model_changed', model });
     } finally {
       if (this.currentLive(r)) await this.refreshDetails(r).catch(() => {});
     }
+    check(key);
+    const preferences = this.deps.modelPreferences?.(), projection = r.snapshot.projection;
+    const level = preferences?.remember ? preferences.levels[key] : undefined;
+    if (isThinkingLevel(level) && projection.thinkingLevels?.includes(level) && projection.thinkingLevel !== level) {
+      try {
+        await this.request(r, 'set_thinking_level', { level }, undefined, () => check(key));
+      } catch { /* A remembered level is optional; the explicit model selection still succeeded. */ }
+      finally { if (this.currentLive(r)) await this.refreshDetails(r).catch(() => {}); }
+      check(key);
+    }
+    this.deps.recordModel?.(key);
+    return model;
   }
-  async setThinking(id: string, owner: PiNativeOwner, level: PiThinkingLevel): Promise<void> {
+  async setThinking(id: string, owner: PiNativeOwner, level: PiThinkingLevel, context?: NativeContext): Promise<void> {
     const r = this.live(id, owner);
     if (!isThinkingLevel(level)) throw new Error('Invalid Pi thinking level');
     if (r.action) throw new Error('Native Pi action already in progress');
+    const check = this.modelGuard(r, context), key = modelKey(r.snapshot.projection.model);
     this.invalidateDetails(r);
     try {
-      await this.request(r, 'set_thinking_level', { level });
+      await this.request(r, 'set_thinking_level', { level }, undefined, () => check(key));
+      check(key);
     } finally {
       if (this.currentLive(r)) await this.refreshDetails(r).catch(() => {});
     }
+    check(key);
+    if (key) this.recordModel(r);
   }
   async dialog(id: string, owner: PiNativeOwner, generation: string, requestId: string, answer: { cancelled?: boolean; value?: string; confirmed?: boolean }): Promise<void> {
-    const r = this.live(id, owner);
+    const r = this.owned(id, owner);
     const dialog = r.snapshot.projection.dialogs.find(d => d.id === requestId);
-    if (r.snapshot.generation !== generation || !dialog) throw new Error('Stale Pi dialog');
+    if (r.closed || r.stopping || this.quitting || !['starting', 'live'].includes(r.snapshot.phase)
+      || r.snapshot.generation !== generation || !dialog) throw new Error('Stale Pi dialog');
     const fields = answer?.cancelled === true ? { cancelled: true } : dialog.method === 'confirm' && typeof answer?.confirmed === 'boolean' ? { confirmed: answer.confirmed } : dialog.method !== 'confirm' && typeof answer?.value === 'string' ? { value: answer.value } : undefined;
     if (!fields) throw new Error('Invalid Pi dialog answer');
     clearTimeout(r.dialogs.get(requestId)); r.dialogs.delete(requestId);
     this.emit(r, { type: 'dialog_closed', id: requestId });
-    await this.write(r, { type: 'extension_ui_response', id: requestId, ...fields });
+    await this.write(r, { type: 'extension_ui_response', id: requestId, ...fields }, () => {
+      if (r.closed || r.stopping || this.quitting || !['starting', 'live'].includes(r.snapshot.phase)) throw new Error('Stale Pi dialog');
+    });
   }
   private async cancelDialogs(r: Runtime): Promise<void> {
     const dialogs = [...r.snapshot.projection.dialogs];

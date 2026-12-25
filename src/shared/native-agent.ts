@@ -1,4 +1,5 @@
 import type { SurfaceType } from './types';
+import type { NativeModelChange, NativeModelPreferences } from './native-model-preferences';
 
 export type NativeAgent = 'pi' | 'codex';
 export function isNativeAgent(type: SurfaceType | undefined): type is NativeAgent {
@@ -45,6 +46,7 @@ export interface NativeCommand { name: string; description: string; source: stri
 export interface NativeBranchRequest extends NativeContext { entryId: string; destination: string }
 export interface NativeBranchResult extends NativeContext { draft?: { text: string; images?: Uint8Array[] } }
 export interface NativeActions {
+  modelPreferences(change?: NativeModelChange): Promise<NativeModelPreferences>;
   steer(id: string, context: NativeContext, text: string, images?: Uint8Array[]): Promise<{ written: boolean; rejected?: boolean; started?: boolean; error?: string }>;
   commands(id: string, context: NativeContext): Promise<NativeCommand[]>;
   command(id: string, context: NativeContext, text: string): Promise<void>;
