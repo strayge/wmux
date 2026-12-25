@@ -5,6 +5,7 @@ import { configureAgent, confirmIntegration } from '../../src/main/agent-integra
 import { loadSettings, saveSetting } from '../../src/main/settings-store';
 import { integrationT } from '../../src/main/agent-integration-i18n';
 import { listWslIntegrations } from '../../src/main/wsl-claude-hooks';
+import * as claude from '../../src/main/claude-context';
 
 const dialog = vi.hoisted(() => ({ showMessageBox: vi.fn() }));
 vi.mock('electron', () => ({ dialog }));
@@ -85,6 +86,21 @@ describe('explicit integration consent', () => {
       const options = dialog.showMessageBox.mock.calls.at(-1)![1];
       expect(options.detail.includes(privacy)).toBe(feature === 'status' && adding);
       expect(options.detail).toContain(entry.paths[0]);
+    }
+  });
+  it('does not let Windows hooks block enabling scoped status in WSL', async () => {
+    vi.spyOn(claude, 'claudePluginIssue').mockReturnValue('Existing persistent hooks');
+    const platform = vi.spyOn(process, 'platform', 'get');
+    vi.mocked(saveSetting).mockReturnValue(true);
+    try {
+      platform.mockReturnValue('darwin');
+      await expect(configureAgent('claudeStatus', true, owner)).rejects.toThrow('Existing persistent hooks');
+      platform.mockReturnValue('win32');
+      await configureAgent('claudeStatus', true, owner);
+      expect(saveSetting).toHaveBeenCalledOnce();
+      expect(changeIntegration).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
     }
   });
   it('resolves WSL paths in main and includes the same Claude privacy disclosure', async () => {

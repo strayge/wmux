@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","SessionStart","--wmux-pane"]}]}],
+    "UserPromptSubmit": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","UserPromptSubmit","--wmux-pane"],"async":true}]}],
+    "PreToolUse": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","PreToolUse","--wmux-pane"],"async":true}]}],
+    "PostToolUse": [
+      {"matcher":"^Bash$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Bash","--wmux-pane"],"async":true}]},
+      {"matcher":"^PowerShell$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","PowerShell","--wmux-pane"],"async":true}]},
+      {"matcher":"^Read$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Read","--wmux-pane"],"async":true}]},
+      {"matcher":"^Write$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Write","--wmux-pane"],"async":true}]},
+      {"matcher":"^Edit$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Edit","--wmux-pane"],"async":true}]},
+      {"matcher":"^Grep$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Grep","--wmux-pane"],"async":true}]},
+      {"matcher":"^Glob$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Glob","--wmux-pane"],"async":true}]},
+      {"matcher":"^Agent$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Agent","--wmux-pane"],"async":true}]},
+      {"matcher":"^WebSearch$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","WebSearch","--wmux-pane"],"async":true}]},
+      {"matcher":"^WebFetch$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","WebFetch","--wmux-pane"],"async":true}]},
+      {"matcher":"^Skill$","hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","Skill","--wmux-pane"],"async":true}]}
+    ],
+    "Notification": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","Notification","--wmux-pane"]}]}],
+    "SubagentStart": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","SubagentStart","--wmux-pane"],"async":true}]}],
+    "SubagentStop": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","SubagentStop","--wmux-pane"]}]}],
+    "Stop": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","Stop","--wmux-pane"]}]}],
+    "SessionEnd": [{"hooks":[{"type":"command","command":"sh","args":["-c","[ ! -f \"$1\" ] || sh \"$@\"; exit 0","wmux","${CLAUDE_PLUGIN_ROOT}/../shell-integration/wmux-hook-wsl.sh","--event","SessionEnd","--wmux-pane"]}]}]
+  }
+}

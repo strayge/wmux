@@ -1105,7 +1105,7 @@ export const fr: Translation = {
   'settings.agents.piInstructions': 'Instructions wmux',
   'settings.agents.piInstructions.note': 'Explique les commandes wmux dans les onglets Native Pi et Terminal Pi.',
   'settings.agents.claudeStatus': 'Statut enrichi',
-  'settings.agents.claudeStatus.note': 'Suit les outils et les sessions dans les nouveaux terminaux locaux. Nécessite Claude Code 2.1.280+ et Node.js.',
+  'settings.agents.claudeStatus.note': 'Suit les outils et les sessions dans les nouveaux terminaux, WSL inclus. Claude Code 2.1.280+ ; Node.js en local, Python 3 dans WSL.',
   'settings.agents.piLocalActive': 'Pour installer l’intégration pour tous les lancements, désactivez le statut enrichi du terminal et les instructions wmux.',
   'settings.agents.persistentActive': 'Une installation existante est prioritaire sur l’intégration limitée à wmux.',
   'settings.agents.legacy': 'D’une ancienne version de wmux',

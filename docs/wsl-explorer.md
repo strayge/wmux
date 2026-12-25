@@ -81,13 +81,14 @@ looks for its session.
 
 ## Claude Code inside WSL
 
-Claude Code running inside the distro reads the distro's own `~/.claude/settings.json`,
-not the Windows one. In **Settings → Agents**, expand **Claude Code — WSL <distro>**
-and choose **Status hooks → Install…** to review and confirm that distro's hook files.
-Enable **Claude Code → Resume on workspace restore** separately (off by default) for
-`claude --resume` when wmux restores the pane. The bash integration line above also
-lets the pane restore its folder. Claude's wmux-only **Enhanced status** plugin in
-new local terminals does not install hooks inside WSL.
+**Claude Code → Enhanced status** applies to new WSL panes without changing the
+distro's settings. It requires Claude Code 2.1.280+, Python 3 and Windows interop.
+If the distro already has persistent wmux hooks, those take precedence.
+
+For persistent hooks, open **Settings → Agents → Claude Code — WSL <distro>** and
+choose **Status hooks → Install…** to review that distro's files. Enable **Claude Code
+→ Resume on workspace restore** separately (off by default) for `claude --resume`
+when wmux restores the pane. The bash integration above also restores its folder.
 
 On startup wmux drops saved Claude sessions whose conversation no longer exists, but it
 can only check the Windows Claude home (`CLAUDE_CONFIG_DIR` when set, otherwise

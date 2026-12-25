@@ -1309,7 +1309,7 @@ export const ko: Translation = {
   'settings.agents.piInstructions': 'wmux 지침',
   'settings.agents.piInstructions.note': 'Native Pi와 Terminal Pi 탭에서 wmux 명령을 안내합니다.',
   'settings.agents.claudeStatus': '향상된 상태',
-  'settings.agents.claudeStatus.note': '새 로컬 터미널에서 도구와 세션을 추적합니다. Claude Code 2.1.280+와 Node.js가 필요합니다.',
+  'settings.agents.claudeStatus.note': 'WSL을 포함한 새 터미널에서 도구와 세션을 추적합니다. Claude Code 2.1.280+가 필요하며, 로컬 터미널에는 Node.js, WSL에는 Python 3이 필요합니다.',
   'settings.agents.piLocalActive': '모든 실행에 적용되도록 설치하려면 향상된 터미널 상태와 wmux 지침을 끄세요.',
   'settings.agents.persistentActive': '기존 설치가 wmux 전용 연동보다 우선합니다.',
   'settings.agents.legacy': '이전 wmux에서 설정됨',

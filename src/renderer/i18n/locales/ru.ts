@@ -933,7 +933,7 @@ export const ru: Translation = {
   'settings.agents.piInstructions': 'Инструкции wmux',
   'settings.agents.piInstructions.note': 'Объяснять команды wmux во вкладках Native Pi и Terminal Pi.',
   'settings.agents.claudeStatus': 'Расширенный статус',
-  'settings.agents.claudeStatus.note': 'Отслеживать инструменты и сессии в новых локальных терминалах. Нужны Claude Code 2.1.280+ и Node.js.',
+  'settings.agents.claudeStatus.note': 'Отслеживать инструменты и сессии в новых терминалах, включая WSL. Нужны Claude Code 2.1.280+; локальным терминалам нужен Node.js, WSL требует Python 3.',
   'settings.agents.piLocalActive': 'Чтобы установить интеграцию для всех запусков, отключите расширенный статус терминала и инструкции wmux.',
   'settings.agents.persistentActive': 'Уже установленная интеграция имеет приоритет над интеграцией только для wmux.',
   'settings.agents.legacy': 'Из старой версии wmux',

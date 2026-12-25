@@ -935,7 +935,7 @@ export const ja: Translation = {
   'settings.agents.piInstructions': 'wmux の指示',
   'settings.agents.piInstructions.note': 'Native Pi と Terminal Pi のタブで wmux コマンドの使い方を伝えます。',
   'settings.agents.claudeStatus': '拡張ステータス',
-  'settings.agents.claudeStatus.note': '新しいローカルターミナルでツールとセッションを追跡します。Claude Code 2.1.280+ と Node.js が必要です。',
+  'settings.agents.claudeStatus.note': 'WSL を含む新しいターミナルでツールとセッションを追跡します。Claude Code 2.1.280+ が必要です。ローカルターミナルには Node.js、WSL には Python 3 が必要です。',
   'settings.agents.piLocalActive': 'すべての起動に適用するには、ターミナルの拡張ステータスと wmux の指示をオフにしてからインストールしてください。',
   'settings.agents.persistentActive': '既存のインストールが wmux 内のみの統合より優先されます。',
   'settings.agents.legacy': '旧版 wmux による設定',

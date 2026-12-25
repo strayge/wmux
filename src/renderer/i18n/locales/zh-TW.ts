@@ -1039,7 +1039,7 @@ export const zhTW: Translation = {
   'settings.agents.piInstructions': 'wmux 指示',
   'settings.agents.piInstructions.note': '在 Native Pi 與 Terminal Pi 分頁中提供 wmux 指令說明。',
   'settings.agents.claudeStatus': '增強狀態',
-  'settings.agents.claudeStatus.note': '追蹤新開啟的本機終端機中的工具與工作階段。需要 Claude Code 2.1.280+ 與 Node.js。',
+  'settings.agents.claudeStatus.note': '追蹤包括 WSL 在內的新終端機中的工具與工作階段。需要 Claude Code 2.1.280+；本機終端機需要 Node.js，WSL 需要 Python 3。',
   'settings.agents.piLocalActive': '若要為所有啟動方式安裝，請先關閉增強終端機狀態與 wmux 指示。',
   'settings.agents.persistentActive': '既有安裝優先於僅限 wmux 的整合。',
   'settings.agents.legacy': '來自舊版 wmux',

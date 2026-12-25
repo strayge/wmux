@@ -20,7 +20,8 @@ export function configureAgent(key: keyof AgentPreferences, value: boolean, owne
     if (typeof key !== 'string' || !Object.hasOwn(agentPreferences(), key) || typeof value !== 'boolean') {
       throw new Error(t('settings.agents.error.invalidPreference'));
     }
-    if (value && key === 'claudeStatus') {
+    // On Windows this also enables WSL. Each launch checks its own configuration.
+    if (value && key === 'claudeStatus' && process.platform !== 'win32') {
       const issue = claudePluginIssue();
       if (issue) throw new Error(issue);
     }

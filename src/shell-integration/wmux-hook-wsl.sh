@@ -25,6 +25,77 @@
 # on Debian and Ubuntu. Always exits 0, whatever happened, so a hook never fails
 # or blocks a Claude turn (see the last line).
 
+# Only the launch-local plugin passes --wmux-pane. Read Linux's effective
+# settings before starting Windows interop; persistent hooks keep their old path.
+# A missing JSON parser or an ambiguous configuration silently disables this
+# optional report, never the user's Claude hook or tool.
+for _wmux_arg do
+    if [ "$_wmux_arg" = --wmux-pane ]; then
+        [ "${WMUX-}" = 1 ] && [ -n "${WMUX_SURFACE_ID-}" ] && [ -n "${WMUX_PIPE-}" ] && [ -n "${WMUX_PIPE_TOKEN-}" ] || exit 0
+        python3 -I -S -B - "${CLAUDE_PLUGIN_ROOT-}" >/dev/null 2>&1 <<'PY' || exit 0
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+
+def permitted():
+    """Fail closed rather than report twice or read a Windows home by mistake."""
+    plugin = sys.argv[1]
+    if not os.path.isabs(plugin):
+        return False
+    inherited = os.environ.get('CLAUDE_CODE_PLUGIN_DIRS', '')
+    if inherited and (len(inherited.split(':')) != 1 or
+                      os.path.realpath(inherited) != os.path.realpath(plugin)):
+        return False
+    home = os.environ.get('HOME', '')
+    config = os.environ.get('CLAUDE_CONFIG_DIR') or os.path.join(home, '.claude')
+    if not os.path.isabs(home) or not os.path.isabs(config):
+        return False
+    project = os.environ.get('CLAUDE_PROJECT_DIR') or os.getcwd()
+    if not os.path.isabs(project):
+        return False
+    files = (Path(config) / 'settings.json', Path('/etc/claude-code/managed-settings.json'),
+             Path(project) / '.claude/settings.json', Path(project) / '.claude/settings.local.json')
+    for file in files:
+        try:
+            fd = os.open(file, os.O_RDONLY | os.O_NONBLOCK)
+        except FileNotFoundError:
+            if os.path.lexists(file):
+                return False
+            continue
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or not info.st_mode & 0o444 or info.st_size > 2 * 1024 * 1024:
+                return False
+            raw = stream.read(2 * 1024 * 1024 + 1)
+            if len(raw) > 2 * 1024 * 1024:
+                return False
+        settings = json.loads(raw.decode('utf-8'))
+        if not isinstance(settings, dict) or settings.get('disableAllHooks') is True:
+            return False
+        plugins = settings.get('enabledPlugins', {})
+        if not isinstance(plugins, dict) or any('wmux' in name.lower() and value for name, value in plugins.items()):
+            return False
+        hooks = settings.get('hooks', {})
+        if not isinstance(hooks, dict) or any(not isinstance(entries, list) for entries in hooks.values()):
+            return False
+        text = json.dumps(hooks).lower()
+        if 'wmux-hook' in text or 'wmux-claude-status' in text:
+            return False
+    return True
+
+
+try:
+    sys.exit(0 if permitted() else 1)
+except Exception:
+    sys.exit(1)
+PY
+        break
+    fi
+done
+
 [ -n "${WMUX_WSL_NODE-}" ] && [ -x "$WMUX_WSL_NODE" ] && [ -n "${WMUX_CLI-}" ] || exit 0
 
 _wmux_hook_js="$(wslpath -w "${WMUX_CLI%/*}/wmux-hook.js" 2>/dev/null)"

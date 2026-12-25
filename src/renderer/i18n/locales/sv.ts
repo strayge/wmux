@@ -924,7 +924,7 @@ export const sv: Translation = {
   'settings.agents.piInstructions': 'wmux-instruktioner',
   'settings.agents.piInstructions.note': 'Förklara wmux-kommandon i Native Pi- och Terminal Pi-flikar.',
   'settings.agents.claudeStatus': 'Utökad status',
-  'settings.agents.claudeStatus.note': 'Spåra verktyg och sessioner i nya lokala terminaler. Kräver Claude Code 2.1.280 eller senare och Node.js.',
+  'settings.agents.claudeStatus.note': 'Spåra verktyg och sessioner i nya terminaler, inklusive WSL. Kräver Claude Code 2.1.280 eller senare; lokala terminaler kräver Node.js och WSL kräver Python 3.',
   'settings.agents.piLocalActive': 'Stäng av utökad terminalstatus och wmux-instruktioner för att installera integrationen för alla starter.',
   'settings.agents.persistentActive': 'En befintlig installation har företräde framför integrationen som bara gäller i wmux.',
   'settings.agents.legacy': 'Från en äldre wmux-version',

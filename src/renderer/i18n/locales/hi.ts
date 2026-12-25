@@ -935,7 +935,7 @@ export const hi: Translation = {
   'settings.agents.piInstructions': 'wmux निर्देश',
   'settings.agents.piInstructions.note': 'Native Pi और Terminal Pi टैब में wmux कमांड समझाएँ।',
   'settings.agents.claudeStatus': 'उन्नत स्थिति',
-  'settings.agents.claudeStatus.note': 'नए स्थानीय टर्मिनल में टूल और सत्र की जानकारी दिखाएँ। Claude Code 2.1.280 या बाद का संस्करण और Node.js ज़रूरी हैं।',
+  'settings.agents.claudeStatus.note': 'नए टर्मिनल, जिनमें WSL भी शामिल है, में टूल और सत्र की जानकारी दिखाएँ। Claude Code 2.1.280+; स्थानीय टर्मिनल के लिए Node.js और WSL के लिए Python 3 ज़रूरी हैं।',
   'settings.agents.piLocalActive': 'सभी लॉन्च के लिए इंस्टॉल करने हेतु उन्नत टर्मिनल स्थिति और wmux निर्देश बंद करें।',
   'settings.agents.persistentActive': 'पहले से मौजूद इंस्टॉलेशन को केवल wmux में काम करने वाले एकीकरण पर प्राथमिकता मिलती है।',
   'settings.agents.legacy': 'wmux के पुराने संस्करण से',

@@ -47,6 +47,20 @@ it('shows wmux-only defaults and file actions together without listing ordinary 
   expect(integration.change).not.toHaveBeenCalled();
 });
 
+it.each(['win32', 'darwin'])('keeps the WSL toggle available despite a local Claude conflict on %s', async platform => {
+  vi.stubGlobal('wmux', { integration, system: { platform } });
+  const agentPreferences = useStore.getState().agentPreferences;
+  useStore.setState({ agentPreferences: { ...agentPreferences, claudeStatus: false } });
+  integration.inspect.mockResolvedValueOnce([{ id: 'claude', name: 'Claude Code', available: true, localIssue: 'Existing hooks' }]);
+  try {
+    await act(async () => root.render(createElement(AgentIntegrationSettings)));
+    const toggle = host.querySelector<HTMLInputElement>('input[aria-label="Enhanced status · Claude Code"]')!;
+    expect(toggle.disabled).toBe(platform !== 'win32');
+  } finally {
+    act(() => useStore.setState({ agentPreferences }));
+  }
+});
+
 it('keeps all resume switches usable even when the file inventory fails', async () => {
   integration.inspect.mockRejectedValueOnce(new Error('unavailable'));
   await act(async () => root.render(createElement(AgentIntegrationSettings)));

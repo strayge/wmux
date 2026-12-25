@@ -158,7 +158,7 @@ Remote Console is off by default. Turn it on in **Settings → Remote**. It list
 **wmux-only features** are on by default unless you’ve saved a different preference. They don’t edit agent files. Expand the agent in **Settings → Agents** to change them, then open a new terminal.
 
 - **Pi:** Choose **Terminal Pi** from the new-tab menu for enhanced status and wmux instructions. Typing `pi` in a shell stays unchanged. The instructions switch also applies to Native Pi, which has its own status and questions.
-- **Claude Code:** Enhanced status uses a local plugin in new non-WSL terminals. It needs Claude Code 2.1.280+, permission to load plugins and Node.js on PATH. The plugin omits prompt text, notification text, file paths and task descriptions. Persistent Claude hooks can report these details.
+- **Claude Code:** Enhanced status uses a local plugin in new terminals. It needs Claude Code 2.1.280+ and permission to load plugins. Windows and macOS need Node.js on PATH. WSL uses Python 3 and Windows interop instead of Linux Node.js, and skips local reports when persistent wmux hooks are present. The plugin omits prompt text, notification text, file paths and task descriptions. Persistent Claude hooks can report these details.
 
 **Install…** and **Remove…** change the selected agent’s files, including for launches outside wmux. Review the paths before confirming. For WSL or Hermes, select a running distro or a specific profile. Turn off overlapping wmux-only options before installing. wmux leaves existing integrations alone and won’t repair a removed entry or act on an old blanket grant.
 

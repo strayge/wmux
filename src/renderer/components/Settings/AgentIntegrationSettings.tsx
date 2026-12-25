@@ -50,7 +50,8 @@ export default function AgentIntegrationSettings() {
   };
 
   const localSwitch = (key: keyof AgentPreferences, target?: IntegrationTarget) => {
-    const blocked = !prefs[key] && key !== 'automaticStatus' && (!target || !!target.localIssue);
+    const sharedWithWsl = key === 'claudeStatus' && window.wmux.system?.platform === 'win32';
+    const blocked = !prefs[key] && key !== 'automaticStatus' && !sharedWithWsl && (!target || !!target.localIssue);
     const label = t(`settings.agents.${key}`);
     return (
       <label className="settings-row">
@@ -116,6 +117,7 @@ export default function AgentIntegrationSettings() {
           {id === 'pi' && localSwitch('piStatus', target)}
           {id === 'pi' && localSwitch('piInstructions', target)}
           {target?.localIssue && <p className="settings-hint">
+            {id === 'claude' && window.wmux.system?.platform === 'win32' && 'Windows: '}
             {localBlocker === 'installed' || localBlocker === 'legacy' ? t('settings.agents.persistentActive') : target.localIssue}
           </p>}
           {resume && (

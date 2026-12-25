@@ -935,7 +935,7 @@ export const tr: Translation = {
   'settings.agents.piInstructions': 'wmux talimatları',
   'settings.agents.piInstructions.note': 'Native Pi ve Terminal Pi sekmelerinde wmux komutlarını açıklar.',
   'settings.agents.claudeStatus': 'Gelişmiş durum',
-  'settings.agents.claudeStatus.note': 'Yeni yerel terminallerde araçları ve oturumları izler. Claude Code 2.1.280 veya üstünü ve Node.js gerektirir.',
+  'settings.agents.claudeStatus.note': 'WSL dahil yeni terminallerde araçları ve oturumları izler. Claude Code 2.1.280 veya üstü gerekir; yerel terminaller için Node.js, WSL için Python 3 gerekir.',
   'settings.agents.piLocalActive': 'Tüm başlatmalar için kurulum yapmak üzere gelişmiş terminal durumunu ve wmux talimatlarını kapatın.',
   'settings.agents.persistentActive': 'Mevcut kurulum, yalnızca wmux içinde çalışan entegrasyona göre önceliklidir.',
   'settings.agents.legacy': 'Eski bir wmux sürümünden',

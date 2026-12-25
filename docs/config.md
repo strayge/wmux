@@ -25,9 +25,9 @@ instructions**, and Claude Code's **Enhanced status** default to on. Automatic s
 shows compatible programs' OSC 7501 reports as display-only activity, not agent identity
 or permission requests. Pi's terminal extension loads on wmux-generated launches and
 resume, not a bare `pi` typed in the shell; its instructions also apply to Native Pi.
-Claude's bundled status plugin is scoped to new local terminals, not WSL, and requires
-Claude Code 2.1.280+ and Node.js. Existing persistent integrations can take precedence
-to avoid duplicate reports.
+Claude's bundled status plugin applies to new terminals with Claude Code 2.1.280+.
+Windows and macOS need Node.js; WSL needs Python 3 and Windows interop. Persistent
+hooks take precedence in the environment where they are installed.
 
 These wmux-only switches do not authorize agent configuration writes. Only persistent
 Install/Remove actions show a confirmation for that target, feature and file paths.

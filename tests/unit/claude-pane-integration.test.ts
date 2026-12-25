@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyClaudePaneEnv } from '../../src/main/claude-pane-integration';
+import { applyClaudePaneEnv, applyClaudeWslPaneEnv } from '../../src/main/claude-pane-integration';
 import { changeIntegration, inspectLocalIntegration } from '../../src/main/agent-integration';
 import { listKnownTranscriptIds } from '../../src/main/claude-resume';
 
@@ -25,6 +25,54 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(home, { recursive: true, force: true }); });
 const inspect = () => inspectLocalIntegration('claude')!;
+
+describe('Claude WSL launch environment', () => {
+  const plugin = path.resolve(__dirname, '../../resources/wmux-claude-status-wsl');
+
+  it('uses the existing preference and leaves Linux settings verification to the hook', () => {
+    prefs.claudeStatus = false;
+    const before = { ...env };
+    applyClaudePaneEnv(env, 'wsl');
+    expect(env).toEqual(before);
+    prefs.claudeStatus = true;
+    fs.writeFileSync(file, '{');
+    applyClaudePaneEnv(env, 'wsl');
+    expect(env.CLAUDE_CODE_PLUGIN_DIRS).toBe(plugin);
+    expect(env.WSLENV).toBe('CLAUDE_CODE_PLUGIN_DIRS/up');
+    expect(fs.readFileSync(file, 'utf8')).toBe('{');
+  });
+
+  it('prepares one /up path without replacing unrelated WSLENV entries', () => {
+    env.WSLENV = 'WMUX_PIPE/u:OTHER/l';
+    applyClaudeWslPaneEnv(env, plugin);
+    applyClaudeWslPaneEnv(env, plugin);
+    expect(env.CLAUDE_CODE_PLUGIN_DIRS).toBe(plugin);
+    expect(env.WSLENV).toBe('WMUX_PIPE/u:OTHER/l:CLAUDE_CODE_PLUGIN_DIRS/up');
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it.each(['user-plugin', '/home/user/plugin with spaces', 'C:\\user-plugin;C:\\other'])('preserves inherited plugin directories: %s', (dirs) => {
+    env.CLAUDE_CODE_PLUGIN_DIRS = dirs;
+    const before = { ...env };
+    applyClaudeWslPaneEnv(env, plugin);
+    expect(env).toEqual(before);
+  });
+
+  it.each(['CLAUDE_CODE_PLUGIN_DIRS', 'CLAUDE_CODE_PLUGIN_DIRS/u', 'CLAUDE_CODE_PLUGIN_DIRS/ulp',
+    'CLAUDE_CODE_PLUGIN_DIRS/up:CLAUDE_CODE_PLUGIN_DIRS/up'])('does not reinterpret existing WSLENV flags: %s', (flags) => {
+    env.WSLENV = flags;
+    const before = { ...env };
+    applyClaudeWslPaneEnv(env, plugin);
+    expect(env).toEqual(before);
+  });
+
+  it('reuses an existing exact /up entry without duplicates', () => {
+    env.WSLENV = 'WMUX_PIPE/u:CLAUDE_CODE_PLUGIN_DIRS/up';
+    applyClaudeWslPaneEnv(env, plugin);
+    expect(env.WSLENV).toBe('WMUX_PIPE/u:CLAUDE_CODE_PLUGIN_DIRS/up');
+    expect(env.CLAUDE_CODE_PLUGIN_DIRS).toBe(plugin);
+  });
+});
 
 describe('Claude configuration and pane plugin', () => {
   it('only appends the bundled plugin once to new local terminals when enabled', () => {
