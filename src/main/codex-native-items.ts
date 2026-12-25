@@ -62,6 +62,7 @@ export class CodexItems {
   private rawChanges = new Map<string, unknown>();
   private activeTurn?: string;
   private agents = new Map<string, PiSubagent>();
+  private childTurns = new Map<string, { id: string; status: PiSubagent['status'] }>();
   private closedTurns = new Set<string>();
   private evictedItems = new Set<string>();
   private limits = new Map<string, Bucket>();
@@ -91,9 +92,25 @@ export class CodexItems {
 
   knowsChild(threadId: string): boolean { return this.agents.has(threadId); }
 
+  /** A child may finish without its parent ever issuing a wait call. */
+  childTurn(threadId: string, turnId: unknown, status: PiSubagent['status']): void {
+    if (!id(threadId) || typeof turnId !== 'string' || !id(turnId)) return;
+    if (status !== 'active' && this.childTurns.get(threadId)?.id !== turnId) return;
+    const agent = this.agents.get(threadId);
+    if (agent && status !== 'active') this.childTurns.delete(threadId);
+    else {
+      this.childTurns.set(threadId, { id: turnId, status });
+      while (this.childTurns.size > MAX_AGENTS) this.childTurns.delete(this.childTurns.keys().next().value!);
+    }
+    if (!agent || agent.status === status) return;
+    this.agents.set(threadId, { ...agent, status,
+      ...(status === 'active' ? { result: undefined, error: undefined, activity: undefined } : {}) });
+    this.emit({ type: 'state', patch: { subagents: [...this.agents.values()] } });
+  }
+
   /** History is replacement display state, not a replay of requests or notification effects. */
   history(turns: unknown[]): void {
-    this.items.clear(); this.rawChanges.clear(); this.agents.clear(); this.closedTurns.clear(); this.evictedItems.clear(); this.activeTurn = undefined;
+    this.items.clear(); this.rawChanges.clear(); this.agents.clear(); this.childTurns.clear(); this.closedTurns.clear(); this.evictedItems.clear(); this.activeTurn = undefined;
     for (const value of turns) {
       const turn = object(value);
       if (!turn) continue;
@@ -304,6 +321,16 @@ export class CodexItems {
     return { entry: { id: itemId, complete, message }, summaries };
   }
 
+  private confirmChild(threadId: string, agent: PiSubagent): void {
+    const early = this.agents.has(threadId) ? undefined : this.childTurns.get(threadId);
+    if (early && early.status !== 'active') this.childTurns.delete(threadId);
+    if (early && (agent.status === 'accepted' || agent.status === 'active')) {
+      agent.status = early.status;
+      if (early.status !== 'active') agent.activity = undefined;
+    }
+    this.agents.set(threadId, agent);
+  }
+
   private observeAgents(raw: Record<string, unknown>, historical: boolean, publish: boolean): void {
     if (raw.type === 'collabAgentToolCall') {
       const states = object(raw.agentsStates);
@@ -319,7 +346,7 @@ export class CodexItems {
         const status = terminal && !restarting && (observed === 'accepted' || observed === 'active') ? old.status
           : observed ?? (restarting ? historical ? 'unknown' : 'accepted' : old?.status) ?? (historical ? 'unknown' : 'accepted');
         const activity = terminal && !restarting && (observed === 'accepted' || observed === 'active') ? undefined : text(state?.message);
-        this.agents.set(childId, {
+        this.confirmChild(childId, {
           ...old, ...(restarting ? { result: undefined, error: undefined, activity: undefined } : {}), id: `codex-child:${childId}`, agentId: childId, toolCallId: id(raw.id), status,
           prompt: text(raw.prompt, 4096) ?? old?.prompt, model: text(raw.model, 256) ?? old?.model,
           ...(activity !== undefined ? status === 'completed' ? { result: activity } : status === 'failed' ? { error: activity } : { activity } : {}),
@@ -329,9 +356,11 @@ export class CodexItems {
       const childId = id(raw.agentThreadId);
       if (!childId) return;
       const old = this.agents.get(childId);
+      // Completing the same start item can arrive after the child's own turn ended.
+      const repeatedStart = old && this.items.has(String(raw.id));
       const status = raw.kind === 'completed' ? 'completed' : raw.kind === 'interrupted' ? 'stopped'
-        : raw.kind === 'started' ? historical ? 'unknown' : 'active' : old?.status ?? 'unknown';
-      this.agents.set(childId, {
+        : raw.kind === 'started' && !repeatedStart ? historical ? 'unknown' : 'active' : old?.status ?? 'unknown';
+      this.confirmChild(childId, {
         ...old, id: `codex-child:${childId}`, agentId: childId, status,
         name: text(raw.agentPath, 1024) ?? old?.name, model: text(raw.model, 256) ?? old?.model,
       });

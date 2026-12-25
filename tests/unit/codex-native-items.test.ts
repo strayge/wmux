@@ -240,6 +240,18 @@ describe('Codex 0.180.0 item display projection', () => {
     expect(f.state.subagents[0]).toMatchObject({ status: 'active', activity: 'Resumed activity' });
   });
 
+  it('does not restart a settled child when the parent finishes reporting its start', () => {
+    const f = fixture();
+    const item = { agentThreadId: 'child', kind: 'started' };
+    f.items.childTurn('child', 'early', 'active');
+    f.items.childTurn('child', 'early', 'completed');
+    f.start('subAgentActivity', 'start', item);
+    f.finish('subAgentActivity', 'start', { ...item, agentPath: 'explorer' });
+    expect(f.state.subagents[0]).toMatchObject({ status: 'completed', name: 'explorer' });
+    f.start('subAgentActivity', 'restart', item);
+    expect(f.state.subagents[0].status).toBe('active');
+  });
+
   it('reconstructs child activity/status history without inventing live child sessions', () => {
     const f = fixture();
     f.items.history([turn('past', [

@@ -421,6 +421,42 @@ describe('Codex incoming requests', () => {
     expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: false, runDepth: 1 }));
   });
 
+  it('settles an unwaited child only for its own current turn', async () => {
+    const f = fixture(); await f.start(); f.active();
+    const item = { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: [otherThread] };
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item } });
+    const status = () => f.snapshot().projection.subagents[0].status;
+    expect(status()).toBe('accepted');
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(nextTurn) } });
+    expect(status()).toBe('active');
+    f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(turnId, 'completed') } });
+    expect(status()).toBe('active');
+    f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(nextTurn, 'completed') } });
+    expect(status()).toBe('completed');
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+  });
+
+  it.each(['before', 'after'])('correlates a child ending %s spawn confirmation without granting request authority', async when => {
+    const f = fixture(); await f.start(); f.active();
+    const item = { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: [] };
+    f.child.record({ method: 'item/started', params: { threadId, turnId, item } });
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(nextTurn) } });
+    const finish = () => f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(nextTurn, 'completed') } });
+    if (when === 'before') finish();
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    f.child.record({ method: 'item/completed', params: { threadId, turnId, item: { ...item, receiverThreadIds: [otherThread],
+      agentsStates: { [otherThread]: { status: 'running', message: 'Old progress' } } } } });
+    if (when === 'after') {
+      f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(turnId, 'completed') } });
+      expect(f.snapshot().projection.subagents[0].status).toBe('active');
+      f.child.record({ id: 8, method: 'item/commandExecution/requestApproval', params: { ...command(), threadId: otherThread, turnId: nextTurn } });
+      expect(f.snapshot().projection.requests).toEqual([]);
+      finish();
+    }
+    expect(f.snapshot().projection.subagents[0].status).toBe('completed');
+    expect(f.snapshot().projection.subagents[0].result).toBeUndefined();
+  });
+
   it('isolates child patch approvals from same-ID parent items and revokes them on child completion', async () => {
     const f = fixture(); const { generation } = await f.start(); f.active();
     f.child.record({ method: 'item/started', params: { threadId, turnId, item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: [otherThread] } } });

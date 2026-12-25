@@ -199,6 +199,14 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     }
     const p = r.snapshot.projection, main = threadId === p.threadId;
     const child = r.children.get(threadId);
+    // A spawn can identify its receiver after the child starts. Display correlation
+    // must not grant an unconfirmed thread access to the request/approval path.
+    if (!main && p.threadId && object(turn) && (!child || child.turnId === turn.id)) {
+      if (method === 'turn/started') r.items.childTurn(threadId, turn.id, 'active');
+      if (method === 'turn/completed') r.items.childTurn(threadId, turn.id,
+        turn.status === 'failed' ? 'failed' : turn.status === 'interrupted' ? 'stopped'
+          : turn.status === 'completed' ? 'completed' : 'unknown');
+    }
     if (!main && !child && !r.items.knowsChild(threadId)) return;
     const current = main ? p.turnId : child?.turnId;
     if (method === 'turn/started' && object(turn) && typeof turn.id === 'string' && turn.id) {
