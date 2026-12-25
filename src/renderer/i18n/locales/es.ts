@@ -199,6 +199,7 @@ export const es: Translation = {
   'pi.questions.loadingPreview': 'Cargando vista previa…',
   'browser.blank.title': 'No hay ninguna página abierta',
   'browser.blank.hint': 'Escribe una URL arriba o configura una página de inicio en Ajustes → Navegador.',
+  'settings.browser.defaultUrl': 'Página de inicio',
   'settings.browser.defaultUrlHint': 'Página que abre el panel del navegador de un espacio de trabajo antes de haber visitado ningún sitio. Requiere un esquema (http:// o https://). Déjalo vacío para una página en blanco. También se puede configurar en ~/.wmux/config.toml como [browser] default-url.',
   'settings.title': 'Ajustes',
   'settings.tab.general': 'General',
@@ -390,9 +391,11 @@ export const es: Translation = {
   'tutorial.step.allSet.title': 'Todo listo',
   'tutorial.step.allSet.body':
     'Puedes volver a abrir esta guía en cualquier momento desde Ajustes → Ayuda. Para ver todos los atajos de teclado, abre Ajustes o la paleta de comandos.',
+  'settings.workspacePanel.defaultCwd': 'Directorio inicial',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Directorio actual (p. ej., {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Lo que se abre en un nuevo espacio de trabajo: el «+» de la barra lateral, el primer inicio y wmux new-workspace usan esta opción. Un diseño guardado marcado como predeterminado abajo tiene prioridad.',
+  'settings.workspacePanel.detectAgentScreens': 'Leer las pantallas de los agentes para inferir su estado',
   'settings.workspacePanel.detectAgentScreensHint':
     'Para agentes que no informan de su estado (Codex, Gemini, Aider…), compara su interfaz en pantalla con las reglas incluidas para distinguir la espera de una respuesta del trabajo en curso. Se ejecuta íntegramente en este equipo y nunca sustituye el estado declarado por un agente: solo precisa un estado inactivo si aún hay una pregunta en pantalla. No lee los paneles de agentes que declaran estar trabajando o bloqueados. Puedes personalizar las reglas en la carpeta agent-detection del directorio de datos de la aplicación wmux y usar `wmux detect explain` para ver qué regla se aplicó.',
   // Sidebar — fila de espacio de trabajo: etiquetas de actividad por herramienta
@@ -450,6 +453,7 @@ export const es: Translation = {
   'settings.browser.linksSection': 'Enlaces',
   'settings.browser.openLinksExternally': 'Abrir enlaces en el navegador del sistema',
   'settings.browser.openLinksExternallyHint': 'Los enlaces pulsados en terminales y markdown se abren en tu navegador predeterminado en lugar del panel de wmux. Ctrl+clic siempre hace lo contrario.',
+  'settings.browser.hibernateAfter': 'Hibernar los navegadores ocultos después de (minutos)',
   'settings.browser.hibernateAfterHint':
     'Tras este tiempo sin consultar una pestaña o panel del navegador, se cierra el proceso de su página y se recarga al volver a mostrarlo. Se conserva el historial Atrás/Adelante, pero no la posición de desplazamiento ni los datos de formularios sin guardar. Los comandos `wmux browser` reactivan la pestaña antes de ejecutarse. 0 mantiene todos los navegadores cargados.',
   'browser.profileError': 'No se pudo iniciar un navegador aislado. Cierra esta pestaña y abre una nueva.',

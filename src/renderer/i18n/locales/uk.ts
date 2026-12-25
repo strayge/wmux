@@ -199,6 +199,7 @@ export const uk: Translation = {
   'pi.questions.loadingPreview': 'Завантаження попереднього перегляду…',
   'browser.blank.title': 'Немає відкритої сторінки',
   'browser.blank.hint': 'Введіть адресу вгорі або задайте початкову сторінку в розділі «Параметри → Браузер».',
+  'settings.browser.defaultUrl': 'Початкова сторінка',
   'settings.browser.defaultUrlHint': 'Адреса, яку відкриває панель браузера робочого простору до першого переходу. Потрібна схема (http:// або https://). Залиште порожнім для порожньої сторінки. Також задається в ~/.wmux/config.toml як [browser] default-url.',
   // Налаштування — вікно застосунку
   'settings.title': 'Параметри',
@@ -400,9 +401,11 @@ export const uk: Translation = {
   'tutorial.step.allSet.title': 'Ви готові',
   'tutorial.step.allSet.body':
     'Цей путівник завжди можна відкрити знову в розділі Параметри → Довідка. Повний список сполучень клавіш — у параметрах або в палітрі команд.',
+  'settings.workspacePanel.defaultCwd': 'Початковий каталог',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Поточний каталог (наприклад, {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Що відкривається в новому робочому просторі: кнопка «+» на бічній панелі, перший запуск і wmux new-workspace використовують це налаштування. Збережений макет, позначений нижче як типовий, має пріоритет.',
+  'settings.workspacePanel.detectAgentScreens': 'Визначати стан агентів за вмістом екрана',
   'settings.workspacePanel.detectAgentScreensHint':
     'Для агентів, які самі не повідомляють стан (Codex, Gemini, Aider…), порівнює інтерфейс на екрані з вбудованими правилами, щоб відрізнити очікування відповіді від роботи. Усе виконується на цьому комп’ютері й ніколи не перевизначає стан, заявлений агентом: лише уточнює стан бездіяльності, якщо на екрані залишилося запитання. Панелі агентів, які повідомляють про роботу чи блокування, узагалі не читаються. Правила можна перевизначити в папці agent-detection у каталозі даних застосунку wmux; команда `wmux detect explain` покаже, яке правило спрацювало.',
   // Бічна панель — рядок робочого простору: підписи дій за інструментами
@@ -460,6 +463,7 @@ export const uk: Translation = {
   'settings.browser.linksSection': 'Посилання',
   'settings.browser.openLinksExternally': 'Відкривати посилання в системному браузері',
   'settings.browser.openLinksExternallyHint': 'Натиснуті посилання в терміналах і markdown відкриваються у браузері за умовчанням замість панелі wmux. Ctrl+клац завжди робить навпаки.',
+  'settings.browser.hibernateAfter': 'Присипляти приховані браузери через (хв)',
   'settings.browser.hibernateAfterHint': 'Якщо вкладка або панель браузера прихована впродовж указаного часу, процес сторінки завершується. За наступного показу сторінка завантажується знову. Історія переходів назад/уперед зберігається, позиція прокручування та незбережені дані форм — ні. Команди `wmux browser` пробуджують вкладку перед виконанням. 0 залишає всі сторінки завантаженими.',
   'settings.browser.devToolsSection': 'Інструменти розробника',
   'settings.browser.devToolsIcon': 'Значок DevTools',
@@ -697,7 +701,7 @@ export const uk: Translation = {
   'settings.workspacePanel.confirmClose': 'Підтверджувати закриття сеансу',
   'settings.workspacePanel.confirmCloseHint':
     'Запитувати перед тим, як кнопка ×, контекстне меню або Ctrl+Shift+W закриють сеанс — випадковий клік не зможе зупинити агентів, які ще не зберегли свій стан. Закриття з CLI та від агентів запит не викликають.',
-  'settings.workspacePanel.restoreClaudeSessions': 'Відновлювати сесії Claude Code під час відновлення',
+  'settings.workspacePanel.restoreClaudeSessions': 'Відновлювати сеанси Claude Code під час відновлення',
   'settings.workspacePanel.restoreClaudeSessionsHint': 'Поновлює збережені сеанси Claude Code у терміналах під час повторного відкриття робочого простору. Відсутні та завершені звичайним виходом сеанси пропускаються.',
   'settings.workspacePanel.restoreOpencodeSessionsHint': 'Потрібен серверний плагін або, для OpenCode 2, TUI-плагін (wmux opencode-tui). Замість видалених сеансів відкриваються нові розмови.',
   'settings.workspacePanel.restoreQwenSessionsHint': 'Потрібні хуки стану та Qwen Code 0.14 або новіший. Відсутні сеанси пропускаються.',

@@ -199,6 +199,7 @@ export const sv: Translation = {
   'pi.questions.loadingPreview': 'Läser in förhandsvisning…',
   'browser.blank.title': 'Ingen sida är öppen',
   'browser.blank.hint': 'Ange en URL ovan eller välj en startsida under Inställningar → Webbläsare.',
+  'settings.browser.defaultUrl': 'Startsida',
   'settings.browser.defaultUrlHint': 'Sidan som arbetsytans webbläsarpanel öppnar innan den har besökt något. Kräver ett schema (http:// eller https://). Lämna tomt för en tom sida. Kan också ställas in i ~/.wmux/config.toml som [browser] default-url.',
   'settings.title': 'Inställningar',
   'settings.tab.general': 'Allmänt',
@@ -389,9 +390,11 @@ export const sv: Translation = {
   'tutorial.step.allSet.title': 'Du är redo',
   'tutorial.step.allSet.body':
     'Du kan alltid öppna den här guiden igen via Inställningar → Hjälp. För alla kortkommandon, öppna Inställningar eller kommandopaletten.',
+  'settings.workspacePanel.defaultCwd': 'Startkatalog',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Aktuell katalog (t.ex. {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Vad en ny arbetsyta öppnas med — sidopanelens «+», första starten och wmux new-workspace använder den här inställningen. En sparad layout som är markerad som standard nedan har företräde.',
+  'settings.workspacePanel.detectAgentScreens': 'Läs agenternas skärmar för att härleda status',
   'settings.workspacePanel.detectAgentScreensHint':
     'För agenter som inte rapporterar sin status (Codex, Gemini, Aider…) jämförs gränssnittet på skärmen med medföljande regler för att skilja väntan på svar från pågående arbete. Allt körs på den här datorn och skriver aldrig över en status som agenten har angett: endast en rapporterad inaktiv status förtydligas om en fråga fortfarande visas. Rutor vars agent rapporterar arbete eller blockering läses inte alls. Anpassa reglerna i mappen agent-detection i katalogen för wmux programdata och använd `wmux detect explain` för att se vilken regel som tillämpades.',
   // Sidopanel — arbetsyterad: aktivitetsetiketter per verktyg
@@ -449,6 +452,7 @@ export const sv: Translation = {
   'settings.browser.linksSection': 'Länkar',
   'settings.browser.openLinksExternally': 'Öppna länkar i systemwebbläsaren',
   'settings.browser.openLinksExternallyHint': 'Klickade länkar i terminaler och markdown öppnas i din standardwebbläsare i stället för wmux-panelen. Ctrl+klick gör alltid tvärtom.',
+  'settings.browser.hibernateAfter': 'Försätt dolda webbläsare i viloläge efter (minuter)',
   'settings.browser.hibernateAfterHint':
     'En webbläsarflik eller panel som du inte har tittat på under denna tid stänger sidans process och laddar om sidan när du visar den igen. Historiken för bakåt/framåt finns kvar; rullningsposition och osparade formulärinmatningar försvinner. `wmux browser`-kommandon väcker fliken innan de körs. 0 håller alla webbläsare inlästa.',
   'settings.browser.devToolsSection': 'Utvecklarverktyg',
@@ -849,7 +853,7 @@ export const sv: Translation = {
   'settings.agents.error': 'Kunde inte läsa agentintegrationerna.',
   'settings.agents.restart': 'Öppna en ny terminal för att ändringen ska börja gälla.',
   'settings.integration.instructions': 'Instruktioner för agenter',
-  'settings.integration.hooks': 'Statuskrokar',
+  'settings.integration.hooks': 'Status-hooks',
   // Sidopanel — svara en blockerad agent utan att lämna sin ruta (issue #128)
   'workspaceRow.answerSent': 'Skickat — väntar…',
   'workspaceRow.answerTitle': 'Svara utan att växla till den här rutan',

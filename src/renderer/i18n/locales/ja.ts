@@ -199,6 +199,7 @@ export const ja: Translation = {
   'pi.questions.loadingPreview': 'プレビューを読み込み中…',
   'browser.blank.title': 'ページが開かれていません',
   'browser.blank.hint': '上に URL を入力するか、設定 → ブラウザーで開始ページを設定してください。',
+  'settings.browser.defaultUrl': '開始ページ',
   'settings.browser.defaultUrlHint': 'ワークスペースのブラウザーパネルを初めて開くときの URL です。スキーム（http:// または https://）が必要です。空欄にすると空白ページになります。~/.wmux/config.toml の [browser] default-url でも設定できます。',
   // 設定 — ウィンドウの枠
   'settings.title': '設定',
@@ -400,9 +401,11 @@ export const ja: Translation = {
   'tutorial.step.allSet.title': '設定完了です',
   'tutorial.step.allSet.body':
     'このガイドは、設定 → ヘルプからいつでも開き直せます。すべてのキーボードショートカットを見るには、設定またはコマンドパレットを開きます。',
+  'settings.workspacePanel.defaultCwd': '開始ディレクトリ',
   'settings.workspacePanel.defaultCwdPlaceholder': '現在のディレクトリ（例: {example}）',
   'settings.workspacePanel.newWorkspaceHint':
     '新しいワークスペースで開く内容です。サイドバーの「+」、初回起動、wmux new-workspace がこの設定を使います。下でデフォルトに指定した保存済みレイアウトが優先されます。',
+  'settings.workspacePanel.detectAgentScreens': 'エージェントの画面を読み取って状態を推測',
   'settings.workspacePanel.detectAgentScreensHint':
     '状態を自分で報告しないエージェント（Codex、Gemini、Aider など）の画面を同梱ルールと照合し、応答待ちと作業中を区別します。処理はすべてこのコンピューター上で行われ、エージェントが報告した状態を上書きしません。待機中と報告されていて画面に質問が残っている場合だけ状態を補足し、作業中やブロック中と報告するエージェントのペインは読み取りません。ルールは wmux のアプリケーションデータディレクトリ内の agent-detection フォルダーでカスタマイズでき、`wmux detect explain` で適用されたルールを確認できます。',
   // サイドバー — ワークスペース行: ツール別のアクティビティラベル
@@ -460,6 +463,7 @@ export const ja: Translation = {
   'settings.browser.linksSection': 'リンク',
   'settings.browser.openLinksExternally': 'リンクをシステムのブラウザーで開く',
   'settings.browser.openLinksExternallyHint': 'ターミナルや Markdown でクリックしたリンクを wmux パネルではなく既定のブラウザーで開きます。Ctrl+クリックは常に逆の動作になります。',
+  'settings.browser.hibernateAfter': '非表示のブラウザーを休止するまでの時間（分）',
   'settings.browser.hibernateAfterHint':
     'ブラウザーのタブやパネルを指定した時間表示しないと、ページのプロセスを終了し、再表示時に読み込み直します。戻る・進むの履歴は残りますが、スクロール位置や未保存のフォーム入力は失われます。`wmux browser` コマンドは実行前にタブの休止を解除します。0 にするとすべてのブラウザーを読み込んだままにします。',
   'settings.browser.devToolsSection': '開発者ツール',

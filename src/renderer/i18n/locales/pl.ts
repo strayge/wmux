@@ -199,6 +199,7 @@ export const pl: Translation = {
   'pi.questions.loadingPreview': 'Ładowanie podglądu…',
   'browser.blank.title': 'Nie otwarto żadnej strony',
   'browser.blank.hint': 'Wpisz adres URL powyżej lub ustaw stronę startową w sekcji Ustawienia → Przeglądarka.',
+  'settings.browser.defaultUrl': 'Strona startowa',
   'settings.browser.defaultUrlHint': 'Adres otwierany w panelu przeglądarki obszaru roboczego przed pierwszą nawigacją. Wymaga schematu (http:// lub https://). Pozostaw puste, aby otworzyć pustą stronę. Można też ustawić w ~/.wmux/config.toml jako [browser] default-url.',
   // Ustawienia — rama okna
   'settings.title': 'Ustawienia',
@@ -400,9 +401,11 @@ export const pl: Translation = {
   'tutorial.step.allSet.title': 'Jesteś gotowy',
   'tutorial.step.allSet.body':
     'Ten przewodnik zawsze możesz otworzyć ponownie w sekcji Ustawienia → Pomoc. Pełną listę skrótów znajdziesz w Ustawieniach lub w palecie poleceń.',
+  'settings.workspacePanel.defaultCwd': 'Katalog początkowy',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Bieżący katalog (np. {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Co otwiera się w nowym obszarze roboczym — przycisk «+» na panelu bocznym, pierwsze uruchomienie i wmux new-workspace korzystają z tego ustawienia. Zapisany układ oznaczony poniżej jako domyślny ma pierwszeństwo.',
+  'settings.workspacePanel.detectAgentScreens': 'Określaj stan agentów na podstawie zawartości ekranu',
   'settings.workspacePanel.detectAgentScreensHint':
     'Dla agentów, którzy nie zgłaszają stanu (Codex, Gemini, Aider…), porównuje interfejs na ekranie z dołączonymi regułami, aby odróżnić oczekiwanie na odpowiedź od pracy. Wszystko działa lokalnie i nigdy nie nadpisuje stanu zgłoszonego przez agenta: jedynie doprecyzowuje zgłoszoną bezczynność, jeśli na ekranie nadal jest pytanie. Panele agentów zgłaszających pracę lub blokadę nie są w ogóle odczytywane. Reguły można dostosować w folderze agent-detection w katalogu danych aplikacji wmux; `wmux detect explain` pokaże, która reguła zadziałała.',
   // Panel boczny — wiersz obszaru roboczego: etykiety aktywności per narzędzie
@@ -460,6 +463,7 @@ export const pl: Translation = {
   'settings.browser.linksSection': 'Odnośniki',
   'settings.browser.openLinksExternally': 'Otwieraj odnośniki w przeglądarce systemowej',
   'settings.browser.openLinksExternallyHint': 'Kliknięte odnośniki w terminalach i markdownie otwierają się w domyślnej przeglądarce zamiast w panelu wmux. Ctrl+kliknięcie zawsze robi odwrotnie.',
+  'settings.browser.hibernateAfter': 'Usypiaj ukryte przeglądarki po (minutach)',
   'settings.browser.hibernateAfterHint': 'Karta lub panel przeglądarki niewidoczny przez ten czas zamyka proces strony i wczytuje ją ponownie po wyświetleniu. Historia Wstecz/Dalej zostaje zachowana, ale pozycja przewijania i niezapisane dane formularzy — nie. Polecenia `wmux browser` wybudzają kartę przed wykonaniem. 0 utrzymuje wszystkie strony w pamięci.',
   'settings.browser.devToolsSection': 'Narzędzia deweloperskie',
   'settings.browser.devToolsIcon': 'Ikona DevTools',

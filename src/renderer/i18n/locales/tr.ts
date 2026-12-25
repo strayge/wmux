@@ -199,6 +199,7 @@ export const tr: Translation = {
   'pi.questions.loadingPreview': 'Önizleme yükleniyor…',
   'browser.blank.title': 'Açık sayfa yok',
   'browser.blank.hint': 'Yukarıya bir URL girin veya Ayarlar → Tarayıcı bölümünden bir başlangıç sayfası belirleyin.',
+  'settings.browser.defaultUrl': 'Başlangıç sayfası',
   'settings.browser.defaultUrlHint': 'Çalışma alanının tarayıcı panelinin ilk açıldığı adres. Şema gerektirir (http:// veya https://). Boş sayfa için boş bırakın. Ayrıca ~/.wmux/config.toml içinde [browser] default-url olarak ayarlanabilir.',
   // Ayarlar — pencere çerçevesi
   'settings.title': 'Ayarlar',
@@ -400,9 +401,11 @@ export const tr: Translation = {
   'tutorial.step.allSet.title': 'Hazırsınız',
   'tutorial.step.allSet.body':
     'Bu kılavuzu Ayarlar → Yardım bölümünden her zaman yeniden açabilirsiniz. Tüm klavye kısayolları için Ayarlar’ı veya Komut Paleti’ni açın.',
+  'settings.workspacePanel.defaultCwd': 'Başlangıç dizini',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Geçerli dizin (ör. {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Yeni bir çalışma alanında ne açılacağını belirler — kenar çubuğundaki «+», ilk başlatma ve wmux new-workspace bu ayarı kullanır. Aşağıda varsayılan olarak işaretlenmiş kayıtlı bir düzen önceliklidir.',
+  'settings.workspacePanel.detectAgentScreens': 'Durumu çıkarmak için aracı ekranlarını okuyun',
   'settings.workspacePanel.detectAgentScreensHint':
     'Kendi durumunu bildirmeyen aracılarda (Codex, Gemini, Aider…) ekrandaki arayüzü yerleşik kurallarla karşılaştırarak yanıt beklemeyi çalışmaktan ayırır. Tamamen bu bilgisayarda çalışır ve aracının bildirdiği durumu asla geçersiz kılmaz: yalnızca ekranda hâlâ bir soru varsa bildirilen boşta durumunu netleştirir. Çalıştığını veya engellendiğini bildiren aracıların panelleri hiç okunmaz. Kuralları wmux uygulama verileri dizinindeki agent-detection klasöründe özelleştirebilir ve uygulanan kuralı `wmux detect explain` ile görebilirsiniz.',
   // Kenar çubuğu — çalışma alanı satırı: araç başına etkinlik etiketleri
@@ -460,6 +463,7 @@ export const tr: Translation = {
   'settings.browser.linksSection': 'Bağlantılar',
   'settings.browser.openLinksExternally': 'Bağlantıları sistem tarayıcısında aç',
   'settings.browser.openLinksExternallyHint': 'Terminallerde ve markdown içinde tıklanan bağlantılar wmux paneli yerine varsayılan tarayıcınızda açılır. Ctrl+tıklama her zaman tersini yapar.',
+  'settings.browser.hibernateAfter': 'Gizli tarayıcıları uyutma süresi (dakika)',
   'settings.browser.hibernateAfterHint':
     'Bu süre boyunca görüntülemediğiniz tarayıcı sekmesi veya panelinin sayfa işlemi kapatılır; tekrar görüntülediğinizde sayfa yeniden yüklenir. Geri/İleri geçmişi korunur; kaydırma konumu ve kaydedilmemiş form girişleri korunmaz. `wmux browser` komutları çalışmadan önce sekmeyi uyandırır. 0, tüm tarayıcıları yüklü tutar.',
   'settings.browser.devToolsSection': 'Geliştirici Araçları',

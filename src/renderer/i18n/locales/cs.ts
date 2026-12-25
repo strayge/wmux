@@ -465,6 +465,7 @@ export const cs: Translation = {
   'settings.browser.linksSection': 'Odkazy',
   'settings.browser.openLinksExternally': 'Otevírat odkazy v systémovém prohlížeči',
   'settings.browser.openLinksExternallyHint': 'Kliknuté odkazy v terminálech a markdownu se otevřou ve výchozím prohlížeči místo panelu wmux. Ctrl+kliknutí vždy udělá opak.',
+  'settings.browser.hibernateAfter': 'Uspat skryté prohlížeče po (minutách)',
   'settings.browser.hibernateAfterHint': 'Karta nebo panel prohlížeče, který po tuto dobu nevidíte, ukončí proces stránky a při dalším zobrazení ji znovu načte. Historie Zpět/Vpřed se zachová, pozice posunu a neuložené údaje formulářů ne. Příkazy `wmux browser` kartu před spuštěním probudí. 0 ponechá všechny stránky načtené.',
   'settings.browser.devToolsSection': 'Nástroje pro vývojáře',
   'settings.browser.devToolsIcon': 'Ikona DevTools',

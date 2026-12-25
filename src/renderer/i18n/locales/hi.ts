@@ -199,6 +199,7 @@ export const hi: Translation = {
   'pi.questions.loadingPreview': 'पूर्वावलोकन लोड हो रहा है…',
   'browser.blank.title': 'कोई पेज खुला नहीं है',
   'browser.blank.hint': 'ऊपर URL डालें या सेटिंग्स → ब्राउज़र में शुरुआती पेज तय करें।',
+  'settings.browser.defaultUrl': 'आरंभिक पेज',
   'settings.browser.defaultUrlHint': 'किसी वर्कस्पेस का ब्राउज़र पैनल पहली बार कहाँ खुलेगा। स्कीम (http:// या https://) आवश्यक है। खाली पेज के लिए खाली छोड़ें। इसे ~/.wmux/config.toml में [browser] default-url के रूप में भी सेट कर सकते हैं।',
   // सेटिंग्स — विंडो की चौखट
   'settings.title': 'सेटिंग्स',
@@ -400,9 +401,11 @@ export const hi: Translation = {
   'tutorial.step.allSet.title': 'सब तैयार है',
   'tutorial.step.allSet.body':
     'आप इस गाइड को सेटिंग्स → सहायता से कभी भी फिर खोल सकते हैं। सभी कीबोर्ड शॉर्टकट के लिए सेटिंग्स या कमांड पैलेट खोलें।',
+  'settings.workspacePanel.defaultCwd': 'आरंभिक डायरेक्टरी',
   'settings.workspacePanel.defaultCwdPlaceholder': 'वर्तमान डायरेक्टरी (जैसे {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'नए वर्कस्पेस में क्या खुलता है — साइडबार का «+», पहली बार ऐप शुरू करना और wmux new-workspace सभी इस सेटिंग का उपयोग करते हैं। नीचे डिफ़ॉल्ट के रूप में चिह्नित सहेजे गए लेआउट को प्राथमिकता मिलती है।',
+  'settings.workspacePanel.detectAgentScreens': 'स्थिति का अनुमान लगाने के लिए एजेंट की स्क्रीन पढ़ें',
   'settings.workspacePanel.detectAgentScreensHint':
     'जो एजेंट खुद स्थिति नहीं बताते (Codex, Gemini, Aider…), उनके स्क्रीन इंटरफ़ेस को साथ आए नियमों से मिलाकर उत्तर की प्रतीक्षा और काम जारी होने के बीच अंतर करता है। सब कुछ इसी कंप्यूटर पर चलता है और एजेंट की बताई स्थिति को कभी नहीं बदलता: केवल बताई गई निष्क्रिय स्थिति को स्पष्ट करता है जब स्क्रीन पर अब भी कोई प्रश्न हो। जिन पैनों के एजेंट काम जारी होने या अवरुद्ध होने की सूचना देते हैं, उन्हें बिल्कुल नहीं पढ़ा जाता। नियमों को wmux की ऐप डेटा डायरेक्टरी के agent-detection फ़ोल्डर में बदलें और `wmux detect explain` से देखें कि कौन-सा नियम लागू हुआ।',
   // साइडबार — वर्कस्पेस पंक्ति: प्रति-टूल गतिविधि लेबल
@@ -460,6 +463,7 @@ export const hi: Translation = {
   'settings.browser.linksSection': 'लिंक',
   'settings.browser.openLinksExternally': 'लिंक सिस्टम ब्राउज़र में खोलें',
   'settings.browser.openLinksExternallyHint': 'टर्मिनल और मार्कडाउन में क्लिक किए गए लिंक wmux पैनल के बजाय आपके डिफ़ॉल्ट ब्राउज़र में खुलते हैं। Ctrl+क्लिक हमेशा इसका उल्टा करता है।',
+  'settings.browser.hibernateAfter': 'छिपे ब्राउज़र को सुलाने तक का समय (मिनट)',
   'settings.browser.hibernateAfterHint':
     'इतनी देर तक न देखे गए ब्राउज़र टैब या पैनल की पेज प्रक्रिया बंद हो जाती है। दोबारा दिखाने पर पेज फिर लोड होता है। पीछे/आगे का इतिहास बना रहता है; स्क्रॉल स्थिति और फ़ॉर्म में भरी गई बिना सहेजी जानकारी नहीं बचती। `wmux browser` कमांड चलने से पहले टैब को हाइबरनेशन से बाहर लाते हैं। 0 रखने पर सभी ब्राउज़र लोड रहते हैं।',
   'settings.browser.devToolsSection': 'डेवलपर टूल',

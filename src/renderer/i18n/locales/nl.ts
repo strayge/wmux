@@ -199,6 +199,7 @@ export const nl: Translation = {
   'pi.questions.loadingPreview': 'Voorbeeld laden…',
   'browser.blank.title': 'Geen pagina geopend',
   'browser.blank.hint': 'Voer hierboven een URL in of stel een startpagina in via Instellingen → Browser.',
+  'settings.browser.defaultUrl': 'Startpagina',
   'settings.browser.defaultUrlHint': 'Startadres van het browserpaneel van een werkruimte vóór het eerste paginabezoek. Vereist een schema (http:// of https://). Laat leeg voor een lege pagina. Ook in te stellen in ~/.wmux/config.toml als [browser] default-url.',
   'settings.title': 'Instellingen',
   'settings.tab.general': 'Algemeen',
@@ -389,9 +390,11 @@ export const nl: Translation = {
   'tutorial.step.allSet.title': 'Helemaal klaar',
   'tutorial.step.allSet.body':
     'Je kunt deze gids altijd opnieuw openen via Instellingen → Help. Voor alle sneltoetsen: open Instellingen of het Opdrachtenpalet.',
+  'settings.workspacePanel.defaultCwd': 'Startmap',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Huidige map (bijv. {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Wat een nieuwe werkruimte opent: de «+» in de zijbalk, de eerste start en wmux new-workspace gebruiken deze instelling. Een hieronder als standaard gemarkeerde opgeslagen indeling heeft voorrang.',
+  'settings.workspacePanel.detectAgentScreens': 'Agentschermen lezen om de status af te leiden',
   'settings.workspacePanel.detectAgentScreensHint':
     'Bij agenten die zelf geen status melden (Codex, Gemini, Aider…) wordt de interface op het scherm vergeleken met meegeleverde regels om wachten op invoer te onderscheiden van werken. Alles draait op deze computer en overschrijft nooit een door de agent gemelde status: alleen een gemelde inactieve status wordt verduidelijkt als er nog een vraag op het scherm staat. Panelen van agenten die melden dat ze werken of geblokkeerd zijn, worden helemaal niet gelezen. Pas de regels aan in de map agent-detection in de applicatiegegevensmap van wmux en gebruik `wmux detect explain` om te zien welke regel werd toegepast.',
   // Zijbalk — werkruimterij: activiteitslabels per tool
@@ -449,6 +452,7 @@ export const nl: Translation = {
   'settings.browser.linksSection': 'Links',
   'settings.browser.openLinksExternally': 'Links openen in de systeembrowser',
   'settings.browser.openLinksExternallyHint': 'Aangeklikte links in terminals en markdown openen in je standaardbrowser in plaats van het wmux-paneel. Ctrl+klik doet altijd het omgekeerde.',
+  'settings.browser.hibernateAfter': 'Verborgen browsers in slaapstand zetten na (minuten)',
   'settings.browser.hibernateAfterHint':
     'Een browsertabblad of -paneel dat je zo lang niet hebt bekeken, sluit het paginaproces en laadt de pagina opnieuw zodra je het weer toont. De geschiedenis voor terug/vooruit blijft behouden; de scrollpositie en niet-opgeslagen formulierinvoer niet. `wmux browser`-opdrachten halen het tabblad uit de slaapstand voordat ze worden uitgevoerd. Met 0 blijven alle browsers geladen.',
   'settings.browser.devToolsSection': 'Ontwikkelaarstools',

@@ -358,10 +358,9 @@ Notes:
 ## UI translations
 
 wmux ships English, Français, Español, Deutsch, Português, Italiano,
-Nederlands, Polski, Türkçe, Русский, Українська, 中文, 日本語, 한국어, हिन्दी,
-Svenska and Čeština. You can add a language, or correct a shipped one,
-without waiting for a
-release: drop a JSON file into `~/.wmux/locales/`, next to `config.toml`.
+Nederlands, Polski, Türkçe, Русский, Українська, 中文, 繁體中文 (`zh-TW`),
+日本語, 한국어, हिन्दी, Svenska and Čeština. To add a language or correct a
+translation, drop a JSON file into `~/.wmux/locales/`, next to `config.toml`.
 
 ```
 ~/.wmux/locales/
@@ -404,9 +403,9 @@ wmux locales reload    # re-read and apply live (same as `wmux reload-config`)
 
 Notes and limits:
 
-- Codes must be **base tags** (`de`, not `de-AT`). Language auto-detection
-  collapses the OS locale to its base tag, so a region-subtagged file would
-  define a language that could never be selected automatically.
+- Community filenames must use **base tags** (`de.json`, not `de-AT.json`).
+  Auto-detection uses the OS base language. Select built-in 繁體中文 (`zh-TW`)
+  explicitly in Settings; `zh-TW.json` is not a valid override.
 - Native confirmations for agent file changes never use community strings.
   They use the saved built-in language, then the first preferred OS language’s
   base tag, then English.

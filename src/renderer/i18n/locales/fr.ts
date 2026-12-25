@@ -199,6 +199,7 @@ export const fr: Translation = {
   'pi.questions.loadingPreview': 'Chargement de l’aperçu…',
   'browser.blank.title': 'Aucune page ouverte',
   'browser.blank.hint': 'Saisissez une URL ci-dessus ou définissez une page de démarrage dans Paramètres → Navigateur.',
+  'settings.browser.defaultUrl': 'Page de démarrage',
   'settings.browser.defaultUrlHint': 'Adresse ouverte par le panneau du navigateur d’un espace de travail avant toute navigation. Un schéma est requis (http:// ou https://). Laissez vide pour une page vierge. Également configurable dans ~/.wmux/config.toml avec [browser] default-url.',
   'voice.starting': 'Vérification de ChatGPT et démarrage du microphone…',
   'settings.tab.voice': 'Voix',
@@ -509,6 +510,7 @@ export const fr: Translation = {
   'settings.browser.openLinksExternally': 'Ouvrir les liens dans le navigateur système',
   'settings.browser.openLinksExternallyHint': 'Les liens cliqués dans les terminaux et le markdown s’ouvrent dans votre navigateur par défaut plutôt que dans le panneau wmux. Ctrl+clic fait toujours l’inverse.',
   'settings.browser.mouseAppLinksHint': 'Dans un panneau dont le programme utilise la souris (OpenCode, vim avec la souris activée), un clic simple appartient à ce programme. Ctrl+clic ouvre le lien selon le réglage ci-dessus.',
+  'settings.browser.hibernateAfter': 'Mettre les navigateurs masqués en veille après (minutes)',
   'settings.browser.hibernateAfterHint':
     'Après ce délai sans consultation, un onglet ou panneau de navigateur ferme le processus de sa page et la recharge quand vous le réaffichez. L’historique Précédent/Suivant est conservé, mais pas la position de défilement ni les données de formulaire non enregistrées. Les commandes `wmux browser` réveillent l’onglet avant de s’exécuter. 0 garde tous les navigateurs chargés.',
   'browser.profileError': 'Impossible de démarrer un navigateur isolé. Fermez cet onglet et ouvrez-en un nouveau.',

@@ -199,6 +199,7 @@ export const de: Translation = {
   'pi.questions.loadingPreview': 'Vorschau wird geladen…',
   'browser.blank.title': 'Keine Seite geöffnet',
   'browser.blank.hint': 'Oben eine URL eingeben oder unter Einstellungen → Browser eine Startseite festlegen.',
+  'settings.browser.defaultUrl': 'Startseite',
   'settings.browser.defaultUrlHint': 'Startadresse des Browserbereichs eines Arbeitsbereichs vor dem ersten Seitenaufruf. Erfordert ein Schema (http:// oder https://). Für eine leere Seite leer lassen. Auch in ~/.wmux/config.toml als [browser] default-url einstellbar.',
   'settings.title': 'Einstellungen',
   'settings.tab.general': 'Allgemein',
@@ -389,9 +390,11 @@ export const de: Translation = {
   'tutorial.step.allSet.title': 'Alles bereit',
   'tutorial.step.allSet.body':
     'Dieser Leitfaden kann jederzeit unter Einstellungen → Hilfe erneut geöffnet werden. Für alle Tastenkürzel die Einstellungen oder die Befehlspalette öffnen.',
+  'settings.workspacePanel.defaultCwd': 'Startverzeichnis',
   'settings.workspacePanel.defaultCwdPlaceholder': 'Aktuelles Verzeichnis (z. B. {example})',
   'settings.workspacePanel.newWorkspaceHint':
     'Was ein neuer Arbeitsbereich öffnet — das „+“ in der Seitenleiste, der erste Start und wmux new-workspace verwenden diese Einstellung. Ein unten als Standard markiertes gespeichertes Layout hat Vorrang.',
+  'settings.workspacePanel.detectAgentScreens': 'Agentenbildschirme zur Statuserkennung lesen',
   'settings.workspacePanel.detectAgentScreensHint':
     'Bei Agenten ohne eigene Statusmeldungen (Codex, Gemini, Aider…) wird die Bildschirmausgabe mit mitgelieferten Regeln verglichen, um Warten auf Eingaben von laufender Arbeit zu unterscheiden. Alles läuft lokal und überschreibt nie einen vom Agenten gemeldeten Status: Nur ein gemeldeter Leerlauf wird bei einer noch sichtbaren Frage präzisiert. Bereiche mit gemeldetem Arbeits- oder Blockierungsstatus werden gar nicht gelesen. Regeln lassen sich im Ordner agent-detection im Anwendungsdatenverzeichnis von wmux überschreiben; `wmux detect explain` zeigt die angewendete Regel.',
   // Sidebar — Arbeitsbereichszeile: Aktivitätsbezeichnungen pro Werkzeug
@@ -449,6 +452,7 @@ export const de: Translation = {
   'settings.browser.linksSection': 'Links',
   'settings.browser.openLinksExternally': 'Links im Systembrowser öffnen',
   'settings.browser.openLinksExternallyHint': 'Angeklickte Links in Terminals und Markdown werden im Standardbrowser statt im wmux-Panel geöffnet. Strg+Klick bewirkt immer das Gegenteil.',
+  'settings.browser.hibernateAfter': 'Ausgeblendete Browser in den Ruhezustand versetzen nach (Minuten)',
   'settings.browser.hibernateAfterHint':
     'Bei Browser-Tabs oder -Panels, die so lange nicht angezeigt wurden, wird der Seitenprozess beendet. Beim erneuten Anzeigen wird die Seite neu geladen. Vor-/Zurück-Verlauf bleibt erhalten; Scrollposition und ungespeicherte Formulareingaben gehen verloren. `wmux browser`-Befehle holen den Tab vor der Ausführung aus dem Ruhezustand. Mit 0 bleiben alle Browser geladen.',
   'settings.browser.devToolsSection': 'Entwicklertools',

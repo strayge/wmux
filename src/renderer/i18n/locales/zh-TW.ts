@@ -495,6 +495,7 @@ export const zhTW: Translation = {
   'settings.browser.linksSection': '連結',
   'settings.browser.openLinksExternally': '在系統瀏覽器中開啟連結',
   'settings.browser.openLinksExternallyHint': '在終端機和 Markdown 中點擊的連結會在預設瀏覽器開啟，而非 wmux 面板。Ctrl+點擊一律執行相反的動作。',
+  'settings.browser.hibernateAfter': '隱藏瀏覽器的休眠等待時間（分鐘）',
   'settings.browser.hibernateAfterHint': '瀏覽器分頁或面板在這段時間內未被查看，就會關閉網頁處理程序，再次顯示時重新載入。上一頁與下一頁的紀錄會保留，捲動位置與未儲存的表單內容不會保留。`wmux browser` 指令會在執行前喚醒分頁。設為 0 可讓所有瀏覽器保持載入。',
   'settings.browser.devToolsSection': '開發者工具',
   'settings.browser.devToolsIcon': '開發者工具圖示',

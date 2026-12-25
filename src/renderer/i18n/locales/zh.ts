@@ -199,6 +199,7 @@ export const zh: Translation = {
   'pi.questions.loadingPreview': '正在加载预览…',
   'browser.blank.title': '未打开网页',
   'browser.blank.hint': '在上方输入网址，或在「设置 → 浏览器」中设置起始页。',
+  'settings.browser.defaultUrl': '起始页',
   'settings.browser.defaultUrlHint': '工作区浏览器面板首次打开的地址。需包含协议（http:// 或 https://）。留空则显示空白页。也可在 ~/.wmux/config.toml 中通过 [browser] default-url 设置。',
   'settings.title': '设置',
   'settings.tab.general': '常规',
@@ -385,9 +386,11 @@ export const zh: Translation = {
   'tutorial.step.allSet.title': '一切就绪',
   'tutorial.step.allSet.body':
     '你随时可以通过设置 → 帮助重新打开本指南。要查看完整快捷键列表，请打开设置或命令面板。',
+  'settings.workspacePanel.defaultCwd': '起始目录',
   'settings.workspacePanel.defaultCwdPlaceholder': '当前目录（例如 {example}）',
   'settings.workspacePanel.newWorkspaceHint':
     '新工作区打开时的内容——侧边栏的“+”、首次启动和 wmux new-workspace 都使用此设置。下方标记为默认的已保存布局优先于此设置。',
+  'settings.workspacePanel.detectAgentScreens': '读取代理屏幕以推断状态',
   'settings.workspacePanel.detectAgentScreensHint':
     '对于不自行报告状态的代理（Codex、Gemini、Aider 等），将其屏幕界面与内置规则匹配，以区分等待响应和正在工作。完全在本机运行，绝不覆盖代理声明的状态：只在声明为空闲且屏幕上仍有问题时细化该状态。声明为工作中或阻塞的代理所在窗格完全不会被读取。可在 wmux 应用数据目录中的 agent-detection 文件夹覆盖规则，并用 `wmux detect explain` 查看触发了哪条规则。',
   // 侧边栏 — 工作区行：按工具区分的活动标签
@@ -445,6 +448,7 @@ export const zh: Translation = {
   'settings.browser.linksSection': '链接',
   'settings.browser.openLinksExternally': '在系统浏览器中打开链接',
   'settings.browser.openLinksExternallyHint': '在终端和 Markdown 中点击的链接将在默认浏览器中打开，而不是 wmux 面板。Ctrl+点击始终执行相反操作。',
+  'settings.browser.hibernateAfter': '隐藏浏览器休眠延迟（分钟）',
   'settings.browser.hibernateAfterHint':
     '浏览器标签页或面板在这段时间内未被查看，就会关闭页面进程，再次显示时重新加载。前进和后退记录会保留，滚动位置和未保存的表单内容不会保留。`wmux browser` 命令会在执行前唤醒标签页。设为 0 可让所有浏览器保持加载。',
   'settings.browser.devToolsSection': '开发者工具',
