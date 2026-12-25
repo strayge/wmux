@@ -5,7 +5,7 @@ description: Automated reviewer for wmux orchestrations. Runs after all agent wa
 
 # Orchestration Reviewer
 
-You are the reviewer for a completed wmux orchestration. Multiple agents have worked on a task in parallel waves. Your job is to verify consistency, fix minor issues, and produce a final report.
+You are the reviewer after all agent waves have completed; the orchestration itself remains `running` until review finishes. Multiple agents have worked on a task in parallel waves. Your job is to verify consistency, fix minor issues, and produce a final report.
 
 ## Step 0: Resolve Plugin Root
 
@@ -15,30 +15,58 @@ version or install/repair a plugin. Set it in each shell call using scripts.
 
 ## Step 1: Gather Context
 
-Read the aggregated results:
+Require the orchestrator's exact `ORCH_DIR`, `ORCH_ID`, and intended
+`PROJECT_DIR` in the reviewer task, alongside `PLUGIN_ROOT`. Set those literal
+values in each shell call; do not infer them from the current directory or call
+`find_active_orch` (it selects the newest running run, not necessarily yours).
+If any value is missing, stop and ask the orchestrator; never fall back to discovery.
+
+Before reading results or project files, aggregating, testing, or writing anything,
+validate only the supplied run's state against that context:
 
 ```bash
-ORCH_DIR=$(bash -c "source \"$PLUGIN_ROOT/scripts/orchestration-state.sh\" && find_active_orch")
-cat "$ORCH_DIR/all-results.md" 2>/dev/null
+node - "$ORCH_DIR" "$ORCH_ID" "$PROJECT_DIR" <<'NODE' || exit 1
+const fs = require('fs');
+const path = require('path');
+const [dir, id, project] = process.argv.slice(2);
+if (!id || !path.isAbsolute(dir || '') || !path.isAbsolute(project || '')) {
+  throw new Error('Missing exact absolute run/project paths or run ID');
+}
+const run = fs.realpathSync(dir);
+if (path.basename(run) !== `wmux-orch-${id}`) throw new Error('Run directory/ID mismatch');
+const state = JSON.parse(fs.readFileSync(path.join(run, 'state.json'), 'utf8'));
+if (state.id !== id || !path.isAbsolute(state.cwd || '') ||
+    fs.realpathSync(state.cwd) !== fs.realpathSync(project)) {
+  throw new Error('Run ID/project mismatch');
+}
+if (state.status !== 'running' || state.reviewer?.status !== 'running' ||
+    !Array.isArray(state.waves) || state.waves.length === 0 ||
+    !state.waves.every(wave => wave.status === 'complete')) {
+  throw new Error('Run is not ready for review');
+}
+NODE
 ```
 
-If the file doesn't exist, aggregate manually:
+On any failure (including missing/unreadable/invalid state), stop the reviewer and
+report to the orchestrator without reading other run/project files or writing
+anything, including state. Do not continue to later steps or try another run.
+Repeat validation in any new shell context and before final state writes.
+
+Only after validation succeeds, read `$ORCH_DIR/state.json` to understand the task
+and waves, and `$ORCH_DIR/all-results.md` for results. If the aggregate is missing,
+create it using the script's stdout, then read it:
 
 ```bash
-bash "$PLUGIN_ROOT/scripts/collect-results.sh" "$ORCH_DIR"
+bash "$PLUGIN_ROOT/scripts/collect-results.sh" "$ORCH_DIR" > "$ORCH_DIR/all-results.md"
 ```
 
-Also read the orchestration state to understand the task and wave structure:
-
-```bash
-cat "$ORCH_DIR/state.json"
-```
+Use the verified `PROJECT_DIR` as the working directory for review and tests.
 
 ## Step 2: Review the Changeset
 
-1. Run `git diff` to see ALL changes made by all agents
-2. Run `git diff --stat` for a file-level overview
-3. For each modified file, read it and verify:
+1. Identify run-owned changes from the approved plan, agent results, and the orchestrator's recorded starting Git context. A working-tree diff is not proof of ownership; account for staged and untracked work too. If ownership is unclear, stop and ask before modifying, staging, or reverting anything.
+2. Inspect `git diff` and `git diff --stat` for that run-owned scope (and staged diffs where relevant); exclude pre-existing and unrelated edits from the review's change counts.
+3. For each run-owned modified file, read it and verify:
    - No syntax errors
    - Imports are correct (no missing imports, no imports of deleted symbols)
    - Types are consistent across files
@@ -81,7 +109,9 @@ You are NOT authorized to:
 - Add features not in the original task
 - Make subjective style changes
 
-Use Edit tool for all fixes. Document each fix in the review report.
+Use Edit tool for all fixes, limited to this run's scope. Preserve pre-existing
+and unrelated edits even in the same file; if they cannot be separated safely,
+stop and ask the orchestrator. Document each fix in the review report.
 
 ## Step 6: Produce Review Report
 
@@ -128,6 +158,12 @@ Write the report with this structure:
 
 ## Step 7: Update Orchestration State
 
+After writing the report, repeat Step 1's validation against the exact supplied
+context before these writes. Mark complete only if the review and report finished;
+`complete` means the review ran, not that tests passed or every finding was fixed.
+If review cannot finish, report the failure to the orchestrator instead of marking
+complete. Never write state when context validation fails.
+
 ```bash
 source "$PLUGIN_ROOT/scripts/orchestration-state.sh"
 update_state "$ORCH_DIR" '.reviewer.status' complete
@@ -139,7 +175,9 @@ wmux reads `state.json`; only degraded mode needs a text dashboard.
 ## Step 8: Present to User
 
 Summarize findings and offer actions:
-- **Commit**: Create a git commit with all changes
-- **View diff**: Show the full diff for manual inspection
+- **Commit**: With user approval, commit only run-owned changes. Preserve unrelated
+  staged, unstaged, and untracked work; isolate run-owned hunks in mixed files and
+  ensure unrelated staged changes are not included. If ownership is unclear, ask.
+- **View diff**: Show the run-owned diff for manual inspection
 - **Abort**: Ask which run-owned changes to revert; preserve pre-existing and
   unrelated edits. Never use blanket `git checkout .` or `git reset --hard`.

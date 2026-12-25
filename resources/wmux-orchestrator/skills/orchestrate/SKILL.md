@@ -52,7 +52,7 @@ Before decomposing, understand what the task involves:
 1. **Map relevant files**: Use Glob and Grep to find all files related to the task
 2. **Trace dependencies**: For each relevant file, check its imports and exports to understand coupling
 3. **Identify conflict zones**: Files that would need to be touched by multiple subtasks — these MUST be assigned to a single agent or sequenced across waves
-4. **Check git context**: Read recent commits for relevant context
+4. **Check git context**: Read recent commits for relevant context. Record pre-existing staged, unstaged, and untracked work before spawning agents so review, commit, and revert actions can distinguish run-owned changes. Preserve unrelated work, including edits in files assigned to this run.
 
 Be thorough but efficient. You need enough understanding to make good decomposition decisions, not a complete codebase map.
 
@@ -240,32 +240,40 @@ Wait for user approval. If they want adjustments, modify the plan and re-present
 
 Once the user validates:
 
-### 6a. Generate orchestration ID
-
-```bash
-ORCH_ID="orch-$(date +%s | tail -c 7)"
-echo $ORCH_ID
-```
-
-### 6b. Create orchestration directory and state file
+### 6a. Select the host temp directory
 
 **Local macOS/Windows: align `TMPDIR` with wmux's host temp directory.** The
 sidebar watches Node's `os.tmpdir()`; Git Bash's `/tmp` may differ. Use a host
 Node with the same temp environment as wmux, converting only for Git Bash:
 
 ```bash
-HOST_TMP=$(node -p 'require("os").tmpdir()')
-if command -v cygpath >/dev/null 2>&1; then HOST_TMP=$(cygpath "$HOST_TMP"); fi
+HOST_TMP=$(node -p 'require("os").tmpdir()') || exit 1
+if command -v cygpath >/dev/null 2>&1; then HOST_TMP=$(cygpath -au "$HOST_TMP") || exit 1; fi
 export TMPDIR="$HOST_TMP"
 ```
 
 A WSL/SSH temp directory is not the Windows host's temp directory. If transport
 and shared paths are not already established, use degraded mode.
 
-Create the directory:
+### 6b. Create a unique run directory and state file
+
+In the same shell, allocate a new directory rather than reusing a timestamp or
+an existing run's results. Use host-readable paths for Node and JSON:
+
 ```bash
-mkdir -p "${TMPDIR:-/tmp}/wmux-orch-$ORCH_ID"
+ORCH_DIR=$(mktemp -d "${TMPDIR:-/tmp}/wmux-orch-orch-XXXXXX") || exit 1
+ORCH_ID=${ORCH_DIR##*/wmux-orch-}
+PROJECT_DIR=$(pwd -P) || exit 1
+if command -v cygpath >/dev/null 2>&1; then
+  ORCH_DIR=$(cygpath -am "$ORCH_DIR") || exit 1
+  PROJECT_DIR=$(cygpath -am "$PROJECT_DIR") || exit 1
+fi
 ```
+
+Retain the exact absolute `ORCH_DIR`, `ORCH_ID`, and intended `PROJECT_DIR`
+throughout this run, including across shell calls. Use `PROJECT_DIR` for `cwd`
+in state and pass these values explicitly to the reviewer; never rediscover a
+run by recency.
 
 Write `state.json` using the Write tool. Schema:
 ```json
@@ -356,6 +364,9 @@ Allowed files (you MAY modify these):
 
 Excluded files (you MUST NOT modify these):
 - [list patterns]
+
+Preserve pre-existing and unrelated work, including edits in allowed files.
+Do not commit or revert other work; flag any ownership ambiguity for the orchestrator.
 
 ## Your Mission
 [Detailed subtask description with specific steps]
@@ -507,13 +518,11 @@ over many rapid updates.)
    b. Spawn Wave N+1 agents: `bash "$PLUGIN_ROOT/scripts/spawn-agents.sh" "[orch-dir]" [N+1]`
    c. Verify agents spawned with `wmux agent list`
    d. Continue monitoring loop
-5. If all waves are done, mark the run `complete` (`update_state "[orch-dir]" ".status" complete`)
-   and proceed to Phase 8. The Stop hook (`on-stop.sh`) also reaps every agent of a run once it is
-   marked `complete`, so the last wave is closed even if this step is lost; Phase 9 still reaps
-   explicitly. The hook only ever reaps a run **this pane coordinates** (it fires in every Claude
-   Code session, workers and other coordinators included), and it leaves `failed` and `aborted`
-   runs alone: their panes are what you read to find out what went wrong, and only
-   `cleanup.sh` takes them down.
+5. If all waves are done, leave the run `running` and proceed to Phase 8.
+   Do not mark it `complete` before review finishes (or is explicitly skipped).
+   The Stop hook (`on-stop.sh`) reaps agents only after the run is `complete` and
+   only for runs **this pane coordinates**; Phase 9 still reaps explicitly. Failed
+   and aborted runs keep their panes for inspection until `cleanup.sh` is used.
 
 **Nudging a running worker:** `wmux send` / `send-key` target the **caller's own surface** by
 default — without `--surface` the text lands in YOUR session as fake input, not the worker's. To
@@ -525,31 +534,65 @@ be unavailable in some builds.
 
 ### Without wmux (degraded mode — Agent tool returns):
 1. Wait for all Wave N agents to complete (their Agent tool calls return)
-2. Read their result files
+2. Read their result files and update agent/wave state using the same helpers and statuses above (`exited` for finished agents, `complete` for the wave)
 3. Generate Wave N+1 agent prompts (inject previous wave results)
 4. Spawn Wave N+1 agents using Agent tool
-5. Repeat until all waves complete
+5. Repeat until all waves complete, keeping the run `running` through Phase 8
 
 ## Phase 8: Launch Reviewer
 
-When all waves are complete:
+When all waves are complete, use only this run's retained paths and ID.
+If `--no-review` was approved, skip review explicitly and go to Phase 9:
 
-1. Aggregate results:
 ```bash
-bash "$PLUGIN_ROOT/scripts/collect-results.sh" "[orch-dir]"
+source "$PLUGIN_ROOT/scripts/orchestration-state.sh"
+update_state "$ORCH_DIR" '.reviewer.status' skipped
+update_state "$ORCH_DIR" '.status' complete
 ```
 
-2. Invoke the reviewer skill to analyze all changes and produce a final report.
+Otherwise keep `.status` as `running`:
+
+1. Aggregate results (the script prints to stdout) and mark review running:
+```bash
+source "$PLUGIN_ROOT/scripts/orchestration-state.sh"
+bash "$PLUGIN_ROOT/scripts/collect-results.sh" "$ORCH_DIR" > "$ORCH_DIR/all-results.md"
+update_state "$ORCH_DIR" '.reviewer.status' running
+```
+
+2. Invoke the reviewer skill with a task containing these **resolved literal
+values**, not shell variable names or an instruction to find an active run:
+
+```text
+Review this run only:
+PLUGIN_ROOT: [exact absolute loaded plugin root]
+ORCH_DIR: [exact absolute run directory retained from Phase 6b]
+ORCH_ID: [exact ID from this run's state.json]
+PROJECT_DIR: [exact absolute intended project directory matching state.cwd]
+Validate these against state.json before reading results or project files or
+writing anything. On missing/mismatched context, stop and report to the orchestrator;
+never select the newest run. Review only run-owned changes, using the approved
+plan, agent results, and the pre-existing Git context supplied below.
+[Include the recorded starting Git context and run-owned file/change scope.]
+```
+
+If review cannot finish, do not mark the run `complete`. For a confirmed failure
+of this run, the orchestrator sets `.reviewer.status` and `.status` to `failed`;
+missing/mismatched context must be resolved before any state writes.
 
 ## Phase 9: Finalize
 
-After the reviewer completes, present a summary:
+After the reviewer completes (or review was explicitly skipped), present a summary:
 - Total time elapsed
 - Agents used, waves completed
-- Files modified (from `git diff --stat`)
+- Run-owned files modified (exclude pre-existing and unrelated changes from diff statistics)
 - Test results (if reviewer ran tests)
 - Reviewer findings and corrections
-- Offer actions: **commit** / **view full diff** / **abort all changes**
+- Offer actions: **commit run-owned changes** / **view run diff** / **revert selected run-owned changes**
+
+Commit or revert only after user approval, preserving unrelated staged, unstaged,
+and untracked work. If a file mixes run-owned and pre-existing edits, isolate the
+run's hunks; if ownership is unclear, stop and ask. Never blanket-stage or reset
+the working tree.
 
 Then **close the remaining agents** so the coordinator gets its full width back:
 ```bash
