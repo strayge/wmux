@@ -178,6 +178,7 @@ function IndexShortcutRow({ labelKey, labelFallback, value, onChange }: {
   onChange: (next: IndexModifiers) => void;
 }) {
   const t = useT();
+  const mac = window.wmux?.system?.platform === 'darwin';
   return (
     <div className="settings-row">
       <label className="settings-label">{t(labelKey, labelFallback)}</label>
@@ -186,7 +187,10 @@ function IndexShortcutRow({ labelKey, labelFallback, value, onChange }: {
         value={value}
         onChange={(e) => onChange(e.target.value as IndexModifiers)}
       >
-        {INDEX_MODIFIER_CHOICES.map((mode) => (
+        {!mac && value.startsWith('meta') && (
+          <option value={value} hidden>{formatIndexShortcut(value)}</option>
+        )}
+        {INDEX_MODIFIER_CHOICES.filter(mode => mac || !mode.startsWith('meta')).map((mode) => (
           <option key={mode} value={mode}>
             {INDEX_MODIFIER_LABEL_KEY[mode]
               ? t(INDEX_MODIFIER_LABEL_KEY[mode]!, formatIndexShortcut(mode) ?? 'Disabled')

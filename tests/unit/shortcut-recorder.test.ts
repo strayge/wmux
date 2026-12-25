@@ -99,6 +99,23 @@ describe('integrated shortcut unbind control', () => {
     expect(host.querySelector('.shortcut-recorder__conflict')).toBeNull();
   });
 
+  it('offers Cmd index shortcuts only on Mac without rewriting an imported selection', () => {
+    const keyboardPrefs = useStore.getState().keyboardPrefs;
+    try {
+      useStore.setState({ keyboardPrefs: { ...keyboardPrefs, workspaceIndexModifiers: 'meta-alt' } });
+      for (const platform of ['win32', 'darwin']) {
+        Object.assign(window.wmux, { system: { platform } });
+        act(() => root.render(createElement(KeyboardSettings)));
+        const select = host.querySelector<HTMLSelectElement>('select.settings-select')!;
+        expect(select.value).toBe('meta-alt');
+        expect(select.querySelectorAll('option[value^="meta"]:not([hidden])')).toHaveLength(platform === 'darwin' ? 3 : 0);
+      }
+      expect(persist).not.toHaveBeenCalled();
+    } finally {
+      act(() => useStore.setState({ keyboardPrefs }));
+    }
+  });
+
   it('keeps an unbound action visible in the settings list', () => {
     click('.shortcut-recorder__action');
     act(() => root.render(createElement(KeyboardSettings)));
