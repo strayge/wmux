@@ -2651,21 +2651,20 @@ export const COMMAND_SPECS = {
   'sidebar-state': { usage: 'wmux sidebar-state' },
   'crash-report': {
     usage: 'wmux crash-report [--events N] [--log-lines N]\n'
-      + '  Collect the crash fingerprint from the Windows Event Log plus wmux\'s own\n'
-      + '  process-lifecycle log. Safe to paste into an issue — it contains no memory.\n'
+      + '  Windows only: collect the Event Log crash fingerprint and wmux lifecycle log.\n'
+      + '  Review before sharing. Never attach a memory dump.\n'
       + '  Needs no running wmux, which is the point: you run it after wmux died.',
     value: ['--events', '--log-lines'],
   },
   perf: {
     usage: 'wmux perf [--runs N] [--skip <text>] [--no-run] [--json]\n'
-      + '  Time every Claude Code hook that blocks a tool call, and say which ones are slow.\n'
-      + '  Each PreToolUse/PostToolUse hook is RUN with a probe event (session id\n'
-      + '  wmux-perf-probe, a file that does not exist). Hooks on other events are\n'
-      + '  counted and never run. Nothing is changed: the report says what to edit.\n'
-      + '  Launch-only CLAUDE_CODE_PLUGIN_DIRS entries are not included.\n'
+      + '  Runs eligible Claude Code tool hooks and the configured status line with probe data.\n'
+      + '  User and project commands inherit your environment and can have side effects.\n'
+      + '  First inspect hook commands with --no-run --json and check statusLine separately\n'
+      + '  in user and project settings. Launch-only CLAUDE_CODE_PLUGIN_DIRS entries are not included.\n'
       + '  --runs N       runs per hook, median reported (1-20, default 3)\n'
-      + '  --skip <text>  do not run hooks whose command contains <text>\n'
-      + '  --no-run       list the hooks without running any\n'
+      + '  --skip <text>  skip matching hook commands, not the status line\n'
+      + '  --no-run       list hooks without running hooks or the status line\n'
       + '  Needs no running wmux.',
     value: ['--runs', '--skip'],
     bool: ['--no-run', '--json'],
@@ -3080,8 +3079,9 @@ Crash:      crash-report [--events N] [--log-lines N]
              Review before sharing. Never attach a memory dump. See docs/crash-reports.md.)
 Lock:       lock [--status]   # lock wmux now (password set in Settings > General)
 Perf:       perf [--runs N] [--skip <text>] [--no-run] [--json]
-            (times the Claude Code hooks that block every tool call, and names
-             the slow ones. Runs them with a probe event; changes nothing.)
+            (runs Claude Code hooks and the status line, including project commands.
+             These can have side effects. Inspect hooks with --no-run --json and check
+             statusLine separately in user and project settings first.)
 Agent state: report-agent --blocked [reason] [--choices <json>] | --unblocked
             report-agent --run-start | --run-end | --run-depth N   [--seq N] [--surface <id>]
             answer-agent --surface <id> --prompt-id <promptId> --choice <id>   # use the agent-state snapshot promptId

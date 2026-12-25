@@ -225,7 +225,7 @@ wmux notify "Tests finished"
 wmux ssh user@host --title "Remote"
 ```
 
-Run `wmux help` for the command list, or `wmux <command> --help` for usage. Commands that target a terminal accept a surface ID where documented, so a script can address one specific tab.
+Run `wmux help` for the command list, or `wmux help <command>` for usage. Commands such as `send` treat `--help` as input. Commands that target a terminal accept a surface ID where documented, so a script can address one specific tab.
 
 `answer-agent` requires an explicit surface and the snapshot's `promptId`, a positive safe decimal integer. If the answer is stale, inspect `wmux agent-state` again before choosing; the CLI never fetches a replacement prompt ID automatically.
 

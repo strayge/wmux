@@ -143,7 +143,7 @@ The source still ships in `resources/wmux-orchestrator/`, with its layout in tha
 
 ## CLI Reference
 
-`wmux help` lists every command, and `wmux <command> --help` (or `wmux help <command>`) prints the usage text kept in `COMMAND_SPECS` in `src/cli/wmux.ts`. Read those rather than a copy here. For browser commands, keep the caller separate from the explicit `--surface` target. Only read-only verbs can infer a unique browser in the caller's workspace.
+`wmux help` lists every command, and `wmux help <command>` prints the usage text kept in `COMMAND_SPECS` in `src/cli/wmux.ts`. Don't append `--help` to arbitrary commands: passthrough commands such as `send` can act on it as input. Read those rather than a copy here. For browser commands, keep the caller separate from the explicit `--surface` target. Only read-only verbs can infer a unique browser in the caller's workspace.
 
 ## Shell Integration
 

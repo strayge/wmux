@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
-import { subcommandError, browserRequest } from '../../src/cli/wmux';
+import { COMMAND_SPECS, subcommandError, browserRequest } from '../../src/cli/wmux';
+
+describe('diagnostic command safety', () => {
+  it('warns before running project commands or sharing crash logs', () => {
+    expect(COMMAND_SPECS.perf.usage).toMatch(/project commands.*side effects/);
+    expect(COMMAND_SPECS.perf.usage).toContain('--no-run');
+    expect(COMMAND_SPECS['crash-report'].usage).toMatch(/Windows only[\s\S]*Review before sharing/);
+  });
+});
 
 /**
  * `wmux browser`, `wmux agent` and `wmux pane` with no subcommand printed the
