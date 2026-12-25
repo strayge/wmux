@@ -127,7 +127,7 @@ async function runWithLease(target: LocatedBrowser, guest: Electron.WebContents,
         browserProfiles.guestFor(target.win.webContents, target.info.surfaceId) !== guest) fail('Browser guest is no longer live in its host window', -32000);
   };
   assertLive();
-  if ((method === 'browser.click' || method === 'browser.screenshot') && !canParkBrowser()) requireBrowserPaintWindow(target.win);
+  if ((method === 'browser.click' || method === 'browser.screenshot') && !canParkBrowser(target.win)) requireBrowserPaintWindow(target.win);
   const renew = () => {
     if (!target.win.isDestroyed() && !target.win.webContents.isDestroyed()) {
       void rendererCall(target.win,

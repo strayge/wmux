@@ -31,9 +31,9 @@ interface OwnedView {
 
 const restoreMessage = 'Restore the hidden or minimized wmux window for clicks and screenshots. It does not need focus.';
 
-/** showInactive() can unhide the entire macOS application after Cmd+H. */
-export function canParkBrowser(): boolean {
-  return process.platform === 'darwin' && !app.isHidden();
+/** Windows parking is limited to minimized owners; Cmd+H must not unhide macOS. */
+export function canParkBrowser(win: BaseWindow): boolean {
+  return process.platform === 'win32' ? !win.isDestroyed() && win.isMinimized() : process.platform === 'darwin' && !app.isHidden();
 }
 
 export function isBrowserWindowShown(win: BaseWindow): boolean {
@@ -127,7 +127,7 @@ export class BrowserViews {
     if (!record || !view || record.window.isDestroyed() || this.locked.has(record.host)) throw new Error(restoreMessage);
     const owner = record.window;
     if (isBrowserWindowShown(owner)) return;
-    if (!canParkBrowser() || record.parked) throw new Error(restoreMessage);
+    if (!canParkBrowser(owner) || record.parked) throw new Error(restoreMessage);
     const bounds = view.getBounds();
     const helper = new BaseWindow({
       show: false, focusable: false, skipTaskbar: true, frame: false, hasShadow: false,
@@ -163,7 +163,7 @@ export class BrowserViews {
       helper.setOpacity(0);
       helper.setIgnoreMouseEvents(true);
       helper.excludedFromShownWindowsMenu = true;
-      if (helper.getOpacity() !== 0 || !canParkBrowser()) throw new Error(restoreMessage);
+      if (helper.getOpacity() !== 0 || !canParkBrowser(owner)) throw new Error(restoreMessage);
       owner.once('show', restore);
       owner.once('restore', restore);
       owner.once('closed', restore);
@@ -237,6 +237,13 @@ export class BrowserViews {
       view.setBounds(COLD_BOUNDS);
       view.setVisible(false);
       const current = () => record.view === view && !guest.isDestroyed();
+      if (process.platform === 'win32') {
+        const restoreLayout = () => {
+          if (current() && !record.parked && record.layout && record.slot && !this.locked.has(record.host)) this.place(record, view, record.layout);
+        };
+        record.window.on('restore', restoreLayout);
+        guest.once('destroyed', () => record.window.removeListener('restore', restoreLayout));
+      }
       const update = () => { if (current()) this.publish(record, { type: 'state', state: this.readState(record) }); };
       guest.on('dom-ready', () => {
         if (!current()) return;
@@ -380,6 +387,14 @@ export class BrowserViews {
   }
 
   private place(record: OwnedView, view: WebContentsView, layout: Extract<BrowserViewLayout, { mode: 'visible' }>): void {
+    // Minimized Windows content bounds are 0 × 0. Keep the layout and viewport
+    // until the owner's restore event can place it against real content bounds.
+    if (process.platform === 'win32' && record.window.isMinimized()) {
+      record.revision++;
+      record.visible = false;
+      view.setVisible(false);
+      return;
+    }
     const bounds = this.bounds(record, layout);
     if (bounds.width === 0 || bounds.height === 0) { this.conceal(record); return; }
     record.revision++;

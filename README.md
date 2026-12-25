@@ -121,7 +121,7 @@ Each tab and side panel has its own cookies and site storage. Closing it or quit
 
 Install `agent-browser` for automation (`npm install -g agent-browser@0.45.1`). It drives the page you see, not another Chrome instance. Moving a tab or docking the panel keeps the live page. During menus, dialogs and layout drags, wmux may show a still frame while the page keeps running.
 
-Clicks use Chromium’s input system. Clicks and screenshots work in background tabs and other workspaces without focus. On macOS they also work while minimized (Cmd+M), but not when the app is hidden (Cmd+H). On Windows, restore the window first.
+Clicks use Chromium’s input system. Clicks and screenshots work without focus in background tabs, in other workspaces and while the window is minimized on Windows or macOS. If the window is hidden (for example, Cmd+H on macOS), show it first.
 
 Use `wmux browser list` to find the full `surfaceId`. Pass it with `--surface` for changes to an existing tab, including `eval`. `open` creates a fresh tab and rejects `--surface`. Reads can omit it only if the caller's workspace has one browser. Take a new snapshot after navigation, another snapshot or an idle disconnect. A page can replace a control with another of the same name and role, so check the page before repeating an action.
 

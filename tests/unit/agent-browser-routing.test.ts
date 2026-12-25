@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const env = vi.hoisted(() => ({ windows: [] as any[], focused: null as any, guests: new Map<string, any>(), owners: new WeakMap<object, any>(), run: vi.fn(async () => ({ tree: 'page', refCount: 0 })) }));
 vi.mock('electron', () => ({ app: { isHidden: vi.fn(() => false) }, BrowserWindow: { getFocusedWindow: () => env.focused } }));
 import { app } from 'electron';
@@ -29,6 +29,7 @@ function request(method: string, params: any = {}, windows = env.windows): Promi
   return new Promise(resolve => handleBrowserV2(method, params, result => resolve({ result }), (code, message) => resolve({ error: { code, message } }), windows));
 }
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(app.isHidden).mockReturnValue(false); env.windows = []; env.focused = null; env.guests.clear(); });
+afterEach(() => vi.restoreAllMocks());
 
 it('lists logical tabs across desktop windows without waking sleeping guests', async () => {
   const first = host(1); const second = host(2, true);
@@ -74,7 +75,8 @@ it('rejects closed and duplicate identities rather than guessing', async () => {
   expect((await request('browser.snapshot', { surfaceId: id(99) })).error.message).toMatch(/Unknown/);
   expect(env.run).not.toHaveBeenCalled();
 });
-it.each(['hidden', 'minimized'])('refuses paint-dependent commands for a %s window but still allows snapshots', async state => {
+it.each([['win32', 'hidden'], ['darwin', 'hidden'], ['darwin', 'minimized'], ['linux', 'minimized']])('refuses paint-dependent commands for %s %s but still allows snapshots', async (platform, state) => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
   const { win } = host(1);
   vi.mocked(app.isHidden).mockReturnValue(true);
   win.isVisible = () => state !== 'hidden';
@@ -85,6 +87,16 @@ it.each(['hidden', 'minimized'])('refuses paint-dependent commands for a %s wind
   }
   expect(env.run).not.toHaveBeenCalled();
   expect((await request('browser.snapshot', params)).result.surfaceId).toBe(id(1));
+});
+it.each(['win32', 'darwin'])('routes minimized %s clicks and screenshots to the serialized paint lease', async platform => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+  const { win, guest } = host(1);
+  win.isVisible = () => false;
+  win.isMinimized = () => true;
+  for (const method of ['browser.click', 'browser.screenshot']) {
+    expect((await request(method, { surfaceId: id(1) })).result.surfaceId).toBe(id(1));
+    expect(env.run).toHaveBeenLastCalledWith(guest, method, expect.objectContaining({ surfaceId: id(1) }), expect.any(Number));
+  }
 });
 it('wakes a sleeping logical tab before resolving its guest', async () => {
   const target = host(1); env.guests.clear();

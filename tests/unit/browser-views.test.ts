@@ -276,7 +276,7 @@ describe('view authorization, presentation and event isolation', () => {
   });
 });
 
-describe('temporary macOS paint windows', () => {
+describe.each(['darwin', 'win32'] as const)('temporary %s paint windows', (platform) => {
   function helper() {
     let destroyed = false;
     return {
@@ -287,7 +287,7 @@ describe('temporary macOS paint windows', () => {
     };
   }
   beforeEach(() => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
     vi.mocked(app.isHidden).mockReturnValue(false);
     vi.mocked(BaseWindow).mockImplementation(function () { return helper() as any; });
   });
@@ -298,6 +298,8 @@ describe('temporary macOS paint windows', () => {
     await f.views.mountView(f.host, id, slot, url);
     await f.views.layoutView(f.host, id, slot, visible);
     f.window.isMinimized = () => true;
+    if (platform === 'win32') f.window.getContentBounds = () => f.window.isMinimized()
+      ? { x: -32000, y: -32000, width: 0, height: 0 } : { x: 0, y: 0, width: 800, height: 600 };
     return { ...f, guest: f.guests[0], view: f.nativeViews[0] };
   }
 
@@ -320,10 +322,46 @@ describe('temporary macOS paint windows', () => {
     finish();
     expect(win.destroy).toHaveBeenCalledOnce();
     expect(f.window.contentView.addChildView).toHaveBeenLastCalledWith(f.view);
+    if (platform === 'win32') {
+      expect(f.view.getBounds()).toEqual({ ...bounds, x: 0, y: 0 });
+      f.window.isMinimized = () => false;
+      f.window.emit('restore');
+    }
     expect(f.view.getBounds()).toEqual({ ...bounds, width: 240 });
     expect(f.views.paintWindow(f.guest)).toBe(f.window);
     expect(f.profiles.guestFor(f.host, id)).toBe(f.guest);
+    expect(f.window.listenerCount('restore')).toBe(platform === 'win32' ? 1 : 0);
+    f.guest.close();
     expect(f.window.listenerCount('restore')).toBe(0);
+  });
+
+  it.runIf(platform === 'win32')('retains placement across repeated minimized commands without revealing a later locked slot', async () => {
+    const f = await minimized();
+    for (let cycle = 0; cycle < 2; cycle++) {
+      f.window.isMinimized = () => true;
+      await f.views.layoutView(f.host, id, slot, { ...visible, width: 100 });
+      expect(f.view.setVisible).toHaveBeenLastCalledWith(false);
+      f.window.isMinimized = () => false;
+      f.window.emit('restore');
+      expect(f.view.getBounds().width).toBe(200);
+      f.window.isMinimized = () => true;
+      const finish = f.views.beginPaint(f.guest)!;
+      await f.views.layoutView(f.host, id, slot, { ...visible, width: 120 + cycle });
+      finish();
+      expect(f.view.setVisible).toHaveBeenLastCalledWith(false);
+      f.window.isMinimized = () => false;
+      f.window.emit('restore');
+      expect(f.view.getBounds().width).toBe((120 + cycle) * 2);
+      expect(f.view.setVisible).toHaveBeenLastCalledWith(true);
+      expect(f.window.listenerCount('restore')).toBe(1);
+    }
+    f.window.isMinimized = () => true;
+    const finish = f.views.beginPaint(f.guest)!;
+    finish();
+    f.views.setLocked(f.host, true);
+    f.window.isMinimized = () => false;
+    f.window.emit('restore');
+    expect(f.view.setVisible).toHaveBeenLastCalledWith(false);
   });
 
   it.each(['restore', 'show', 'closed', 'lock', 'retire', 'destroy'])('releases the helper on %s even before command completion', async event => {
@@ -336,6 +374,7 @@ describe('temporary macOS paint windows', () => {
     else if (event === 'destroy') f.guest.close();
     else {
       f.window.isDestroyed = () => event === 'closed';
+      if (event === 'restore' || event === 'show') f.window.isMinimized = () => false;
       f.window.emit(event);
       expect(() => f.views.paintWindow(f.guest)).toThrow(/changed/);
     }
@@ -345,13 +384,22 @@ describe('temporary macOS paint windows', () => {
     if (event === 'restore' || event === 'show' || event === 'lock') expect(f.view.setVisible).toHaveBeenLastCalledWith(false);
   });
 
-  it('never shows a helper for Cmd+H, a visible owner, or a minimized Windows desktop', async () => {
+  it('never shows a helper for Cmd+H, hidden Windows, unsupported platforms, or a visible owner', async () => {
     const f = await minimized();
-    vi.mocked(app.isHidden).mockReturnValue(true);
-    expect(() => f.views.beginPaint(f.guest)).toThrow(/Restore/);
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    if (platform === 'darwin') {
+      vi.mocked(app.isHidden).mockReturnValue(true);
+      expect(() => f.views.beginPaint(f.guest)).toThrow(/Restore/);
+      vi.mocked(app.isHidden).mockReturnValue(false);
+    } else {
+      f.window.isMinimized = () => false;
+      f.window.isVisible = () => false;
+      expect(() => f.views.beginPaint(f.guest)).toThrow(/Restore/);
+      f.window.isMinimized = () => true;
+    }
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
     expect(() => f.views.beginPaint(f.guest)).toThrow(/Restore/);
     f.window.isMinimized = () => false;
+    f.window.isVisible = () => true;
     expect(f.views.beginPaint(f.guest)).toBeUndefined();
     expect(BaseWindow).not.toHaveBeenCalled();
   });
@@ -364,7 +412,7 @@ describe('temporary macOS paint windows', () => {
     expect(() => f.views.beginPaint(f.guest)).toThrow('unavailable');
     expect(win.destroy).toHaveBeenCalledOnce();
     expect(f.views.paintWindow(f.guest)).toBe(f.window);
-    expect(f.view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(f.view.setVisible).toHaveBeenLastCalledWith(platform !== 'win32');
   });
 });
 
