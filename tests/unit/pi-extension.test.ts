@@ -76,7 +76,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  for (const key of ['WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME', 'USERPROFILE']) {
+  for (const key of ['TERM', 'TMUX', 'WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME', 'USERPROFILE']) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
   }
@@ -176,20 +176,25 @@ describe('#231 pi extension: activation', () => {
     expect(pi.handlers.size).toBe(0);
   });
 
-  it('enables iTerm2 images during extension loading inside wmux', async () => {
-    await extensionWith({ PI_IMAGE_PROTOCOL: undefined });
-    expect(process.env.PI_IMAGE_PROTOCOL).toBe('iterm2');
+  it.each([['kitty', 'kitty'], [undefined, 'iterm2']])('uses the available terminal image transport (%s)', async (hint, expected) => {
+    await extensionWith({ TERM: 'xterm-256color', TMUX: undefined, PI_IMAGE_PROTOCOL: undefined, WMUX_PI_IMAGE_PROTOCOL: hint });
+    expect(process.env.PI_IMAGE_PROTOCOL).toBe(expected);
     expect(calls).toEqual([]);
   });
 
+  it.each(['screen-256color', 'tmux-256color'])('does not assume image passthrough inside %s', async TERM => {
+    await extensionWith({ TERM, PI_IMAGE_PROTOCOL: undefined, WMUX_PI_IMAGE_PROTOCOL: 'kitty' });
+    expect(process.env.PI_IMAGE_PROTOCOL).toBeUndefined();
+  });
+
   it.each(['none', 'kitty', 'auto', 'iterm2'])('preserves the explicit image protocol %s', async (protocol) => {
-    await extensionWith({ PI_IMAGE_PROTOCOL: protocol });
+    await extensionWith({ PI_IMAGE_PROTOCOL: protocol, WMUX_PI_IMAGE_PROTOCOL: 'kitty' });
     expect(process.env.PI_IMAGE_PROTOCOL).toBe(protocol);
   });
 
   it('has a distinct version marker from earlier extension sources', () => {
     const source = readFileSync(EXTENSION, 'utf8');
-    expect(pluginNeedsUpdate(source, '// wmux-plugin-version: 1\nold source')).toBe(true);
+    expect(pluginNeedsUpdate(source, '// wmux-plugin-version: 8\nold source')).toBe(true);
   });
 
   it('runs the CLI through WMUX_NODE, never the host binary (#187)', async () => {

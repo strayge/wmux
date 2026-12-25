@@ -20,7 +20,7 @@ describe('launch-local Pi consent', () => {
   });
 
   it('drops inherited integration flags when disabled without changing PATH', () => {
-    const env = { PATH: '/user/bin', WMUX_PI_EXTENSION: '/old', WMUX_PI_STATUS: '1' };
+    const env = { PATH: '/user/bin', WMUX_PI_EXTENSION: '/old', WMUX_PI_STATUS: '1', WMUX_PI_IMAGE_PROTOCOL: 'kitty' };
     applyPiPaneEnv(env, 'zsh');
     expect(env).toEqual({ PATH: '/user/bin' });
   });
@@ -30,6 +30,8 @@ describe('launch-local Pi consent', () => {
     const env: Record<string, string> = { PATH: '/user/bin', WSLENV: 'LANG/u:WMUX_PI_EXTENSION/u' };
     applyPiPaneEnv(env, 'wsl');
     expect(env.WMUX_PI_STATUS).toBe(status ? '1' : '0');
+    expect(env.WMUX_PI_IMAGE_PROTOCOL).toBe('kitty');
+    expect(env.WSLENV.split(':')).toContain('WMUX_PI_IMAGE_PROTOCOL/u');
     expect(env.WMUX_PI_INSTRUCTIONS).toBe(instructions ? '1' : '0');
     expect(env.WMUX_PI_EXTENSION).toMatch(/pi-extension[/\\]wmux\.js$/);
     expect(env.WMUX_PI_REFERENCE).toMatch(/claude-instructions\.md$/);

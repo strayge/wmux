@@ -2,8 +2,8 @@ import type { IDisposable, Terminal } from '@xterm/xterm';
 
 /**
  * Keep a reader's row across synchronized clear-and-replay redraws, such as Pi's
- * regular-screen renderer. ED3 resets xterm's viewport to zero but retains its
- * user-scrolling flag, so replayed history otherwise leaves the reader at the top.
+ * regular-screen renderer. ED3 clears xterm's user-scrolling flag, so replayed
+ * history would otherwise take a reader back to the bottom.
  *
  * Observe parsed sequences rather than PTY chunks: both a frame and an escape
  * sequence can span writes. Capture immediately before ED3 and restore at the
@@ -33,14 +33,17 @@ export function preserveRedrawScroll(terminal: Terminal): IDisposable {
       reset();
       const buffer = terminal.buffer.active;
       if (row !== undefined && terminal.modes.synchronizedOutputMode && buffer.type === 'normal'
-        && buffer.viewportY === 0) {
-        terminal.scrollToLine(Math.min(row, buffer.baseY));
+        && buffer.viewportY === buffer.baseY && row < buffer.baseY) {
+        // During synchronized output the DOM scrollbar still has the old position
+        // and dimensions. Apply the delta to the rebuilt buffer, not the scrollbar.
+        const { _core } = terminal as unknown as { _core?: { _bufferService?: { scrollLines(delta: number): void } } };
+        _core?._bufferService?.scrollLines?.(row - buffer.viewportY);
       }
       return false;
     }),
     terminal.onScroll(() => {
-      // Cancel on movement, even if the reader later returns to row zero.
-      if (savedRow !== undefined && terminal.buffer.active.viewportY > 0) reset();
+      // Replay follows the bottom. Leaving it is a user scroll, even to row zero.
+      if (savedRow !== undefined && terminal.buffer.active.viewportY !== terminal.buffer.active.baseY) reset();
     }),
     terminal.buffer.onBufferChange(reset),
     terminal.onResize(reset),

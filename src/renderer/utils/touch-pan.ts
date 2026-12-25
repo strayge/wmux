@@ -1,19 +1,9 @@
 /**
  * Touch pan → wheel, the recognition half (issue #243).
  *
- * A finger dragged over a terminal pane scrolled nothing. The cause is upstream
- * and precise: wmux pins `@xterm/xterm` 6.0.0, which is where xterm replaced its
- * native overflow scroller (a finger could drag it) with the VS Code
- * `SmoothScrollableElement` — a custom overlay scrollbar that is wheel-only, and
- * it shipped no touch replacement (xtermjs/xterm.js#5489). The fix for that,
- * xtermjs/xterm.js#5563, is milestoned 7.0.0 and is in no stable release.
- *
- * A dependency bump would not have been the whole fix anyway, and would have
- * been the wrong fix here for a reason specific to wmux: the upstream repair
- * only moves the scrollable position, which drives SCROLLBACK, and the alternate
- * buffer has no scrollback. The panes wmux exists to show — opencode, Claude
- * Code, Codex — all switch to the alt screen (`\x1b[?1049h`), so upstream's fix
- * would leave a finger inert in exactly those panes.
+ * xterm now has its own touch gestures. wmux still needs pointer events for
+ * configurable pan gain, momentum and the phone mirror's clipped viewport.
+ * Each gesture must go through only one of these paths.
  *
  * wmux does not use xterm's wheel pipeline at all. `handleTerminalWheel` in
  * `useTerminal.ts` takes the wheel on the CAPTURE phase and already decides
@@ -88,6 +78,14 @@ export interface TouchPanTracker {
   up(pointerId: number): void;
   /** Drop all state (teardown, or the pane losing its element). */
   reset(): void;
+}
+
+/** Prevent xterm's document-level touch recognizer from replaying a pan already handled via pointer events. */
+export function suppressXtermTouch(host: HTMLElement): () => void {
+  const stop = (event: Event) => event.stopPropagation();
+  const events = ['touchstart', 'touchmove', 'touchend'];
+  for (const type of events) host.addEventListener(type, stop, { passive: true });
+  return () => { for (const type of events) host.removeEventListener(type, stop); };
 }
 
 export function createTouchPanTracker(): TouchPanTracker {

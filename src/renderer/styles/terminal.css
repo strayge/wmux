@@ -103,7 +103,7 @@
    desynchronized canvas appear black. This identity filter restores
    transparency while preserving rounded clipping and leaving text unfiltered.
    Revalidate after Electron or image-addon upgrades. */
-.terminal-pane__container .xterm-image-layer {
+.terminal-pane__container :is(.xterm-image-layer-top, .xterm-image-layer-bottom) {
   filter: opacity(1);
 }
 

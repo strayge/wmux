@@ -1,4 +1,4 @@
-// wmux-plugin-version: 8
+// wmux-plugin-version: 9
 // wmux pi extension — scoped instructions and independently gated status reporting.
 // Loaded explicitly for wmux launches; legacy installed copies retain their consent snapshot.
 // No-ops entirely outside wmux (WMUX !== '1').
@@ -287,11 +287,13 @@ export default function wmuxExtension(pi) {
   // Installed copies carry config and must remain active; only the bundled fallback yields.
   if (wmuxExtension.config === undefined && hasInstalledWmuxExtension()) return;
 
-  // Pi cannot detect wmux's iTerm2 image support. Set this before its UI starts,
-  // without overriding an explicit choice. Pi disables iTerm2 images in
-  // fullscreen mode; use --tui-mode regular to display them.
+  // Pi can't detect wmux's renderer. Prefer direct Kitty graphics because
+  // fullscreen Pi suppresses iTerm2 images. Native Pi uses RPC instead.
   const native = process.env.WMUX_NATIVE_PI === surface;
-  if (!native) process.env.PI_IMAGE_PROTOCOL ??= "iterm2";
+  const multiplexed = process.env.TMUX || /^(tmux|screen)/.test(process.env.TERM ?? "");
+  if (!native && !multiplexed) {
+    process.env.PI_IMAGE_PROTOCOL ??= process.env.WMUX_PI_IMAGE_PROTOCOL === "kitty" ? "kitty" : "iterm2";
+  }
 
   // Installed prompts describe terminal reporting. Native Pi needs RPC guidance
   // instead, but only when this installation actually enabled instructions.

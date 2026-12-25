@@ -12,7 +12,7 @@ it('scopes the filter to initial and replacement terminal image layers', () => {
   host.innerHTML = '<div class="xterm-screen"><canvas></canvas></div>';
   document.body.append(host);
   const outside = document.createElement('canvas');
-  outside.className = 'xterm-image-layer';
+  outside.className = 'xterm-image-layer-top';
   document.body.append(outside);
 
   try {
@@ -21,10 +21,11 @@ it('scopes the filter to initial and replacement terminal image layers', () => {
     // Model lazy image-layer creation and recreation after renderer swaps.
     // These assertions cover CSS matching, not GPU compositing.
     const image = document.createElement('canvas');
-    image.className = 'xterm-image-layer';
+    image.className = 'xterm-image-layer-top';
     screen.append(image);
     expect(getComputedStyle(image).filter).toBe('opacity(1)');
     const replacement = image.cloneNode() as HTMLCanvasElement;
+    replacement.className = 'xterm-image-layer-bottom';
     image.replaceWith(replacement);
     expect(getComputedStyle(replacement).filter).toBe('opacity(1)');
     expect(getComputedStyle(text).filter).not.toBe('opacity(1)');

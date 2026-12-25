@@ -1073,6 +1073,8 @@ export class PtyManager {
     } catch (err) {
       if (process.platform !== 'win32') throw err;
       console.warn('[wmux] spawn with bundled conpty.dll failed, retrying with inbox ConPTY:', err);
+      // Inbox ConPTY can discard Kitty APC sequences before they reach xterm.
+      delete env.WMUX_PI_IMAGE_PROTOCOL;
       ptyProcess = pty.spawn(shell, args, { ...spawnOptions, useConptyDll: false });
     }
 

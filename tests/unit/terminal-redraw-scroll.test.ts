@@ -41,10 +41,11 @@ describe('scrollback across synchronized redraws', () => {
 
   it('waits for the end sequence even across split chunks and split escape sequences', async () => {
     const terminal = await setup();
-    for (const chunk of ['\x1b[?20', '26h\x1b[2J\x1b[H\x1b[', '3J', lines(50), '\r\n', lines(60), '\x1b[?202', '6l']) {
+    for (const chunk of ['\x1b[?20', '26h\x1b[2J\x1b[H\x1b[', '3J', lines(50), '\r\n', lines(60), '\x1b[?202']) {
       await write(terminal, chunk);
-      if (chunk !== '6l') expect(terminal.buffer.active.viewportY).toBeLessThanOrEqual(30);
     }
+    expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY);
+    await write(terminal, '6l');
     expect(terminal.buffer.active.viewportY).toBe(30);
   });
 
@@ -61,7 +62,7 @@ describe('scrollback across synchronized redraws', () => {
     await write(terminal, '\r\nnew output');
     expect(terminal.buffer.active.viewportY).toBe(30);
     await write(terminal, CLEAR + lines());
-    expect(terminal.buffer.active.viewportY).toBe(0);
+    expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY);
   });
 
   it('clamps the saved row when the rebuilt history is shorter', async () => {
@@ -72,7 +73,7 @@ describe('scrollback across synchronized redraws', () => {
     expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY);
   });
 
-  it.each([50, 0])('does not undo a user scroll to row %i while a split redraw is pending', async (row) => {
+  it.each([50, 0, 76])('does not undo a user scroll to row %i while a split redraw is pending', async (row) => {
     const terminal = await setup();
     await write(terminal, BEGIN + CLEAR + lines());
     terminal.scrollToLine(50);
@@ -104,7 +105,7 @@ describe('scrollback across synchronized redraws', () => {
     expect(terminal.buffer.active.type).toBe('alternate');
     expect(terminal.buffer.active.viewportY).toBe(0);
     await write(terminal, '\x1b[?1049l' + END);
-    expect(terminal.buffer.active.viewportY).toBe(0);
+    expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY);
   });
 
   it('drops stale coordinates on resize and starts fresh on the next redraw', async () => {
@@ -112,7 +113,7 @@ describe('scrollback across synchronized redraws', () => {
     await write(terminal, BEGIN + CLEAR + lines());
     terminal.resize(90, 24);
     await write(terminal, END);
-    expect(terminal.buffer.active.viewportY).toBe(0);
+    expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY);
     terminal.scrollToLine(20);
     await write(terminal, BEGIN + CLEAR + lines() + END);
     expect(terminal.buffer.active.viewportY).toBe(20);
@@ -123,6 +124,6 @@ describe('scrollback across synchronized redraws', () => {
     await write(terminal, BEGIN + CLEAR + lines());
     subscriptions[0].dispose();
     await write(terminal, END);
-    expect(terminal.buffer.active.viewportY).toBe(0);
+    expect(terminal.buffer.active.viewportY).toBe(terminal.buffer.active.baseY);
   });
 });

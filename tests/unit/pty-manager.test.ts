@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as nodePty from 'node-pty';
+import * as preferences from '../../src/main/agent-preferences';
 import { EventEmitter } from 'events';
 import { Terminal } from '@xterm/xterm';
 import { PtyManager, parseShellSpec, resolveSpawnCwd, resolveShell, resolveShellForCwd, resolveExistingShellPath, comparePackageVersion, appExecAliasTarget, shellEnv, shellProbe, resetShellPathCache, buildShellArgs } from '../../src/main/pty-manager';
@@ -91,6 +92,25 @@ describe('PtyManager', { timeout: 60_000 }, () => {
     });
     expect(reused.reused).toBe(true);
     expect(reused.launchShell).toBe(shell);
+  });
+
+  it.skipIf(process.platform !== 'win32')('withdraws the Kitty hint when retrying with inbox ConPTY', () => {
+    const fakePty = Object.assign(new EventEmitter(), { pid: 0, onData: vi.fn(), onExit: vi.fn(), kill: vi.fn() });
+    const attempts: unknown[] = [];
+    const prefs = vi.spyOn(preferences, 'agentPreferences').mockReturnValue({ ...preferences.agentPreferences(), piStatus: true });
+    const spawn = vi.spyOn(nodePty, 'spawn').mockImplementation((_shell, _args, options) => {
+      const { useConptyDll, env } = options as nodePty.IWindowsPtyForkOptions;
+      attempts.push([useConptyDll, env?.WMUX_PI_IMAGE_PROTOCOL, env?.PI_IMAGE_PROTOCOL]);
+      if (useConptyDll) throw new Error('DLL unavailable');
+      return fakePty as unknown as nodePty.IPty;
+    });
+    try {
+      makeManager().create({ shell: TEST_SHELL, cwd: os.homedir(), env: { PI_IMAGE_PROTOCOL: 'auto' } });
+      expect(attempts).toEqual([[true, 'kitty', 'auto'], [false, undefined, 'auto']]);
+    } finally {
+      spawn.mockRestore();
+      prefs.mockRestore();
+    }
   });
 
   it('inherits the WSL shell chosen for a POSIX cwd', () => {

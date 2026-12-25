@@ -8,7 +8,7 @@
   `cb` holds exactly the pre-request bytes and none of the later ones? That is
   the whole ordering argument of src/renderer/utils/remote-snapshot.ts, and a
   fake terminal in a unit test can only restate it; this runs the real
-  @xterm/xterm 6.0.0 + @xterm/addon-serialize 0.14.0 in real Chromium.
+  installed @xterm/xterm and @xterm/addon-serialize in real Chromium.
 
   Run it in the wmux browser panel (never a second Electron — it collides with
   the live instance's pipe and CDP port):
@@ -124,7 +124,7 @@
         .every(function (r) { return r.pass; });
     });
     window.__fenceResult = {
-      xterm: '6.0.0', serialize: '0.14.0', userAgent: navigator.userAgent,
+      userAgent: navigator.userAgent,
       byFence: byFence, cases: results,
     };
     var out = document.getElementById('out');

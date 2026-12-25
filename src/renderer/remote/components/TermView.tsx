@@ -32,7 +32,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import type { ServerMessage } from '../../../shared/remote-console-protocol';
-import { createTouchPanTracker } from '../../utils/touch-pan';
+import { createTouchPanTracker, suppressXtermTouch } from '../../utils/touch-pan';
 import { createFlingVelocityTracker, startFling, stepFling, type Fling } from '../../utils/touch-fling';
 import { fontForMode, mirrorPans, type FitMode } from '../fit';
 import type { RemoteT } from '../i18n';
@@ -274,6 +274,7 @@ export function TermView({ client, s, mode, fontScale, dark, t, operator, onLink
   useEffect(() => {
     const wrap = wrapRef.current;
     if (!wrap) return;
+    const restoreTouch = suppressXtermTouch(wrap);
     const pan = createTouchPanTracker();
     const velocity = createFlingVelocityTracker();
     let carry = 0;
@@ -358,6 +359,7 @@ export function TermView({ client, s, mode, fontScale, dark, t, operator, onLink
     wrap.addEventListener('pointercancel', onUp);
     return () => {
       stopFling();
+      restoreTouch();
       wrap.removeEventListener('pointerdown', onDown);
       wrap.removeEventListener('pointermove', onMove);
       wrap.removeEventListener('pointerup', onUp);

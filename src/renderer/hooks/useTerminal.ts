@@ -52,7 +52,7 @@ import { TerminalHistoryCheckpoints } from '../utils/terminal-history-checkpoint
 import { reportTerminalHistoryFailure } from '../utils/terminal-history-feedback';
 import { RemountSnapshotCache, serializeRemountSnapshot, type RemountSnapshot } from '../utils/remount-snapshot';
 import { anchorViewportLikeConpty, captureCursorLine, captureViewportTop, restoreCursorLine } from '../utils/conpty-anchor';
-import { createTouchPanTracker } from '../utils/touch-pan';
+import { createTouchPanTracker, suppressXtermTouch } from '../utils/touch-pan';
 import { createFlingVelocityTracker, startFling, stepFling, type Fling } from '../utils/touch-fling';
 import { touchPanReports, wheelForward, type WheelSource } from '../utils/wheel-forward';
 import { trimTrailingWhitespace } from '../utils/copy-text';
@@ -1113,7 +1113,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     const webLinksAddon = new WebLinksAddon(links.activate, links.webLinkOptions);
     const searchAddon = new SearchAddon();
     const unicode11Addon = new Unicode11Addon();
-    const imageAddon = new ImageAddon();
+    const imageAddon = new ImageAddon({ kittySupport: true });
     const serializeAddon = new SerializeAddon();
 
     fitAddonRef.current = fitAddon;
@@ -1295,18 +1295,8 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       wheelHost.removeEventListener('wheel', onWheelCapture, { capture: true } as any);
     });
 
-    // Touch pan → wheel (issue #243). A finger dragged over a pane scrolled
-    // nothing: xterm 6.0.0 replaced its native overflow scroller with a
-    // wheel-only overlay and shipped no touch replacement, and wmux added no
-    // fallback of its own.
-    //
-    // This SYNTHESIZES a wheel event rather than calling scrollLines, and that
-    // is the whole design. `handleTerminalWheel` just above already decides
-    // between scrollback, SGR wheel reports and arrow keys for a pager on the
-    // alt screen; routing the gesture through it means a finger behaves
-    // identically to the wheel in every pane, including the alt-screen agent
-    // TUIs (opencode, Claude Code, Codex) that upstream's own fix would still
-    // leave inert — the alternate buffer has no scrollback for it to move.
+    // Keep touch on the same path as the wheel: handleTerminalWheel decides
+    // between scrollback, SGR mouse reports and alternate-screen arrow keys.
     //
     // POINTER events, not Touch events: Electron delivers pointer events
     // reliably while the Touch Events API is not guaranteed to be enabled.
@@ -1324,6 +1314,7 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
     // that whatever the platform does with it (a selection, today nothing) is
     // not taken away by this.
     const touchHost = terminalRef.current;
+    cleanupFnsRef.current.push(suppressXtermTouch(touchHost));
     const panTracker = createTouchPanTracker();
     // markTouchWheel: a finger and a detent disagree about how many app-level
     // reports one line is worth, and only the dispatcher knows which this is
@@ -2110,30 +2101,6 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
       rendererRef.current?.dispose();
       rendererRef.current = null;
 
-      // End any mouse gesture that is still in flight before disposing.
-      //
-      // xterm 6.0.0 attaches its drag listeners to the DOCUMENT on mousedown
-      // and removes them on mouseup, and those transient listeners are not
-      // owned by the terminal's disposable store — so a gesture that spans a
-      // remount survives Terminal.dispose(). The next mousemove/mouseup then
-      // runs getMouseReportCoords against a disposed RenderService and throws
-      // "Cannot read properties of undefined (reading 'dimensions')", once per
-      // event for as long as the button is held (issue #164, and upstream
-      // xtermjs/xterm.js#6070).
-      //
-      // Synthesising the mouseup lets xterm's own handler run and unregister
-      // itself while the terminal is still alive, which is the same teardown it
-      // would have done had the user released the button first. The upstream
-      // fix (#6019) makes those listeners disposable, but it is not in stable
-      // 6.0.0 — this can go when it ships.
-      //
-      // Safe to send unconditionally: with no gesture in flight there is no
-      // listener and the event goes nowhere.
-      try {
-        document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      } catch { /* jsdom-less environments and exotic hosts — nothing to end */ }
-
-      // Dispose terminal
       terminal.dispose();
       markTerminalDisposed(terminal);
       xtermRef.current = null;
@@ -2236,15 +2203,10 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
   useEffect(() => {
     const term = xtermRef.current;
     if (!term || !surfaceId) return;
-    // A decoration's overview-ruler tick is only painted when the TERMINAL has a
-    // ruler width — xterm sizes that canvas from `options.overviewRuler.width`
-    // and its own typings say "This must be set in order to see the overview
-    // ruler". Without it the `ruler` preference was a switch that drew nothing.
-    // Set before the decorations are rebuilt below, so the first repaint already
-    // has somewhere to paint.
-    term.options.overviewRuler = promptPrefs.enabled && promptPrefs.ruler
+    // xterm creates the overview ruler only when a scrollbar width is set.
+    term.options.scrollbar = promptPrefs.enabled && promptPrefs.ruler
       ? { width: PROMPT_RULER_WIDTH }
-      : undefined;
+      : { showScrollbar: true };
     refreshHighlights(term, surfaceId);
   }, [surfaceId, promptPrefs.enabled, promptPrefs.highlight, promptPrefs.highlightColor, promptPrefs.ruler]);
 

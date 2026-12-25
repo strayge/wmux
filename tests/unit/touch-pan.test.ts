@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createTouchPanTracker,
+  suppressXtermTouch,
   TAP_SLOP_PX,
   MAX_PAN_STEP_PX,
 } from '../../src/renderer/utils/touch-pan';
@@ -8,6 +9,21 @@ import {
 // Issue #243. The device that reproduces this (a ThinkPad Z16 touchscreen) is
 // not the machine CI runs on, so every rule the gesture has is pinned here
 // rather than checked by hand.
+
+it('keeps duplicate touch events out of xterm without canceling taps or pointer events', () => {
+  const host = new EventTarget() as HTMLElement;
+  const restore = suppressXtermTouch(host);
+  const dispatch = (type: string) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    host.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    return event.cancelBubble;
+  };
+  expect(dispatch('pointermove')).toBe(false);
+  for (const type of ['touchstart', 'touchmove', 'touchend']) expect(dispatch(type)).toBe(true);
+  restore();
+  expect(dispatch('touchmove')).toBe(false);
+});
 
 describe('touch pan tracker', () => {
   describe('a tap must never scroll', () => {

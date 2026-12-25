@@ -98,6 +98,19 @@ describe('rebuildVisibleRenderer', () => {
     expect(getActiveWebglCount()).toBe(before);
   });
 
+  it('releases the addon and its budget slot once on context loss', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    try {
+      const before = getActiveWebglCount();
+      const handle = attachVisibleRenderer(fakeTerminal() as never);
+      addons[0].contextLoss!();
+      expect(addons[0].disposed).toBe(true);
+      expect(handle.kind).toBe('dom');
+      handle.dispose();
+      expect(getActiveWebglCount()).toBe(before);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('leaves a DOM renderer alone (nothing to go stale, nothing to load)', () => {
     const term = fakeTerminal();
     const dom = { kind: 'dom' as const, dispose: vi.fn() };

@@ -65,7 +65,7 @@ export function conptyViewportTop(anchorLine: number, cursorAbs: number, rows: n
 
 /** The subset of xterm's internal BufferLine this touches. */
 export interface AnchorLine {
-  isWrapped: boolean;
+  readonly isWrapped: boolean;
   getTrimmedLength(): number;
 }
 
@@ -138,7 +138,7 @@ export function shiftViewport(service: AnchorBufferService, targetTop: number, e
 }
 
 type InternalService = AnchorBufferService & {
-  buffer: AnchorBuffer & { getNullCell(): unknown };
+  buffer: AnchorBuffer & { getNullCell(): unknown; setWrapped(row: number, wrapped: boolean): void };
   _onScroll?: { fire(ydisp: number): void };
 };
 
@@ -168,7 +168,7 @@ export function captureViewportTop(terminal: Terminal): IMarker | undefined {
     if (!svc) return undefined;
     // Orphan the tail ConPTY no longer has the head of (see the header).
     const top = svc.buffer.lines.get(svc.buffer.ybase);
-    if (top?.isWrapped) top.isWrapped = false;
+    if (top?.isWrapped) svc.buffer.setWrapped(svc.buffer.ybase, false);
     return terminal.registerMarker(-active.cursorY);
   } catch {
     return undefined;
