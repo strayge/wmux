@@ -237,6 +237,17 @@ describe('nonblocking Native Pi questions', () => {
     expect(f.snapshot().projection.questions).toHaveLength(1);
     await f.host.stopAll();
   });
+  it.each([{ command: 'prompt' }, { command: 'get_state', success: false }])('does not allow replay after a malformed or mismatched reply: %j', async reply => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    f.manual();
+    const pending = f.reply();
+    await vi.waitFor(() => expect(f.sent.at(-1)?.type).toBe('prompt'));
+    f.record({ type: 'response', id: f.sent.at(-1)?.id, ...reply });
+    await expect(pending).rejects.toThrow(/delivery unknown/);
+    expect(f.snapshot().projection.questions).toEqual([]);
+    f.automatic(); await f.host.stopAll();
+  });
   it('allows correction after explicit preflight rejection but never replays an uncertain delivery', async () => {
     const f = await live();
     f.record(update('chart')); f.record(finish('chart'));
@@ -1048,7 +1059,7 @@ describe('native Pi host lifetime', () => {
     f.child.stderr.write('wmux-pi-native-root:' + JSON.stringify(linux) + '\n');
     expect(f.force).not.toHaveBeenCalled(); expect(f.child.stdin.writableEnded).toBe(false);
     const abort = f.sent.find(r => r.type === 'abort')!;
-    f.record({ type: 'response', id: abort.id, success: true });
+    f.record({ type: 'response', command: 'abort', id: abort.id, success: true });
     await stopped;
     expect(f.force).toHaveBeenCalledTimes(1); expect(f.force.mock.calls[0][2]).toEqual(linux);
   });
@@ -1065,7 +1076,7 @@ describe('native Pi host lifetime', () => {
     const stopped = f.host.stop('surf-1', owner);
     await new Promise(resolve => setImmediate(resolve));
     const abort = f.sent.find(r => r.type === 'abort')!;
-    f.record({ type: 'response', id: abort.id, success: false, error: 'force instead' });
+    f.record({ type: 'response', command: 'abort', id: abort.id, success: false, error: 'force instead' });
     await new Promise(resolve => setImmediate(resolve));
     expect(f.force).toHaveBeenCalledTimes(1);
     f.child.stderr.write('wmux-pi-native-root:' + JSON.stringify(linux) + '\n');
@@ -1091,7 +1102,7 @@ describe('native Pi host lifetime', () => {
     const rejected = expect(stopped).rejects.toThrow('shutdown deadline');
     await vi.advanceTimersByTimeAsync(0);
     const abort = f.sent.find(r => r.type === 'abort')!;
-    f.record({ type: 'response', id: abort.id, success: false, error: 'force instead' });
+    f.record({ type: 'response', command: 'abort', id: abort.id, success: false, error: 'force instead' });
     await vi.advanceTimersByTimeAsync(1700);
     await rejected;
     const runtime = (f.host as any).records.get('surf-1');
@@ -1223,8 +1234,8 @@ describe('native Pi host lifetime', () => {
     await new Promise(resolve => setImmediate(resolve));
     const requests = f.sent.filter(r => r.type === 'prompt');
     expect(requests.map(r => r.streamingBehavior)).toEqual(['steer', 'steer']);
-    f.record({ type: 'response', id: requests[1].id, success: true, data: { disposition: 'queued' } });
-    f.record({ type: 'response', id: requests[0].id, success: true, data: { disposition: 'started' } });
+    f.record({ type: 'response', command: 'prompt', id: requests[1].id, success: true, data: { disposition: 'queued' } });
+    f.record({ type: 'response', command: 'prompt', id: requests[0].id, success: true, data: { disposition: 'started' } });
     expect(await a).toBe('started'); expect(await b).toBe('queued');
     const pending = f.host.models('surf-1', owner);
     const rejected = expect(pending).rejects.toThrow('exited'); f.close(); await rejected;

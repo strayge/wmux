@@ -84,6 +84,18 @@ describe('i18n: locale registry', () => {
     },
   );
 
+  it('ships Native Pi and shared native controls with matching placeholders before fallback', () => {
+    const placeholders = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+    for (const [key, source] of Object.entries(DICTIONARIES.en)) {
+      if (!key.startsWith('pi.') && !key.startsWith('native.')) continue;
+      for (const code of SUPPORTED_LANGUAGES) {
+        const text = DICTIONARIES[code][key as TranslationKey] ?? '';
+        expect(text.trim(), `${code}:${key}`).toBeTruthy();
+        expect(placeholders(text), `${code}:${key}`).toEqual(placeholders(source));
+      }
+    }
+  });
+
   it('reports translation coverage per language', () => {
     for (const { code, label } of LANGUAGES) {
       const done = enKeys.filter((k) => k in DICTIONARIES[code]).length;

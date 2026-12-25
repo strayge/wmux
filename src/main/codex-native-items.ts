@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { CodexEvent, CodexProjection } from '../shared/codex-native-state';
 import type { NativeEntry, NativeMessage } from '../shared/native-agent';
 import type { PiSubagent } from '../shared/pi-native-subagents';
+import { codexFinalReply, codexPromptDraft } from './codex-native-branch';
 
 const MAX_ENTRIES = 400;
 const MAX_TEXT = 32_768;
@@ -66,6 +67,7 @@ export class CodexItems {
   private closedTurns = new Set<string>();
   private evictedItems = new Set<string>();
   private limits = new Map<string, Bucket>();
+  private branchTurns = new Map<string, { firstUser?: string; prompt?: string; last?: string; reply?: string; seen: Set<string> }>();
 
   constructor(private readonly emit: (event: CodexEvent) => void) {}
 
@@ -110,13 +112,13 @@ export class CodexItems {
 
   /** History is replacement display state, not a replay of requests or notification effects. */
   history(turns: unknown[]): void {
-    this.items.clear(); this.rawChanges.clear(); this.agents.clear(); this.childTurns.clear(); this.closedTurns.clear(); this.evictedItems.clear(); this.activeTurn = undefined;
+    this.items.clear(); this.rawChanges.clear(); this.agents.clear(); this.childTurns.clear(); this.closedTurns.clear(); this.evictedItems.clear(); this.branchTurns.clear(); this.activeTurn = undefined;
     for (const value of turns) {
       const turn = object(value);
       if (!turn) continue;
       const turnId = id(turn.id);
       for (const item of Array.isArray(turn.items) ? turn.items : []) this.accept(item, turnId, true, true, false);
-      if (turnId && turn.status !== 'inProgress') this.closeTurn(turnId);
+      if (turnId && turn.status !== 'inProgress') { this.markBranch(turnId, turn.error ? 'failed' : turn.status, false); this.closeTurn(turnId); }
     }
     this.emit({ type: 'history', entries: this.entries() });
     this.emit({ type: 'state', patch: { subagents: [...this.agents.values()], plan: [], usage: undefined } });
@@ -146,6 +148,7 @@ export class CodexItems {
           this.emit({ type: 'entry', entry: current.entry });
         }
       }
+      this.markBranch(turnId, turn?.error ? 'failed' : turn?.status);
       this.closeTurn(turnId);
       if (this.activeTurn === turnId) this.activeTurn = undefined;
       return;
@@ -223,6 +226,7 @@ export class CodexItems {
     const raw = object(value), itemId = id(raw?.id);
     if (!raw || !itemId || typeof raw.type !== 'string') return;
     const old = this.items.get(itemId);
+    if (turnId && !this.closedTurns.has(turnId)) this.trackBranch(turnId, raw);
     if (!historical && (old?.entry.complete || this.evictedItems.has(itemId)) || old && (old.type !== raw.type || old.turnId && turnId && old.turnId !== turnId)) return;
     if (old && !complete || !historical && turnId && this.closedTurns.has(turnId)) return;
     const projected = this.project(raw, complete, historical);
@@ -388,6 +392,37 @@ export class CodexItems {
       while (this.evictedItems.size > MAX_ENTRIES * 4) this.evictedItems.delete(this.evictedItems.values().next().value!);
     }
     if (publish) this.emit(evicted ? { type: 'history', entries: this.entries() } : { type: 'entry', entry: item.entry });
+  }
+
+  /** Display hints mirror whole-turn boundaries; actions still reload authoritative history. */
+  private trackBranch(turnId: string, raw: Record<string, unknown>): void {
+    let boundary = this.branchTurns.get(turnId);
+    if (!boundary) {
+      boundary = { seen: new Set() }; this.branchTurns.set(turnId, boundary);
+      while (this.branchTurns.size > MAX_ENTRIES) this.branchTurns.delete(this.branchTurns.keys().next().value!);
+    }
+    const itemId = String(raw.id);
+    if (!boundary.seen.has(itemId)) {
+      if (boundary.seen.size >= 50000) { boundary.prompt = undefined; boundary.reply = undefined; return; }
+      boundary.seen.add(itemId); boundary.last = itemId; boundary.reply = undefined;
+      if (raw.type === 'userMessage' && !boundary.firstUser) boundary.firstUser = itemId;
+    }
+    if (boundary.firstUser === itemId && raw.type === 'userMessage') {
+      try { codexPromptDraft(raw); boundary.prompt = itemId; } catch { boundary.prompt = undefined; }
+    }
+    if (boundary.last === itemId) boundary.reply = codexFinalReply(raw) ? itemId : undefined;
+  }
+  private markBranch(turnId: string, status: unknown, publish = true): void {
+    const boundary = this.branchTurns.get(turnId);
+    this.branchTurns.delete(turnId);
+    if (!boundary || !['completed', 'interrupted', 'failed'].includes(String(status))) return;
+    for (const [itemId, branch] of [[boundary.prompt, 'prompt'], [status === 'completed' ? boundary.reply : undefined, 'reply']] as const) {
+      if (!itemId) continue;
+      const item = this.items.get(itemId);
+      if (!item || item.turnId !== turnId || !item.entry.complete) continue;
+      item.entry = { ...item.entry, branch };
+      if (publish) this.emit({ type: 'entry', entry: item.entry });
+    }
   }
 
   private closeTurn(turnId: string): void {

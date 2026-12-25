@@ -10,6 +10,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
 import type { AgentPreferences, IntegrationFeature, IntegrationTarget, ProgramState } from '../shared/agent-integrations';
 import { createIdDispatcher } from '../shared/id-dispatcher';
 import type { CodexBridge, CodexBatch } from '../shared/codex-native-state';
+import type { NativeActions, NativeAgent } from '../shared/native-agent';
 import type { PiNativeBridge, PiNativeBatch } from '../shared/pi-native-state';
 import type { BrowserViewApi, BrowserViewEvent } from '../shared/browser-view';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
@@ -23,6 +24,15 @@ import type {
 } from '../shared/remote-console-config';
 
 if (typeof window !== 'undefined') installBrowserInputFocusGuard();
+
+function nativeActions(provider: NativeAgent): NativeActions {
+  return {
+    steer: (id, context, text, images) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_STEER, provider, id, context, text, images),
+    commands: (id, context) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMANDS, provider, id, context),
+    command: (id, context, text) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMAND, provider, id, context, text),
+    branch: (id, request) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_BRANCH, provider, id, request),
+  };
+}
 
 const browserViews: BrowserViewApi = {
   mountView: (id, slot, url, history) => ipcRenderer.invoke(IPC_CHANNELS.BROWSER_VIEW_MOUNT, id, slot, url, history),
@@ -110,6 +120,7 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   } satisfies PiQuestionPreviewApi,
   codexNative: {
+    ...nativeActions('codex'),
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ATTACH, id),
     prompt: (id, generation, text, turn, images) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn, images),
@@ -127,6 +138,7 @@ contextBridge.exposeInMainWorld('wmux', {
     },
   } satisfies CodexBridge,
   piNative: {
+    ...nativeActions('pi'),
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),
     prompt: (id, text, screenshots) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text, screenshots),

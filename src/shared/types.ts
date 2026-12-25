@@ -780,6 +780,10 @@ export interface SessionSaveRequest {
 export const IPC_CHANNELS = {
   CODEX_NATIVE_START: 'codex-native:start',
   CODEX_NATIVE_ATTACH: 'codex-native:attach',
+  NATIVE_STEER: 'native:steer',
+  NATIVE_COMMANDS: 'native:commands',
+  NATIVE_COMMAND: 'native:command',
+  NATIVE_BRANCH: 'native:branch',
   CODEX_NATIVE_PROMPT: 'codex-native:prompt',
   CODEX_NATIVE_ABORT: 'codex-native:abort',
   CODEX_NATIVE_RESPOND: 'codex-native:respond',

@@ -9,6 +9,8 @@ import { stopNative, type NativeInvocation, type NativeLinuxRoot } from './nativ
 import { nativeImageMime } from './native-image';
 
 export interface NativeOwner { windowId: string; webContentsId: number }
+/** An explicit negative RPC reply is not a timeout or a missing acknowledgement. */
+export class NativeRpcRejection extends Error {}
 export interface NativeRuntime<S, E> {
   controller: AbortController; target?: NativeTarget; sessionKey?: string;
   owner: NativeOwner; snapshot: S; child?: ChildProcessWithoutNullStreams;
@@ -51,7 +53,7 @@ export class NativeJsonl {
   private buffer = '';
   private size = 0;
   constructor(private accept: (record: Record<string, unknown>) => void,
-    private pending?: ReadonlyMap<string, { history?: 'pi' | 'codex' }>) {}
+    private pending?: ReadonlyMap<string, { command?: string; history?: 'pi' | 'codex' }>) {}
   push(bytes: Uint8Array, final = false): void {
     // Search each incoming byte once, not the entire history prefix on every pipe read.
     let start = 0;
@@ -71,9 +73,10 @@ export class NativeJsonl {
       const value = JSON.parse(line);
       if (!value || Array.isArray(value) || typeof value !== 'object') throw new Error('Invalid RPC record');
       if (large) {
-        const history = this.pending?.get(value.id)?.history;
-        const reply = history === 'pi' ? value.type === 'response' && value.command === 'get_messages'
-          : history === 'codex' && !Object.hasOwn(value, 'method') && Object.hasOwn(value, 'result');
+        const pending = this.pending?.get(value.id);
+        const reply = pending?.history === 'pi' ? value.type === 'response' && value.command === pending.command
+          && (value.command === 'get_messages' || value.command === 'get_entries')
+          : pending?.history === 'codex' && !Object.hasOwn(value, 'method') && Object.hasOwn(value, 'result');
         if (!reply) throw new Error('RPC record too large');
       }
       this.accept(value);

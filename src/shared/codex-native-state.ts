@@ -1,4 +1,4 @@
-import type { NativeBatch, NativeEntry, NativePhase, NativeSnapshot, NativeStart, NativeSubscription, NativeTarget } from './native-agent';
+import type { NativeActions, NativeBatch, NativeEntry, NativePhase, NativeSnapshot, NativeStart, NativeSubscription, NativeTarget } from './native-agent';
 import type { PiSubagent } from './pi-native-subagents';
 
 export interface CodexModel { id: string; name: string; efforts: string[]; defaultEffort?: string }
@@ -14,7 +14,7 @@ export function blocksCodexTurn(request: CodexRequest): boolean {
 export type CodexAnswer = { decision: 'allow' | 'decline' } | { answers: { id: string; value: string }[] };
 export interface CodexProjection {
   entries: NativeEntry[]; subagents: PiSubagent[]; requests: CodexRequest[];
-  turnId?: string; threadId?: string; model?: string; effort?: string;
+  steerFailure?: string; steerSettled?: string; turnId?: string; threadId?: string; model?: string; effort?: string;
   sandbox?: string; approvalPolicy?: string; reviewer?: string;
   usage?: { tokens: number; contextWindow?: number };
   limits?: { name: string; usedPercent: number; windowMinutes?: number; resetsAt?: number }[];
@@ -31,7 +31,7 @@ export type CodexEvent =
   | { type: 'entry'; entry: NativeEntry };
 export type CodexBatch = NativeBatch<CodexEvent>;
 export interface CodexStartOptions { sessionId?: string; restart?: boolean }
-export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatch> {
+export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatch>, NativeActions {
   start(id: string, target: NativeStart, options?: CodexStartOptions): Promise<CodexSnapshot>;
   prompt(id: string, generation: string, text: string, expectedTurnId?: string, images?: Uint8Array[]): Promise<void>;
   abort(id: string, generation: string, turnId: string): Promise<void>;

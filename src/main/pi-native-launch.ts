@@ -96,10 +96,10 @@ function checkString(value: string, label: string): void {
   if (!value || value.includes('\0')) throw new Error(`Invalid native Pi ${label}`);
 }
 
-function sessionArgs(sessionFile?: string): string[] {
+function sessionArgs(sessionFile?: string, fork = false): string[] {
   if (sessionFile === undefined) return [];
   checkString(sessionFile, 'session file');
-  return ['--session', sessionFile];
+  return [fork ? '--fork' : '--session', sessionFile];
 }
 
 /** Resolve only recognized npm shims, following their adjacent-node preference. */
@@ -107,6 +107,7 @@ export async function windowsPiInvocation(
   cwd: string,
   sessionFile?: string,
   source: NodeJS.ProcessEnv = process.env,
+  fork = false,
 ): Promise<PiNativeInvocation> {
   if (!path.win32.isAbsolute(cwd)) throw new Error('Native Pi needs an absolute Windows cwd');
   checkString(cwd, 'cwd');
@@ -135,7 +136,7 @@ export async function windowsPiInvocation(
       if (!npmShim || !text.includes(`node_modules/@earendil-works/pi-coding-agent/${bin.replaceAll('\\', '/')}`)) throw new Error('npm shim');
       const nodes = [path.win32.join(dir, 'node.exe'), ...dirs.map(p => path.win32.join(p, 'node.exe'))];
       for (const node of nodes) {
-        if (await exists(node)) return { file: node, args: [entry, '--mode', 'rpc', ...sessionArgs(sessionFile)], cwd, env };
+        if (await exists(node)) return { file: node, args: [entry, '--mode', 'rpc', ...sessionArgs(sessionFile, fork)], cwd, env };
       }
       throw new Error('user Node unavailable');
     } catch (error) {
@@ -150,6 +151,7 @@ export async function darwinPiInvocation(
   cwd: string,
   sessionFile?: string,
   source: NodeJS.ProcessEnv = process.env,
+  fork = false,
 ): Promise<PiNativeInvocation> {
   checkString(cwd, 'cwd');
   if (!path.posix.isAbsolute(cwd) || cwd.startsWith('//')) throw new Error('Native Pi needs an absolute macOS cwd');
@@ -197,7 +199,7 @@ export async function darwinPiInvocation(
       { cwd, env, timeout: 5000, maxBuffer: 8192, encoding: 'utf8' });
     const runtime = JSON.parse(result.stdout);
     if (runtime.platform !== 'darwin' || runtime.electron) throw new Error('Native Pi requires user macOS Node, not Electron');
-    return { file: node, args: [entry, '--mode', 'rpc', ...sessionArgs(sessionFile)], cwd, env };
+    return { file: node, args: [entry, '--mode', 'rpc', ...sessionArgs(sessionFile, fork)], cwd, env };
   }
   throw new Error('User macOS Node unavailable');
 }
@@ -233,7 +235,7 @@ if [ -n "$surface" ]; then
   fi
 fi
 if [ "$#" -gt 0 ]; then
-  [ "$1" = --session ] && [ "$#" -eq 2 ] && [ -f "$2" ] && [ -s "$2" ] || { echo 'Native Pi session missing, empty or not a regular file' >&2; exit 75; }
+  { [ "$1" = --session ] || [ "$1" = --fork ]; } && [ "$#" -eq 2 ] && [ -f "$2" ] && [ -s "$2" ] || { echo 'Native Pi session missing, empty or not a regular file' >&2; exit 75; }
 fi
 if [ -n "$ask" ]; then set -- --extension "$ask" "$@"; fi
 if [ -n "$integration" ]; then set -- --extension "$integration" "$@"; fi
@@ -245,12 +247,13 @@ export function wslPiInvocation(
   target: PiNativeWslTarget,
   sessionFile?: string,
   source: NodeJS.ProcessEnv = process.env,
+  fork = false,
 ): PiNativeInvocation {
   checkString(target.distro, 'distro');
   if (target.user !== undefined) checkString(target.user, 'WSL user');
   if (!target.cwd.startsWith('/')) throw new Error('Native Pi needs an absolute Linux cwd');
   checkString(target.cwd, 'cwd');
-  try { return wslNativeInvocation(target, LINUX_LAUNCH, sessionArgs(sessionFile), source); }
+  try { return wslNativeInvocation(target, LINUX_LAUNCH, sessionArgs(sessionFile, fork), source); }
   catch (error) { return piLaunchError(error); }
 }
 

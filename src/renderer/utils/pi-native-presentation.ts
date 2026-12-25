@@ -62,6 +62,9 @@ export interface PiQuestionsPresentation {
 }
 export interface PiPresentation {
   draft: string;
+  steers?: import('../components/NativeAgent/native-steers').NativeSteers;
+  branching?: boolean;
+  branchDraft?: import('../../shared/native-agent').NativeBranchResult & { keptImages?: PiPresentation['screenshots'] };
   /** Offsets into the plain draft, in document order. Typed labels never become attachments. */
   screenshots?: { file: File; offset: number }[];
   questions?: PiQuestionsPresentation;
@@ -86,6 +89,7 @@ export interface PiPresentation {
   startRevision?: number;
   dialogs: Map<string, { value: string; pending?: boolean }>;
   dialogNotice?: PiNotice;
+  commandPending?: { name: string; generation: string };
   promptPending?: boolean;
   promptNotice?: PiNotice;
   onPromptSettled?: () => void;
@@ -136,4 +140,7 @@ export function piPresentation(id: string): PiPresentation {
 export function isCurrentPiPresentation(id: string, state: PiPresentation): boolean {
   return states.get(id) === state;
 }
-export function disposePiPresentation(id: string): void { states.delete(id); }
+export function disposePiPresentation(id: string): void {
+  states.get(id)?.steers?.detach();
+  states.delete(id);
+}

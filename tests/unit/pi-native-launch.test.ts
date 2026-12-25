@@ -85,6 +85,13 @@ describe('native Pi installation and argv', () => {
     expect(command.indexOf('unset CDPATH')).toBeLessThan(command.indexOf('cd -- "$1"'));
     expect(command.indexOf('[ -f "$2" ]')).toBeLessThan(command.indexOf('"$node" "$entry" --mode rpc'));
     expect(command).toContain('kill -KILL "-$$"');
+    let fork = wslPiInvocation({ distro: 'Ubuntu', cwd: '/tmp' }, '/tmp/saved.jsonl', undefined, true).args.at(-1)!;
+    for (let i = 0; i < 8; i++) fork = fork.replace(/[A-Za-z0-9+/=]{80,}/g, value => {
+      const decoded = Buffer.from(value, 'base64').toString('utf8');
+      return decoded.includes('�') ? value : decoded;
+    });
+    expect(fork).toContain('--fork');
+    expect(fork).not.toBe(command);
   });
   it('binds only the authorized surface and keeps fresh credentials off the command line', () => {
     vi.stubEnv('WMUX_PIPE_TOKEN', 'current-secret');
@@ -158,6 +165,10 @@ describe('native Pi installation and argv', () => {
     expect(result.file).toBe('C:\\pi\\node.exe');
     expect(result.args).toEqual(['C:\\pi\\node_modules\\@earendil-works\\pi-coding-agent\\other\\new-entry.js', '--mode', 'rpc', '--session', session]);
     expect(result.cwd).toBe(cwd);
+    const fork = bindPiSurface(await windowsPiInvocation(cwd, session, { PATH: 'C:\\pi' }, true), 'adjacent', 'windows');
+    expect(fork.args.slice(1, 5)).toEqual(['--mode', 'rpc', '--fork', session]);
+    expect(fork.args).toContain('--extension');
+    expect(fork.args).not.toContain('--session');
     expect((await windowsPiInvocation(cwd, undefined, { PATH: 'C:\\pi' })).args.slice(-2)).toEqual(['--mode', 'rpc']);
   });
 
@@ -238,6 +249,7 @@ describe('macOS native Pi', () => {
       const root = path.join(dir, 'sessions'); realFs.mkdirSync(root);
       const saved = path.join(root, 'saved.jsonl'); realFs.writeFileSync(saved, 'persisted'); files.set(saved, 'persisted');
       expect((await darwinPiInvocation('/work', saved, { PATH: '/custom/bin' })).args.slice(-2)).toEqual(['--session', saved]);
+      expect((await darwinPiInvocation('/work', saved, { PATH: '/custom/bin' }, true)).args.slice(-2)).toEqual(['--fork', saved]);
       realFs.writeFileSync(saved, '');
       await expect(darwinPiInvocation('/work', saved, { PATH: '/custom/bin' })).rejects.toThrow('session');
       realFs.writeFileSync(path.join(dir, 'outside.jsonl'), 'persisted');

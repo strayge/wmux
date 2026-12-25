@@ -6,7 +6,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { PassThrough, Writable } from 'node:stream';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexNativeHost } from '../../src/main/codex-native-host';
-import { NativeJsonl, promptScreenshots } from '../../src/main/native-host';
+import { NativeJsonl, NativeRpcRejection, promptScreenshots } from '../../src/main/native-host';
 import type { CodexBatch } from '../../src/shared/codex-native-state';
 import type { NativeTarget } from '../../src/shared/native-agent';
 
@@ -194,7 +194,7 @@ describe('Codex native lifecycle and JSONL', () => {
   });
 
   it('allows large replies only for pending history requests, not unrelated notifications', () => {
-    const pending = new Map([['history', { history: 'codex' as const }], ['pi-history', { history: 'pi' as const }]]);
+    const pending = new Map([['history', { history: 'codex' as const }], ['pi-history', { history: 'pi' as const, command: 'get_messages' }], ['pi-tree', { history: 'pi' as const, command: 'get_entries' }]]);
     const chunk = Buffer.alloc(64 * 1024, 65);
     const accepted: unknown[] = [];
     const feed = (id: string, fields = '', body = 'result') => {
@@ -205,10 +205,12 @@ describe('Codex native lifecycle and JSONL', () => {
     };
     feed('history');
     feed('pi-history', '"type":"response","command":"get_messages",', 'data');
+    feed('pi-tree', '"type":"response","command":"get_entries",', 'data');
+    expect(() => feed('pi-history', '"type":"response","command":"get_entries",', 'data')).toThrow('RPC record too large');
     expect(() => feed('unrelated')).toThrow('RPC record too large');
     expect(() => feed('history', '"method":"item/completed",')).toThrow('RPC record too large');
     expect(() => feed('pi-history', '"type":"tool_execution_end",')).toThrow('RPC record too large');
-    expect(accepted).toEqual(['history', 'pi-history']);
+    expect(accepted).toEqual(['history', 'pi-history', 'pi-tree']);
   });
 
   it('sniffs real image headers and retains exact bytes, independent of claimed MIME or buffer offsets', () => {
@@ -848,5 +850,146 @@ describe('Codex exact conversations and launch ownership', () => {
     oldChild.child.stdout.emit('data', Buffer.from('{"method":"turn/started","params":{"threadId":"ignored"}}\n'));
     oldChild.child.emit('close', 0);
     expect(f.snapshot()).toEqual(before);
+  });
+});
+
+const branchUser = (id: string, text = id) => ({ type: 'userMessage', id, content: [{ type: 'text', text, text_elements: [] }] });
+const branchReply = (id: string) => ({ type: 'agentMessage', id, text: id, phase: 'final_answer' });
+const branchHistory = [turn(turnId, 'completed', [branchUser('prompt-1'), branchReply('reply-1')]),
+  turn(nextTurn, 'completed', [branchUser('prompt-2', 'Restore the full prompt'), branchReply('reply-2')])];
+const branchContext = (f: ReturnType<typeof fixture>) => ({ generation: f.snapshot().generation, conversation: threadId });
+const branchPages = (child: ReturnType<typeof fakeChild>, forkTurns = branchHistory.slice(0, 1)) => {
+  child.handlers.set('thread/turns/list', request => ({ data: request.params.threadId === threadId ? branchHistory : forkTurns, nextCursor: null }));
+};
+
+describe('Codex native commands and exact branches', () => {
+  it('lists skills and dispatches native compact/structured skill input without forwarding slash text', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f);
+    f.child.handlers.set('skills/list', () => ({ data: [{ cwd: target.cwd, skills: [
+      { name: 'review', description: 'Review changes', path: 'C:\\skills\\review\\SKILL.md', enabled: true },
+    ] }] }));
+    expect(await f.host.commands('s', owner, context)).toEqual([
+      { name: 'compact', description: 'Compact this conversation', source: 'Codex' },
+      { name: 'skill:review', description: 'Review changes', source: 'Codex skill' },
+    ]);
+    await f.host.command('s', owner, context, '/compact');
+    expect(f.child.request('thread/compact/start').params).toEqual({ threadId });
+    expect(f.child.sent.filter(item => item.method === 'turn/start')).toHaveLength(0);
+    await f.host.command('s', owner, context, '/skill:review inspect this');
+    expect(f.child.request('turn/start').params.input).toEqual([
+      { type: 'skill', name: 'review', path: 'C:\\skills\\review\\SKILL.md' }, { type: 'text', text: 'inspect this', text_elements: [] },
+    ]);
+    expect(f.child.request('turn/start').params.input.some((item: Json) => typeof item.text === 'string' && item.text.startsWith('/'))).toBe(false);
+  });
+  it('revalidates skills and rejects unknown commands, active turns and foreign context', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f);
+    f.child.handlers.set('skills/list', () => ({ data: [{ cwd: target.cwd, skills: [] }] }));
+    await expect(f.host.command('s', owner, context, '/skill:missing')).rejects.toThrow('missing');
+    await expect(f.host.command('s', owner, context, '/compact instructions')).rejects.toThrow('Unsupported');
+    await expect(f.host.command('s', owner, { ...context, conversation: otherThread }, '/compact')).rejects.toThrow('context');
+    await expect(f.host.commands('s', { ...owner, webContentsId: 2 }, context)).rejects.toThrow('owner');
+    f.active();
+    await expect(f.host.command('s', owner, { ...context, turnId }, '/compact')).rejects.toThrow('busy');
+    expect(f.child.request('thread/compact/start')).toBeUndefined();
+    expect(f.child.request('turn/start')).toBeUndefined();
+  });
+  it('cancels a command when its context changes while skills discovery is pending', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f);
+    f.child.handlers.set('skills/list', () => undefined);
+    const pending = f.host.command('s', owner, context, '/skill:review');
+    const outcome = expect(pending).rejects.toThrow('context');
+    const request = await waitForRequest(f.child, 'skills/list'); f.active();
+    f.child.reply(request, { data: [{ cwd: target.cwd, skills: [{ name: 'review', description: 'Review', path: 'C:\\skills\\review\\SKILL.md', enabled: true }] }] });
+    await outcome;
+    expect(f.child.request('turn/start')).toBeUndefined();
+  });
+  it('rewinds only after verified fork hydration, restores a prompt draft, and ignores old-thread events', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child);
+    await f.host.models('s', owner, context.generation); f.host.configure('s', owner, context.generation, 'fixture-model', 'low');
+    f.child.handlers.set('thread/unsubscribe', () => ({ status: 'unsubscribed' }));
+    const result = await f.host.branch('s', owner, { ...context, entryId: 'prompt-2', destination: 's' }, async () => {});
+    expect(result).toMatchObject({ conversation: forkId, draft: { text: 'Restore the full prompt' } });
+    expect(result.generation).not.toBe(context.generation);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.child.request('thread/fork').params).toEqual({ threadId, lastTurnId: turnId, excludeTurns: true });
+    expect(f.snapshot()).toMatchObject({ generation: result.generation, sessionId: forkId, projection: { threadId: forkId, model: 'fixture-model', effort: 'low' } });
+    expect(f.snapshot().projection.entries.map(entry => entry.id)).toEqual(['prompt-1', 'reply-1']);
+    expect(f.snapshot().projection.entries.map(entry => entry.branch)).toEqual(['prompt', 'reply']);
+    const before = f.snapshot(); f.active(); expect(f.snapshot()).toEqual(before);
+    await expect(f.host.prompt('s', owner, context.generation, 'stale')).rejects.toThrow('Stale');
+    expect(f.child.request('turn/start')).toBeUndefined();
+  });
+  it('forks an adjacent destination through the selected reply without touching the original generation', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child);
+    await f.host.models('s', owner, context.generation); f.host.configure('s', owner, context.generation, 'fixture-model', 'low');
+    f.prepare.mockImplementation(child => branchPages(child));
+    const result = await f.host.branch('s', owner, { ...context, entryId: 'reply-1', destination: 'adjacent' }, async () => {});
+    expect(result).toMatchObject({ conversation: forkId }); expect(result.draft).toBeUndefined();
+    expect(f.snapshot()).toMatchObject({ generation: context.generation, projection: { threadId } });
+    expect(f.host.attach('adjacent', owner)).toMatchObject({ generation: result.generation, projection: { threadId: forkId, model: 'fixture-model', effort: 'low' } });
+    expect(f.children[0].request('thread/fork')).toBeUndefined();
+    expect(f.children[1].request('thread/fork').params).toEqual({ threadId, lastTurnId: turnId, excludeTurns: true });
+    expect(f.children.every(child => !child.request('turn/start'))).toBe(true);
+  });
+  it('uses a fresh empty thread before the first prompt and does not advertise an unused restore handle', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child);
+    f.child.handlers.set('thread/start', () => opened(thread(forkId, { status: { type: 'idle' } })));
+    const result = await f.host.branch('s', owner, { ...context, entryId: 'prompt-1', destination: 's' }, async () => {});
+    expect(result).toMatchObject({ conversation: forkId, draft: { text: 'prompt-1' } });
+    expect(f.snapshot()).toMatchObject({ sessionId: null, projection: { entries: [] } });
+    expect(f.child.request('thread/fork')).toBeUndefined();
+  });
+  it('retains the original on ignored lastTurnId, metadata failure or authorization failure, with no retry', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child, branchHistory);
+    const before = f.snapshot();
+    await expect(f.host.branch('s', owner, { ...context, entryId: 'prompt-2', destination: 's' }, async () => {})).rejects.toThrow('boundary');
+    expect(f.snapshot()).toEqual(before);
+    expect(f.child.sent.filter(item => item.method === 'thread/fork')).toHaveLength(1);
+    await expect(f.host.branch('s', owner, { ...context, entryId: 'reply-1', destination: 's' }, async () => { throw new Error('denied'); })).rejects.toThrow('denied');
+    expect(f.snapshot()).toEqual(before);
+    expect(f.child.sent.some(item => item.method === 'thread/rollback' || item.method === 'thread/revert')).toBe(false);
+  });
+  it('rejects branches that race an active turn and locks concurrent prompts until the operation finishes', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child);
+    const authorization = deferred();
+    const pending = f.host.branch('s', owner, { ...context, entryId: 'reply-1', destination: 's' }, () => authorization.promise);
+    const outcome = expect(pending).rejects.toThrow('context');
+    await expect(f.host.prompt('s', owner, context.generation, 'race')).rejects.toThrow('Stale');
+    f.active(); authorization.resolve(); await outcome;
+    expect(f.child.request('thread/fork')).toBeUndefined();
+  });
+  it('keeps the previous writer reserved until unsubscribe confirms unload', async () => {
+    const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child);
+    f.child.handlers.set('thread/unsubscribe', () => undefined);
+    await f.host.branch('s', owner, { ...context, entryId: 'reply-1', destination: 's' }, async () => {});
+    await expect(f.host.start('conflict', owner, target, async () => {}, { sessionId: threadId })).rejects.toThrow('writer');
+    const unsubscribe = await waitForRequest(f.child, 'thread/unsubscribe');
+    f.child.reply(unsubscribe, { status: 'unsubscribed' });
+    await vi.waitFor(() => expect((f.host as any).records.get('s').heldThreads.size).toBe(0), { interval: 1 });
+  });
+  it('marks failed and interrupted turns as steer failures for held UI drafts', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.active(); f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'interrupted') } });
+    expect(f.snapshot().projection.steerFailure).toBe(turnId);
+    f.child.handlers.set('turn/start', () => ({ turn: turn(nextTurn) }));
+    await f.host.prompt('s', owner, generation, 'next');
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(nextTurn, 'failed') } });
+    expect(f.snapshot().projection.steerFailure).toBe(nextTurn);
+  });
+  it('marks prompt delivery only at the serialized write, never during initial or stale queued validation', async () => {
+    const f = fixture(); const { generation } = await f.start(); const onWrite = vi.fn();
+    await expect(f.host.prompt('s', owner, generation, '', undefined, undefined, onWrite)).rejects.toThrow('Invalid');
+    expect(onWrite).not.toHaveBeenCalled();
+    f.child.holdWrite('model/list'); await f.host.models('s', owner, generation);
+    const prompt = f.host.prompt('s', owner, generation, 'queued', undefined, undefined, onWrite);
+    const outcome = expect(prompt).rejects.toThrow('context');
+    expect(onWrite).not.toHaveBeenCalled(); f.active(); f.child.releaseWrite(); await outcome;
+    expect(onWrite).not.toHaveBeenCalled(); expect(f.child.request('turn/start')).toBeUndefined();
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    f.child.handlers.set('turn/start', request => {
+      expect(onWrite).toHaveBeenCalledTimes(1); f.child.record({ id: request.id, error: { message: 'Rejected after write' } }); return undefined;
+    });
+    await expect(f.host.prompt('s', owner, generation, 'delivered', undefined, undefined, onWrite)).rejects.toBeInstanceOf(NativeRpcRejection);
+    expect(onWrite).toHaveBeenCalledTimes(1);
   });
 });

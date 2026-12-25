@@ -1,7 +1,7 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
 import type { PiQuestion, PiQuestionAnswer } from './pi-questions';
 import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
-import type { NativeBatch, NativeBlock, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
+import type { NativeActions, NativeBatch, NativeBlock, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
 export type { NativeTarget as PiNativeTarget, NativeLaunchContext as PiNativeLaunchContext } from './native-agent';
 import type { NativeTarget as PiNativeTarget } from './native-agent';
 export type PiNativeStart = NativeStart;
@@ -12,7 +12,7 @@ export type PiEntry = NativeEntry;
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
@@ -20,7 +20,7 @@ export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
 export type PiNativeBatch = NativeBatch<PiRecord>;
 export type PiPromptDisposition = 'started' | 'queued' | 'handled';
 export interface PiScreenshots { generation: string; conversation: string; images: Uint8Array[] }
-export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiNativeBatch> {
+export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiNativeBatch>, NativeActions {
   start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
   prompt(id: string, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition>;
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
@@ -87,8 +87,9 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   if (event.type === 'session_details') return { ...state, model: event.model as PiModel | undefined, thinkingLevel: event.thinkingLevel as PiThinkingLevel | undefined, thinkingLevels: event.thinkingLevels as PiThinkingLevel[] | undefined, stats: event.stats as PiSessionStats | undefined };
   if (event.type === 'thinking_level_changed') return { ...state, thinkingLevel: event.level as PiThinkingLevel };
   if (event.type === 'model_changed') return { ...state, model: event.model as PiModel };
-  if (event.type === 'agent_start' || event.type === 'auto_retry_start' || event.type === 'compaction_start') return { ...state, busy: true };
-  if (event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual') return { ...state, busy: false };
+  if (event.type === 'agent_start') return { ...state, busy: true, steerRun: state.steerRun ?? entryId };
+  if (event.type === 'auto_retry_start' || event.type === 'compaction_start') return { ...state, busy: true };
+  if (event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual') return { ...state, busy: false, steerRun: undefined, steerSettled: entryId };
   if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(String(event.method))) {
     return { ...state, dialogs: [...state.dialogs.filter(d => d.id !== event.id), event] };
   }
@@ -115,6 +116,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   if (event.type === 'message_start' || event.type === 'message_end') {
     const message = event.message as PiMessage;
     if (!message || typeof message.role !== 'string') return state;
+    if (event.type === 'message_end' && message.role === 'assistant' && (message.stopReason === 'error' || message.stopReason === 'aborted')) state = { ...state, steerFailure: entryId };
     const active = state.entries.find(e => e.id === state.active && e.message.role === message.role
       && (message.timestamp === undefined || e.message.timestamp === undefined || e.message.timestamp === message.timestamp));
     const id = message.toolCallId ? 'tool:' + message.toolCallId : (event.type === 'message_end' ? active?.id : undefined) ?? entryId;

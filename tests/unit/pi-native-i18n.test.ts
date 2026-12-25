@@ -41,6 +41,7 @@ beforeEach(() => {
   } };
   bridge = {
     attach: vi.fn(async () => snapshot), start: vi.fn(async () => snapshot), prompt: vi.fn(async () => 'queued'),
+    steer: vi.fn(), command: vi.fn(), commands: vi.fn(async () => []), branch: vi.fn(),
     answerQuestions: vi.fn(async () => 'queued'), dialog: vi.fn(async () => {}), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
     models: vi.fn(async () => []), setThinking: vi.fn(async () => {}), setModel: vi.fn(async () => ({ provider: 'Provider', id: 'model-id' })), onEvents: () => () => {},
   };
@@ -113,6 +114,7 @@ describe('Native Pi application-owned translations', () => {
 
   it('expires translated acceptance notices across a language switch, never error text that resembles acceptance', async () => {
     vi.useFakeTimers();
+    snapshot.projection.busy = false;
     await mount();
     const editor = find<HTMLTextAreaElement>('.pi-native__composer textarea');
     await input(editor, 'Keep the original prompt'); await press(editor, 'Enter');

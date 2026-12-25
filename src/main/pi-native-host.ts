@@ -1,13 +1,15 @@
 /**
- * Main-owned Pi RPC (Windows 1.6.0 / Linux 1.6.1 / macOS 1.10.0). Attach is read-only;
+ * Main-owned Pi RPC (Windows 1.10.0 forks/commands; Linux 1.6.1 / macOS 1.10.0 launch). Attach is read-only;
  * destructive store/window transitions own lifetime. No SDK or user-config writes.
  */
-import { NativeHost, NativeJsonl, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner as PiNativeOwner } from './native-host';
+import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner as PiNativeOwner } from './native-host';
 export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
 import { isPiSubagentRecord } from '../shared/pi-native-subagents';
 import { randomUUID } from 'crypto';
+import { sameNativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
+import { piActiveChain, piBranchBoundary, samePiEntries, assertPiBranchRetained } from './pi-native-branches';
 import { realpathSync } from 'fs';
 import { win32, posix } from 'path';
 import { forceNative } from './native-launch';
@@ -20,10 +22,9 @@ import {
 const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
 type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
-type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown; isStreaming?: boolean; isCompacting?: boolean };
+type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown; isStreaming?: boolean; isCompacting?: boolean; pendingMessageCount?: number };
 class PiSessionIdentityError extends Error {}
-class PiRpcRejection extends Error {}
-interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout>; history?: 'pi' }
+interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout>; history?: 'pi'; command: string }
 interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
   initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
@@ -31,18 +32,19 @@ interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
   ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; rebinding: boolean };
-  declared?: string; reportedAt?: number;
+  declared?: string; reportedAt?: number; action?: symbol; historyVersion?: number; branching?: boolean;
+  commandFailure?: { name: string; error?: string }; stagedSession?: string | null;
 }
 export interface PiNativeHostDeps extends NativeHostDeps<PiRecord> {
-  invocation(target: PiNativeTarget, sessionFile?: string): Promise<PiNativeInvocation>;
+  invocation(target: PiNativeTarget, sessionFile?: string, fork?: boolean): Promise<PiNativeInvocation>;
   sessionExists?(target: PiNativeTarget, file: string): Promise<boolean>;
 }
 export const piNativeProcessDeps = {
   platform: process.platform,
-  invocation: async (target: PiNativeTarget, sessionFile?: string) => {
-    if (target.host === 'darwin') return darwinPiInvocation(target.cwd, sessionFile);
-    if (target.host === 'windows') return windowsPiInvocation(target.cwd, sessionFile);
-    return wslPiInvocation(target, sessionFile);
+  invocation: async (target: PiNativeTarget, sessionFile?: string, fork = false) => {
+    if (target.host === 'darwin') return darwinPiInvocation(target.cwd, sessionFile, undefined, fork);
+    if (target.host === 'windows') return windowsPiInvocation(target.cwd, sessionFile, undefined, fork);
+    return wslPiInvocation(target, sessionFile, undefined, fork);
   },
   sessionExists: piNativeSessionExists,
   spawn: (invocation: PiNativeInvocation, surfaceId: string, target: PiNativeTarget) =>
@@ -60,6 +62,7 @@ export class PiJsonl extends NativeJsonl {
 }
 
 export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime, PiNativeHostDeps> {
+  private branchDestinations = new Set<string>();
   constructor(deps: PiNativeHostDeps) { super(deps, 'Pi'); }
   protected empty = emptyPiProjection;
   protected parseRoot = parsePiNativeLinuxRoot;
@@ -72,29 +75,39 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   protected closed(r: Runtime): void { this.clear(r); this.emit(r, { type: 'runtime_closed' }); }
   protected async shutdown(r: Runtime): Promise<void> { await this.cancelDialogs(r); await this.request(r, 'abort', {}, 500); }
   start(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>, options: PiNativeStartOptions = {}): Promise<PiNativeSnapshot> {
+    if (this.branchDestinations.has(id)) return Promise.reject(new Error('Native Pi branch destination is reserved'));
+    return this.startRuntime(id, owner, input, authorize, options);
+  }
+  private startRuntime(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>, options: PiNativeStartOptions,
+    fork?: { check(): void; action: symbol }): Promise<PiNativeSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
-    const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+    const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), action: fork?.action, branching: !!fork, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     return this.launch(r, input, authorize, !!options.restart, () => {
       if (options.sessionFile !== undefined) {
         if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
         this.validateTarget(input);
         validatePiNativeSession(input, options.sessionFile);
-        if (input.host !== 'darwin') this.reserveSession(r, input, options.sessionFile);
+        if (!fork && input.host !== 'darwin') this.reserveSession(r, input, options.sessionFile);
       }
     }, async target => {
-      if (options.sessionFile !== undefined && target.host === 'darwin') this.reserveSession(r, target, options.sessionFile);
+      if (!fork && options.sessionFile !== undefined && target.host === 'darwin') this.reserveSession(r, target, options.sessionFile);
       this.emit(r, { type: 'runtime_target', target });
       if (options.sessionFile !== undefined && target.host === 'windows' && !await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(target, options.sessionFile), this.deps.requestMs ?? 30000)) throw new Error('Native Pi session missing, empty or not a regular file');
       this.checkStarting(r);
-      return this.deps.invocation(target, options.sessionFile);
+      const invocation = await (fork ? this.deps.invocation(target, options.sessionFile, true) : this.deps.invocation(target, options.sessionFile));
+      fork?.check();
+      return invocation;
     }, async () => {
       const target = r.target!;
       const initialDetailsVersion = r.detailsVersion;
       const state = await this.request(r, 'get_state') as SessionState;
       if (options.sessionFile !== undefined && (typeof state?.sessionFile !== 'string'
-        || this.sessionKey(target, state.sessionFile) !== this.sessionKey(target, options.sessionFile))) throw new PiSessionIdentityError('Native Pi restored a different or missing session');
-      if (state?.sessionFile !== undefined && state.sessionFile !== null) this.checkedSessionFile(target, state.sessionFile);
+        || (this.sessionKey(target, state.sessionFile) === this.sessionKey(target, options.sessionFile)) === !!fork)) throw new PiSessionIdentityError('Native Pi restored a different or missing session');
+      if (state?.sessionFile !== undefined && state.sessionFile !== null) {
+        const file = this.checkedSessionFile(target, state.sessionFile);
+        this.reserveSession(r, target, file);
+      }
       this.setConversation(r, state);
       this.emit(r, { type: 'initial_state', busy: !!state?.isStreaming || !!state?.isCompacting, model: state?.model });
       for (const event of r.startupEvents ?? []) this.receive(r, event);
@@ -136,13 +149,17 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (old && old.id === next.id && old.file === next.file) return false;
     r.conversation = next; r.conversationVersion = (r.conversationVersion ?? 0) + 1;
     if (old) {
-      for (const timer of r.dialogs.values()) clearTimeout(timer);
-      r.dialogs.clear(); r.attention.clear();
+      // Branching starts with no dialogs. A form posted during replacement belongs
+      // to the new session, and must survive the subsequent identity refresh.
+      const dialogs = r.branching ? [...r.snapshot.projection.dialogs] : [];
+      if (!r.branching) { for (const timer of r.dialogs.values()) clearTimeout(timer); r.dialogs.clear(); }
+      r.attention.clear();
       this.invalidateDetails(r);
       // The extension can announce a new conversation and post questions
       // before get_state confirms the session switch. Don't clear them twice.
       if (!r.ask?.rebinding) r.ask?.staged.clear();
       this.emit(r, { type: 'conversation_reset', keepQuestions: r.ask?.rebinding });
+      for (const dialog of dialogs) this.emit(r, dialog);
       if (old.file !== next.file) this.emit(r, { type: 'session_metadata', sessionFile: null });
       this.reportStatus(r);
     }
@@ -246,6 +263,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   }
   private emit(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
+    // Attach and subscribers must never persist an intermediate --fork copy or an
+    // unverified RPC branch, including metadata discovered by background refreshes.
+    if (event.type === 'session_metadata' && r.branching) { r.stagedSession = event.sessionFile as string | null; return; }
+    if (/^(message_|tool_execution_|agent_start|auto_retry_start|compaction_start|thinking_level_changed|queue_update)/.test(event.type)) r.historyVersion = (r.historyVersion ?? 0) + 1;
     const seq = ++r.snapshot.seq;
     if (event.type === 'session_metadata') r.snapshot.sessionFile = event.sessionFile as string | null;
     r.snapshot.projection = reducePiEvent(r.snapshot.projection, event, `${r.snapshot.generation}:${seq}`);
@@ -295,15 +316,20 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       const p = r.pending.get(String(event.id));
       if (!p) return;
       r.pending.delete(String(event.id)); clearTimeout(p.timer);
-      if (event.success === true) {
-        p.resolve(event.data);
-      } else p.reject(new PiRpcRejection(String(event.error ?? 'Pi RPC failed')));
+      if (event.command !== p.command || typeof event.success !== 'boolean') p.reject(new Error('Invalid Pi RPC reply'));
+      else if (event.success) p.resolve(event.data);
+      else p.reject(new NativeRpcRejection(String(event.error ?? 'Pi RPC failed')));
     } else {
+      if (event.type === 'extension_error' && r.commandFailure && (event.event === 'command' && event.extensionPath === `command:${r.commandFailure.name}`
+        || event.event === 'skill_expansion' && r.commandFailure.name.startsWith('skill:'))) {
+        r.commandFailure.error = typeof event.error === 'string' ? event.error.slice(0, 10000) : 'Pi command extension failed';
+      }
       if (!r.conversation && /^(message_|tool_execution_|entry_appended$)/.test(event.type)) {
         (r.startupEvents ??= []).push(event);
         return;
       }
       if (event.type === 'entry_appended') {
+        r.historyVersion = (r.historyVersion ?? 0) + 1;
         if (isPiSubagentRecord(event.entry)) {
           const { id, type, description, status, result, error, startedAt, completedAt } = event.entry.data;
           this.emit(r, { type: 'subagent_record', entry: { type: 'custom', customType: 'subagents:record', id: event.entry.id, data: { id, type, description, status, result, error, startedAt, completedAt } } });
@@ -373,33 +399,215 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       }
     });
   }
-  private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms = this.deps.requestMs ?? 30000, beforeWrite?: () => void): Promise<unknown> {
+  private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms: number | null = this.deps.requestMs ?? 30000, beforeWrite?: () => void): Promise<unknown> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { r.pending.delete(id); reject(new Error(`Native Pi ${type} deadline`)); }, ms);
-      r.pending.set(id, { resolve, reject, timer, history: type === 'get_messages' ? 'pi' : undefined });
+      const timer = ms === null ? undefined : setTimeout(() => { r.pending.delete(id); reject(new Error(`Native Pi ${type} deadline`)); }, ms);
+      r.pending.set(id, { resolve, reject, timer, command: type, history: type === 'get_messages' || type === 'get_entries' ? 'pi' : undefined });
       void this.write(r, { ...fields, type, id }, beforeWrite).catch(error => { const p = r.pending.get(id); if (p) { clearTimeout(timer); r.pending.delete(id); reject(error); } });
     });
   }
   private live(id: string, owner: PiNativeOwner): Runtime { const r = this.owned(id, owner); if (r.snapshot.phase !== 'live') throw new Error('Native Pi is not live'); return r; }
-  async prompt(id: string, owner: PiNativeOwner, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition> {
+  private checkContext(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
+    if (!context || this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
+      || context.generation !== r.snapshot.generation || context.conversation !== (r.snapshot.projection.conversation ?? r.snapshot.generation)) throw new Error('Stale Pi conversation');
+  }
+  async prompt(id: string, owner: PiNativeOwner, message: string, screenshots?: PiScreenshots, context?: NativeContext, onWrite?: () => void): Promise<PiPromptDisposition> {
     const r = this.live(id, owner);
     if (typeof message !== 'string' || (!message.trim() && screenshots === undefined) || message.length > 1000000) throw new Error('Invalid Pi prompt');
-    if (screenshots === undefined) return this.sendPrompt(r, message);
     const check = () => {
-      if (!this.currentLive(r) || screenshots?.generation !== r.snapshot.generation
-        || screenshots.conversation !== (r.snapshot.projection.conversation ?? r.snapshot.generation)) throw new Error('Stale Pi conversation');
+      if (context) {
+        this.checkContext(r, owner, context);
+        if (context.turnId !== r.snapshot.projection.steerRun) throw new Error('Stale Pi run');
+      }
+      if (screenshots) this.checkContext(r, owner, screenshots);
     };
     check();
-    const images = promptScreenshots(screenshots.images).map(image => ({ type: 'image', ...image }));
-    if (!images.length) throw new Error('Invalid screenshots');
-    return this.sendPrompt(r, message, check, images);
+    const images = screenshots === undefined ? undefined : promptScreenshots(screenshots.images).map(image => ({ type: 'image', ...image }));
+    if (images && !images.length) throw new Error('Invalid screenshots');
+    return this.sendPrompt(r, message, () => { check(); onWrite?.(); }, images);
   }
   private async sendPrompt(r: Runtime, message: string, beforeWrite?: () => void, images?: { type: string; data: string; mimeType: string }[]): Promise<PiPromptDisposition> {
-    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer', ...(images && { images }) }, undefined, beforeWrite) as { disposition?: PiPromptDisposition };
+    if (r.action) throw new Error('Native Pi action already in progress');
+    const data = await this.request(r, 'prompt', { message, streamingBehavior: 'steer', ...(images && { images }) }, undefined, () => {
+      if (r.action) throw new Error('Native Pi action already in progress');
+      beforeWrite?.();
+    }) as { disposition?: PiPromptDisposition };
     const disposition = data?.disposition;
     if (disposition !== 'started' && disposition !== 'queued' && disposition !== 'handled') throw new Error('Invalid Pi prompt disposition');
     return disposition;
+  }
+  async commands(id: string, owner: PiNativeOwner, context: NativeContext): Promise<NativeCommand[]> {
+    const r = this.live(id, owner);
+    this.checkContext(r, owner, context);
+    const data = await this.request(r, 'get_commands') as { commands?: unknown };
+    this.checkContext(r, owner, context);
+    if (!Array.isArray(data?.commands)) throw new Error('Invalid Pi command catalog');
+    const commands: NativeCommand[] = [];
+    const seen = new Set<string>(), ambiguous = new Set<string>();
+    for (const raw of data.commands) {
+      if (!raw || typeof raw.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/.test(raw.name)
+        || raw.description !== undefined && (typeof raw.description !== 'string' || raw.description.length > 10000)
+        || !['extension', 'prompt', 'skill'].includes(raw.source)) continue;
+      if (seen.has(raw.name)) ambiguous.add(raw.name);
+      seen.add(raw.name);
+      if (raw.name !== 'compact') commands.push({ name: raw.name, description: raw.description ?? '', source: raw.source });
+    }
+    return [{ name: 'compact', description: 'Compact this conversation', source: 'builtin' }, ...commands.filter(command => !ambiguous.has(command.name))];
+  }
+  async command(id: string, owner: PiNativeOwner, context: NativeContext, text: string): Promise<void> {
+    const r = this.live(id, owner);
+    this.checkContext(r, owner, context);
+    if (typeof text !== 'string' || text.length > 1000000) throw new Error('Invalid Pi command');
+    const parsed = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+    if (!parsed) throw new Error('Invalid Pi command');
+    if (r.action || r.commandFailure) throw new Error('Native Pi action already in progress');
+    const action = r.action = Symbol('command');
+    const check = () => {
+      this.checkContext(r, owner, context);
+      if (r.action !== action || context.turnId !== r.snapshot.projection.steerRun) throw new Error('Stale Pi command');
+    };
+    const handoff = () => { check(); r.action = undefined; };
+    try {
+      const command = parsed[1] === 'compact' ? { name: 'compact' } : (await this.commands(id, owner, context)).find(item => item.name === parsed[1]);
+      check();
+      if (!command) throw new Error('Unsupported Pi command');
+      if (command.name === 'compact') {
+        this.branchIdle(r);
+        if ([...r.pending.values()].some(p => !p.command.startsWith('get_'))) throw new Error('Pi compaction requires an idle conversation');
+        const state = await this.request(r, 'get_state') as SessionState;
+        check(); this.branchIdle(r);
+        if (state?.isStreaming !== false || state.isCompacting !== false || state.pendingMessageCount !== 0) throw new Error('Pi compaction requires an idle conversation');
+      }
+      r.commandFailure = { name: command.name };
+      // Extension preflight may wait on an interactive dialog indefinitely. Only
+      // explicit catalog commands waive the RPC response deadline; stdin stays bounded.
+      if (command.name === 'compact') await this.request(r, 'compact', parsed[2] ? { customInstructions: parsed[2] } : {}, null, () => { this.branchIdle(r); handoff(); });
+      else {
+        const data = await this.request(r, 'prompt', { message: '/' + parsed[1] + (parsed[2] ? ' ' + parsed[2] : ''), streamingBehavior: 'steer' }, null, handoff) as { disposition?: unknown };
+        if (!['started', 'queued', 'handled'].includes(String(data?.disposition))) throw new Error('Invalid Pi prompt disposition');
+      }
+      if (r.commandFailure.error) throw new Error(r.commandFailure.error);
+    } finally { if (r.action === action) r.action = undefined; r.commandFailure = undefined; }
+  }
+  private commitBranchMetadata(r: Runtime): void {
+    const sessionFile = r.stagedSession;
+    r.stagedSession = undefined; r.branching = false;
+    if (sessionFile !== undefined) this.emit(r, { type: 'session_metadata', sessionFile });
+  }
+  private branchIdle(r: Runtime): void {
+    if (!this.currentLive(r) || this.quitting || r.snapshot.projection.busy || r.snapshot.projection.dialogs.length || r.snapshot.projection.questions?.length || r.ask?.sending) throw new Error('Pi branching requires an idle conversation');
+  }
+  private branchState(r: Runtime, state: SessionState): { id: string; file: string } {
+    if (state?.isStreaming !== false || state.isCompacting !== false || state.pendingMessageCount !== 0
+      || typeof state.sessionId !== 'string' || !state.sessionId || typeof state.sessionFile !== 'string') throw new Error('Pi branching requires a saved idle session');
+    const file = this.checkedSessionFile(r.target!, state.sessionFile);
+    if (r.conversation?.id !== state.sessionId || r.conversation.file !== this.sessionKey(r.target!, file)) throw new Error('Stale Pi session');
+    return { id: state.sessionId, file };
+  }
+  async branch(id: string, owner: PiNativeOwner, request: NativeBranchRequest, authorize: () => Promise<void>): Promise<NativeBranchResult> {
+    const source = this.live(id, owner);
+    this.checkContext(source, owner, request);
+    if (!request || typeof request.entryId !== 'string' || !request.entryId || typeof request.destination !== 'string' || !request.destination) throw new Error('Invalid Pi branch request');
+    this.branchIdle(source);
+    if (source.action || [...source.pending.values()].some(p => !p.command.startsWith('get_'))) throw new Error('Native Pi action already in progress');
+    const adjacent = request.destination !== id;
+    if (adjacent && (this.branchDestinations.has(request.destination) || this.attachIfPresent(request.destination, owner))) throw new Error('Native Pi branch destination is occupied');
+    const action = source.action = Symbol('branch'); source.branching = true;
+    if (adjacent) this.branchDestinations.add(request.destination);
+    const version = source.conversationVersion, history = source.historyVersion, target = structuredClone(source.target!);
+    const checkSource = () => {
+      this.checkContext(source, owner, request); this.branchIdle(source);
+      if (source.action !== action || version !== source.conversationVersion || history !== source.historyVersion || !sameNativeTarget(target, source.target)) throw new Error('Stale Pi branch source');
+    };
+    let destination = source, created = false, written = false;
+    let copiedVersion: number | undefined, copiedHistory: number | undefined, copiedContext: string | undefined;
+    try {
+      await launchDeadline(authorize(), this.deps.requestMs ?? 30000); checkSource();
+      const original = this.branchState(source, await this.request(source, 'get_state') as SessionState);
+      checkSource();
+      const chain = piActiveChain(await this.request(source, 'get_entries'));
+      checkSource();
+      const boundary = piBranchBoundary(chain, source.snapshot.projection.entries, request.entryId);
+      if (boundary.retained.some(entry => entry.type === 'label')) throw new Error('Pi cannot safely preserve labeled branch boundaries');
+      // Draft images pass the same byte/type limits as an ordinary composer upload.
+      if (boundary.draft?.images) promptScreenshots(boundary.draft.images);
+      const revalidateState = async () => {
+        const state = this.branchState(source, await this.request(source, 'get_state') as SessionState);
+        checkSource();
+        if (state.id !== original.id || this.sessionKey(target, state.file) !== this.sessionKey(target, original.file)) throw new Error('Stale Pi session');
+      };
+      await revalidateState();
+      if (!await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(target, original.file), this.deps.requestMs ?? 30000)) throw new Error('Native Pi branch source is not persisted');
+      checkSource();
+      if (adjacent) {
+        await this.startRuntime(request.destination, owner, target, async () => { checkSource(); await authorize(); checkSource(); }, { sessionFile: original.file }, { check: checkSource, action });
+        destination = this.live(request.destination, owner); created = true;
+        checkSource();
+        if (!sameNativeTarget(target, destination.target) || destination.conversation?.id === original.id) throw new Error('Pi fork did not create an independent session');
+        copiedVersion = destination.conversationVersion; copiedHistory = destination.historyVersion; copiedContext = destination.snapshot.projection.conversation;
+        if (!samePiEntries(chain, piActiveChain(await this.request(destination, 'get_entries')))) throw new Error('Pi fork did not preserve the active branch IDs');
+        await revalidateState();
+      }
+      const before = this.branchState(destination, await this.request(destination, 'get_state') as SessionState);
+      if (adjacent && (copiedVersion !== destination.conversationVersion || copiedHistory !== destination.historyVersion
+        || copiedContext !== destination.snapshot.projection.conversation)) throw new Error('Pi copied branch changed during validation');
+      if (adjacent && boundary.type === 'clone') {
+        // --fork already copied the validated active tip to its own file; cloning
+        // that child again would create a redundant intermediate session.
+        checkSource();
+        if (!this.currentLive(destination) || destination.action !== action || !sameNativeTarget(target, destination.target)) throw new Error('Stale Pi branch destination');
+        this.commitBranchMetadata(destination);
+        return { generation: destination.snapshot.generation, conversation: destination.snapshot.projection.conversation ?? destination.snapshot.generation };
+      }
+      const destinationVersion = destination.conversationVersion, destinationHistory = destination.historyVersion, destinationContext = destination.snapshot.projection.conversation;
+      const check = () => {
+        if (adjacent) checkSource();
+        else this.checkContext(destination, owner, request);
+        this.branchIdle(destination);
+        if (this.owned(request.destination, owner) !== destination || destination.action !== action
+          || destinationVersion !== destination.conversationVersion || destinationHistory !== destination.historyVersion || destinationContext !== destination.snapshot.projection.conversation
+          || !sameNativeTarget(target, destination.target)) throw new Error('Stale Pi branch destination');
+      };
+      check();
+      const result = await this.request(destination, boundary.type, boundary.entryId ? { entryId: boundary.entryId } : {}, undefined, () => { check(); written = true; }) as { cancelled?: unknown };
+      if (result?.cancelled === true) { written = false; throw new Error('Pi branch was cancelled'); }
+      if (result?.cancelled !== false) throw new Error('Invalid Pi branch response');
+      const state = await this.request(destination, 'get_state') as SessionState;
+      if (!this.currentLive(destination) || this.owned(request.destination, owner) !== destination || destination.action !== action
+        || !sameNativeTarget(target, destination.target) || typeof state.sessionId !== 'string' || state.sessionId === before.id
+        || typeof state.sessionFile !== 'string' || this.sessionKey(target, this.checkedSessionFile(target, state.sessionFile)) === this.sessionKey(target, before.file)
+        || state.isStreaming !== false || state.isCompacting !== false || state.pendingMessageCount !== 0) throw new Error('Pi did not create a new idle branch');
+      assertPiBranchRetained(boundary.retained, piActiveChain(await this.request(destination, 'get_entries')));
+      const confirmed = await this.request(destination, 'get_state') as SessionState;
+      if (confirmed?.sessionId !== state.sessionId || confirmed.sessionFile !== state.sessionFile) throw new Error('Pi branch changed during validation');
+      if (adjacent) checkSource();
+      if (!this.currentLive(destination) || destination.action !== action) throw new Error('Stale Pi branch destination');
+      this.reserveSession(destination, target, state.sessionFile);
+      this.setConversation(destination, state);
+      this.emit(destination, { type: 'initial_state', busy: false, model: state.model });
+      await this.loadHistory(destination);
+      await this.updateMetadata(destination, state.sessionFile);
+      await this.refreshDetails(destination, state);
+      if (!this.currentLive(destination) || this.owned(request.destination, owner) !== destination || destination.action !== action
+        || destination.conversation?.id !== state.sessionId || destination.conversation.file !== this.sessionKey(target, state.sessionFile)) throw new Error('Stale Pi branch destination');
+      this.commitBranchMetadata(destination);
+      return { generation: destination.snapshot.generation, conversation: destination.snapshot.projection.conversation ?? destination.snapshot.generation, ...(boundary.draft && { draft: boundary.draft }) };
+    } catch (error) {
+      // A sent fork with an ambiguous outcome must not leave a writable pane at an
+      // unverified conversation. The original session file remains Pi-owned and untouched.
+      if (written) { this.fail(destination, error); await this.stop(destination.snapshot.surfaceId, owner, false).catch(() => {}); }
+      else if (created) await this.stop(request.destination, owner).catch(() => {});
+      throw error;
+    } finally {
+      if (source.action === action) {
+        source.action = undefined;
+        if (adjacent || !written) this.commitBranchMetadata(source);
+        else { source.branching = false; source.stagedSession = undefined; }
+      }
+      if (destination.action === action) { destination.action = undefined; destination.branching = false; destination.stagedSession = undefined; }
+      if (adjacent) this.branchDestinations.delete(request.destination);
+    }
   }
   async answerQuestions(id: string, owner: PiNativeOwner, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition> {
     const r = this.live(id, owner);
@@ -420,7 +628,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       if (disposition === 'handled') written = false;
       return disposition;
     } catch (error) {
-      if (error instanceof PiRpcRejection) written = false;
+      if (error instanceof NativeRpcRejection) written = false;
       if (written) throw new Error('Pi answer delivery unknown. Check the conversation before replying manually.', { cause: error });
       throw error;
     } finally {
@@ -440,6 +648,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   async setModel(id: string, owner: PiNativeOwner, provider: string, modelId: string): Promise<PiModel> {
     if (typeof provider !== 'string' || typeof modelId !== 'string' || !provider || !modelId) throw new Error('Invalid model');
     const r = this.live(id, owner);
+    if (r.action) throw new Error('Native Pi action already in progress');
     this.invalidateDetails(r);
     const version = r.detailsVersion;
     try {
@@ -453,6 +662,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   async setThinking(id: string, owner: PiNativeOwner, level: PiThinkingLevel): Promise<void> {
     const r = this.live(id, owner);
     if (!isThinkingLevel(level)) throw new Error('Invalid Pi thinking level');
+    if (r.action) throw new Error('Native Pi action already in progress');
     this.invalidateDetails(r);
     try {
       await this.request(r, 'set_thinking_level', { level });

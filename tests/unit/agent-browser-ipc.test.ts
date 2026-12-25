@@ -35,6 +35,7 @@ vi.mock('electron', () => ({
 import { initPipeBridge } from '../../src/renderer/pipe-bridge';
 import { piNativeHost, codexNativeHost, registerIpcHandlers } from '../../src/main/ipc-handlers';
 import { IPC_CHANNELS } from '../../src/shared/types';
+import { NativeRpcRejection } from '../../src/main/native-host';
 
 const WS = 'ws-1' as WorkspaceId;
 const PANE = 'pane-1' as PaneId;
@@ -97,6 +98,43 @@ describe('desktop IPC ownership', () => {
       seed([surface(SURF, { type: 'codex' })]);
       await expect(handle(h.event, SURF, { host: 'darwin', cwd: '/tmp' })).resolves.toEqual({});
     } finally { start.mockRestore(); delete (globalThis as any).window; }
+  });
+
+  it('distinguishes refusals from lost acknowledgments and rechecks the owner at steer handoff', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    const steer = registeredIpc.handles.get(IPC_CHANNELS.NATIVE_STEER)!;
+    const context = { generation: 'g', conversation: 'session' };
+    const prompt = vi.spyOn(piNativeHost, 'prompt').mockImplementation(async (_id, _owner, _text, _images, _context, claim) => {
+      claim!(); throw Error('Lost reply');
+    });
+    try {
+      expect(await steer(h.event, 'pi', SURF, context, 'text')).toMatchObject({ written: true, error: 'Error: Lost reply' });
+      prompt.mockImplementationOnce(async (_id, _owner, _text, _images, _context, claim) => {
+        claim!(); throw new NativeRpcRejection('Rejected');
+      });
+      expect(await steer(h.event, 'pi', SURF, context, 'text')).toMatchObject({ written: true, rejected: true });
+      prompt.mockImplementationOnce(async (_id, _owner, _text, _images, _context, claim) => {
+        h.event.senderFrame = {}; claim!(); return 'queued';
+      });
+      expect(await steer(h.event, 'pi', SURF, context, 'text')).toMatchObject({ written: false, error: expect.stringContaining('Unauthorized') });
+      expect(() => registeredIpc.handles.get(IPC_CHANNELS.NATIVE_COMMAND)!(h.event, 'pi', SURF, context, '/compact')).toThrow('Unauthorized');
+    } finally { prompt.mockRestore(); }
+  });
+
+  it('checks the destination provider in the desktop tree before an adjacent branch', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    const destination = 'surf-99999999-2222-3333-4444-555555555555';
+    const branch = vi.spyOn(codexNativeHost, 'branch').mockImplementation(async (_id, _owner, _request, authorize) => {
+      await authorize(); return { generation: 'new', conversation: 'branch' };
+    });
+    try {
+      const invoke = () => registeredIpc.handles.get(IPC_CHANNELS.NATIVE_BRANCH)!(h.event, 'codex', SURF, { destination, entryId: 'message' });
+      h.sender.executeJavaScript.mockImplementation(async (script: string) => (0, eval)(script));
+      seed([surface(SURF, { type: 'codex' }), surface(destination, { type: 'pi' })]);
+      await expect(invoke()).rejects.toThrow('Unauthorized');
+      seed([surface(SURF, { type: 'codex' }), surface(destination, { type: 'codex' })]);
+      await expect(invoke()).resolves.toMatchObject({ conversation: 'branch' });
+    } finally { branch.mockRestore(); delete (globalThis as any).window; }
   });
 
   it('rejects a foreign captured origin without consulting it for saved targets', async () => {

@@ -1,8 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
-import { MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES } from '../../../shared/native-agent';
+import { MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES, type NativeCommand } from '../../../shared/native-agent';
 import { useT } from '../../i18n';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
 import { ImageDialog } from '../PiNative/PiImage';
+import { useNativeCommands } from './NativeCommands';
 
 type Screenshots = NonNullable<PiPresentation['screenshots']>;
 type Editor = HTMLTextAreaElement | HTMLDivElement;
@@ -81,6 +82,13 @@ function caretOffset(el: HTMLDivElement) {
   if (selection?.focusNode && el.contains(selection.focusNode)) before.setEnd(selection.focusNode, selection.focusOffset);
   return prose(before.cloneContents()).length;
 }
+/** Replacing the leading token must not steal a selection or an edit in its middle. */
+function commandCaretAtEnd(el: Editor) {
+  if (el instanceof HTMLTextAreaElement) return el.selectionStart === el.value.length && el.selectionEnd === el.value.length;
+  const selection = getSelection();
+  return !!selection?.isCollapsed && !!selection.focusNode && el.contains(selection.focusNode)
+    && caretOffset(el) === prose(el).length;
+}
 function copyText(event: ClipboardEvent<HTMLDivElement>) {
   const selection = getSelection();
   if (!selection?.rangeCount || selection.isCollapsed) return;
@@ -91,9 +99,10 @@ function copyText(event: ClipboardEvent<HTMLDivElement>) {
   if (event.type === 'copy') event.clipboardData.setData('text/plain', prose(range.cloneContents()));
 }
 
-export default function NativeComposer({ presentation, editor, label, active, refresh, send }: {
+export default function NativeComposer({ presentation, editor, label, active, refresh, send, commands, commandContext }: {
   presentation: PiPresentation; editor: RefObject<Editor | null>; label: string;
   active: boolean; refresh: () => void; send: () => void;
+  commands?: () => Promise<NativeCommand[]>; commandContext?: string;
 }) {
   const t = useT();
   const composing = useRef(false);
@@ -109,6 +118,26 @@ export default function NativeComposer({ presentation, editor, label, active, re
   }, [editor]);
   const [preview, setPreview] = useState<File>();
   const { draft, screenshots } = presentation;
+  const [commandFocus, setCommandFocus] = useState(false);
+  const [commandCaret, setCommandCaret] = useState(false);
+  const commandMenu = useNativeCommands({
+    draft, commands, context: commandContext,
+    enabled: active && commandFocus && commandCaret && !screenshots?.length,
+    insert: text => {
+      presentation.draft = text;
+      const el = editor.current;
+      if (el instanceof HTMLTextAreaElement) {
+        el.value = text;
+        el.focus();
+        el.setSelectionRange(text.length, text.length);
+      } else if (el) {
+        el.textContent = text;
+        el.focus();
+        getSelection()?.collapse(el, el.childNodes.length);
+      }
+      refresh();
+    },
+  });
   const previewIndex = screenshots?.findIndex(s => s.file === preview) ?? -1;
   const name = (i: number) => t('native.screenshot').replace('{n}', String(i + 1));
 
@@ -216,7 +245,13 @@ export default function NativeComposer({ presentation, editor, label, active, re
   };
 
   const common = {
-    'aria-label': label, title: t('pi.sendHint'),
+    'aria-label': label, title: t('pi.sendHint'), ...commandMenu.aria,
+    onFocus: (e: React.FocusEvent<Editor>) => {
+      setCommandFocus(!composing.current);
+      setCommandCaret(commandCaretAtEnd(e.currentTarget));
+    },
+    onBlur: () => { setCommandFocus(false); },
+    onSelect: (e: React.SyntheticEvent<Editor>) => { setCommandCaret(commandCaretAtEnd(e.currentTarget)); },
     onPaste: (e: ClipboardEvent<Editor>) => {
       // A copied spreadsheet range can include a bitmap alongside the actual cells.
       if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;
@@ -233,19 +268,23 @@ export default function NativeComposer({ presentation, editor, label, active, re
       e.preventDefault();
       attach(e.currentTarget, Array.from(e.dataTransfer.files), e);
     },
-    onCompositionStart: () => { composing.current = true; },
+    onCompositionStart: () => { composing.current = true; setCommandFocus(false); },
     onCompositionEnd: (e: React.CompositionEvent<Editor>) => {
       composing.current = false;
+      setCommandFocus(e.currentTarget === document.activeElement);
+      setCommandCaret(commandCaretAtEnd(e.currentTarget));
       if (e.currentTarget instanceof HTMLDivElement) readEditor(e.currentTarget);
     },
     onKeyDown: (e: React.KeyboardEvent<Editor>) => {
-      if (e.target === e.currentTarget && e.key === 'Enter' && !e.shiftKey && !e.altKey && !composing.current && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+      if (e.target !== e.currentTarget || composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (commands && !screenshots?.length && commandCaretAtEnd(e.currentTarget) && commandMenu.onKeyDown(e)) return;
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
         e.preventDefault(); send();
       }
     },
   };
-  if (!screenshots) return <textarea {...common} ref={setEditor} value={draft}
-    onChange={e => { presentation.draft = e.target.value; refresh(); }} />;
+  if (!screenshots) return <><textarea {...common} ref={setEditor} value={draft}
+    onChange={e => { presentation.draft = e.target.value; refresh(); }} />{commandMenu.popup}</>;
   return <>
     <div {...common} ref={setEditor} role="textbox" aria-multiline="true" contentEditable="plaintext-only"
       onInput={e => readEditor(e.currentTarget)} onCopy={copyText} onCut={copyText}
@@ -264,6 +303,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
           readEditor(el);
         }
       }} />
+    {commandMenu.popup}
     {active && preview && previewIndex >= 0 && <ImageDialog src={preview} label={name(previewIndex)} close={() => setPreview(undefined)} />}
   </>;
 }

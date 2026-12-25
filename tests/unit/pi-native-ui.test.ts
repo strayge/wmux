@@ -21,11 +21,12 @@ import type { PaneId, SurfaceId, WorkspaceId, SurfaceRef } from '../../src/share
 const ws = 'ws-test' as WorkspaceId;
 const pane = 'pane-test' as PaneId;
 const surface = (id = 'surf-pi'): SurfaceRef => ({ id: id as SurfaceId, type: 'pi' });
-const snapshot = (id = 'surf-pi', seq = 0): PiNativeSnapshot => ({ surfaceId: id, generation: 'g', seq, phase: 'live', projection: { busy: true, entries: [{ id: 'm', complete: true, message: { role: 'assistant', content: '**original** [link](https://example.com) <script>bad()</script> ![no](file:///secret)' } }], dialogs: [] } });
+const snapshot = (id = 'surf-pi', seq = 0): PiNativeSnapshot => ({ surfaceId: id, generation: 'g', seq, phase: 'live', projection: { busy: false, entries: [{ id: 'm', complete: true, message: { role: 'assistant', content: '**original** [link](https://example.com) <script>bad()</script> ![no](file:///secret)' } }], dialogs: [] } });
 function fake() {
   const listeners = new Set<(b: PiNativeBatch) => void>();
   const bridge: PiNativeBridge = {
     start: vi.fn(async id => snapshot(id)), attach: vi.fn(async id => snapshot(id)),
+    steer: vi.fn(async () => ({ written: true })), command: vi.fn(async () => {}), commands: vi.fn(async () => []), branch: vi.fn(),
     answerQuestions: vi.fn(async () => 'queued' as const),
     prompt: vi.fn(async () => 'queued' as const), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
     setThinking: vi.fn(async () => {}),
@@ -382,23 +383,54 @@ describe('native Pi surface', () => {
   });
   it.each(['handled', 'rejected'])('keeps the reply to a Pi command that changes branches before it is %s', async result => {
     let finish!: () => void;
-    vi.mocked(rpc.bridge.prompt).mockImplementationOnce(() => new Promise((resolve, reject) => {
-      finish = () => result === 'handled' ? resolve('handled') : reject(Error('Command rejected'));
+    vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => result === 'handled' ? resolve() : reject(Error('Command rejected'));
     }));
     await mount(); await draft('/new'); await click('Send');
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
     await act(async () => finish());
     expect(container.querySelector('textarea')?.value).toBe(result === 'handled' ? '' : '/new');
-    expect(container.textContent).toContain(result === 'handled' ? 'Accepted: handled' : 'Command rejected');
+    expect(container.textContent).toContain(result === 'handled' ? 'Command completed.' : 'Command rejected');
+    expect(rpc.bridge.prompt).not.toHaveBeenCalled();
   });
 
-  it('sends steering, handles acceptance/rejection without losing draft, aborts not stops, selects models', async () => {
+  it('steers after five seconds with exact Pi run identity, including across a remount', async () => {
+    vi.useFakeTimers();
+    try {
+      const current = snapshot(); current.projection.busy = true; current.projection.steerRun = 'run';
+      vi.mocked(rpc.bridge.attach).mockResolvedValue(current);
+      await mount(); await draft('steer'); await enter();
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      await act(async () => root.render(null)); await mount();
+      await act(async () => vi.advanceTimersByTimeAsync(2999));
+      expect(rpc.bridge.steer).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(rpc.bridge.steer).toHaveBeenCalledExactlyOnceWith('surf-pi', { generation: 'g', conversation: 'g', turnId: 'run' }, 'steer', undefined);
+    } finally { vi.useRealTimers(); }
+  });
+  it('waits out manual compaction and never treats a confirmed rejection as a lost reply', async () => {
+    vi.useFakeTimers();
+    try {
+      await mount();
+      const emit = (seq: number, type: string) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq, event: { type, reason: 'manual' } }] }));
+      await emit(1, 'compaction_start');
+      await draft('next step'); await enter();
+      await act(async () => vi.advanceTimersByTimeAsync(5100));
+      expect(rpc.bridge.steer).not.toHaveBeenCalled();
+      vi.mocked(rpc.bridge.steer).mockResolvedValueOnce({ written: true, rejected: true, error: 'Rejected' });
+      await emit(2, 'compaction_end'); await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(rpc.bridge.steer).toHaveBeenCalledOnce(); expect(button('Resume')).toBeDefined();
+      await click('Edit'); expect(container.querySelector('textarea')?.value).toBe('next step');
+    } finally { vi.useRealTimers(); }
+  });
+  it('handles prompt acceptance/rejection without losing draft, aborts not stops, selects models', async () => {
     await mount(); await draft('steer'); await click('Send');
     expect(rpc.bridge.prompt).toHaveBeenCalledWith('surf-pi', 'steer'); expect(container.textContent).toContain('Accepted: queued');
     expect(container.querySelector('textarea')?.value).toBe('');
     vi.mocked(rpc.bridge.prompt).mockRejectedValueOnce(Error('rejected')); await draft('keep'); await click('Send');
     expect(container.querySelector('textarea')?.value).toBe('keep'); expect(container.textContent).toContain('rejected');
     vi.mocked(rpc.bridge.prompt).mockResolvedValueOnce('handled'); await click('Send'); expect(container.textContent).toContain('Accepted: handled');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'agent_start' } }] }));
     await click('Stop'); expect(rpc.bridge.abort).toHaveBeenCalledWith('surf-pi'); expect(rpc.bridge.stop).not.toHaveBeenCalled();
     await click('Models');
     await chooseModel();
@@ -544,7 +576,7 @@ describe('native Pi surface', () => {
     expect(fresh.draft).toBe('');
   });
   it('renders empty assistant failures and aborts as escaped text without disabling Stop', async () => {
-    const failed = snapshot();
+    const failed = snapshot(); failed.projection.busy = true;
     failed.projection.entries = [
       { id: 'error', complete: true, message: { role: 'assistant', content: [], stopReason: 'error', errorMessage: 'Auth failed <img src=x>' } },
       { id: 'abort', complete: true, message: { role: 'assistant', content: [], stopReason: 'aborted' } },
@@ -687,7 +719,7 @@ describe('native Pi surface', () => {
     expect(footer.querySelector('[aria-label="Context usage 125%"]')?.firstElementChild?.getAttribute('style')).toContain('100%'); expect(footer.textContent).toContain('(125.0%)');
   });
   it('does not re-render history for unchanged execution IDs on streaming or status updates', async () => {
-    const initial = snapshot(); const read = vi.fn(() => 'Stable history');
+    const initial = snapshot(); initial.projection.busy = true; const read = vi.fn(() => 'Stable history');
     Object.defineProperty(initial.projection.entries[0].message, 'content', { enumerable: true, get: read });
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); read.mockClear();
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [

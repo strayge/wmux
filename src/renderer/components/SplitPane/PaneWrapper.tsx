@@ -250,6 +250,11 @@ export default function PaneWrapper({
     }
   }, [surfaceDrag]);
 
+  const focusFork = useCallback((newPaneId: PaneId) => {
+    onSurfaceDragCommit({ clearZoom: true });
+    queueMicrotask(() => onFocusPane?.(newPaneId));
+  }, [onSurfaceDragCommit, onFocusPane]);
+
   const renderAllSurfaces = () =>
     surfaces.map((surface, index) => {
       const isActive = index === activeSurfaceIndex;
@@ -383,7 +388,7 @@ export default function PaneWrapper({
               baseRef={worktreeDiffBase(surface.cwd ?? workspace?.cwd, workspace?.worktree)}
             />
           )}
-          {isNativeAgent(surface.type) && <NativePane surface={surface} visible={isVisible} />}
+          {isNativeAgent(surface.type) && <NativePane surface={surface} visible={isVisible} onForkPane={focusFork} />}
           {surface.type === 'code' && <CodePane surfaceId={surface.id} />}
           {surface.type === 'explorer' && (
             <ExplorerPanel docked workspaceId={workspaceId} rootSurfaceId={surface.explorerRootSurfaceId}

@@ -7,7 +7,7 @@ import PiPopup from '../PiNative/PiPopup';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
-export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean }
+export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean; beforeStop?: () => void; blockSwitch?: boolean }
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -181,8 +181,8 @@ function Controls(props: CodexControlProps) {
       <span className="pi-native__target" title={targetText}>{targetText}</span>
       <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')} ⌃</button>
       <button type="button" className="codex-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')} ⌃</button>
-      {snapshot.phase === 'live' && p.turnId && <button type="button" disabled={!visible || pending} onClick={() => void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true)}>{t('codex.stop')}</button>}
-      <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
+      {snapshot.phase === 'live' && p.turnId && <button type="button" disabled={!visible || pending} onClick={() => { props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true); }}>{t('codex.stop')}</button>}
+      <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending || props.blockSwitch} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
     </div>
     <footer className="pi-native__statuses" aria-label={t('codex.sessionStatus')}>
       <span>{status}{pending ? ` · ${t('codex.actionPending')}` : ''}</span>

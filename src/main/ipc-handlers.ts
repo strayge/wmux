@@ -16,9 +16,9 @@ import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from '.
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
-import type { NativeOwner } from './native-host';
+import { NativeRpcRejection, type NativeOwner } from './native-host';
 import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
-import type { NativeAgent, NativeStart } from '../shared/native-agent';
+import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart } from '../shared/native-agent';
 import type { CodexStartOptions } from '../shared/codex-native-state';
 import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
@@ -390,6 +390,40 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
       if (sshDetector.remoteHint(origin) || sshDetector.detect(origin)) throw new Error(`Native ${name} does not support SSH origins`);
     }
   };
+  const nativeHost = (provider: NativeAgent) => {
+    if (provider === 'pi') return piNativeHost;
+    if (provider === 'codex') return codexNativeHost;
+    throw new Error('Invalid native provider');
+  };
+  ipcMain.handle(IPC_CHANNELS.NATIVE_STEER, async (e, provider: NativeAgent, id: string, context: NativeContext, text: string, images?: Uint8Array[]) => {
+    // Electron serializes thrown errors as text. Keep a definite pre-write refusal
+    // distinct from a lost reply so it is safe to edit the former but never replay the latter.
+    let written = false;
+    try {
+      const owner = nativeOwner(e, id, true);
+      const claim = () => { nativeOwner(e, id, true); written = true; };
+      if (!context?.generation || !context.conversation) throw Error('Missing native steer context');
+      if (provider === 'pi') {
+        const disposition = await piNativeHost.prompt(id, owner, text, images && { ...context, images }, context, claim);
+        return { written, started: disposition === 'started' };
+      }
+      if (provider !== 'codex') throw Error('Invalid native provider');
+      await codexNativeHost.prompt(id, owner, context.generation, text, context.turnId, images, claim, context.conversation);
+      return { written, started: !context.turnId };
+    } catch (error) { return { written, rejected: error instanceof NativeRpcRejection, error: String(error) }; }
+  });
+  ipcMain.handle(IPC_CHANNELS.NATIVE_COMMANDS, (e, provider, id, context) =>
+    nativeHost(provider).commands(id, nativeOwner(e, id, true), context));
+  ipcMain.handle(IPC_CHANNELS.NATIVE_COMMAND, (e, provider, id, context, text) =>
+    nativeHost(provider).command(id, nativeOwner(e, id, true), context, text));
+  ipcMain.handle(IPC_CHANNELS.NATIVE_BRANCH, (e, provider: NativeAgent, id: string, request: NativeBranchRequest) => {
+    const owner = nativeOwner(e, id, true);
+    nativeOwner(e, request?.destination, true);
+    return nativeHost(provider).branch(id, owner, request, async () => {
+      await authorizeNative(e, request.destination, provider)();
+      nativeOwner(e, id, true);
+    });
+  });
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_START, (e, id: string, target: NativeStart, options?: CodexStartOptions) =>
     codexNativeHost.start(id, nativeOwner(e, id), target, authorizeNative(e, id, 'codex', target), options));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ATTACH, (e, id) => codexNativeHost.attachIfPresent(id, nativeOwner(e, id)));
@@ -521,7 +555,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
         // the same order. A no-op call while the console is off.
         remoteTaps.deliver(id, data);
         // Feed Claude Code observer for sidebar activity display
-        try { observePtyData(id, data); } catch {}
+        try { observePtyData(id, data); } catch { /* Sidebar activity must not interrupt PTY delivery. */ }
       });
       // The webContents this surface's PTY_DATA goes to — where the console
       // must ask for a snapshot, or the snapshot and the stream disagree about
@@ -559,7 +593,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
       return created;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      throw new Error(`Failed to create terminal: ${msg}`);
+      throw new Error(`Failed to create terminal: ${msg}`, { cause: err });
     }
   });
 

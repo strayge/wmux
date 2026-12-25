@@ -85,6 +85,16 @@
 .pi-native__dialog textarea { min-height:70px; resize:vertical; }
 .pi-native__dialog-actions { display:flex; gap:5px; }
 .pi-native__latest { align-self:center; }
+.pi-native__popup hr { margin:4px 0; border:0; border-top:1px solid rgba(var(--ui-overlay-rgb),.14); }
+.pi-native__popup[role="alertdialog"] p { margin:6px; }
+.native-steers { font-size:12px; margin:0 0 8px; }
+.native-steers__items { max-height:110px; overflow:auto; }
+.native-steers__row { display:flex; align-items:center; gap:5px; min-height:26px; border-top:1px solid rgba(var(--ui-overlay-rgb),.12); }
+.native-steers__row > span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; user-select:text; }
+.native-steers__row small,.native-steers__row[data-held] { color:var(--ui-text-muted); }
+.native-steers__row button { padding:1px 5px; }
+.native-steers__row:first-child > span { color:var(--ui-accent); }
+.native-steers__items .native-steers__row > span { color:inherit; }
 .pi-native__dock { flex-shrink:0; min-width:0; padding:0 13px 10px; }
 .pi-native__busy { color:var(--ui-text-primary); font-size:.92em; padding:4px 0 10px; }
 .native-screenshot { --chip:var(--ui-accent); display:inline-flex; vertical-align:middle; margin:1px 3px; white-space:nowrap; border-radius:6px; overflow:hidden; background:color-mix(in srgb,var(--chip) 13%,var(--ui-bg-1)); border:1px solid color-mix(in srgb,var(--chip) 45%,transparent); color:color-mix(in srgb,var(--chip) 65%,var(--ui-text-primary)); }

@@ -1,8 +1,9 @@
-/** Codex app-server 0.180.0 only. Metadata/continuations never start a turn or override CLI permissions. */
+/** Metadata/continuations never start a turn or override CLI permissions; bounded forks verified against 0.166.0 v2. */
 import { realpath } from 'fs/promises';
 import { posix, win32 } from 'path';
 import { MAX_NATIVE_HISTORY_BYTES, type NativeTarget } from '../shared/native-agent';
 import type { CodexModel, CodexProjection, CodexThread } from '../shared/codex-native-state';
+import { codexBranchPlan, sameCodexHistory, type CodexBranchPlan } from './codex-native-branch';
 
 export type CodexCall = (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
 type RecordValue = Record<string, unknown>;
@@ -165,6 +166,39 @@ export async function openCodexThread(
   const turns = await history(call, openedId);
   await checkedThread(await call('thread/read', { threadId: openedId, includeTurns: false }), target, cwd, openedId);
   return { threadId: openedId, turns, persisted: true, settings: settings(response) };
+}
+
+/** Read exact persisted source history, including item ownership, before choosing a stable turn. */
+export async function readCodexBranch(call: CodexCall, target: NativeTarget, id: string, entryId: string): Promise<CodexBranchPlan> {
+  if (!isCodexThreadId(id) || typeof entryId !== 'string' || !entryId || entryId.length > 512) throw new Error('Invalid Codex branch selection');
+  const cwd = await folder(target, target.cwd);
+  const source = await checkedThread(await call('thread/read', { threadId: id, includeTurns: false }), target, cwd, id);
+  if (!usable(source, true)) throw new Error('Codex thread is not persisted');
+  const turns = await history(call, id);
+  await checkedThread(await call('thread/read', { threadId: id, includeTurns: false }), target, cwd, id);
+  return codexBranchPlan(id, turns, entryId);
+}
+
+/** Stage a new thread before the caller relinquishes the original conversation. */
+export async function openCodexBranch(call: CodexCall, target: NativeTarget, plan: CodexBranchPlan): ReturnType<typeof openCodexThread> {
+  const cwd = await folder(target, target.cwd);
+  await checkedThread(await call('thread/read', { threadId: plan.source, includeTurns: false }), target, cwd, plan.source);
+  if (!sameCodexHistory(plan.turns, await history(call, plan.source))) throw new Error('Codex source history changed');
+  const response = await call(plan.lastTurnId ? 'thread/fork' : 'thread/start', plan.lastTurnId
+    ? { threadId: plan.source, lastTurnId: plan.lastTurnId, excludeTurns: true } : { cwd: target.cwd });
+  const thread = await checkedThread(response, target, cwd);
+  if (thread.id === plan.source || plan.lastTurnId && thread.forkedFromId !== plan.source) throw new Error('Invalid Codex fork identity');
+  if (!plan.lastTurnId) {
+    if (thread.forkedFromId != null || !Array.isArray(thread.turns) || thread.turns.length) throw new Error('Codex new branch is not empty or independent');
+    return { threadId: thread.id as string, turns: [], persisted: false, settings: settings(response) };
+  }
+  if (!usable(thread, true)) throw new Error('Codex fork is not persisted');
+  const turns = await history(call, thread.id as string);
+  if (record(turns.at(-1)).id !== plan.lastTurnId || !sameCodexHistory(plan.retained, turns)) {
+    throw new Error('Codex did not preserve the requested branch boundary; this version may not support lastTurnId');
+  }
+  await checkedThread(await call('thread/read', { threadId: thread.id, includeTurns: false }), target, cwd, thread.id as string);
+  return { threadId: thread.id as string, turns, persisted: true, settings: settings(response) };
 }
 
 export async function listCodexThreads(call: CodexCall, target: NativeTarget): Promise<CodexThread[]> {

@@ -24,6 +24,7 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   listeners = new Set(); seq = 0;
   bridge = {
+    steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => initial()), attach: vi.fn(async () => initial()), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
     models: vi.fn(async () => []), threads: vi.fn(async () => []), configure: vi.fn(async () => {}), switchThread: vi.fn(async () => {}),
@@ -31,6 +32,7 @@ beforeEach(() => {
   };
   const piSnapshot: PiNativeSnapshot = { surfaceId: 'surf-shared-pi', generation: 'pi-generation', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries: [{ id: 'pi-answer', complete: true, message: { role: 'assistant', content: 'Pi uses **shared** rows' } }] } };
   pi = {
+    steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => piSnapshot), attach: vi.fn(async () => piSnapshot), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => 'started' as const), answerQuestions: vi.fn(async () => 'started' as const), abort: vi.fn(async () => {}), dialog: vi.fn(async () => {}),
     models: vi.fn(async () => []), setModel: vi.fn(async () => ({ id: 'model', provider: 'provider' })), setThinking: vi.fn(async () => {}), onEvents: () => () => {},
@@ -42,7 +44,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove();
-  vi.unstubAllGlobals();
+  vi.useRealTimers(); vi.unstubAllGlobals();
   disposePiPresentation(id); disposePiPresentation('surf-shared-pi');
 });
 const mount = async (visible = true) => act(async () => root.render(React.createElement(NativePane, { surface, visible })));
@@ -288,11 +290,13 @@ describe('shared native conversation pane', () => {
       expect(chips()).toHaveLength(1);
       expect(editor().textContent).toContain('inspect');
       let finish!: () => void;
-      vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      vi.mocked(bridge.steer).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ written: true }); }));
+      vi.useFakeTimers();
       await act(async () => { emit({ type: 'state', patch: { turnId: 'steer' } }); });
       await act(async () => { enter(); enter(); });
-      expect(bridge.prompt).toHaveBeenCalledTimes(2);
-      expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'inspect [Image #1]', 'steer', [new Uint8Array([80, 78, 71])]);
+      expect(bridge.prompt).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(bridge.steer).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'steer' }, 'inspect [Image #1]', [new Uint8Array([80, 78, 71])]);
       act(() => { paste(shot('next')); });
       act(() => {
         editor().firstChild!.textContent = 'later';
@@ -304,6 +308,40 @@ describe('shared native conversation pane', () => {
       await act(async () => emit({ type: 'state', patch: { threadId: 'replacement' } }));
       expect(chips()).toHaveLength(0);
       expect((editor() as HTMLTextAreaElement).value).toBe('later');
+    });
+
+    it('keeps a rejected steer’s original image editable without replaying it', async () => {
+      vi.useFakeTimers(); await mount();
+      await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+      vi.mocked(bridge.steer).mockResolvedValueOnce({ written: true, rejected: true, error: 'Rejected' });
+      const image = shot();
+      act(() => { paste(image); enter(); });
+      await act(async () => vi.advanceTimersByTimeAsync(10000));
+      expect(bridge.steer).toHaveBeenCalledOnce();
+      act(() => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Edit')!.click());
+      expect(chips()).toHaveLength(1);
+      expect(piPresentation(id).screenshots?.[0].file).toBe(image);
+    });
+
+    it('keeps chips only for a verified reply rewind, not an unrelated switch with pending steers', async () => {
+      const original = initial(); original.projection.entries[0].branch = 'reply';
+      original.projection.entries.push({ id: 'later', complete: true, branch: 'prompt', message: { role: 'user', content: 'next' } });
+      vi.mocked(bridge.attach).mockResolvedValueOnce(original);
+      const next = initial(); next.projection.threadId = 'rewound';
+      vi.mocked(bridge.branch).mockImplementation(async () => {
+        vi.mocked(bridge.attach).mockResolvedValue(next);
+        return { generation: next.generation, conversation: next.projection.threadId! };
+      });
+      await mount(); await draft('my draft'); act(() => { paste(shot()); });
+      await act(async () => container.querySelector('[data-entry="answer"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+      const click = (name: string) => act(async () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === name)!.click());
+      await click('Rewind to here…'); await click('Rewind');
+      expect(chips()).toHaveLength(1); expect(editor().textContent).toContain('my draft');
+      await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+      await act(async () => { enter(); });
+      act(() => { paste(shot('another')); });
+      await act(async () => emit({ type: 'state', patch: { threadId: 'unrelated' } }));
+      expect(chips()).toHaveLength(0); expect(bridge.steer).not.toHaveBeenCalled();
     });
 
     it('does not send a caption alone or deliver a delayed read to a different conversation', async () => {
@@ -333,8 +371,12 @@ describe('shared native conversation pane', () => {
     expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'first', undefined);
     await act(async () => emit({ type: 'state', patch: { turnId: 'turn-one' } }));
     expect(container.querySelector('.pi-native__busy')?.textContent).toContain('steer');
+    vi.useFakeTimers();
     await draft('steer it'); await act(async () => { enter(); });
-    expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'steer it', 'turn-one');
+    await act(async () => vi.advanceTimersByTimeAsync(4999));
+    expect(bridge.prompt).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(bridge.steer).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'turn-one' }, 'steer it', undefined);
     expect(pi.prompt).not.toHaveBeenCalled();
   });
 
@@ -348,8 +390,145 @@ describe('shared native conversation pane', () => {
     });
     expect(bridge.prompt).not.toHaveBeenCalled();
     expect(container.querySelector('textarea')?.value).toBe('review before steering');
+    vi.useFakeTimers();
     await act(async () => { enter(); });
-    expect(bridge.prompt).toHaveBeenCalledWith(id, 'generation', 'review before steering', 'turn-two');
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(bridge.steer).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'turn-two' }, 'review before steering', undefined);
+  });
+
+  describe('unsent steers', () => {
+    const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    const submit = async (value: string) => { await draft(value); await act(async () => { enter(); }); };
+    const click = async (text: string, index = 0) => act(async () => {
+      Array.from(container.querySelectorAll('button')).filter(b => b.textContent === text)[index].click();
+    });
+    beforeEach(async () => {
+      vi.useFakeTimers(); await mount();
+      await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+    });
+    it.each(['Save', 'Cancel'])('holds the edited suffix until %s and restores the unrelated composer', async action => {
+      await submit('first'); await submit('second'); await submit('last'); await draft('current');
+      await click('Edit', 1); expect(container.querySelector('textarea')?.value).toBe('second');
+      await draft('revised'); await advance(6500);
+      expect(vi.mocked(bridge.steer).mock.calls.map(call => call[2])).toEqual(['first']);
+      await click(action); expect(container.querySelector('textarea')?.value).toBe('current');
+      await advance(5001);
+      expect(vi.mocked(bridge.steer).mock.calls.map(call => call[2])).toEqual(['first', action === 'Save' ? 'revised' : 'second', 'last']);
+    });
+    it('can remove an unsent item and waits out the grace period even if the run finishes', async () => {
+      await submit('remove'); await submit('keep'); await click('Remove');
+      await act(async () => emit({ type: 'state', patch: { turnId: undefined } }));
+      await advance(4900); expect(bridge.steer).not.toHaveBeenCalled();
+      await advance(100); expect(bridge.steer).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: undefined }, 'keep', undefined);
+    });
+    it('pauses on Stop and never carries an overdue message to a replacement conversation', async () => {
+      await submit('held'); await click('Stop'); await advance(6000);
+      expect(bridge.abort).toHaveBeenCalledOnce(); expect(bridge.steer).not.toHaveBeenCalled();
+      await act(async () => emit({ type: 'state', patch: { threadId: 'other-thread', turnId: undefined } }));
+      await advance(6000); expect(bridge.steer).not.toHaveBeenCalled();
+      expect(container.textContent).toContain('Conversation changed'); await click('Remove');
+      expect(container.querySelector('.native-steers')).toBeNull();
+    });
+    it.each(['before', 'after'])('waits for the new turn when two steers become due together and the start ACK arrives %s events', async order => {
+      let finish!: () => void;
+      vi.mocked(bridge.steer).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ written: true, started: true }); }));
+      await submit('start'); await submit('then steer'); await click('Edit'); await click('Save');
+      await act(async () => emit({ type: 'state', patch: { turnId: undefined } }));
+      await advance(5000);
+      if (order === 'before') await act(async () => finish());
+      await advance(50); expect(bridge.steer).toHaveBeenCalledOnce();
+      await act(async () => emit({ type: 'state', patch: { turnId: 'new-turn' } }));
+      if (order === 'after') await act(async () => finish());
+      await advance(1);
+      expect(bridge.steer).toHaveBeenLastCalledWith(id, expect.objectContaining({ turnId: 'new-turn' }), 'then steer', undefined);
+    });
+    it('releases the next message when a new turn starts and settles within one batch', async () => {
+      vi.mocked(bridge.steer).mockResolvedValueOnce({ written: true, started: true });
+      await submit('first'); await submit('next');
+      await act(async () => emit({ type: 'state', patch: { turnId: undefined, steerSettled: 'running' } }));
+      await advance(5100); expect(bridge.steer).toHaveBeenCalledOnce();
+      await act(async () => emit({ type: 'state', patch: { steerSettled: 'short-turn' } }));
+      await advance(1);
+      expect(bridge.steer).toHaveBeenLastCalledWith(id, expect.objectContaining({ turnId: undefined }), 'next', undefined);
+    });
+    it.each([false, true])('can correct a definite refusal without auto-replay (written: %s)', async written => {
+      vi.mocked(bridge.steer).mockResolvedValueOnce({ written, rejected: written, error: 'Stale turn' });
+      await submit('correct me'); await advance(10000); expect(bridge.steer).toHaveBeenCalledOnce();
+      await click('Edit'); await draft('corrected'); await click('Save'); await click('Resume');
+      await advance(5000); expect(bridge.steer).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(bridge.steer).mock.calls[1][2]).toBe('corrected');
+    });
+    it('preserves a pending steer while a sibling is zoomed', async () => {
+      await submit('background'); await advance(2000);
+      const current = initial(); current.projection.turnId = 'running'; current.seq = seq;
+      vi.mocked(bridge.attach).mockResolvedValue(current);
+      await act(async () => root.render(React.createElement(ZoomedOutAgents, {
+        tree: { type: 'leaf', paneId: 'pane-background' as PaneId, surfaces: [surface], activeSurfaceIndex: 0 }, zoomed: 'pane-other' as PaneId,
+      })));
+      await advance(3000); expect(bridge.steer).toHaveBeenCalledOnce();
+    });
+    it('locks the head before sending and never retries an unknown result', async () => {
+      let reject!: (e: Error) => void;
+      vi.mocked(bridge.steer).mockImplementationOnce(() => new Promise((_res, fail) => { reject = fail; }));
+      await submit('once'); await advance(5000);
+      expect(container.querySelector('.native-steers__items button')).toBeNull();
+      await submit('later'); await act(async () => reject(Error('Lost connection'))); await advance(6000);
+      expect(bridge.steer).toHaveBeenCalledOnce(); expect(container.textContent).toContain('Delivery unconfirmed');
+    });
+  });
+
+  it('dispatches native commands without passing slash text to a model or losing rejected drafts', async () => {
+    await mount(); await draft('/compact'); await act(async () => { enter(); });
+    expect(bridge.command).toHaveBeenCalledWith(id, { generation: 'generation', conversation: 'thread', turnId: undefined }, '/compact');
+    expect(container.querySelector('textarea')?.value).toBe('');
+    vi.mocked(bridge.command).mockRejectedValueOnce(Error('Unsupported Codex command'));
+    await draft('/unknown'); await act(async () => { enter(); });
+    expect(container.querySelector('textarea')?.value).toBe('/unknown'); expect(bridge.prompt).not.toHaveBeenCalled();
+    await draft('/usr/bin/ls'); await act(async () => { enter(); });
+    expect(bridge.prompt).toHaveBeenCalledWith(id, 'generation', '/usr/bin/ls', undefined);
+  });
+
+  it('confirms a prompt rewind, keeping the restored draft unsent', async () => {
+    const original = initial();
+    original.projection.entries.unshift({ id: 'prompt', complete: true, branch: 'prompt', message: { role: 'user', content: 'try again' } });
+    vi.mocked(bridge.attach).mockResolvedValueOnce(original);
+    const next = initial(); next.generation = 'fork'; next.projection.threadId = 'new-thread'; next.projection.entries = [];
+    vi.mocked(bridge.branch).mockImplementation(async () => {
+      vi.mocked(bridge.attach).mockResolvedValue(next);
+      return { generation: next.generation, conversation: 'new-thread', draft: { text: 'try again' } };
+    });
+    await mount(); await draft('other draft');
+    await act(async () => container.querySelector('[data-entry="prompt"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    const click = (name: string) => act(async () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === name)!.click());
+    await click('Rewind to here…'); expect(bridge.branch).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('replace your draft'); await click('Rewind');
+    expect(bridge.branch).toHaveBeenCalledWith(id, { generation: 'generation', conversation: 'thread', entryId: 'prompt', destination: id, turnId: undefined });
+    expect(container.querySelector('textarea')?.value).toBe('try again'); expect(bridge.prompt).not.toHaveBeenCalled();
+  });
+
+  it('forks from a finished reply into a separate right-hand pane without changing the source draft', async () => {
+    const original = initial(); original.projection.entries[0].branch = 'reply';
+    vi.mocked(bridge.attach).mockImplementation(async surfaceId => surfaceId === id ? original : {
+      ...original, surfaceId, generation: 'other', sessionId: 'fork', projection: { ...original.projection, threadId: 'fork' },
+    });
+    vi.mocked(bridge.branch).mockResolvedValue({ generation: 'other', conversation: 'fork' });
+    const workspaceId = 'ws-test' as WorkspaceId, paneId = 'pane-test' as PaneId;
+    const before = useStore.getState();
+    useStore.setState({ workspaces: [{ id: workspaceId, title: 'Test', shell: 'pwsh', pinned: false, unreadCount: 0, shellState: 'idle',
+      splitTree: { type: 'leaf', paneId, activeSurfaceIndex: 0, surfaces: [surface] } }], activeWorkspaceId: workspaceId });
+    try {
+      await mount(); await draft('keep my draft');
+      await act(async () => container.querySelector('[data-entry="answer"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+      await act(async () => Array.from(document.querySelectorAll('button')).find(b => b.textContent === 'Fork in new pane')!.click());
+      const tree = useStore.getState().workspaces[0].splitTree;
+      if (tree.type !== 'branch' || tree.children[0].type !== 'leaf' || tree.children[1].type !== 'leaf') throw Error('Missing fork split');
+      const fork = tree.children[1].surfaces[0];
+      expect(tree.direction).toBe('horizontal'); expect(tree.children[0].surfaces).toEqual([surface]);
+      expect(fork).toMatchObject({ type: 'codex', codexSessionId: 'fork', codexTarget: original.target });
+      expect(bridge.branch).toHaveBeenCalledWith(id, expect.objectContaining({ entryId: 'answer', destination: fork.id, conversation: 'thread' }));
+      expect(container.querySelector('textarea')?.value).toBe('keep my draft'); expect(bridge.start).not.toHaveBeenCalled();
+      disposePiPresentation(fork.id);
+    } finally { useStore.setState({ workspaces: before.workspaces, activeWorkspaceId: before.activeWorkspaceId }); }
   });
 
   it('keeps drafts and resize preferences through remount without sending twice', async () => {

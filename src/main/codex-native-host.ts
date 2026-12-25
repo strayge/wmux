@@ -1,14 +1,16 @@
-/** Codex app-server stdio, tested against the 0.180.0 v2 protocol. */
+/** Codex app-server stdio; native actions verified against the installed 0.166.0 v2 protocol. */
 import { randomUUID } from 'node:crypto';
-import type { NativeStart, NativeTarget } from '../shared/native-agent';
+import { sameNativeTarget, type NativeStart, type NativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
 import { blocksCodexTurn, reduceCodexEvent, type CodexAnswer, type CodexEvent, type CodexModel, type CodexProjection, type CodexSnapshot, type CodexStartOptions, type CodexThread } from '../shared/codex-native-state';
-import { NativeHost, NativeJsonl, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
+import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
 import { forceNative, parseNativeLinuxRoot, spawnNative, type NativeInvocation } from './native-launch';
 import { resolveNativeTarget } from './native-target';
 import { bindCodexSurface, codexInvocation } from './codex-native-launch';
 import { CodexItems } from './codex-native-items';
 import { codexRequest } from './codex-native-requests';
-import { isCodexThreadId, listCodexModels, listCodexThreads, openCodexThread, type CodexCall } from './codex-native-threads';
+import { isCodexThreadId, listCodexModels, listCodexThreads, openCodexThread, openCodexBranch, readCodexBranch, type CodexCall } from './codex-native-threads';
+import type { CodexBranchPlan } from './codex-native-branch';
+import { codexCompact, listCodexSkills } from './codex-native-commands';
 
 type Json = Record<string, unknown>;
 type RequestId = string | number;
@@ -25,6 +27,7 @@ interface Runtime extends NativeRuntime<CodexSnapshot, CodexEvent> {
   children: Map<string, { turnId: string; items: CodexItems }>; completed?: string; switchingTo?: string;
   sending?: boolean; switching?: boolean; interrupting?: string; declared?: string; reportedAt?: number;
   models?: CodexModel[]; threads?: CodexThread[]; selection?: { model: string; effort?: string };
+  heldThreads: Set<string>; launchGuard?: () => void;
 }
 interface Deps extends NativeHostDeps<CodexEvent> { invocation(target: NativeTarget): Promise<NativeInvocation> }
 export const codexProcessDeps = {
@@ -38,7 +41,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   protected parseRoot = parseNativeLinuxRoot;
   protected parser(r: Runtime): NativeJsonl { return new NativeJsonl(record => this.receive(r, record), r.pending); }
   protected clear(r: Runtime): void { r.incoming.clear(); r.children.clear(); }
-  protected closed(r: Runtime): void { this.clear(r); }
+  protected closed(r: Runtime): void { this.clear(r); r.heldThreads.clear(); }
   protected phase(r: Runtime): void {
     if (!this.currentLive(r)) {
       r.incoming.clear();
@@ -71,7 +74,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   private writerKey(r: Runtime, target: NativeTarget, thread: string): string | undefined {
     const key = `${target.host === 'wsl' ? `wsl:${target.distro.toLowerCase()}` : target.host}:${thread.toLowerCase()}`;
     for (const other of this.records.values()) {
-      if (other !== r && (other.switchingTo === key || other.sessionKey === key && (other.launch || other.stopping || other.child && (!other.closed || !other.cleanupDone)))) return;
+      if (other !== r && (other.switchingTo === key || (other.sessionKey === key || other.heldThreads.has(key)) && (other.launch || other.stopping || other.child && (!other.closed || !other.cleanupDone)))) return;
     }
     return key;
   }
@@ -81,13 +84,17 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     return key;
   }
   start(id: string, owner: NativeOwner, input: NativeStart, authorize: () => Promise<void>, options: CodexStartOptions = {}, fork?: string): Promise<CodexSnapshot> {
+    return this.startWith(id, owner, input, authorize, options, fork);
+  }
+  private startWith(id: string, owner: NativeOwner, input: NativeStart, authorize: () => Promise<void>, options: CodexStartOptions, fork?: string,
+    branch?: { plan: CodexBranchPlan; check: () => void; selection?: Runtime['selection'] }): Promise<CodexSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionId') && !isCodexThreadId(options.sessionId)) return Promise.reject(new Error('Invalid Native Codex start options'));
     const session = options.sessionId;
     const r: Runtime = {
       controller: new AbortController(), owner, closed: false, diagnostics: '', writes: Promise.resolve(), writeTimers: new Set(), batch: [],
       snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, phase: 'starting', projection: empty() },
-      pending: new Map(), incoming: new Map(), children: new Map(),
+      pending: new Map(), incoming: new Map(), children: new Map(), heldThreads: new Set(), launchGuard: branch?.check, selection: branch?.selection,
       call: (method, params) => this.call(r, method, params), items: new CodexItems(event => this.emit(r, event)),
     };
     return this.launch(r, input, authorize, !!options.restart, () => {
@@ -103,19 +110,20 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       await r.call('initialize', { clientInfo: { name: 'wmux', title: 'wmux', version: '1.0.0' },
         capabilities: { experimentalApi: true, requiredHumanApproval: true, requestAttestation: false } });
       this.checkStarting(r);
-      await this.send(r, { method: 'initialized' }, () => r.snapshot.phase === 'starting');
+      await this.send(r, { method: 'initialized' }, () => { r.launchGuard?.(); return r.snapshot.phase === 'starting'; });
       const target = r.target!;
-      const thread = await openCodexThread(r.call, target, fork ? 'fork' : session ? 'resume' : 'new', fork ?? session);
-      this.checkStarting(r);
+      const thread = branch ? await openCodexBranch(r.call, target, branch.plan)
+        : await openCodexThread(r.call, target, fork ? 'fork' : session ? 'resume' : 'new', fork ?? session);
+      this.checkStarting(r); r.launchGuard?.();
       r.sessionKey = this.reserve(r, target, thread.threadId);
-      this.emit(r, { type: 'state', patch: { ...thread.settings, threadId: thread.threadId } });
+      this.emit(r, { type: 'state', patch: { ...thread.settings, ...r.selection, threadId: thread.threadId } });
       r.items.history(thread.turns);
       this.emit(r, { type: 'session_metadata', sessionId: thread.persisted ? thread.threadId : null });
       r.snapshot.phase = 'live'; this.phase(r);
       void r.call('account/rateLimits/read', {}).then(result => {
         if (this.currentLive(r)) r.items.notify('account/rateLimits/updated', result);
       }).catch(() => { /* API key and local profiles need not expose account limits. */ });
-    });
+    }).finally(() => { r.launchGuard = undefined; });
   }
   private call(r: Runtime, method: string, params: Json, ms = this.deps.requestMs ?? 30000, check?: () => void): Promise<Json> {
     const id = randomUUID();
@@ -126,7 +134,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       void this.send(r, { id, method, params }, () => {
         if (!r.pending.has(id)) return false;
         if (method !== 'turn/interrupt' && !this.currentLive(r)) this.checkStarting(r);
-        check?.();
+        r.launchGuard?.(); check?.();
         return true;
       }).catch(error => { clearTimeout(timer); r.pending.delete(id); reject(error); });
     });
@@ -137,7 +145,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       const p = typeof id === 'string' && r.pending.get(id);
       if (!p || typeof id !== 'string') return;
       r.pending.delete(id); clearTimeout(p.timer);
-      if (object(error)) p.reject(new Error(typeof error.message === 'string' ? error.message : 'Codex RPC rejected'));
+      if (object(error)) p.reject(new NativeRpcRejection(typeof error.message === 'string' ? error.message : 'Codex RPC rejected'));
       else if (object(result)) p.resolve(result);
       else p.reject(new Error('Invalid Codex reply'));
       return;
@@ -232,7 +240,8 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
         r.items.notify(method, params);
         this.recordSession(r, threadId);
         const notice = object(turn.error) && typeof turn.error.message === 'string' ? turn.error.message : p.notice;
-        this.emit(r, { type: 'state', patch: { turnId: undefined, notice } });
+        this.emit(r, { type: 'state', patch: { turnId: undefined, steerSettled: current, notice,
+          ...(turn.status === 'failed' || turn.status === 'interrupted' || turn.error ? { steerFailure: current } : {}) } });
       } else r.children.delete(threadId);
       this.requestsChanged(r);
       return;
@@ -287,11 +296,13 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
     }
   }
-  async prompt(id: string, owner: NativeOwner, generation: string, text: string, expectedTurnId?: string, images?: Uint8Array[]): Promise<void> {
+  async prompt(id: string, owner: NativeOwner, generation: string, text: string, expectedTurnId?: string, images?: Uint8Array[], onWrite?: () => void, expectedThreadId?: string): Promise<void> {
     const r = this.live(id, owner, generation);
     if (typeof text !== 'string' || (!text.trim() && images === undefined) || text.length > 1000000) throw new Error('Invalid Codex prompt');
+    const context = { generation, conversation: expectedThreadId ?? r.snapshot.projection.threadId!, turnId: expectedTurnId }, target = structuredClone(r.target!);
     const check = () => {
-      if (expectedTurnId !== r.snapshot.projection.turnId || r.switching || r.interrupting) throw new Error('Stale Codex turn');
+      this.checkContext(r, owner, context, target);
+      if (r.switching || r.interrupting) throw new Error('Stale Codex turn');
     };
     check();
     if (r.sending) throw new Error('Codex prompt already pending');
@@ -301,12 +312,13 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     ];
     r.sending = true;
     const params = { threadId: r.snapshot.projection.threadId, input };
+    const beforeWrite = () => { check(); onWrite?.(); };
     try {
       if (expectedTurnId) {
-        const data = await this.call(r, 'turn/steer', { ...params, expectedTurnId }, undefined, check);
+        const data = await this.call(r, 'turn/steer', { ...params, expectedTurnId }, undefined, beforeWrite);
         if (data.turnId !== expectedTurnId) throw new Error('Unexpected Codex steer reply');
       } else {
-        const { turn } = await this.call(r, 'turn/start', { ...params, ...r.selection }, undefined, check);
+        const { turn } = await this.call(r, 'turn/start', { ...params, ...r.selection }, undefined, beforeWrite);
         if (!object(turn) || typeof turn.id !== 'string' || !turn.id) throw new Error('Invalid Codex turn');
         if (this.currentLive(r) && r.completed !== turn.id && !r.snapshot.projection.turnId) this.notify(r, 'turn/started', { threadId: params.threadId, turn });
       }
@@ -329,6 +341,93 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
       throw error;
     }
+  }
+  private checkContext(r: Runtime, owner: NativeOwner, context: NativeContext, target: NativeTarget): void {
+    if (this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
+      || r.snapshot.generation !== context.generation || r.snapshot.projection.threadId !== context.conversation
+      || r.snapshot.projection.turnId !== context.turnId || !sameNativeTarget(r.target, target)) throw new Error('Stale Codex context');
+  }
+  private actionRuntime(id: string, owner: NativeOwner, context: NativeContext): Runtime {
+    if (!context || typeof context !== 'object') throw new Error('Invalid Codex context');
+    const r = this.live(id, owner, context.generation);
+    this.checkContext(r, owner, context, r.target!);
+    return r;
+  }
+  private idle(r: Runtime): void {
+    if (r.sending || r.incoming.size || r.snapshot.projection.turnId || r.children.size || r.launch || r.interrupting) throw new Error('Codex is busy');
+  }
+  async commands(id: string, owner: NativeOwner, context: NativeContext): Promise<NativeCommand[]> {
+    const r = this.actionRuntime(id, owner, context), target = structuredClone(r.target!);
+    const check = () => { this.checkContext(r, owner, context, target); if (r.switching) throw new Error('Codex is busy'); };
+    const skills = await listCodexSkills((method, params) => this.call(r, method, params, undefined, check), target);
+    check();
+    return [codexCompact, ...[...skills.values()].map(skill => ({ name: `skill:${skill.name}`, description: skill.description, source: 'Codex skill' }))];
+  }
+  async command(id: string, owner: NativeOwner, context: NativeContext, text: string): Promise<void> {
+    const r = this.actionRuntime(id, owner, context), target = structuredClone(r.target!);
+    this.idle(r);
+    if (typeof text !== 'string' || text.length > 1000000) throw new Error('Invalid Codex command');
+    const compact = /^\/compact\s*$/.test(text), skill = /^\/skill:([a-zA-Z0-9][a-zA-Z0-9_.-]{0,127})(?:[ \t]+([\s\S]*))?$/.exec(text);
+    if (!compact && !skill) throw new Error('Unsupported Codex command');
+    const check = () => { this.checkContext(r, owner, context, target); if (r.switching || r.interrupting || r.incoming.size || r.children.size) throw new Error('Codex is busy'); };
+    r.sending = true;
+    try {
+      if (compact) await this.call(r, 'thread/compact/start', { threadId: context.conversation }, undefined, check);
+      else {
+        const skills = await listCodexSkills((method, params) => this.call(r, method, params, undefined, check), target);
+        check();
+        const selected = skills.get(skill![1]);
+        if (!selected) throw new Error('Codex skill is disabled, missing or ambiguous');
+        const input = [{ type: 'skill', name: selected.name, path: selected.path },
+          ...(skill![2]?.trim() ? [{ type: 'text', text: skill![2], text_elements: [] }] : [])];
+        const { turn } = await this.call(r, 'turn/start', { threadId: context.conversation, input, ...r.selection }, undefined, check);
+        if (!object(turn) || typeof turn.id !== 'string' || !turn.id) throw new Error('Invalid Codex turn');
+        if (this.currentLive(r) && r.snapshot.generation === context.generation && r.snapshot.projection.threadId === context.conversation
+          && r.completed !== turn.id && !r.snapshot.projection.turnId) this.notify(r, 'turn/started', { threadId: context.conversation, turn });
+      }
+    } finally { r.sending = false; }
+  }
+  async branch(id: string, owner: NativeOwner, request: NativeBranchRequest, authorize: () => Promise<void>): Promise<NativeBranchResult> {
+    const r = this.actionRuntime(id, owner, request), target = structuredClone(r.target!);
+    this.idle(r);
+    if (typeof request.entryId !== 'string' || !request.entryId || typeof request.destination !== 'string' || !request.destination) throw new Error('Invalid Codex branch request');
+    const destination = request.destination;
+    if (destination !== id && this.records.has(destination)) throw new Error('Codex branch destination already exists');
+    const check = () => { this.checkContext(r, owner, request, target); this.idle(r); };
+    r.switching = true;
+    try {
+      await launchDeadline(authorize(), this.deps.requestMs ?? 30000); check();
+      const call: CodexCall = (method, params) => this.call(r, method, params, undefined, check);
+      const plan = await readCodexBranch(call, target, request.conversation, request.entryId);
+      check();
+      if (destination !== id) {
+        if (this.records.has(destination)) throw new Error('Codex branch destination already exists');
+        const snapshot = await this.startWith(destination, owner, target, async () => { await authorize(); check(); }, { restart: true }, undefined, { plan, check, selection: r.selection ? { ...r.selection } : undefined });
+        try { check(); }
+        catch (error) { await this.stop(destination, owner).catch(() => {}); throw error; }
+        return { generation: snapshot.generation, conversation: snapshot.projection.threadId!, ...(plan.draft ? { draft: plan.draft } : {}) };
+      }
+      const opened = await openCodexBranch(call, target, plan);
+      check();
+      const key = this.reserve(r, target, opened.threadId), previous = r.sessionKey;
+      if (previous) r.heldThreads.add(previous);
+      r.sessionKey = key;
+      // A batch never mixes the old generation's transcript with its replacement.
+      clearTimeout(r.timer); r.timer = undefined; r.batch = [];
+      r.snapshot = { ...r.snapshot, generation: randomUUID(), seq: 0, projection: empty() };
+      r.completed = undefined; r.threads = undefined;
+      this.emit(r, { type: 'state', patch: { ...opened.settings, ...r.selection, threadId: opened.threadId } });
+      r.items.history(opened.turns);
+      this.emit(r, { type: 'session_metadata', sessionId: opened.persisted ? opened.threadId : null });
+      const generation = r.snapshot.generation;
+      // Until app-server confirms unload, keep the old writer reserved even after projection replacement.
+      void this.call(r, 'thread/unsubscribe', { threadId: request.conversation }, undefined, () => {
+        this.checkContext(r, owner, { generation, conversation: opened.threadId }, target);
+      }).then(result => {
+        if (previous && ['unsubscribed', 'notSubscribed', 'notLoaded'].includes(String(result.status))) r.heldThreads.delete(previous);
+      }).catch(() => {});
+      return { generation, conversation: opened.threadId, ...(plan.draft ? { draft: plan.draft } : {}) };
+    } finally { r.switching = false; }
   }
   async models(id: string, owner: NativeOwner, generation: string): Promise<CodexModel[]> {
     const r = this.live(id, owner, generation);

@@ -38,4 +38,15 @@ export interface NativeSubscription<S, B> {
 /** Display data only. Neither provider's wire messages can authorize actions in the other. */
 export type NativeBlock = { [key: string]: unknown; type: string };
 export interface NativeMessage { role: string; content: string | NativeBlock[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
-export interface NativeEntry { id: string; message: NativeMessage; complete: boolean }
+export interface NativeEntry { id: string; message: NativeMessage; complete: boolean; branch?: 'prompt' | 'reply' }
+
+export interface NativeContext { generation: string; conversation: string; turnId?: string }
+export interface NativeCommand { name: string; description: string; source: string }
+export interface NativeBranchRequest extends NativeContext { entryId: string; destination: string }
+export interface NativeBranchResult extends NativeContext { draft?: { text: string; images?: Uint8Array[] } }
+export interface NativeActions {
+  steer(id: string, context: NativeContext, text: string, images?: Uint8Array[]): Promise<{ written: boolean; rejected?: boolean; started?: boolean; error?: string }>;
+  commands(id: string, context: NativeContext): Promise<NativeCommand[]>;
+  command(id: string, context: NativeContext, text: string): Promise<void>;
+  branch(id: string, request: NativeBranchRequest): Promise<NativeBranchResult>;
+}

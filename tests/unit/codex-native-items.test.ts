@@ -26,6 +26,30 @@ const change = (path: string, diff = '+new\n-old') => ({ path, diff, kind: { typ
 const turn = (id: string, items: unknown[], status = 'completed') => ({ id, items, status });
 
 describe('Codex 0.180.0 item display projection', () => {
+  it('offers branch hints only after a turn finishes, not for steers or commentary', () => {
+    const f = fixture();
+    f.notify('turn/started', { turn: { id: 'turn-1' } });
+    f.start('userMessage', 'first', { content: [] });
+    f.finish('userMessage', 'first', { content: [{ type: 'text', text: 'First prompt' }] });
+    f.finish('agentMessage', 'commentary', { text: 'Working', phase: 'commentary' });
+    f.finish('userMessage', 'steer', { content: [{ type: 'text', text: 'A steer' }] });
+    f.finish('agentMessage', 'final', { text: 'Finished', phase: 'final_answer' });
+    expect(f.state.entries.every(entry => !entry.branch)).toBe(true);
+    f.notify('turn/completed', { turn: turn('turn-1', []) });
+    expect(f.state.entries.map(entry => [entry.id, entry.branch])).toEqual([
+      ['first', 'prompt'], ['commentary', undefined], ['steer', undefined], ['final', 'reply'],
+    ]);
+  });
+  it('does not make failed replies, local-image prompts or answers followed by hidden items branchable', () => {
+    const f = fixture();
+    f.items.history([
+      turn('failed', [{ type: 'userMessage', id: 'path', content: [{ type: 'localImage', path: '/private.png' }] },
+        { type: 'agentMessage', id: 'partial', text: 'Partial', phase: 'final_answer' }], 'failed'),
+      turn('hidden-tail', [{ type: 'userMessage', id: 'prompt', content: [{ type: 'text', text: 'Valid' }] },
+        { type: 'agentMessage', id: 'not-last', text: 'Not last', phase: 'final_answer' }, { type: 'hookPrompt', id: 'hidden', fragments: [] }]),
+    ]);
+    expect(f.state.entries.filter(entry => entry.branch).map(entry => entry.id)).toEqual(['prompt']);
+  });
   it('resets chronological history and deduplicates items by identity without replaying prompts', () => {
     const f = fixture();
     f.start('agentMessage', 'old', { text: 'Old branch' });
