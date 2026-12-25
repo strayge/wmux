@@ -1,7 +1,7 @@
 /** Explicit actions own launch and restore; projection attachment never creates a conversation. */
 import { sameNativeTarget, type NativeAgent, type NativeBatch, type NativeSnapshot, type NativeStart, type NativeTarget } from '../../../shared/native-agent';
 import type { PaneId, SurfaceId, WorkspaceId, SplitNode, SurfaceRef } from '../../../shared/types';
-import { workspaceFallbackCwd } from '../../../shared/paths';
+import { isWslShell, workspaceFallbackCwd } from '../../../shared/paths';
 import { useStore } from '../../store';
 import { findLeaf } from '../../store/split-utils';
 import { isPaneLocked } from '../../store/pane-lock';
@@ -176,9 +176,14 @@ export function nativeLifecycle<S extends NativeSnapshot<unknown>, B extends Nat
     const active = leaf.surfaces[leaf.activeSurfaceIndex];
     const terminal = active?.type === 'terminal' ? active : undefined;
     const shell = terminal?.launchShell || terminal?.shell || ws.shell || state.workspacePrefs.defaultShell;
-    const cwd = terminal?.currentCwd || terminal?.cwd || workspaceFallbackCwd(shell, ws) || state.workspacePrefs.defaultCwd || undefined;
+    const workspaceCwd = workspaceFallbackCwd(shell, ws);
+    const cwd = terminal?.currentCwd || terminal?.cwd || workspaceCwd || state.workspacePrefs.defaultCwd || undefined;
+    // Match PTY startup: Windows profiles accept variables, WSL --cd and shell reports are literal.
+    const configured = !terminal?.currentCwd && !(terminal && isWslShell(shell)) && (!!terminal?.cwd || !workspaceCwd);
     const pinned = active?.type === 'pi' ? active.piTarget : active?.type === 'codex' ? active.codexTarget : undefined;
-    const target: NativeStart = pinned ?? { host: 'context', shell, ...(cwd ? { cwd } : {}), ...(terminal ? { originSurfaceId: terminal.id } : {}) };
+    const target: NativeStart = pinned ?? { host: 'context', shell, ...(cwd ? { cwd } : {}),
+      ...(configured && cwd ? { cwdSource: 'settings' as const } : {}),
+      ...(terminal ? { originSurfaceId: terminal.id, resolvedShell: terminal.resolvedShell } : {}) };
     const id = state.addSurface(workspaceId, paneId, provider, {
       shell, cwd, ...(target.host !== 'context' ? { [targetField]: target } : {}),
     });

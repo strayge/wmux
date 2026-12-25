@@ -12,8 +12,12 @@ export function sameNativeTarget(before: NativeTarget | undefined, after: Native
     && (before.host !== 'wsl' || after.host === 'wsl' && before.distro === after.distro && before.user === after.user);
 }
 
-/** Effective shell/cwd captured at explicit open; origin is evidence, never a target override. */
-export interface NativeLaunchContext { host: 'context'; shell?: string; cwd?: string; originSurfaceId?: string }
+/** Only a settings-sourced cwd permits human path expansion; captured paths stay literal. */
+export interface NativeLaunchContext {
+  host: 'context'; shell?: string; cwd?: string; cwdSource?: 'settings'; originSurfaceId?: string;
+  /** Evidence for rejecting a Bash alias that resolved to WSL, never the executable to run. */
+  resolvedShell?: string;
+}
 export type NativeStart = NativeTarget | NativeLaunchContext;
 export type NativePhase = 'starting' | 'live' | 'stopping' | 'failed' | 'stopped';
 export interface NativeSnapshot<P> {

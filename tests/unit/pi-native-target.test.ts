@@ -14,7 +14,8 @@ function fixture() {
     const script = Buffer.from(/echo ([A-Za-z0-9+/=]+)\|base64 -d/.exec(command)![1], 'base64').toString('utf8');
     return { args, command, script, cwd: Buffer.from(args.at(-2)!, 'base64').toString('utf8'), kind: args.at(-1) };
   };
-  return { deps, resolve, probeCall };
+  const settings = (shell: string, cwd: string) => resolvePiNativeTarget({ host: 'context', shell, cwd, cwdSource: 'settings' }, new AbortController().signal, deps);
+  return { deps, resolve, settings, probeCall };
 }
 
 describe('native Pi captured target', () => {
@@ -42,8 +43,8 @@ describe('native Pi captured target', () => {
   it('uses the Windows home only for an absent cwd and expands human paths', async () => {
     const f = fixture();
     expect(await f.resolve()).toEqual({ host: 'windows', cwd: 'C:\\Users\\Test' });
-    expect(await f.resolve('powershell -NoLogo -NoProfile', '%PROJECT%\\child\\..')).toEqual({ host: 'windows', cwd: 'D:\\Space é' });
-    expect(await f.resolve('cmd.exe /d', '~\\dev')).toEqual({ host: 'windows', cwd: 'C:\\Users\\Test\\dev' });
+    expect(await f.settings('powershell -NoLogo -NoProfile', '%PROJECT%\\child\\..')).toEqual({ host: 'windows', cwd: 'D:\\Space é' });
+    expect(await f.settings('cmd.exe /d', '~\\dev')).toEqual({ host: 'windows', cwd: 'C:\\Users\\Test\\dev' });
     f.deps.directory = vi.fn(async () => false);
     await expect(f.resolve('pwsh', 'C:\\missing')).rejects.toThrow('does not exist');
     expect(f.deps.directory).toHaveBeenCalledOnce();
@@ -115,16 +116,16 @@ describe('native Pi captured target', () => {
     });
   it('classifies expanded Windows variables as UNC before choosing a distro', async () => {
     const f = fixture(); f.deps.env.PROJECT = '\\\\wsl$\\Ubuntu\\home\\Space é ';
-    await f.resolve('wsl', '%PROJECT%');
+    await f.settings('wsl', '%PROJECT%');
     expect(f.probeCall().args.slice(0, 2)).toEqual(['--distribution', 'Ubuntu']);
     expect(f.probeCall().cwd).toBe('/home/Space é ');
-    await f.resolve('wsl -d Ubuntu', '%PROJECT%');
+    await f.settings('wsl -d Ubuntu', '%PROJECT%');
     f.deps.env.DISTRO = 'Ubuntu';
-    await f.resolve('wsl', '//wsl$/%DISTRO%/home/Space é');
+    await f.settings('wsl', '//wsl$/%DISTRO%/home/Space é');
     expect(f.probeCall().args.slice(0, 2)).toEqual(['--distribution', 'Ubuntu']);
     expect(f.probeCall().cwd).toBe('/home/Space é');
     const calls = vi.mocked(f.deps.probe).mock.calls.length;
-    await expect(f.resolve('wsl -d Debian', '%PROJECT%')).rejects.toThrow('Conflicting');
+    await expect(f.settings('wsl -d Debian', '%PROJECT%')).rejects.toThrow('Conflicting');
     expect(f.deps.probe).toHaveBeenCalledTimes(calls);
   });
   it('requires a checked final directory change and propagates probe failure instead of fallback output', async () => {

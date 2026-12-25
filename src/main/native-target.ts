@@ -9,6 +9,7 @@ import { parseWslUnc } from './git-view';
 import { wslExecutable, wslSystemRoot } from './system32';
 import { expandPathVars, isWslShell } from '../shared/paths';
 import { isWslDistroName } from '../shared/wsl-distro';
+import { isNativeGitBashShell } from './git-bash';
 import type { NativeLaunchContext, NativeTarget } from '../shared/native-agent';
 
 const exec = promisify(execFile);
@@ -50,7 +51,9 @@ const defaults: NativeTargetDeps = {
 export async function resolveNativeTarget(context: NativeLaunchContext, signal: AbortSignal, deps: NativeTargetDeps = defaults): Promise<NativeTarget> {
   signal.throwIfAborted();
   if (!context || context.host !== 'context' || context.shell !== undefined && typeof context.shell !== 'string'
-    || context.cwd !== undefined && typeof context.cwd !== 'string') throw new Error('Invalid native agent launch context');
+    || context.cwd !== undefined && typeof context.cwd !== 'string'
+    || context.resolvedShell !== undefined && (typeof context.resolvedShell !== 'string' || /[\0\r\n]/.test(context.resolvedShell))
+    || context.cwdSource !== undefined && context.cwdSource !== 'settings') throw new Error('Invalid native agent launch context');
   const spec = context.shell?.trim() || deps.defaultShell();
   const { command, args } = parseShellSpec(spec);
   if (/[\0\r\n]/.test(spec) || /[\0\r\n]/.test(context.cwd ?? '')) throw new Error('Invalid native agent launch context');
@@ -82,7 +85,9 @@ export async function resolveNativeTarget(context: NativeLaunchContext, signal: 
       } else throw new Error('Unsupported native agent WSL shell arguments');
     }
     let cwd = context.cwd ?? '~';
-    if (!(cwd.startsWith('/') && !cwd.startsWith('//')) && cwd !== '~' && !cwd.startsWith('~/')) cwd = expandPathVars(cwd, deps.env, { trim: false });
+    if (context.cwdSource === 'settings' && !(cwd.startsWith('/') && !cwd.startsWith('//')) && cwd !== '~' && !cwd.startsWith('~/')) {
+      cwd = expandPathVars(cwd, deps.env);
+    }
     const unc = parseWslUnc(cwd);
     if (unc) {
       if (distro && distro.toLowerCase() !== unc.distro.toLowerCase()) throw new Error('Conflicting WSL distribution');
@@ -102,10 +107,12 @@ export async function resolveNativeTarget(context: NativeLaunchContext, signal: 
       || distro && distro.toLowerCase() !== lines[0].toLowerCase()) throw new Error('Invalid WSL launch identity');
     return { host: 'wsl', distro: lines[0], cwd: lines[1], ...(user ? { user } : {}) };
   }
-  if (!['pwsh', 'powershell', 'cmd'].includes(executable)) throw new Error('Unsupported native agent shell (SSH and wrappers are not supported)');
-  const safe = executable === 'cmd' ? /^(?:\/d|\/q|\/a|\/u)$/i : /^-(?:nologo|noprofile|noexit)$/i;
-  if (args.some(arg => !safe.test(arg))) throw new Error('Unsupported native agent Windows shell arguments');
-  const cwd = expandPathVars(context.cwd?.trim() || deps.home(), deps.env);
+  if (!isNativeGitBashShell(command, args, deps.env.SystemRoot, context.resolvedShell)) {
+    if (!['pwsh', 'powershell', 'cmd'].includes(executable)) throw new Error('Unsupported native agent shell (SSH and wrappers are not supported)');
+    const safe = executable === 'cmd' ? /^(?:\/d|\/q|\/a|\/u)$/i : /^-(?:nologo|noprofile|noexit)$/i;
+    if (args.some(arg => !safe.test(arg))) throw new Error('Unsupported native agent Windows shell arguments');
+  }
+  const cwd = context.cwd === undefined ? deps.home() : context.cwdSource === 'settings' ? expandPathVars(context.cwd, deps.env) : context.cwd;
   if (!win32.isAbsolute(cwd) || win32.parse(cwd).root.length <= 1 || parseWslUnc(cwd)
     || /^[\\/]{2}wsl(?:\$|\.localhost)[\\/]/i.test(cwd)) throw new Error('Native agent requires a Windows directory');
   const canonical = win32.normalize(cwd);

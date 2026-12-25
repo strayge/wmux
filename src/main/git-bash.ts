@@ -57,6 +57,14 @@ export function isWslBashLauncher(p: string, systemRoot = 'C:\\Windows'): boolea
   return /\\windowsapps\\(?:[^\\]+\\)?bash\.exe$/.test(norm);
 }
 
+/** Native agents use Windows runtimes for known local Git Bash origins, never execute the shell. */
+export function isNativeGitBashShell(command: string, args: readonly string[], systemRoot?: string, resolvedShell?: string): boolean {
+  if (args.some(arg => !/^(?:-[il]+|--login|--interactive)$/.test(arg))) return false;
+  if (bashAlias(command)) return !resolvedShell || !isWslBashLauncher(resolvedShell, systemRoot);
+  if (!/^[a-z]:[\\/]/i.test(command) || isWslBashLauncher(command, systemRoot)) return false;
+  return /\\git\\(?:usr\\)?bin\\bash\.exe$/i.test(path.win32.normalize(command));
+}
+
 /**
  * The Git install root a `git.exe` hit implies. Git for Windows ships git.exe
  * in three places — `cmd\` (what the installer puts on PATH), `bin\` and
