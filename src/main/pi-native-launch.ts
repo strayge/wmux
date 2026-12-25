@@ -210,15 +210,9 @@ const bin=fs.realpathSync(process.argv[1]);let dir=p.dirname(bin),found=false;
 while(dir!==p.dirname(dir)){const file=p.join(dir,'package.json');if(fs.existsSync(file)){const m=JSON.parse(fs.readFileSync(file,'utf8'));if(m.name==='@earendil-works/pi-coding-agent'){if(typeof m.bin?.pi!=='string'||p.isAbsolute(m.bin.pi)||fs.realpathSync(p.resolve(dir,m.bin.pi))!==bin||!bin.startsWith(dir+'/')||!bin.endsWith('.js'))throw Error('Unsupported Pi bin');found=true;break;}}dir=p.dirname(dir);}
 if(!found||/[\\r\\n]/.test(bin))throw Error('Unsupported Pi launcher');process.stdout.write(bin);`;
 
-const LINUX_EXEC = `node=$1; entry=$2; ask=$3; integration=$4; shift 4
-${nativeLinuxSupervisor(`if [ "$#" -gt 0 ]; then
-  [ "$1" = --session ] && [ "$#" -eq 2 ] && [ -f "$2" ] && [ -s "$2" ] || { echo 'Native Pi session missing, empty or not a regular file' >&2; exit 75; }
-fi
-if [ -n "$ask" ]; then set -- --extension "$ask" "$@"; fi
-if [ -n "$integration" ]; then set -- --extension "$integration" "$@"; fi
-"$node" "$entry" --mode rpc "$@"
-exit $?`, 'wmux-pi-native-root:')}`;
-const LINUX_LAUNCH = `set -eu
+// Capture ownership before cwd/discovery failures so cleanup can prove a Retry safe.
+const LINUX_EXEC = nativeLinuxSupervisor(`set -eu
+unset CDPATH
 cd -- "$1"
 shift
 surface=\${WMUX_NATIVE_PI-}; pipe=\${WMUX_NATIVE_PIPE-}; token=\${WMUX_NATIVE_TOKEN-}
@@ -238,7 +232,13 @@ if [ -n "$surface" ]; then
     export WMUX_PI_INSTRUCTIONS=1 WMUX_PI_STATUS=0 WMUX_PI_REFERENCE="$reference"
   fi
 fi
-exec setsid --wait sh -c ${posixShellQuote(LINUX_EXEC)} sh "$node" "$entry" "$ask" "$integration" "$@"`;
+if [ "$#" -gt 0 ]; then
+  [ "$1" = --session ] && [ "$#" -eq 2 ] && [ -f "$2" ] && [ -s "$2" ] || { echo 'Native Pi session missing, empty or not a regular file' >&2; exit 75; }
+fi
+if [ -n "$ask" ]; then set -- --extension "$ask" "$@"; fi
+if [ -n "$integration" ]; then set -- --extension "$integration" "$@"; fi
+"$node" "$entry" --mode rpc "$@"`, 'wmux-pi-native-root:');
+const LINUX_LAUNCH = `exec setsid --wait sh -c ${posixShellQuote(LINUX_EXEC)} sh "$@"`;
 
 /** Fixed shell code, encoded data, login PATH, and a final cwd after profiles. */
 export function wslPiInvocation(

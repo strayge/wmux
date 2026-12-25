@@ -70,7 +70,7 @@ describe('native Pi installation and argv', () => {
     expect(await piNativeSessionExists({ host: 'wsl', distro: 'Ubuntu', cwd: '/' }, '/tmp/s.jsonl')).toBe(false);
   });
 
-  it('places the WSL regular/nonempty guard after owned root identity and before Pi exec', () => {
+  it('owns cwd, scrub, discovery and the regular/nonempty session guard before Pi exec', () => {
     let command = wslPiInvocation({ distro: 'Ubuntu', cwd: '/tmp' }, '/tmp/saved.jsonl').args.at(-1)!;
     for (let i = 0; i < 8; i++) command = command.replace(/[A-Za-z0-9+/=]{80,}/g, value => {
       const decoded = Buffer.from(value, 'base64').toString('utf8');
@@ -78,7 +78,11 @@ describe('native Pi installation and argv', () => {
     });
     expect(command).toContain('[ -f "$2" ] && [ -s "$2" ]');
     expect(command).toContain('exit 75');
-    expect(command.indexOf('wmux-pi-native-root:')).toBeLessThan(command.indexOf('[ -f "$2" ]'));
+    for (const step of ['cd -- "$1"', 'unset ELECTRON_RUN_AS_NODE', 'command -v node', 'command -v pi', 'entry=$("$node"', '[ -f "$2" ]']) {
+      expect(command.indexOf(step)).toBeGreaterThan(command.indexOf('wmux-pi-native-root:'));
+    }
+    expect(command.indexOf('exec setsid --wait sh -c')).toBeLessThan(command.indexOf('wmux-pi-native-root:'));
+    expect(command.indexOf('unset CDPATH')).toBeLessThan(command.indexOf('cd -- "$1"'));
     expect(command.indexOf('[ -f "$2" ]')).toBeLessThan(command.indexOf('"$node" "$entry" --mode rpc'));
     expect(command).toContain('kill -KILL "-$$"');
   });
@@ -133,8 +137,8 @@ describe('native Pi installation and argv', () => {
     });
     expect(command).toContain('ask=${WMUX_NATIVE_ASK-}');
     expect(command).toContain('case "$ask" in /*)');
-    expect(command).toContain('node=$1; entry=$2; ask=$3; integration=$4; shift 4');
-    expect(command).toContain('sh "$node" "$entry" "$ask" "$integration" "$@"');
+    expect(command).toContain('exec setsid --wait sh -c');
+    expect(command).toContain('sh "$@"');
     expect(command).toContain('set -- --extension "$ask" "$@"');
     expect(command.indexOf('[ -f "$2" ] && [ -s "$2" ]')).toBeLessThan(command.indexOf('set -- --extension'));
     expect(command).toContain('"$node" "$entry" --mode rpc "$@"');

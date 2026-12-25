@@ -491,18 +491,30 @@ describe('native Pi restore backend', () => {
     f.child.stderr.emit('data', Buffer.from('wmux-pi-native-root:{"pid":432,"startTime":"789"}\n'));
     await f.host.forceAll(); expect(f.host.pendingCount).toBe(0);
   });
-  it('makes a tagged invalid WSL file failure retryable only after verified cleanup', async () => {
+  it.each([
+    { diagnostic: 'Native Pi session missing, empty or not a regular file', sessionFile: '/tmp/s.jsonl' },
+    { diagnostic: 'cd: missing directory', sessionFile: undefined },
+    { diagnostic: 'Linux Node unavailable', sessionFile: undefined },
+    { diagnostic: 'Linux Pi unavailable', sessionFile: undefined },
+  ])('makes tagged WSL startup failure retryable only after verified cleanup: $diagnostic', async ({ diagnostic, sessionFile }) => {
     const f = fixture(); f.manual(); const linux = { host: 'wsl' as const, distro: 'Ubuntu', cwd: '/work' };
-    const launch = f.host.start('s', owner, linux, async () => {}, { sessionFile: '/tmp/s.jsonl' });
+    const options = sessionFile ? { sessionFile } : {};
+    const launch = f.host.start('s', owner, linux, async () => {}, options);
     const rejected = expect(launch).rejects.toThrow('exited');
     await new Promise(resolve => setImmediate(resolve));
-    expect(f.invocation).toHaveBeenLastCalledWith(linux, '/tmp/s.jsonl');
-    f.child.stderr.write('wmux-pi-native-root:{"pid":432,"startTime":"789"}\nNative Pi session missing, empty or not a regular file\n');
+    expect(f.invocation).toHaveBeenLastCalledWith(linux, sessionFile);
+    f.child.stderr.write('wmux-pi-native-root:{"pid":432,"startTime":"789"}\n' + diagnostic + '\n');
+    f.force.mockRejectedValue(Error('cleanup unproved'));
     f.close(); await rejected;
+    await expect(f.host.stop('s', owner, false)).rejects.toThrow('cleanup unproved');
+    await expect(f.host.start('s', owner, linux, async () => {}, { ...options, restart: true })).rejects.toThrow('safely');
+    expect(f.spawn).toHaveBeenCalledOnce();
+    f.force.mockImplementation(async () => {});
     await f.host.stop('s', owner, false);
     expect(f.force.mock.calls[0][2]).toEqual({ pid: 432, startTime: '789' });
-    const next = fixture(); next.rpcData.set('get_state', { sessionFile: '/tmp/s.jsonl' }); f.spawn.mockReturnValue(next.child);
-    expect((await f.host.start('s', owner, linux, async () => {}, { sessionFile: '/tmp/s.jsonl', restart: true })).sessionFile).toBe('/tmp/s.jsonl');
+    const next = fixture(); next.rpcData.set('get_state', { sessionFile }); f.spawn.mockReturnValue(next.child);
+    const restarted = await f.host.start('s', owner, linux, async () => {}, { ...options, restart: true });
+    expect(restarted.sessionFile).toBe(sessionFile ?? null);
     await f.host.stopAll();
   });
   it('requires captured resume targets, keeps failures idempotent and reauthorizes explicit retries', async () => {
