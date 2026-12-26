@@ -59,7 +59,7 @@ describe('Native Pi application-owned translations', () => {
     snapshot.error = 'Native Pi exited';
     await mount();
     expect(find('section.pi-native').getAttribute('aria-label')).toBe(localized('pi.title'));
-    expect(find('.pi-native__busy').textContent).toBe(localized('pi.workingSteer'));
+    expect(find('.pi-native__busy').textContent).toBe(localized('pi.working'));
     expect(find('.pi-native__markdown').textContent?.trim()).toBe('Provider content: Stop / Native Pi exited');
     expect(find('.pi-native__model').textContent).toContain('Provider model');
     expect(container.textContent).toContain('Provider status: Stop');
