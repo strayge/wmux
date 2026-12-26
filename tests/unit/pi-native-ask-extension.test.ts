@@ -23,7 +23,7 @@ afterEach(() => {
 
 async function extension(mode = 'rpc') {
   const handlers = new Map<string, (event: any, ctx: any) => any>();
-  const api = { on: (name: string, handler: any) => handlers.set(name, handler), registerTool: vi.fn() };
+  const api = { on: (name: string, handler: any) => handlers.set(name, handler), registerTool: vi.fn(), registerCommand: vi.fn() };
   const ctx = { cwd, mode, ui: { setStatus: vi.fn() } };
   (await load()).default(api);
   const fire = (name: string, event: any = {}, context = ctx) => handlers.get(name)?.(event, context);
@@ -69,6 +69,16 @@ describe('launch-only Native Pi ask scope and context', () => {
     const { tool, ctx } = await extension();
     expect(tool.exposure).toBe('model-only');
     await expect(tool.execute('call', question(), undefined, vi.fn(), { ...ctx, mode: 'print' })).rejects.toThrow('RPC');
+  });
+  it('uses the in-process reload only for an idle RPC command context', async () => {
+    const { api, ctx } = await extension();
+    const [name, command] = api.registerCommand.mock.calls[0];
+    expect(name).toBe('wmux-native-reload');
+    const rpc = { ...ctx, isIdle: () => true, hasPendingMessages: () => false, reload: vi.fn() };
+    await expect(command.handler('', { ...rpc, mode: 'tui' })).rejects.toThrow('idle');
+    await expect(command.handler('', { ...rpc, hasPendingMessages: () => true })).rejects.toThrow('idle');
+    await command.handler('', rpc);
+    expect(rpc.reload).toHaveBeenCalledOnce();
   });
   it('rotates UUID context on every start/tree without re-registering the tool', async () => {
     const { api, ctx, fire } = await extension();

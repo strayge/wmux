@@ -140,6 +140,14 @@ export default function wmuxAsk(pi) {
   pi.events?.on('wmux:pane-owner', request => {
     if (request?.surface === surface) request.claimed = true;
   });
+  // Pi exposes reload on the command context, not as a standalone RPC method.
+  pi.registerCommand?.('wmux-native-reload', {
+    description: 'Reload Native Pi resources',
+    async handler(_args, ctx) {
+      if (ctx.mode !== 'rpc' || !ctx.isIdle() || ctx.hasPendingMessages()) throw new Error('Reload requires an idle Native Pi conversation');
+      await ctx.reload();
+    },
+  });
   const resetSubagents = installSubagents(pi);
   let context;
   let registered = false;

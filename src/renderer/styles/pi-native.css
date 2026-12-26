@@ -5,6 +5,7 @@
 .pi-native :focus-visible { outline:2px solid var(--ui-accent); outline-offset:2px; }
 .pi-native__notice { padding:4px 12px; color:var(--ui-text-primary); font-size:.92em; overflow-wrap:anywhere; flex-shrink:0; }
 .pi-native__notice > button + button { margin-left:8px; }
+.pi-native__info { color:var(--ui-text-muted); white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:17px; }
 .pi-native__log { user-select:text; flex:1; min-height:0; overflow:auto; overflow-anchor:none; padding:16px 17px 20px; }
 .pi-native__entry { margin:0 0 17px; overflow-wrap:anywhere; }
 .pi-native__entry--user { background:color-mix(in srgb,color-mix(in srgb,var(--ui-accent) 30%,#548caf) 16%,var(--ui-bg-1)); margin-left:-17px; margin-right:-17px; padding:9px 17px; }

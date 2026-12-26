@@ -92,8 +92,9 @@ describe('Native Pi application-owned translations', () => {
     const raw = structuredClone(snapshot.projection.notifications);
     await mount();
     expect(Array.from(container.querySelectorAll('.pi-native__notice > div'), el => el.textContent)).toEqual([
-      '[L] Info: Provider info', '[L] Warning: Provider warning', '[L] Error: Provider error', '__proto__: Provider future kind',
+      '[L] Warning: Provider warning', '[L] Error: Provider error', '__proto__: Provider future kind',
     ]);
+    expect(find('.pi-native__log .pi-native__info').textContent).toBe('Provider info');
     expect(snapshot.projection.notifications).toEqual(raw);
   });
 
@@ -107,8 +108,9 @@ describe('Native Pi application-owned translations', () => {
     const raw = structuredClone(snapshot.projection.notifications);
     await mount();
     expect(Array.from(container.querySelectorAll('.pi-native__notice > div'), el => el.textContent)).toEqual([
-      `[L] Warning: ${localized('pi.questions.error.queuedMessages')}`, `[L] Warning: ${message} Provider diagnostic`, `[L] Info: ${message}`,
+      `[L] Warning: ${localized('pi.questions.error.queuedMessages')}`, `[L] Warning: ${message} Provider diagnostic`,
     ]);
+    expect(find('.pi-native__info').textContent).toBe(message);
     await act(async () => useStore.setState({ language: 'en' }));
     expect(find('.pi-native__notice > div').textContent).toBe(`Warning: ${message}`);
     expect(snapshot.projection.notifications).toEqual(raw);

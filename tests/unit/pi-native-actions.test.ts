@@ -38,7 +38,7 @@ function fixture(initial = history()) {
         if (request.type === 'get_state') data = runtime.state;
         if (request.type === 'get_messages') data = { messages: runtime.chain.filter(e => e.type === 'message').map(e => e.message) };
         if (request.type === 'get_entries') data = { entries: runtime.chain, leafId: runtime.chain.at(-1)?.id ?? null };
-        if (request.type === 'get_commands') data = { commands: [{ name: 'hello', description: 'Hello', source: 'extension' }, { name: 'skill:review', description: 'Review', source: 'skill' }, { name: 'outline', description: 'Outline', source: 'prompt' }] };
+        if (request.type === 'get_commands') data = { commands: [{ name: 'wmux-native-reload', source: 'extension' }, { name: 'hello', description: 'Hello', source: 'extension' }, { name: 'skill:review', description: 'Review', source: 'skill' }, { name: 'outline', description: 'Outline', source: 'prompt' }] };
         if (request.type === 'get_available_models') data = { models: [] };
         if (request.type === 'prompt') data = { disposition: 'handled' };
         if (request.type === 'fork' || request.type === 'clone') {
@@ -62,21 +62,121 @@ function fixture(initial = history()) {
 afterEach(() => vi.useRealTimers());
 
 describe('Pi native explicit commands', () => {
-  it('advertises validated commands plus compact, omitting malformed and ambiguous names', async () => {
+  it('advertises builtins once and omits internal, malformed and ambiguous names', async () => {
     const f = fixture(); await f.start();
     f.intercept((r, q) => {
       if (q.type !== 'get_commands') return false;
       r.record({ type: 'response', command: q.type, id: q.id, success: true, data: { commands: [
         { name: 'good', source: 'extension' }, { name: '/bad', source: 'extension' }, { name: 'unknown', source: 'future' },
         { name: 'duplicate', source: 'skill' }, { name: 'duplicate', source: 'prompt' }, null,
+        { name: 'session', source: 'extension' }, { name: 'wmux-native-reload', source: 'extension' },
       ] } }); return true;
     });
-    expect(await f.host.commands('s', owner, f.context())).toEqual([
-      { name: 'compact', description: 'Compact this conversation', source: 'builtin' }, { name: 'good', description: '', source: 'extension' },
-    ]);
+    const commands = await f.host.commands('s', owner, f.context());
+    expect(commands.map(c => c.name)).toEqual(['compact', 'session', 'new', 'reload', 'good']);
+    expect(commands.find(c => c.name === 'session')?.source).toBe('builtin');
+    await expect(f.host.command('s', owner, f.context(), '/wmux-native-reload')).rejects.toThrow('Unsupported');
     await expect(f.host.command('s', owner, f.context(), '/unknown')).rejects.toThrow('Unsupported');
     await expect(f.host.command('s', owner, f.context(), '/duplicate')).rejects.toThrow('Unsupported');
     expect(f.runtimes[0].sent.some(q => q.type === 'prompt')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('shows only the current session ID and absolute path without changing Pi history', async () => {
+    const f = fixture(); await f.start();
+    const r = f.runtimes[0];
+    await f.host.command('s', owner, f.context(), '/session');
+    const p = f.host.attach('s', owner).projection;
+    expect(p.notifications).toMatchObject([{ kind: 'info', after: p.entries.at(-1)!.id, message: `conversation-1\n${r.state.sessionFile}` }]);
+    expect(p.entries).toHaveLength(4);
+    expect(r.sent.some(q => q.type === 'prompt')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('moves to an empty session in place and releases the previous saved handle even when the extension rebinds first', async () => {
+    const f = fixture(); await f.start();
+    const r = f.runtimes[0], context = f.context();
+    const announce = (digit: string) => r.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText: digit.repeat(36) });
+    announce('1');
+    f.intercept((r, q) => {
+      if (q.type !== 'new_session') return false;
+      r.chain = [];
+      r.state = { ...r.state, sessionId: 'fresh', sessionFile: String(r.state.sessionFile).replace('session-1', 'fresh'), messageCount: 0 };
+      announce('2');
+      r.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'fixture', statusText: 'ready' });
+      r.record({ type: 'extension_ui_request', method: 'notify', message: 'new notice' });
+      r.record({ type: 'extension_ui_request', method: 'confirm', id: 'welcome', title: 'Continue?' });
+      r.record({ type: 'response', id: q.id, command: q.type, success: true, data: { cancelled: false } });
+      return true;
+    });
+    await f.host.command('s', owner, context, '/new');
+    expect(f.host.attach('s', owner)).toMatchObject({ phase: 'live', generation: context.generation, sessionFile: null, projection: {
+      entries: [], busy: false, dialogs: [{ id: 'welcome' }], statuses: [{ key: 'fixture', text: 'ready' }], notifications: [{ message: 'new notice' }],
+    } });
+    await f.host.dialog('s', owner, context.generation, 'welcome', { confirmed: true });
+    expect(f.context().conversation).not.toBe(context.conversation);
+    expect(f.spawn).toHaveBeenCalledOnce();
+    await f.host.stopAll();
+  });
+  it('keeps the original conversation if an extension cancels /new', async () => {
+    const f = fixture(); await f.start();
+    const before = f.host.attach('s', owner);
+    f.intercept((r, q) => {
+      if (q.type !== 'new_session') return false;
+      r.record({ type: 'response', id: q.id, command: q.type, success: true, data: { cancelled: true } }); return true;
+    });
+    await expect(f.host.command('s', owner, f.context(), '/new')).rejects.toThrow('cancelled');
+    expect(f.host.attach('s', owner)).toEqual(before);
+    await f.host.stopAll();
+  });
+  it.each(['/new', '/reload'])('rejects %s without interrupting pending work', async command => {
+    const f = fixture(); await f.start();
+    const r = f.runtimes[0]; r.state.pendingMessageCount = 1;
+    await expect(f.host.command('s', owner, f.context(), command)).rejects.toThrow('idle');
+    expect(r.sent.every(q => String(q.type).startsWith('get_'))).toBe(true);
+    await f.host.stopAll();
+  });
+  it('does not replace a different session file even if its ID matches', async () => {
+    const f = fixture(); await f.start();
+    const r = f.runtimes[0];
+    r.state.sessionFile = String(r.state.sessionFile).replace('session-1', 'other');
+    await expect(f.host.command('s', owner, f.context(), '/new')).rejects.toThrow('Stale Pi session');
+    expect(r.sent.some(q => q.type === 'new_session')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('reloads in place and never sends an unavailable helper to the model', async () => {
+    const f = fixture(); await f.start();
+    const before = f.host.attach('s', owner);
+    await f.host.command('s', owner, f.context(), '/reload');
+    expect(f.host.attach('s', owner)).toMatchObject({ generation: before.generation, sessionFile: before.sessionFile, projection: { entries: before.projection.entries } });
+    f.intercept((r, q) => {
+      if (q.type !== 'get_commands') return false;
+      r.record({ type: 'response', id: q.id, command: q.type, success: true, data: { commands: [] } }); return true;
+    });
+    await expect(f.host.command('s', owner, f.context(), '/reload')).rejects.toThrow('unavailable');
+    expect(f.runtimes[0].sent.filter(q => q.type === 'prompt')).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it('stops an unconfirmed reload instead of admitting another prompt after its deadline', async () => {
+    const f = fixture(); await f.start(); vi.useFakeTimers();
+    f.intercept((_r, q) => q.type === 'prompt');
+    const failed = expect(f.host.command('s', owner, f.context(), '/reload')).rejects.toThrow('deadline');
+    await vi.advanceTimersByTimeAsync(500);
+    await failed;
+    expect(f.host.attach('s', owner).phase).toBe('failed');
+    await expect(f.host.prompt('s', owner, 'next')).rejects.toThrow('not live');
+    await f.host.stopAll();
+  });
+  it('holds prompts until the launch-local reload finishes and propagates command errors', async () => {
+    const f = fixture(); await f.start();
+    let pending: PiRecord | undefined;
+    f.intercept((_r, q) => { if (q.type !== 'prompt') return false; pending = q; return true; });
+    const reload = f.host.command('s', owner, f.context(), '/reload');
+    await vi.waitFor(() => expect(pending?.message).toBe('/wmux-native-reload'));
+    await expect(f.host.prompt('s', owner, 'concurrent')).rejects.toThrow('already in progress');
+    const r = f.runtimes[0];
+    r.record({ type: 'extension_error', event: 'command', extensionPath: 'command:wmux-native-reload', error: 'reload failed' });
+    r.record({ type: 'response', id: pending!.id, command: 'prompt', success: true, data: { disposition: 'handled' } });
+    await expect(reload).rejects.toThrow('reload failed');
+    expect(f.host.attach('s', owner).projection.entries).toHaveLength(4);
     await f.host.stopAll();
   });
   it('dispatches compact via RPC and extension, skill and template via prompt with normalized separator', async () => {

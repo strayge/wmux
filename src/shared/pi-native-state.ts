@@ -12,7 +12,7 @@ export type PiEntry = NativeEntry;
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
@@ -96,7 +96,10 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     return { ...state, dialogs: [...state.dialogs.filter(d => d.id !== event.id), event] };
   }
   if (event.type === 'extension_ui_request' && event.method === 'notify' && typeof event.message === 'string') {
-    return { ...state, notifications: [...(state.notifications ?? []), { id: entryId, message: event.message.slice(0, 4000), kind: ['warning', 'error'].includes(String(event.notifyType)) ? String(event.notifyType) : 'info' }].slice(-20) };
+    // A notice belongs beside the message it followed, not in Pi's branchable history.
+    const kind = ['warning', 'error'].includes(String(event.notifyType)) ? String(event.notifyType) : 'info';
+    const notice = { id: entryId, message: event.message.slice(0, 4000), kind, after: state.entries.at(-1)?.id };
+    return { ...state, notifications: [...(state.notifications ?? []), notice].slice(-20) };
   }
   if (event.type === 'extension_ui_request' && event.method === 'setStatus' && typeof event.statusKey === 'string') {
     const key = event.statusKey.slice(0, 200);

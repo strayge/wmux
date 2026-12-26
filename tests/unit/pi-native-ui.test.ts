@@ -344,6 +344,19 @@ describe('native Pi surface', () => {
     expect(rpc.bridge.dialog).not.toHaveBeenCalled(); await click('Stop');
     expect(rpc.bridge.abort).toHaveBeenCalledWith('surf-pi'); expect(rpc.bridge.stop).not.toHaveBeenCalled();
   });
+  it('leaves extension info inline at the point it arrived, outside the actionable message list', async () => {
+    await mount();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'extension_ui_request', method: 'notify', notifyType: 'info', message: 'Intercom contact target: test' } },
+      { seq: 2, event: { type: 'message_end', message: { role: 'user', content: 'next prompt' } } },
+    ] }));
+    const info = container.querySelector('.pi-native__log .pi-native__info')!;
+    expect(info.textContent).toBe('Intercom contact target: test');
+    expect(info.previousElementSibling?.getAttribute('data-entry')).toBe('m');
+    expect(info.nextElementSibling?.textContent).toContain('next prompt');
+    expect(info.closest('details,[data-entry]')).toBeNull();
+    expect(container.querySelector('.pi-native__auxiliary details')).toBeNull();
+  });
   it('keeps partial dialog edits on remount and cancels explicitly without approval', async () => {
     const initial = snapshot(); initial.projection.dialogs = [{ type: 'extension_ui_request', id: 'q', method: 'editor', prefill: 'initial' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
@@ -467,6 +480,23 @@ describe('native Pi surface', () => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(raw);
     } finally { highlight.mockRestore(); }
   });
+  it('offers /copy and copies the last assistant Markdown without thinking, tools or a prompt', async () => {
+    const initial = snapshot();
+    initial.projection.entries.push(
+      { id: 'answer', complete: true, message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: '**last**' }] } },
+      { id: 'call', complete: true, message: { role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'read' }] } },
+      { id: 'result', complete: true, message: { role: 'toolResult', content: 'not the answer' } },
+    );
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    await act(async () => container.querySelector('textarea')!.focus());
+    await draft('/cop');
+    expect(container.querySelector('[role="option"]')?.textContent).toContain('/copy');
+    await enter(); await enter();
+    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('**last**');
+    expect(rpc.bridge.command).not.toHaveBeenCalled(); expect(rpc.bridge.prompt).not.toHaveBeenCalled();
+    expect(container.querySelector('textarea')!.value).toBe('');
+  });
   it.each(['handled', 'rejected'])('keeps the reply to a Pi command that changes branches before it is %s', async result => {
     let finish!: () => void;
     vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((resolve, reject) => {
@@ -476,7 +506,10 @@ describe('native Pi surface', () => {
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
     await act(async () => finish());
     expect(container.querySelector('textarea')?.value).toBe(result === 'handled' ? '' : '/new');
-    expect(container.textContent).toContain(result === 'handled' ? 'Command completed.' : 'Command rejected');
+    if (result === 'handled') {
+      expect(container.textContent).not.toContain('Command completed.');
+      expect(container.querySelector('.native-history')).not.toBeNull();
+    } else expect(container.textContent).toContain('Command rejected');
     expect(rpc.bridge.prompt).not.toHaveBeenCalled();
   });
 

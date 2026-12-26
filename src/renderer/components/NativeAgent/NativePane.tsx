@@ -1,5 +1,5 @@
 /** Main owns conversation/lifetime; this document owns only transient presentation. */
-import { Component, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { Component, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import type { PaneId, SplitNode, SurfaceRef } from '../../../shared/types';
 import type { PiSubagent } from '../../../shared/pi-native-subagents';
 import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
@@ -406,10 +406,13 @@ function NativeContent(props: ContentProps) {
     const observed = latestSnapshot.current;
     if (!observed || observed.phase !== 'live') return [];
     const list = await props.bridge.commands(id, nativeContext(observed));
-    return [{ name: 'model', description: t('native.modelCommand'), source: 'wmux' }, ...list.filter(c => c.name !== 'model')];
+    const local = [{ name: 'model', description: t('native.modelCommand'), source: 'wmux' }];
+    if (provider === 'pi') local.push({ name: 'copy', description: t('pi.copyMarkdown'), source: 'wmux' });
+    return [...local, ...list.filter(c => !local.some(item => item.name === c.name))];
   };
+  const changingSession = provider === 'pi' && (presentation.commandPending?.name === 'new' || presentation.commandPending?.name === 'reload');
   const send = async () => {
-    if (presentation.branching) return;
+    if (presentation.branching || changingSession) return;
     if (steers?.editing) { steers.finishEdit(true); return; }
     const { draft, screenshots = [] } = presentation;
     const files = screenshots.map(s => s.file);
@@ -428,10 +431,16 @@ function NativeContent(props: ContentProps) {
           const button = pane.current?.querySelector<HTMLButtonElement>('.pi-native__model');
           if (button && !button.disabled && draft.trim() === '/model') button.click();
           else throw Error(t('native.modelUnavailable'));
+        } else if (provider === 'pi' && command === 'copy') {
+          if (draft.trim() !== '/copy') throw Error('Usage: /copy');
+          const reply = snapshot.projection.entries.findLast(entry => entry.message.role === 'assistant' && entry.message.display !== false && rawPiText(entry, t).trim());
+          if (!reply) throw Error('No assistant message to copy');
+          await navigator.clipboard.writeText(rawPiText(reply, t));
         } else await props.bridge.command(id, nativeContext(snapshot), draft);
         if (presentation.commandPending === pending && presentation.draft === draft && !presentation.screenshots?.length && !steers?.editing) {
           presentation.draft = '';
-          presentation.promptNotice = command === 'model' ? '' : { key: 'native.commandDone' };
+          presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
+            ? '' : { key: 'native.commandDone' };
         }
       } catch (error) {
         if (presentation.commandPending === pending) presentation.promptNotice = String(error);
@@ -512,6 +521,14 @@ function NativeContent(props: ContentProps) {
   }, [presentation, presentation.promptNotice]);
   const target = snapshot?.target ?? (provider === 'pi' ? surface.piTarget : surface.codexTarget);
   const projection = piSnapshot?.projection;
+  const inlineNotices = new Map<string | undefined, ReactNode[]>();
+  const alerts = [];
+  for (const n of projection?.notifications ?? []) {
+    if (n.kind !== 'info') { alerts.push(n); continue; }
+    const rows = inlineNotices.get(n.after) ?? [];
+    rows.push(<div key={n.id} className="pi-native__info">{n.message}</div>);
+    inlineNotices.set(n.after, rows);
+  }
   const busy = projection?.busy || !!codexSnapshot?.projection.turnId;
   const requests = provider === 'pi' ? (projection?.dialogs.length ?? 0) + (projection?.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
   const branch = useCallback<BranchAction>((entryId, adjacent) => {
@@ -629,16 +646,20 @@ function NativeContent(props: ContentProps) {
       }
       setFollowing(presentation.follow);
     }}><div ref={content}>
+      {inlineNotices.get(undefined)}
       {showHistory && <NativeHistory key={`${snapshot.generation}:${conversation}`} load={loadHistory} pending={selectionPending}
         onSelect={item => {
           if (snapshot !== latestSnapshot.current || !isCurrentPiPresentation(id, presentation)) return;
           void resumeNative(provider, props.bridge, id, nativeContext(snapshot), item, props.onForkPane)
             .catch(() => setNotice(t('native.history.unavailable')));
         }} />}
-      {snapshot?.projection.entries.map(entry => <Entry key={entry.id} entry={entry} surfaceId={id} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />)}</div></div>
+      {snapshot?.projection.entries.map(entry => <Fragment key={entry.id}>
+        <Entry entry={entry} surfaceId={id} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
+        {inlineNotices.get(entry.id)}
+      </Fragment>)}</div></div>
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
       {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} />}
-      {!!projection?.notifications?.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(projection.notifications.length))}</summary>{projection.notifications.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {questionNotificationText(n.message, n.kind, t)}</div>)}</details>}
+      {!!alerts.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(alerts.length))}</summary>{alerts.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {questionNotificationText(n.message, n.kind, t)}</div>)}</details>}
     </div>
     {!childSelected && !showHistory && !following && <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>}
     <div className="pi-native__dock">
@@ -663,7 +684,7 @@ function NativeContent(props: ContentProps) {
       }}>↕</button>
     <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
       commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
-      active={visible && !childSelected && !questionPanelFull && snapshot?.phase === 'live'} refresh={refresh} send={send} />
+      active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
     {provider === 'pi' && <><div className="pi-native__controls">

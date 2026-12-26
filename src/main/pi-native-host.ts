@@ -23,6 +23,13 @@ import {
   bindPiSurface, spawnPiNative, parsePiNativeLinuxRoot, type PiNativeInvocation,
 } from './pi-native-launch';
 
+const reloadCommand = 'wmux-native-reload';
+const builtins: NativeCommand[] = [
+  { name: 'compact', description: 'Compact this conversation', source: 'builtin' },
+  { name: 'session', description: 'Show session ID and file path', source: 'builtin' },
+  { name: 'new', description: 'Start a new session in this tab', source: 'builtin' },
+  { name: 'reload', description: 'Reload Pi extensions, skills and prompts', source: 'builtin' },
+];
 const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
 const modelKey = (model?: PiModel): string | undefined => typeof model?.provider === 'string' && typeof model.id === 'string' ? nativeModelKey(model.provider, model.id) : undefined;
@@ -33,7 +40,7 @@ interface Pending { resolve(value: unknown): void; reject(error: Error): void; t
 interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   children: PiChildren;
   pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
-  initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
+  initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean; resetting?: boolean;
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
   detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState; modelVersion?: number;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
@@ -239,10 +246,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (old && old.id === next.id && old.file === next.file) return false;
     r.conversation = next; r.conversationVersion = (r.conversationVersion ?? 0) + 1;
     if (old) {
-      // Branching starts with no dialogs. A form posted during replacement belongs
-      // to the new session, and must survive the subsequent identity refresh.
-      const dialogs = r.branching ? [...r.snapshot.projection.dialogs] : [];
-      if (!r.branching) { for (const timer of r.dialogs.values()) clearTimeout(timer); r.dialogs.clear(); }
+      // Both transitions start idle, so any open dialog belongs to the new session.
+      const replacing = r.branching || r.resetting;
+      const dialogs = replacing ? [...r.snapshot.projection.dialogs] : [];
+      if (!replacing) { for (const timer of r.dialogs.values()) clearTimeout(timer); r.dialogs.clear(); }
       r.attention.clear();
       this.invalidateDetails(r);
       // The extension can announce a new conversation and post questions
@@ -281,15 +288,19 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (r.snapshot.sessionFile !== value) this.emit(r, { type: 'session_metadata', sessionFile: value });
   }
   private refreshMetadata(r: Runtime): void {
+    // new_session announces a new extension context before its response. The command
+    // verifies and publishes that session itself, never a concurrent metadata probe.
+    if (r.resetting) return;
     r.metadataDirty = true;
     if (!r.initialized || r.refreshing || !this.currentLive(r)) return;
     r.refreshing = true;
     void (async () => {
       do {
         r.metadataDirty = false;
-        const version = r.detailsVersion;
+        const version = r.detailsVersion, conversation = r.conversationVersion;
         const state = await this.request(r, 'get_state') as SessionState;
-        if (!this.currentLive(r)) return;
+        if (!this.currentLive(r) || r.resetting) return;
+        if (conversation !== r.conversationVersion) continue;
         // A later boundary may already have switched sessions while this state was in flight.
         if (r.metadataDirty) continue;
         if (state?.sessionFile !== undefined && state.sessionFile !== null) {
@@ -701,7 +712,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     return disposition;
   }
   async commands(id: string, owner: PiNativeOwner, context: NativeContext): Promise<NativeCommand[]> {
-    const r = this.live(id, owner);
+    const commands = await this.catalog(this.live(id, owner), owner, context);
+    return [...builtins, ...commands.filter(c => c.name !== reloadCommand && !builtins.some(b => b.name === c.name))];
+  }
+  private async catalog(r: Runtime, owner: PiNativeOwner, context: NativeContext): Promise<NativeCommand[]> {
     this.checkContext(r, owner, context);
     const data = await this.request(r, 'get_commands') as { commands?: unknown };
     this.checkContext(r, owner, context);
@@ -714,9 +728,15 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         || !['extension', 'prompt', 'skill'].includes(raw.source)) continue;
       if (seen.has(raw.name)) ambiguous.add(raw.name);
       seen.add(raw.name);
-      if (raw.name !== 'compact') commands.push({ name: raw.name, description: raw.description ?? '', source: raw.source });
+      commands.push({ name: raw.name, description: raw.description ?? '', source: raw.source });
     }
-    return [{ name: 'compact', description: 'Compact this conversation', source: 'builtin' }, ...commands.filter(command => !ambiguous.has(command.name))];
+    return commands.filter(command => !ambiguous.has(command.name));
+  }
+  private currentSession(r: Runtime, state: SessionState) {
+    const file = state?.sessionFile == null ? undefined : this.checkedSessionFile(r.target!, state.sessionFile);
+    if (typeof state?.sessionId !== 'string' || !state.sessionId || state.sessionId !== r.conversation?.id
+      || (file && this.sessionKey(r.target!, file)) !== r.conversation.file) throw new Error('Stale Pi session');
+    return { id: state.sessionId, file };
   }
   async command(id: string, owner: PiNativeOwner, context: NativeContext, text: string): Promise<void> {
     const r = this.live(id, owner);
@@ -732,7 +752,33 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     };
     const handoff = () => { check(); r.action = undefined; };
     try {
-      const command = parsed[1] === 'compact' ? { name: 'compact' } : (await this.commands(id, owner, context)).find(item => item.name === parsed[1]);
+      const name = parsed[1];
+      const builtin = builtins.find(item => item.name === name);
+      if (builtin && name !== 'compact' && parsed[2]) throw new Error(`Usage: /${name}`);
+      if (name === 'session') {
+        const state = await this.request(r, 'get_state') as SessionState;
+        check();
+        const session = this.currentSession(r, state);
+        this.emit(r, { type: 'extension_ui_request', method: 'notify', notifyType: 'info', message: [session.id, session.file].filter(Boolean).join('\n') });
+        return;
+      }
+      if (name === 'new' || name === 'reload') {
+        const idle = () => {
+          check();
+          const p = r.snapshot.projection;
+          if (p.busy || p.dialogs.length || p.questions?.length || r.ask?.sending || r.ask?.rebinding || r.notifications.queued
+            || p.subagents?.some(child => child.status === 'accepted' || child.status === 'active')) throw new Error(`/${name} requires an idle conversation`);
+        };
+        idle();
+        if ([...r.pending.values()].some(p => !p.command.startsWith('get_'))) throw new Error(`/${name} requires an idle conversation`);
+        if (name === 'reload' && !(await this.catalog(r, owner, context)).some(c => c.source === 'extension' && c.name === reloadCommand)) throw new Error('Native Pi reload is unavailable');
+        const state = await this.request(r, 'get_state') as SessionState;
+        idle();
+        this.currentSession(r, state);
+        if (state.isStreaming !== false || state.isCompacting !== false || state.pendingMessageCount !== 0) throw new Error(`/${name} requires an idle conversation`);
+        return await this.transition(r, name, idle);
+      }
+      const command = builtin ?? (await this.commands(id, owner, context)).find(item => item.name === name);
       check();
       if (!command) throw new Error('Unsupported Pi command');
       if (command.name === 'compact') {
@@ -752,6 +798,59 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       }
       if (r.commandFailure.error) throw new Error(r.commandFailure.error);
     } finally { if (r.action === action) r.action = undefined; r.commandFailure = undefined; }
+  }
+  private async transition(r: Runtime, name: 'new' | 'reload', idle: () => void): Promise<void> {
+    const previous = r.conversation!;
+    const before = r.snapshot.projection;
+    let written = false;
+    const beforeWrite = () => { idle(); written = true; r.resetting = name === 'new'; };
+    const deadline = this.deps.requestMs ?? 120000;
+    try {
+      if (name === 'reload') {
+        r.commandFailure = { name: reloadCommand };
+        const data = await this.request(r, 'prompt', { message: '/' + reloadCommand }, deadline, beforeWrite) as { disposition?: unknown };
+        if (data?.disposition !== 'handled') throw new Error('Pi did not handle reload');
+        written = false;
+        if (r.commandFailure.error) throw new Error(r.commandFailure.error);
+        return;
+      }
+      const result = await this.request(r, 'new_session', {}, deadline, beforeWrite) as { cancelled?: unknown };
+      if (result?.cancelled === true) { written = false; throw new Error('New Pi session cancelled'); }
+      if (result?.cancelled !== false) throw new Error('Invalid Pi new_session response');
+      const state = await this.request(r, 'get_state') as SessionState;
+      if (!this.currentLive(r) || typeof state?.sessionId !== 'string' || !state.sessionId || state.sessionId === previous.id
+        || !Number.isSafeInteger(state.messageCount) || state.messageCount! < 0) throw new Error('Pi did not start a new session');
+      if (state.sessionFile != null) {
+        const file = this.checkedSessionFile(r.target!, state.sessionFile);
+        if (this.sessionKey(r.target!, file) === previous.file) throw new Error('Pi reused the previous session file');
+        this.reserveSession(r, r.target!, file);
+      } else r.sessionKey = undefined;
+      r.recent = undefined;
+      const started = r.snapshot.projection;
+      this.setConversation(r, state);
+      if (r.ask) r.ask.rebinding = false;
+      this.emit(r, { type: 'initial_state', busy: !!state.isStreaming || !!state.isCompacting, model: state.model });
+      // A session_start hook can publish UI before new_session returns. Keep only
+      // updates made during this transition, not the previous conversation's notices.
+      for (const s of started.statuses ?? []) if (!before.statuses?.includes(s)) {
+        this.emit(r, { type: 'extension_ui_request', method: 'setStatus', statusKey: s.key, statusText: s.text });
+      }
+      for (const n of started.notifications ?? []) if (!before.notifications?.includes(n)) {
+        this.emit(r, { type: 'extension_ui_request', method: 'notify', notifyType: n.kind, message: n.message });
+      }
+      if (state.messageCount) {
+        await this.loadHistory(r);
+        await this.updateMetadata(r, state.sessionFile);
+      }
+      void this.refreshDetails(r, state);
+    } catch (error) {
+      // A timed-out transition may still be running. Never interleave a second prompt.
+      if (written && this.currentLive(r)) { this.fail(r, error); await this.stop(r.snapshot.surfaceId, r.owner, false).catch(() => {}); }
+      throw error;
+    } finally {
+      r.resetting = false;
+      if (name === 'new' && !written && this.currentLive(r)) this.refreshMetadata(r);
+    }
   }
   private commitBranchMetadata(r: Runtime): void {
     const sessionFile = r.stagedSession;
