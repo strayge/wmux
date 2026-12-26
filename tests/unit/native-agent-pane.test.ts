@@ -666,10 +666,11 @@ describe('shared native conversation pane', () => {
     vi.mocked(bridge.prompt).mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
     await mount(); await draft('pending draft');
     const grip = container.querySelector('[role="separator"]')!;
+    const initialHeight = Number(grip.getAttribute('aria-valuenow'));
     await act(async () => { grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })); enter(); enter(); });
     expect(bridge.prompt).toHaveBeenCalledTimes(1);
     const height = piPresentation(id).editorHeight;
-    expect(height).toBeGreaterThan(58);
+    expect(height).toBe(initialHeight + 20);
     await act(async () => root.render(null)); await mount();
     expect(container.querySelector('textarea')?.value).toBe('pending draft');
     expect(container.querySelector<HTMLElement>('.pi-native__composer')?.style.height).toBe(`${height}px`);

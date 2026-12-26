@@ -997,13 +997,33 @@ describe('native Pi surface', () => {
     await act(async () => button('Copy text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
     expect(document.querySelector('[role="menu"]')).toBeNull(); expect(document.activeElement).toBe(entry);
   });
-  it('resizes upward by keyboard, retains manual height on remount and resets', async () => {
+  it('fits one to ten lines automatically, still respecting the available pane height', async () => {
+    await mount();
+    const pane = container.querySelector('.pi-native')!;
+    const editor = container.querySelector('textarea')!;
+    const height = () => editor.parentElement!.style.height;
+    expect(height()).toBe('34px');
+    Object.defineProperty(editor, 'scrollHeight', { configurable: true, value: 74 });
+    await draft('wrapped text'); expect(height()).toBe('75px');
+    Object.defineProperty(editor, 'scrollHeight', { configurable: true, value: 500 });
+    await draft('many lines'); expect(height()).toBe('221px');
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 300 });
+    await draft('even more lines'); expect(height()).toBe('120px');
+    Object.defineProperty(editor, 'scrollHeight', { configurable: true, value: 33 });
+    await draft(''); expect(height()).toBe('34px');
+  });
+  it('retains a manual height on remount and refits the existing draft on reset', async () => {
     await mount(); const grip = () => container.querySelector<HTMLElement>('[aria-label="Resize editor upward"]')!;
+    const initial = Number(grip().getAttribute('aria-valuemin'));
     await act(async () => grip().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })));
-    expect(piPresentation('surf-pi').editorHeight).toBe(78);
-    await act(async () => root.render(null)); await mount(); expect(grip().getAttribute('aria-valuenow')).toBe('78');
+    expect(piPresentation('surf-pi').editorHeight).toBe(initial + 20);
+    await act(async () => root.render(null)); await mount();
+    Object.defineProperty(container.querySelector('textarea')!, 'scrollHeight', { configurable: true, value: 99 });
+    await draft('multiline draft');
+    expect(grip().getAttribute('aria-valuenow')).toBe(String(initial + 20));
     await act(async () => grip().dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true })));
     expect(piPresentation('surf-pi').editorHeight).toBeUndefined();
+    expect(grip().getAttribute('aria-valuenow')).toBe('100');
   });
   it('leaves Shift+Enter, composition, copy and browser editing keys intact', async () => {
     await mount(); await draft('hello');

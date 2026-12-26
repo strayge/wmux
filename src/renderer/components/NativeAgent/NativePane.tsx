@@ -338,9 +338,16 @@ function NativeContent(props: ContentProps) {
   const pane = useRef<HTMLElement>(null);
   const [questionPanelFull, setQuestionPanelFull] = useState(false);
   const editor = useRef<HTMLTextAreaElement | HTMLDivElement>(null);
-  const [editorHeight, setEditorHeight] = useState(58);
-  const maxEditor = () => Math.max(58, (pane.current?.clientHeight || 600) * .4);
-  const resizeEditor = (height: number) => { presentation.editorHeight = Math.max(58, Math.min(maxEditor(), height)); setEditorHeight(presentation.editorHeight); };
+  // Match the inherited line height, vertical padding and top border in pi-native.css.
+  const lineHeight = (fontSize || 13) * 1.6;
+  const editorChrome = 2 * 6 + 1;
+  const minEditor = Math.ceil(lineHeight) + editorChrome;
+  const [editorHeight, setEditorHeight] = useState(minEditor);
+  const maxEditor = () => Math.max(minEditor, Math.floor((pane.current?.clientHeight || 600) * .4));
+  const resizeEditor = (height: number) => {
+    presentation.editorHeight = Math.max(minEditor, Math.min(maxEditor(), height));
+    setEditorHeight(presentation.editorHeight);
+  };
   useEffect(() => { if (!visible) closePicker(); }, [visible, closePicker]);
   useEffect(() => { closePicker(); setSelectionPending(false); setModels([]); }, [snapshot?.generation, conversation, closePicker]);
   const startResize = (e: PointerEvent<HTMLElement>) => {
@@ -386,12 +393,19 @@ function NativeContent(props: ContentProps) {
   const fitEditor = () => {
     const el = editor.current;
     if (!el || !visible || presentation.subagents?.selected) return;
-    el.style.height = '0px';
-    const height = Math.min(maxEditor(), presentation.editorHeight ?? Math.max(58, el.scrollHeight));
-    el.style.height = '100%';
-    setEditorHeight(height);
+    let height = presentation.editorHeight;
+    if (height === undefined) {
+      // Measure at full width: a temporary scrollbar would wrap a nearly full line.
+      el.style.overflowY = 'hidden';
+      el.style.height = '0px';
+      height = Math.min(el.scrollHeight + 1, Math.ceil(10 * lineHeight) + editorChrome);
+      el.style.height = '100%';
+      el.style.overflowY = '';
+    }
+    setEditorHeight(Math.max(minEditor, Math.min(maxEditor(), height)));
   };
-  useLayoutEffect(fitEditor, [presentation.draft, presentation.screenshots, visible, presentation, presentation.editorHeight, childSelected]);
+  const resetEditor = () => { presentation.editorHeight = undefined; fitEditor(); };
+  useLayoutEffect(fitEditor, [presentation.draft, presentation.screenshots, visible, presentation, presentation.editorHeight, childSelected, fontSize, fontFamily]);
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -400,7 +414,7 @@ function NativeContent(props: ContentProps) {
     if (log.current) observer.observe(log.current);
     if (pane.current) observer.observe(pane.current);
     return () => observer.disconnect();
-  }, [id, visible]);
+  }, [id, visible, fontSize, fontFamily]);
   const action = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { setNotice(String(e)); } };
   const commands = async () => {
     const observed = latestSnapshot.current;
@@ -678,9 +692,9 @@ function NativeContent(props: ContentProps) {
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
     {!!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
     <div className="pi-native__composer" inert={presentation.branching} style={{ height: editorHeight }}>
-      <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={() => { presentation.editorHeight = undefined; setEditorHeight(58); }} />
-      <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={58} aria-valuemax={Math.round(maxEditor())} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={() => { presentation.editorHeight = undefined; setEditorHeight(58); refreshPresentation(n => n + 1); }} onKeyDown={e => {
-        if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') { presentation.editorHeight = undefined; setEditorHeight(58); } else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }
+      <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={resetEditor} />
+      <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={minEditor} aria-valuemax={maxEditor()} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={resetEditor} onKeyDown={e => {
+        if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') resetEditor(); else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }
       }}>↕</button>
     <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
       commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
