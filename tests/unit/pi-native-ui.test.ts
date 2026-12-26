@@ -546,6 +546,43 @@ describe('native Pi surface', () => {
     expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
     expect(container.querySelector('.pi-native__tool summary')?.textContent).toContain('git status');
   });
+  it('keeps collapsed thinking in source order without splitting adjacent Markdown or copying reasoning', async () => {
+    const initial = snapshot();
+    initial.projection.entries[0].message.content = [
+      { type: 'thinking', thinking: 'first thought' },
+      { type: 'text', text: '```ts' }, { type: 'text', text: 'const x = 1;\n```' },
+      { type: 'thinking', thinking: 'second thought' },
+      { type: 'text', text: '**Conclusion**' },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    const entry = container.querySelector('[data-entry="m"]')!;
+    expect([...entry.children].map(node => node.tagName)).toEqual(['DETAILS', 'DIV', 'DETAILS', 'DIV']);
+    expect(entry.querySelector('details[open]')).toBeNull();
+    expect(entry.children[1].querySelector('code')?.textContent?.trim()).toBe('const x = 1;');
+    expect(entry.children[3].querySelector('strong')?.textContent).toBe('Conclusion');
+    await click('Copy Markdown');
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('```ts\nconst x = 1;\n```\n**Conclusion**');
+  });
+  it('keeps the same thinking disclosure when streamed text arrives before and after it', async () => {
+    await mount();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'message_start', message: { role: 'assistant', content: [] } } },
+      { seq: 2, event: { type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', contentIndex: 1, delta: 'thought' } } },
+    ] }));
+    const disclosure = container.querySelector('details')!;
+    await act(async () => {
+      disclosure.open = true;
+      disclosure.dispatchEvent(new Event('toggle'));
+    });
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 3, event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'Before' } } },
+      { seq: 4, event: { type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 2, delta: 'After' } } },
+    ] }));
+    expect(container.querySelector('details[open]')).toBe(disclosure);
+    expect(disclosure.previousElementSibling?.textContent?.trim()).toBe('Before');
+    expect(disclosure.nextElementSibling?.textContent?.trim()).toBe('After');
+  });
   it('updates one stable tool result and keeps thinking collapsed', async () => {
     await mount();
     const events = [

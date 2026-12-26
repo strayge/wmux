@@ -61,6 +61,23 @@ function contentText(value: unknown, t: Translator): string {
   if (['image', 'thinking', 'toolCall'].includes(String(block.type))) return '';
   return block.type === 'text' ? displayValue(block.text, t) : displayValue(block, t);
 }
+/** Adjacent prose shares Markdown context, but a disclosure must stay at its original stream index. */
+function entryBlocks(content: NativeBlock[], assistant: boolean, t: Translator) {
+  const parts: { index: number; block: NativeBlock | string }[] = [];
+  content.forEach((block, index) => {
+    if (block?.type === 'thinking' && !String(block.thinking ?? '').trim()) return;
+    if (block?.type === 'thinking' || block?.type === 'image' || block?.type === 'toolCall') {
+      parts.push({ index, block });
+    } else if (assistant) {
+      const text = contentText(block, t);
+      if (!text) return;
+      const previous = parts.at(-1);
+      if (previous && typeof previous.block === 'string') previous.block += '\n' + text;
+      else parts.push({ index, block: text });
+    }
+  });
+  return parts;
+}
 export function rawPiText(entry: NativeEntry, t: Translator = makeT('en')): string {
   const message = entry.message;
   if (message.role === 'bashExecution') return [
@@ -119,7 +136,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const text = rawPiText(entry, t);
   const answerText = useMemo(() => provider === 'pi' && entry.message.role === 'user' ? piAnswersText(text, t) : undefined, [provider, entry.message.role, text, t]);
   const displayedText = answerText ?? text;
-  const content = Array.isArray(entry.message.content) ? entry.message.content.filter((block): block is NativeBlock => !!block && typeof block === 'object' && typeof block.type === 'string') : [];
+  const content = Array.isArray(entry.message.content) ? entry.message.content : [];
   const toggle = (id: string, open: boolean) => { if (open) state.expanded.add(id); else state.expanded.delete(id); };
   const large = entry.message.role !== 'assistant' && displayedText.length > 2400;
   const expanded = state.expanded.has(entry.id);
@@ -127,11 +144,12 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
   const assistantFailure = entry.message.role === 'assistant' &&
     (entry.message.stopReason === 'error' || entry.message.stopReason === 'aborted' || !!errorMessage);
-  const blocks = content.filter(block => block.type !== 'toolCall' || typeof block.id !== 'string' || !executions.has(block.id));
+  const blocks = entryBlocks(content, entry.message.role === 'assistant', t).filter(({ block }) =>
+    typeof block === 'string' || block.type !== 'toolCall' || typeof block.id !== 'string' || !executions.has(block.id));
+  const inlineText = blocks.some(({ block }) => typeof block === 'string');
   const tool = entry.message.role === 'toolResult';
   const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number' ? entry.message.imageCount : 0;
-  const hasBody = tool || imageCount || text.trim() || assistantFailure || blocks.some(b =>
-    b.type === 'thinking' && String(b.thinking ?? '').trim() || b.type === 'toolCall' || b.type === 'image');
+  const hasBody = tool || imageCount || text.trim() || assistantFailure || blocks.some(({ block }) => typeof block !== 'string');
   if (entry.message.role === 'system' || entry.message.display === false || !hasBody) return null;
   const openMenu = (owner: HTMLElement, x: number, y: number) => setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: owner.innerText ?? owner.textContent ?? '' });
   const literal = answerText !== undefined || provider === 'codex' && tool;
@@ -142,12 +160,13 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     </pre>}
     {entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
     {imageCount > 0 && <span className="pi-native__args">🖼 × {imageCount}</span>}
-    {text && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} />)}
+    {text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} />)}
     {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
     {large && <button aria-expanded={outputExpanded} onClick={() => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); }}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
-    {blocks.map(block => {
-      const key = `${entry.id}:${content.indexOf(block)}`;
-      if (block.type === 'thinking' && String(block.thinking ?? '').trim()) return <details key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary>{t('pi.thinking')}</summary><pre>{String(block.thinking ?? '')}</pre></details>;
+    {blocks.map(({ block, index }) => {
+      const key = `${entry.id}:${index}`;
+      if (typeof block === 'string') return <Text key={key} text={block} complete={entry.complete} highlight />;
+      if (block.type === 'thinking') return <details key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary>{t('pi.thinking')}</summary><pre>{String(block.thinking ?? '')}</pre></details>;
       if (block.type === 'toolCall') {
         const args = block.arguments === undefined ? displayValue(block.argumentsText, t) : displayValue(block.arguments, t);
         return <details className="pi-native__tool is-pending" key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary><span className="pi-native__glyph">◌</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong><span className="pi-native__keyarg">{args.slice(0, 100)}</span><span className="pi-native__chevron">›</span></summary><pre>{args}</pre></details>;
@@ -171,7 +190,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const errorPreview = entry.message.isError ? (text.split(/\r?\n/).find(line => line.trim())?.trim() || errorMessage) : '';
   const prompt = entry.message.role === 'user';
   const canBranch = provider === 'codex' ? !!entry.branch : !answerText && (prompt || entry.message.role === 'assistant'
-    && entry.message.stopReason === 'stop' && !content.some(b => b.type === 'toolCall'));
+    && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
   const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
   return <article className={`pi-native__entry pi-native__entry--${entry.message.role === 'user' ? 'user' : 'plain'}`} data-entry={entry.id} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
