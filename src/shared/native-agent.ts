@@ -1,4 +1,4 @@
-import type { SurfaceType } from './types';
+import type { ExplorerErrorCode, SurfaceType } from './types';
 import type { NativeModelChange, NativeModelPreferences } from './native-model-preferences';
 
 export type NativeAgent = 'pi' | 'codex';
@@ -40,6 +40,13 @@ export interface NativeSubscription<S, B> {
 export type NativeBlock = { [key: string]: unknown; type: string };
 export interface NativeMessage { role: string; content: string | NativeBlock[]; timestamp?: number; toolCallId?: string; [key: string]: unknown }
 export interface NativeEntry { id: string; message: NativeMessage; complete: boolean; branch?: 'prompt' | 'reply' }
+
+export type NativeFileLinkAction = 'open' | 'reveal' | 'open-root';
+export type NativeFileLinkResult =
+  | { kind: 'text' | 'markdown'; content: string }
+  | { kind: 'image'; src: string }
+  | { kind: 'revealed' }
+  | { kind: 'error'; code: ExplorerErrorCode };
 
 export interface NativeContext { generation: string; conversation: string; turnId?: string }
 export interface NativeCommand { name: string; description: string; source: string }

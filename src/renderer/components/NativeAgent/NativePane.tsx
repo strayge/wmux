@@ -13,7 +13,8 @@ import { resumeNative } from './resume-native';
 import { branchNative, restoreBranchDraft } from './native-branch';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
-import { openLinkFromBridge } from '../../utils/open-link';
+import { NativeTargetPath, useNativeLinks } from './NativeLinks';
+import { nativeToolOutput } from './NativeToolOutput';
 import { useStore } from '../../store';
 import { isCurrentPiPresentation, piNoticeText, piPresentation } from '../../utils/pi-native-presentation';
 import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
@@ -118,13 +119,13 @@ export function piImageSource(block: NativeBlock): string | undefined {
     && block.data.length > 0 && block.data.length <= 20_000_000 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(block.data)
     ? `data:${block.mimeType};base64,${block.data}` : undefined;
 }
-const Text = memo(function Text({ text, complete, highlight }: { text: string; complete: boolean; highlight: boolean }) {
-  const html = useMemo(() => renderPiMarkdown(text, complete && highlight), [text, complete, highlight]);
+const Text = memo(function Text({ text, complete, highlight, cwd }: { text: string; complete: boolean; highlight: boolean; cwd?: string }) {
+  const html = useMemo(() => renderPiMarkdown(text, complete && highlight, cwd), [text, complete, highlight, cwd]);
   return <div className="pi-native__markdown" data-streaming={!complete || undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 type BranchAction = (entryId: string, adjacent: boolean) => void;
-const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provider, branch, latestReply }: {
-  entry: NativeEntry; surfaceId: string; visible: boolean; executions: Set<string>; provider: NativeAgent;
+const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provider, cwd, branch, latestReply }: {
+  entry: NativeEntry; surfaceId: string; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
   branch?: BranchAction; latestReply: boolean;
 }) {
   const t = useT();
@@ -154,21 +155,31 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const openMenu = (owner: HTMLElement, x: number, y: number) => setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: owner.innerText ?? owner.textContent ?? '' });
   const literal = answerText !== undefined || provider === 'codex' && tool;
   const output = large && !outputExpanded ? displayedText.slice(0, 2400) : displayedText;
+  const toggleOutput = () => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); };
+  const formatted = tool ? nativeToolOutput(entry, provider, expanded, { outputExpanded, toggleOutput, t }) : undefined;
+  const read = tool && entry.message.toolName === 'read';
   // Keep tool images visible outside collapsed details, but preserve assistant block order.
   const toolImages: ReactNode[] = [];
   const body = <>
     {assistantFailure && <pre className="pi-native__failure">
       {entry.message.stopReason === 'aborted' ? t('pi.aborted') : t('pi.assistantError')}{errorMessage ? `: ${errorMessage}` : ''}
     </pre>}
-    {entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
-    {imageCount > 0 && <span className="pi-native__args">🖼 × {imageCount}</span>}
-    {text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} />)}
-    {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
-    {large && <button aria-expanded={outputExpanded} onClick={() => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); }}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
+    {formatted ? formatted.body : <>
+      {!read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
+      {imageCount > 0 && <span className="pi-native__args">🖼 × {imageCount}</span>}
+      {text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
+      {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
+      {large && <button aria-expanded={outputExpanded} onClick={toggleOutput}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
+    </>}
     {blocks.map(({ block, index }) => {
       const key = `${entry.id}:${index}`;
-      if (typeof block === 'string') return <Text key={key} text={block} complete={entry.complete} highlight />;
-      if (block.type === 'thinking') return <details key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary>{t('pi.thinking')}</summary><pre>{String(block.thinking ?? '')}</pre></details>;
+      if (typeof block === 'string') return <Text key={key} text={block} complete={entry.complete} highlight cwd={cwd} />;
+      if (block.type === 'thinking') return <details className="pi-native__thinking" key={key} open={state.expanded.has(key)} onToggle={e => {
+        toggle(key, e.currentTarget.open); refresh(n => n + 1);
+      }}>
+        <summary>{t('pi.thinking')}</summary>
+        {state.expanded.has(key) && <Text text={String(block.thinking)} complete={entry.complete} highlight cwd={cwd} />}
+      </details>;
       if (block.type === 'toolCall') {
         const args = block.arguments === undefined ? displayValue(block.argumentsText, t) : displayValue(block.arguments, t);
         return <details className="pi-native__tool is-pending" key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary><span className="pi-native__glyph">◌</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong><span className="pi-native__keyarg">{args.slice(0, 100)}</span><span className="pi-native__chevron">›</span></summary><pre>{args}</pre></details>;
@@ -183,17 +194,38 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     })}
   </>;
   const args = entry.message.args;
-  const argText = args && typeof args === 'object' ? String(Object.values(args)[0] ?? '') : String(args ?? '');
+  const fields = args && typeof args === 'object' ? args as Record<string, unknown> : undefined;
+  const argText = formatted?.summary ?? (read && typeof fields?.path === 'string'
+    ? [fields.path, ...['offset', 'limit'].filter(k => typeof fields[k] === 'number').map(k => `${k}=${fields[k]}`)].join(' ')
+    : fields ? String(Object.values(fields)[0] ?? '') : String(args ?? ''));
   const backgroundLaunch = provider === 'pi' && entry.message.toolName === 'Agent' && (entry.message.details as NativeBlock | undefined)?.status === 'background';
   const errorPreview = entry.message.isError ? (text.split(/\r?\n/).find(line => line.trim())?.trim() || errorMessage) : '';
   const prompt = entry.message.role === 'user';
   const canBranch = provider === 'codex' ? !!entry.branch : !answerText && (prompt || entry.message.role === 'assistant'
     && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
   const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
-  return <article className={`pi-native__entry pi-native__entry--${entry.message.role === 'user' ? 'user' : 'plain'}`} data-entry={entry.id} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
+  const preview = !expanded && !errorPreview && (formatted ? formatted.preview : tool && !toolImages.length && text && (
+    <pre className="pi-native__tool-tail">{read ? text.slice(0, 480).split('\n', 3).join('\n') : text.slice(-480).trimEnd().split('\n').slice(-3).join('\n')}</pre>
+  ));
+  return <article className={`pi-native__entry pi-native__entry--${prompt ? 'user' : 'plain'}`} data-entry={entry.id}
+    data-menu-open={!!menu && visible || undefined} data-tool={tool || entry.message.role === 'bashExecution' || undefined} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
   }}>
-    {tool ? <details className={`pi-native__tool ${entry.message.isError ? 'is-error' : !entry.complete ? 'is-pending' : ''}`} open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}><summary><span className="pi-native__glyph">{backgroundLaunch ? '↳' : entry.message.isError ? '✕' : entry.message.status === 'unknown' ? '?' : entry.message.status === 'interrupted' ? '◼' : entry.complete ? '✓' : '◌'}</span><strong>{backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong><span className="pi-native__keyarg" title={argText}>{argText}</span><span className="pi-native__chevron">›</span>{errorPreview && <span className="pi-native__error-preview" title={errorPreview}>{errorPreview.slice(0, 200)}</span>}</summary>{body}</details> : body}
+    {tool ? <details className={`pi-native__tool ${entry.message.isError ? 'is-error' : !entry.complete ? 'is-pending' : ''}`} open={expanded} onToggle={e => {
+      toggle(entry.id, e.currentTarget.open); refresh(n => n + 1);
+    }}>
+      <summary onClick={e => {
+        const selection = window.getSelection();
+        if (e.detail && selection && !selection.isCollapsed && e.currentTarget.contains(selection.anchorNode)) e.preventDefault();
+      }}>
+        <span className="pi-native__glyph">{backgroundLaunch ? '↳' : entry.message.isError ? '✕' : entry.message.status === 'unknown' ? '?' : entry.message.status === 'interrupted' ? '◼' : entry.complete ? '✓' : '◌'}</span>
+        <strong>{backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong>
+        <span className="pi-native__keyarg" title={argText.slice(0, 2400)}>{argText}</span><span className="pi-native__chevron">›</span>
+        {errorPreview && <span className="pi-native__error-preview" title={errorPreview}>{errorPreview.slice(0, 200)}</span>}
+      </summary>
+      {body}
+    </details> : body}
+    {preview}
     {toolImages}
     {menu && visible && <PiPopup anchor={menu} close={closeMenu} role={menu.confirm ? 'alertdialog' : 'menu'} label={t('pi.messageActions')}>
       {menu.confirm ? <>
@@ -586,7 +618,6 @@ function NativeContent(props: ContentProps) {
     .filter(e => e.message.role === 'toolResult' && typeof e.message.toolCallId === 'string')
     .map(e => e.message.toolCallId)), [snapshot?.projection.entries]);
   const executions = useMemo(() => new Set<string>(JSON.parse(executionIds)), [executionIds]);
-  const targetText = target ? `${target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : target.host === 'darwin' ? 'macOS' : 'Windows'} · ${target.cwd}` : t('pi.targetResolving');
   const currentPicker = () => isCurrentPiPresentation(id, presentation) && snapshot?.generation === currentGeneration.current
     && presentation.subagents?.generation === conversation;
   const mutate = async (fn: () => Promise<unknown>) => {
@@ -627,14 +658,13 @@ function NativeContent(props: ContentProps) {
   const stats = projection?.stats;
   const numeric = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   const context = stats?.contextUsage;
-  return <section ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(provider === 'pi' ? 'pi.title' : 'codex.title')} onKeyDown={e => {
+  const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull);
+  return <section {...links.handlers} ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(provider === 'pi' ? 'pi.title' : 'codex.title')} onKeyDown={e => {
     if (childSelected && e.altKey && e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !picker && !(e.target as Element).closest('input,textarea,select,[contenteditable="true"],[role="menu"],[role="dialog"]')) {
       e.preventDefault(); e.stopPropagation(); navigateChild();
     }
-  }} onAuxClick={e => { if ((e.target as Element).closest('a')) e.preventDefault(); }} onClick={e => {
-    const anchor = (e.target as Element).closest('a');
-    if (anchor) { e.preventDefault(); openLinkFromBridge(anchor.getAttribute('href')); }
-  }}>
+  }} onAuxClick={e => { if ((e.target as Element).closest('a')) e.preventDefault(); }}>
+    {links.overlays}
     {presentation.branching && <div role="status" className="pi-native__notice">{t('native.branchBusy')}</div>}
     {!childSelected && !presentation.branching && !snapshot && !savedSession && !presentation.startError && <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(provider === 'pi' ? 'pi.start' : 'codex.start')}</button>}
     {!childSelected && !presentation.branching && (presentation.startError || snapshot?.phase === 'failed' || snapshot?.phase === 'stopped' || !snapshot && savedSession) && <div className="pi-native__notice">
@@ -667,7 +697,7 @@ function NativeContent(props: ContentProps) {
             .catch(() => setNotice(t('native.history.unavailable')));
         }} />}
       {snapshot?.projection.entries.map(entry => <Fragment key={entry.id}>
-        <Entry entry={entry} surfaceId={id} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
+        <Entry entry={entry} surfaceId={id} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
         {inlineNotices.get(entry.id)}
       </Fragment>)}</div></div>
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
@@ -701,9 +731,9 @@ function NativeContent(props: ContentProps) {
     </div>
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
     {provider === 'pi' && <><div className="pi-native__controls">
-      <span className="pi-native__target" title={targetText}>{targetText}</span>
-      <button className="pi-native__model" aria-label={t('pi.selectModel')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} title={projection?.model ? `${projection.model.provider}/${projection.model.id}` : t('pi.modelUnavailable')} disabled={snapshot?.phase !== 'live' || selectionPending} onClick={e => openPicker('model', e.currentTarget)}>{projection?.model?.name ?? projection?.model?.id ?? t('pi.model')} ⌃</button>
-      <button aria-label={t('pi.selectThinking')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'thinking'} disabled={snapshot?.phase !== 'live' || selectionPending || !projection?.thinkingLevels?.length} title={projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinkingUnavailable')} onClick={e => openPicker('thinking', e.currentTarget)}>{projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinking')} ⌃</button>
+      <NativeTargetPath target={target} live={snapshot?.phase === 'live' && !!snapshot.target} resolving={t('pi.targetResolving')} />
+      <button className="pi-native__model" aria-label={t('pi.selectModel')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} title={projection?.model ? `${projection.model.provider}/${projection.model.id}` : t('pi.modelUnavailable')} disabled={snapshot?.phase !== 'live' || selectionPending} onClick={e => openPicker('model', e.currentTarget)}>{projection?.model?.name ?? projection?.model?.id ?? t('pi.model')}</button>
+      <button aria-label={t('pi.selectThinking')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'thinking'} disabled={snapshot?.phase !== 'live' || selectionPending || !projection?.thinkingLevels?.length} title={projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinkingUnavailable')} onClick={e => openPicker('thinking', e.currentTarget)}>{projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinking')}</button>
       {snapshot?.phase === 'live' && (projection?.busy || !!projection?.dialogs.length) && <button className="pi-native__stop" onClick={() => { steers?.pause(); void action(() => bridge!.abort(id)); }}>{t('pi.stop')}</button>}
     </div>
     <footer className="pi-native__statuses" aria-label={t('pi.sessionStatus')}>

@@ -144,7 +144,7 @@ describe('Codex session controls', () => {
     await render();
     const toolbar = find('.pi-native__controls');
     expect(toolbar.firstElementChild?.textContent).toBe('macOS · /fixture');
-    expect([...toolbar.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual(['codex.selectModel', 'codex.selectEffort', 'codex.sessionActions']);
+    expect([...toolbar.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual(['Open folder: /fixture', 'codex.selectModel', 'codex.selectEffort', 'codex.sessionActions']);
     expect(toolbar.nextElementSibling?.classList.contains('pi-native__statuses')).toBe(true);
     expect(container.querySelector('details')).toBeNull();
     expect(container.textContent).not.toContain('danger-full-access');
@@ -155,7 +155,7 @@ describe('Codex session controls', () => {
     expect(bridge.models).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1');
     await input('[type="search"]', 'Model B'); expect(document.querySelectorAll('.native-models__select')).toHaveLength(1);
     await click('Model B'); expect(bridge.configure).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'model-b', 'medium');
-    expect(button('codex.selectModel').textContent).toBe('model-a ⌃');
+    expect(button('codex.selectModel').textContent).toBe('model-a');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await click('codex.selectEffort');
     expect(Array.from(document.querySelectorAll('[role="option"]'), el => el.textContent)).toEqual(['high', 'low']);

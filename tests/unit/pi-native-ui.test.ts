@@ -12,6 +12,7 @@ import PiNativePane, { piImageSource, rawPiText } from '../../src/renderer/compo
 import { attachPi } from '../../src/renderer/components/PiNative/attach-pi';
 import { openNativePi, pinPiTarget, startNativePi } from '../../src/renderer/components/PiNative/open-pi';
 import { useStore } from '../../src/renderer/store';
+import * as browser from '../../src/renderer/utils/open-in-browser';
 import { piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import { killSurfacePty } from '../../src/renderer/store/pty-teardown';
 import { isEditableTarget } from '../../src/renderer/hooks/shortcut-target';
@@ -122,6 +123,33 @@ describe('native Pi surface', () => {
       expect(container.querySelector<HTMLElement>('.pi-native')?.style.fontFamily).toContain('Menlo');
       expect(container.querySelector('.pi-native__target')?.textContent).toBe('macOS · /fixture');
     } finally { useStore.setState({ terminalPrefs: prefs }); }
+  });
+  it('uses compact app menus for footer paths, but keeps terminal typography in pickers', async () => {
+    const { terminalPrefs, sidebarPrefs } = useStore.getState();
+    useStore.setState({ terminalPrefs: { ...terminalPrefs, fontSize: 20 }, sidebarPrefs: { ...sidebarPrefs, textScale: 120 } });
+    const initial = snapshot();
+    initial.target = { host: 'wsl', distro: 'Ubuntu', cwd: '/home/me/my project' };
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    const nativeFileLink = vi.fn(async () => ({ kind: 'revealed' }));
+    Object.assign(window.wmux, { explorer: { nativeFileLink } });
+    try {
+      await mount();
+      const folder = container.querySelector<HTMLButtonElement>('.pi-native__target > button')!;
+      expect(folder.textContent).toBe('/home/me/my project');
+      await act(async () => folder.previousElementSibling!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      expect(nativeFileLink).not.toHaveBeenCalled();
+      await act(async () => folder.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      const menu = document.querySelector<HTMLElement>('.pi-native__popup[role="menu"]')!;
+      expect(menu.style.fontSize).toBe('15px');
+      expect(menu.style.fontFamily).toBe('var(--ui-font)');
+      await click('Copy path');
+      expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('/home/me/my project');
+      expect(nativeFileLink).not.toHaveBeenCalled();
+      await act(async () => folder.click());
+      expect(nativeFileLink).toHaveBeenCalledExactlyOnceWith('surf-pi', 'pi', expect.objectContaining({ generation: 'g', conversation: 'g' }), '', 'open-root');
+      await click('Models');
+      expect(document.querySelector<HTMLElement>('.pi-native__popup[role="dialog"]')?.style.fontSize).toBe('20px');
+    } finally { useStore.setState({ terminalPrefs, sidebarPrefs }); }
   });
   it('accepts Cmd+Enter in the composer and editor dialog without intercepting native copy', async () => {
     const initial = snapshot();
@@ -434,6 +462,54 @@ describe('native Pi surface', () => {
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'AAAA' })).toBe('data:image/png;base64,AAAA');
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'bad<script>' })).toBeUndefined();
   });
+  it('routes web links with modifier inversion and keeps link menus separate from message menus', async () => {
+    const open = vi.spyOn(browser, 'openInWmuxBrowser').mockImplementation(() => {});
+    try {
+      await mount();
+      const link = container.querySelector('a')!;
+      for (const modifiers of [{}, { ctrlKey: true }, { metaKey: true }]) {
+        await act(async () => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...modifiers })));
+        expect(open).toHaveBeenLastCalledWith('https://example.com', { invert: Object.keys(modifiers).length > 0 });
+      }
+      await act(async () => link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+      expect(document.querySelector('[data-menu-open]')).toBeNull();
+      expect(document.querySelector('.pi-native__link-target')?.textContent).toBe(link.title);
+      await click('Copy link address');
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://example.com');
+    } finally { open.mockRestore(); }
+  });
+  it('copies full project paths, sends only relative paths, and discards a late preview after conversation reset', async () => {
+    const initial = snapshot();
+    initial.target = { host: 'windows', cwd: 'C:\\repo' };
+    initial.projection.entries[0].message.content = '[doc](docs/a%20b.md)';
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    const nativeFileLink = vi.fn().mockResolvedValueOnce({ kind: 'markdown', content: '**Preview** [web](https://example.com)' });
+    Object.assign(window.wmux, { explorer: { nativeFileLink } });
+    await mount();
+    const link = container.querySelector('a')!;
+    const menu = () => act(async () => link.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true })));
+    await menu(); await click('Copy file path');
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('C:\\repo\\docs\\a b.md');
+    expect(nativeFileLink).not.toHaveBeenCalled();
+    await act(async () => link.click());
+    expect(nativeFileLink).toHaveBeenCalledWith('surf-pi', 'pi', expect.objectContaining({ generation: 'g', conversation: 'g' }), 'docs/a b.md', 'open');
+    expect(container.querySelector('dialog[open] strong')?.textContent).toBe('Preview');
+    const open = vi.spyOn(browser, 'openInWmuxBrowser').mockImplementation(() => {});
+    try {
+      await act(async () => container.querySelector<HTMLAnchorElement>('dialog a')!.click());
+      expect(open).toHaveBeenCalledOnce();
+      expect(container.querySelector('dialog')).toBeNull();
+    } finally { open.mockRestore(); }
+    nativeFileLink.mockResolvedValueOnce({ kind: 'revealed' });
+    await menu(); await click('Reveal in File Explorer');
+    expect(nativeFileLink).toHaveBeenLastCalledWith('surf-pi', 'pi', expect.anything(), 'docs/a b.md', 'reveal');
+    let resolve!: (value: unknown) => void;
+    nativeFileLink.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await act(async () => link.click());
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
+    await act(async () => resolve({ kind: 'text', content: 'stale' }));
+    expect(container.querySelector('dialog')).toBeNull();
+  });
   it('shows long replies in full while streaming and after completion but still folds tool output', async () => {
     const initial = snapshot();
     const content = 'Long answer. '.repeat(2500) + '**Conclusion**';
@@ -582,7 +658,7 @@ describe('native Pi surface', () => {
   it('keeps collapsed thinking in source order without splitting adjacent Markdown or copying reasoning', async () => {
     const initial = snapshot();
     initial.projection.entries[0].message.content = [
-      { type: 'thinking', thinking: 'first thought' },
+      { type: 'thinking', thinking: '**first thought**' },
       { type: 'text', text: '```ts' }, { type: 'text', text: 'const x = 1;\n```' },
       { type: 'thinking', thinking: 'second thought' },
       { type: 'image', mimeType: 'image/png', data: 'AAAA' },
@@ -596,6 +672,10 @@ describe('native Pi surface', () => {
     expect(entry.children[1].querySelector('code')?.textContent?.trim()).toBe('const x = 1;');
     expect(entry.children[3].querySelector('img')).not.toBeNull();
     expect(entry.children[4].querySelector('strong')?.textContent).toBe('Conclusion');
+    const thinking = entry.querySelector('details')!;
+    expect(thinking.querySelector('.pi-native__markdown')).toBeNull();
+    await act(async () => { thinking.open = true; thinking.dispatchEvent(new Event('toggle')); });
+    expect(thinking.querySelector('strong')?.textContent).toBe('first thought');
     await click('Copy Markdown');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('```ts\nconst x = 1;\n```\n**Conclusion**');
   });
@@ -999,6 +1079,7 @@ describe('native Pi surface', () => {
     await mount(); const entry = container.querySelector<HTMLElement>('[data-entry]')!;
     const range = document.createRange(); range.selectNodeContents(entry.querySelector('strong')!); window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(range);
     await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true })));
+    expect(entry.dataset.menuOpen).toBe('true');
     window.getSelection()!.removeAllRanges();
     await act(async () => button('Copy selection').click()); expect(navigator.clipboard.writeText).toHaveBeenCalledWith('original'); expect(document.activeElement).toBe(entry);
     await act(async () => entry.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true })));
@@ -1006,6 +1087,7 @@ describe('native Pi surface', () => {
     expect(document.activeElement).toBe(button('Copy text'));
     await act(async () => button('Copy text').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
     expect(document.querySelector('[role="menu"]')).toBeNull(); expect(document.activeElement).toBe(entry);
+    expect(entry.hasAttribute('data-menu-open')).toBe(false);
   });
   it('fits one to ten lines automatically, still respecting the available pane height', async () => {
     await mount();

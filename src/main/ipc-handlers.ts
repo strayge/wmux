@@ -8,6 +8,8 @@ import { popupBrowserContextMenu } from './browser-context-menu-popup';
 import { isSystemBrowserUrl } from '../shared/browser-context-menu';
 import * as path from 'path';
 import { promises as fsp } from 'fs';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { BROWSER_SURFACE_ID_RE, IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, AgentId, type InsertionResult, type ExplorerListError } from '../shared/types';
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
@@ -19,7 +21,7 @@ import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
 import { NativeRpcRejection, type NativeOwner } from './native-host';
 import { modelSettingsKeys, nativeModelSettings } from './native-model-preferences';
 import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
-import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart } from '../shared/native-agent';
+import type { NativeAgent, NativeBranchRequest, NativeContext, NativeFileLinkAction, NativeStart } from '../shared/native-agent';
 import type { CodexStartOptions } from '../shared/codex-native-state';
 import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
@@ -86,6 +88,7 @@ import {
   sshRunners,
 } from './ssh-access';
 import { resolveTerminalFileLink } from './terminal-file-link';
+import { nativeFileLink } from './native-file-link';
 import { getExplorerRoot, forgetExplorerRoot, reportExplorerCwd } from './explorer-roots';
 import { parseOsc7Cwd } from '../shared/osc7';
 import * as os from 'os';
@@ -444,6 +447,18 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
       nativeOwner(e, id, true);
     }, destination);
   });
+  ipcMain.handle(IPC_CHANNELS.NATIVE_FILE_LINK, (e, id: string, provider: NativeAgent, context: NativeContext, relPath: string, action: NativeFileLinkAction) =>
+    nativeFileLink(provider, context, relPath, action, {
+      snapshot: () => nativeHost(provider).liveIdentity(id, nativeOwner(e, id, true)),
+      reveal: abs => shell.showItemInFolder(abs),
+      openFolder: async abs => {
+        if (process.platform === 'darwin') {
+          // Select app bundles instead of asking Finder to open the application.
+          if (path.extname(abs).toLowerCase() === '.app') shell.showItemInFolder(abs);
+          else await promisify(execFile)('/usr/bin/open', ['-a', '/System/Library/CoreServices/Finder.app', abs]);
+        } else if (await shell.openPath(path.join(abs, path.sep))) throw new Error('Cannot open native folder');
+      },
+    }));
   ipcMain.handle(IPC_CHANNELS.NATIVE_COMMANDS, (e, provider, id, context) =>
     nativeHost(provider).commands(id, nativeOwner(e, id, true), context));
   ipcMain.handle(IPC_CHANNELS.NATIVE_COMMAND, (e, provider, id, context, text) =>

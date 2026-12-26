@@ -26,6 +26,19 @@ describe('native Pi Markdown', () => {
       expect(highlight).not.toHaveBeenCalled();
     } finally { highlight.mockRestore(); }
   });
+  it.each([true, false])('keeps in-project destinations inert until activated (highlight=%s)', highlight => {
+    const el = document.createElement('div');
+    const paths = ['C:/repo/src/a.ts:42', 'C:\\repo\\src\\a.ts', '/C:/repo/src/a.ts', 'file:///C:/repo/src/a.ts', './src/a.ts#L42'];
+    el.innerHTML = renderPiMarkdown(paths.map(path => `[file](${path})`).join(' ') + ' [doc](README.md:12:3) [web](https://example.com:9999)', highlight, 'C:\\repo');
+    const links = [...el.querySelectorAll<HTMLAnchorElement>('a[data-native-path]')];
+    expect(links.map(a => a.dataset.nativePath)).toEqual([...paths.map(() => 'src/a.ts'), 'README.md']);
+    expect(links[0].title).toBe('C:\\repo\\src\\a.ts');
+    expect(el.querySelectorAll('a[href]')).toHaveLength(1);
+    expect(el.querySelector('a[href]')?.getAttribute('href')).toBe('https://example.com:9999');
+    el.innerHTML = renderPiMarkdown('[in](/work/a%20b.md:4) [outside](/workshop/name) [escape](%2e%2e/a) [UNC](//host/path) [remote](file://host/a) [bad](javascript:alert(1)) <a data-native-path="fake">bad</a>', highlight, '/work');
+    expect(el.querySelectorAll('a[data-native-path],a[href]')).toHaveLength(1);
+    expect(el.querySelector('a')?.title).toBe('/work/a b.md');
+  });
   it('uses actual grammar tokens and standard aliases without code headers', () => {
     for (const language of ['typescript', 'ts', 'javascript', 'js']) {
       const el = render(fence(language, 'function greet(name) { return "hello"; } // note'));

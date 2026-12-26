@@ -2,10 +2,12 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '../../store';
+import { sidebarTextScale } from '../../store/settings-slice';
 export default function PiPopup({ anchor, above = false, close, children, role = 'menu', label }: { anchor: { x: number; y: number; owner: HTMLElement }; above?: boolean; close: () => void; children: ReactNode; role?: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  const fontFamily = useStore(s => s.terminalPrefs.fontFamily);
-  const fontSize = useStore(s => s.terminalPrefs.fontSize);
+  const contextMenu = role === 'menu';
+  const fontFamily = useStore(s => contextMenu ? 'var(--ui-font)' : s.terminalPrefs.fontFamily);
+  const fontSize = useStore(s => contextMenu ? 12.5 * sidebarTextScale(s.sidebarPrefs.textScale) : s.terminalPrefs.fontSize);
   useLayoutEffect(() => {
     const el = ref.current!;
     const position = () => {
@@ -27,7 +29,7 @@ export default function PiPopup({ anchor, above = false, close, children, role =
     window.addEventListener('resize', close);
     return () => { observer?.disconnect(); document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('scroll', scroll, true); window.removeEventListener('scroll', scroll); window.removeEventListener('resize', close); };
   }, [anchor, above, close]);
-  return createPortal(<div ref={ref} className="pi-native pi-native__popup" style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} role={role} aria-label={label} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }} onClick={e => e.stopPropagation()} onKeyDown={e => {
+  return createPortal(<div ref={ref} data-browser-cover className="pi-native pi-native__popup" style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} role={role} aria-label={label} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }} onClick={e => e.stopPropagation()} onKeyDown={e => {
     e.stopPropagation();
     if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
     if (e.key === 'Escape' || e.key === 'Tab') { if (e.key === 'Escape') e.preventDefault(); close(); anchor.owner.focus({ preventScroll: true }); }

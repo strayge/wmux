@@ -10,14 +10,26 @@ import powershell from 'highlight.js/lib/languages/powershell';
 import css from 'highlight.js/lib/languages/css';
 import xml from 'highlight.js/lib/languages/xml';
 import sql from 'highlight.js/lib/languages/sql';
-import { renderMarkdown, sanitizeMarkdownHtml, taskListExtension } from '../Markdown/markdown-utils';
+import { sanitizeMarkdownHtml, taskListExtension } from '../Markdown/markdown-utils';
 import { isHttpUrl } from '../../utils/open-link';
 
 for (const [name, grammar] of Object.entries({ typescript, javascript, json, bash, python, powershell, css, xml, sql })) {
   hljs.registerLanguage(name, grammar);
 }
+const plain = new Marked({ gfm: true, breaks: true });
 const md = new Marked({ gfm: true, breaks: true });
-md.use(taskListExtension, { renderer: {
+for (const parser of [plain, md]) parser.use(taskListExtension, {
+  walkTokens(token) {
+    if (token.type !== 'link') return;
+    // Encode drive colons before DOMPurify (which correctly rejects unknown protocols).
+    // These destinations become inert relative paths, never navigable file URLs.
+    if (!isHttpUrl(token.href)) {
+      token.href = token.href.replace(/^file:\/\/\/(?!\/)/i, '/').replace(/^\/?([a-z]):(?=[\\/])/i, '$1%3A')
+        .replace(/(:\d+){1,2}(?=[?#]|$)/, '');
+    }
+  },
+});
+md.use({ renderer: {
   code({ text, lang }) {
     const language = lang?.trim().split(/\s+/)[0].toLowerCase();
     if (!language || text.length > 32_000 || !hljs.getLanguage(language)) return false;
@@ -29,11 +41,27 @@ md.use(taskListExtension, { renderer: {
   },
 } });
 
+/** Display only. Main independently resolves the relative path under the live agent's root on click. */
+function projectLink(href: string, cwd: string) {
+  let path: string;
+  try { path = decodeURIComponent(href.split(/[?#]/, 1)[0]).replaceAll('\\', '/'); } catch { return; }
+  if (!path || path.startsWith('//') || /[\p{Cc}]/u.test(path)) return;
+  const windows = /^[a-z]:[\\/]/i.test(cwd);
+  const root = cwd.replaceAll('\\', '/').replace(/\/+$/, '') + '/';
+  if (windows ? path.toLowerCase().startsWith(root.toLowerCase()) : path.startsWith(root)) path = path.slice(root.length);
+  if (path.startsWith('/') || path.includes(':')) return;
+  const parts = path.split('/').filter(part => part && part !== '.');
+  if (!parts.length || parts.includes('..')) return;
+  const relative = parts.join('/');
+  const full = root + relative;
+  return { relative, full: windows ? full.replaceAll('/', '\\') : full };
+}
+
 /** Highlight only bounded, completed prose, then apply the same security boundary to every path. */
-export function renderPiMarkdown(text: string, highlight = true): string {
+export function renderPiMarkdown(text: string, highlight = true, cwd?: string): string {
   const template = document.createElement('template');
-  template.innerHTML = highlight && text.length <= 128_000
-    ? sanitizeMarkdownHtml(md.parse(text) as string) : renderMarkdown(text);
+  const parser = highlight && text.length <= 128_000 ? md : plain;
+  template.innerHTML = sanitizeMarkdownHtml(parser.parse(text) as string);
   // RPC images have a separate restricted path. Never fetch Markdown/local images.
   template.content.querySelectorAll('img,svg,video,audio,source,iframe,object').forEach(el => el.remove());
   template.content.querySelectorAll('*').forEach(el => {
@@ -41,8 +69,19 @@ export function renderPiMarkdown(text: string, highlight = true): string {
   });
   template.content.querySelectorAll('a').forEach(el => {
     const href = el.getAttribute('href');
-    if (isHttpUrl(href)) el.setAttribute('title', href!);
-    else { el.removeAttribute('href'); el.removeAttribute('title'); }
+    el.removeAttribute('data-native-path');
+    if (isHttpUrl(href)) el.setAttribute('title', href);
+    else {
+      el.removeAttribute('href'); el.removeAttribute('title');
+      const file = cwd && projectLink(href ?? '', cwd);
+      if (file) {
+        el.dataset.nativePath = file.relative;
+        el.title = file.full;
+        el.tabIndex = 0;
+        el.setAttribute('role', 'link');
+      }
+    }
+    el.removeAttribute('download');
     el.removeAttribute('ping');
     el.removeAttribute('target');
   });

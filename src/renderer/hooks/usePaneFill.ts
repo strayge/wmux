@@ -112,6 +112,11 @@ export function usePaneFill(): void {
         // colour to be the visible surface, only to be a consistent one to
         // tint, which it is whether or not a custom layer covers it.
         const rgb = parseHexColor(bg);
+        // Native agents use UI foregrounds. Avoid dark-on-dark or light-on-light
+        // text when the terminal and the application use opposite palettes.
+        const lightFill = rgb && (rgb[0] * .299 + rgb[1] * .587 + rgb[2] * .114) >= 140;
+        if (rgb && lightFill !== (root.dataset.uiTheme === 'light')) root.style.setProperty('--wmux-native-fill', 'var(--ui-bg-1)');
+        else root.style.removeProperty('--wmux-native-fill');
         const accent = accentRgb();
         if (rgb && accent) {
           const mix = rgb.map((c, i) =>

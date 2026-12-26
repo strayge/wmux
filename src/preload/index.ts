@@ -10,7 +10,7 @@ import { IPC_CHANNELS, type InsertionResult, type NotificationSoundPickResult, t
 import type { AgentPreferences, IntegrationFeature, IntegrationTarget, ProgramState } from '../shared/agent-integrations';
 import { createIdDispatcher } from '../shared/id-dispatcher';
 import type { CodexBridge, CodexBatch } from '../shared/codex-native-state';
-import type { NativeActions, NativeAgent } from '../shared/native-agent';
+import type { NativeActions, NativeAgent, NativeContext, NativeFileLinkAction, NativeFileLinkResult } from '../shared/native-agent';
 import type { PiNativeBridge, PiNativeBatch } from '../shared/pi-native-state';
 import type { BrowserViewApi, BrowserViewEvent } from '../shared/browser-view';
 import type { BrowserMenuAction, BrowserMenuItem } from '../shared/browser-context-menu';
@@ -609,6 +609,8 @@ contextBridge.exposeInMainWorld('wmux', {
     // The renderer sends a surfaceId and a RELATIVE path — never an absolute
     // one. Main derives the root itself; a renderer-supplied root would not be
     // a jail, since a compromised renderer would simply pass 'C:\\'.
+    nativeFileLink: (surfaceId: string, provider: NativeAgent, context: NativeContext, relPath: string, action: NativeFileLinkAction): Promise<NativeFileLinkResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.NATIVE_FILE_LINK, surfaceId, provider, context, relPath, action),
     listDir: (surfaceId: string, relPath: string, opts?: { showHidden?: boolean }) =>
       ipcRenderer.invoke(IPC_CHANNELS.EXPLORER_LIST_DIR, surfaceId, relPath, opts),
     // Shell actions on a listed entry. Not the `markdown.*` pair: those are

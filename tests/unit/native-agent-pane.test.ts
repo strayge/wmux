@@ -83,6 +83,20 @@ describe('shared native conversation pane', () => {
     expect(bridge.stop).not.toHaveBeenCalled(); expect(pi.stop).not.toHaveBeenCalled();
   });
 
+  it('uses the Codex thread identity to open the footer folder and copies only its path', async () => {
+    const nativeFileLink = vi.fn(async () => ({ kind: 'revealed' }));
+    Object.assign(window.wmux, { explorer: { nativeFileLink } });
+    await mount();
+    const folder = container.querySelector<HTMLButtonElement>('.pi-native__target > button')!;
+    expect(folder.textContent).toBe('/fixture');
+    await act(async () => folder.click());
+    expect(nativeFileLink).toHaveBeenCalledExactlyOnceWith(id, 'codex', expect.objectContaining({ generation: 'generation', conversation: 'thread' }), '', 'open-root');
+    await act(async () => folder.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true, cancelable: true })));
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click());
+    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith('/fixture');
+    expect(nativeFileLink).toHaveBeenCalledOnce();
+  });
+
   describe('Resume conversation', () => {
     const workspaceId = 'ws-test' as WorkspaceId, paneId = 'pane-test' as PaneId;
     const row = { id: 'existing', title: 'Recent work', cwd: '/other', updatedAt: 30 };

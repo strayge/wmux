@@ -96,7 +96,7 @@ export function launchDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends NativeRuntime<S, E>, D extends NativeHostDeps<E>> {
+export abstract class NativeHost<S extends NativeSnapshot<{ conversation?: string; threadId?: string }>, E, R extends NativeRuntime<S, E>, D extends NativeHostDeps<E>> {
   protected abstract parser(r: R): NativeJsonl;
   protected abstract parseRoot(line: string): NativeLinuxRoot | undefined;
   protected abstract phase(r: R): void;
@@ -118,6 +118,13 @@ export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends
     const r = this.records.get(id);
     if (!r || r.owner.windowId !== owner.windowId || r.owner.webContentsId !== owner.webContentsId) throw new Error(`Unauthorized native ${this.provider} owner`);
     return r;
+  }
+  /** Repeated file authorization must not clone the transcript and its embedded images. */
+  liveIdentity(id: string, owner: NativeOwner) {
+    const r = this.owned(id, owner);
+    if (!r.child || !this.currentLive(r) || this.quitting) return;
+    const { generation, phase, projection: { conversation, threadId } } = r.snapshot;
+    return { generation, phase, target: r.target, projection: { conversation, threadId } };
   }
   /** The renderer can mount before an explicit launch, or restore an unused tab. */
   attachIfPresent(id: string, owner: NativeOwner): S | undefined {

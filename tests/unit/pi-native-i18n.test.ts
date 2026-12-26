@@ -68,7 +68,7 @@ describe('Native Pi application-owned translations', () => {
     await click(`[aria-label="${localized('pi.selectThinking')}"]`);
     expect(button(localized('pi.thinking.high'))).toBeDefined();
     expect(button('future-level')).toBeDefined();
-    await act(async () => button(localized('pi.thinking.high')).click());
+    await click('[role="option"][aria-selected="true"]');
     expect(bridge.setThinking).toHaveBeenCalledWith(id, 'high', expect.objectContaining({ generation: 'g', conversation: 'g' }));
     await click(`[aria-label="${localized('pi.selectModel')}"]`);
     expect(find('input[type="search"]').getAttribute('placeholder')).toBe(localized('pi.filterModels'));

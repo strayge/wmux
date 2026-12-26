@@ -5,6 +5,7 @@ import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest,
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
+import { NativeTargetPath } from '../NativeAgent/NativeLinks';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
@@ -168,8 +169,6 @@ function Controls(props: CodexControlProps) {
     void mutate(action);
     if (owner.isConnected && visible) owner.focus({ preventScroll: true });
   };
-  const target = snapshot.target;
-  const targetText = target ? `${target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : target.host === 'darwin' ? 'macOS' : 'Windows'} · ${target.cwd}` : t('codex.targetResolving');
   const status = snapshot.phase === 'live' ? p.requests.some(blocksCodexTurn) ? t('codex.waiting') : p.turnId ? t('codex.working') : t('codex.phase.live') : t(`codex.phase.${snapshot.phase}`);
   const threadOptions = threads.filter(thread => `${thread.title} ${thread.id}`.toLowerCase().includes(filter.trim().toLowerCase()));
   const currentModel = models.find(model => model.id === p.model);
@@ -178,9 +177,9 @@ function Controls(props: CodexControlProps) {
   const contextLabel = percent !== undefined && usage ? t('codex.contextUsage').replace('{used}', usage.tokens.toLocaleString()).replace('{total}', usage.contextWindow!.toLocaleString()).replace('{percent}', percent.toFixed(1)) : usage && numeric(usage.tokens) ? t('codex.tokens').replace('{count}', usage.tokens.toLocaleString()) : '';
   return <div className="codex-native__controls" hidden={!visible} inert={!visible}>
     <div className="pi-native__controls">
-      <span className="pi-native__target" title={targetText}>{targetText}</span>
-      <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')} ⌃</button>
-      <button type="button" className="codex-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')} ⌃</button>
+      <NativeTargetPath target={snapshot.target} live={snapshot.phase === 'live'} resolving={t('codex.targetResolving')} />
+      <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')}</button>
+      <button type="button" className="codex-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')}</button>
       {snapshot.phase === 'live' && p.turnId && <button type="button" disabled={!visible || pending} onClick={() => { props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true); }}>{t('codex.stop')}</button>}
       <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending || props.blockSwitch} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
     </div>
