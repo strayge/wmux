@@ -75,11 +75,12 @@ function placeCaret(node: ChildNode, after: boolean) {
   const index = [...parent.childNodes].indexOf(node);
   getSelection()?.collapse(parent, after ? index + 1 : index);
 }
-function caretOffset(el: HTMLDivElement) {
+function caretOffset(el: HTMLDivElement, point?: Range) {
   const selection = getSelection();
   const before = document.createRange();
   before.selectNodeContents(el);
-  if (selection?.focusNode && el.contains(selection.focusNode)) before.setEnd(selection.focusNode, selection.focusOffset);
+  if (point) before.setEnd(point.startContainer, point.startOffset);
+  else if (selection?.focusNode && el.contains(selection.focusNode)) before.setEnd(selection.focusNode, selection.focusOffset);
   return prose(before.cloneContents()).length;
 }
 /** Replacing the leading token must not steal a selection or an edit in its middle. */
@@ -158,7 +159,9 @@ export default function NativeComposer({ presentation, editor, label, active, re
     }
     if (!screenshots) return;
     if (rendered.current !== screenshots) {
-      const caret = active && el === document.activeElement ? Math.min(caretOffset(el), draft.length) : undefined;
+      if (active && typeof focus === 'number') el.focus();
+      const caret = active && el === document.activeElement
+        ? Math.min(typeof focus === 'number' ? focus : caretOffset(el), draft.length) : undefined;
       const nodes: Node[] = [];
       let start = 0;
       for (const { file, offset } of screenshots) {
@@ -200,8 +203,11 @@ export default function NativeComposer({ presentation, editor, label, active, re
     refresh();
   };
 
-  const attach = (el: Editor, images: File[], drop?: React.DragEvent<Editor>) => {
-    if (!active || !images.length) return;
+  const attach = (el: Editor, incoming: File[], drop?: React.DragEvent<Editor>) => {
+    if (!active || !incoming.length) return;
+    // Only an explicit drop may put local paths into the prompt, never a clipboard paste.
+    const items = incoming.map(file => drop && !isImage(file) ? window.wmux.shell.getPathForFile(file) : file);
+    const images = items.filter(item => typeof item !== 'string');
     const selection = getSelection();
     // A live document range can also move the textarea's selection in Chromium.
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
@@ -221,22 +227,46 @@ export default function NativeComposer({ presentation, editor, label, active, re
     const chips = el.querySelectorAll('.native-screenshot');
     const kept = (presentation.screenshots ?? []).filter((_, i) => range.collapsed || !chips[i] || !range.intersectsNode(chips[i]));
     const files = [...kept.map(s => s.file), ...images];
-    if (images.some(file => !file.size || !isImage(file))) {
+    if (items.includes('')) {
+      presentation.promptNotice = { key: 'markdown.error.noPath' };
+    } else if (images.some(file => !file.size || !isImage(file))) {
       presentation.promptNotice = { key: 'native.screenshotInvalid' };
     } else if (files.length > MAX_SCREENSHOTS || files.reduce((sum, file) => sum + file.size, 0) > MAX_SCREENSHOT_BYTES) {
       presentation.promptNotice = { key: 'native.screenshotLimit' };
     } else {
       presentation.promptNotice = '';
-      focusAfter.current = images.at(-1);
+      const offset = el instanceof HTMLTextAreaElement
+        ? (drop ? (point?.offsetNode === el ? point.offset : el.selectionEnd) : el.selectionStart)
+        : images.length === items.length ? 0 : caretOffset(el, range);
+      const parts = items.map((item, i) => {
+        if (typeof item !== 'string') return item;
+        // A root-level POSIX path would otherwise look like a slash command.
+        const path = /\s|^\/[^/]+$/.test(item) ? `"${item}"` : item;
+        const left = i > 0 || /\S/.test(draft.charAt(offset - 1));
+        const right = i === items.length - 1 && /\S/.test(draft.charAt(offset));
+        return (left ? ' ' : '') + path + (right ? ' ' : '');
+      });
+      const last = parts.at(-1)!;
       if (el instanceof HTMLTextAreaElement) {
-        const offset = drop ? (point?.offsetNode === el ? point.offset : el.selectionEnd) : el.selectionStart;
-        presentation.draft = drop ? el.value : el.value.slice(0, offset) + el.value.slice(el.selectionEnd);
-        presentation.screenshots = images.map(file => ({ file, offset }));
+        let text = el.value.slice(0, offset);
+        const inserted: Screenshots = [];
+        for (const part of parts) {
+          if (typeof part === 'string') text += part;
+          else inserted.push({ file: part, offset: text.length });
+        }
+        presentation.draft = text + el.value.slice(drop ? offset : el.selectionEnd);
+        presentation.screenshots = inserted.length ? inserted : undefined;
+        focusAfter.current = typeof last === 'string' ? text.length : last;
       } else {
         const fragment = document.createDocumentFragment();
-        fragment.append(...images.map(chip));
+        fragment.append(...parts.map(part => typeof part === 'string' ? part : chip(part)));
+        const end = fragment.lastChild!;
         range.deleteContents();
         range.insertNode(fragment);
+        if (typeof last === 'string') {
+          el.focus();
+          placeCaret(end, true);
+        } else focusAfter.current = last;
         readEditor(el);
         return;
       }

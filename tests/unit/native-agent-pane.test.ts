@@ -171,7 +171,8 @@ describe('shared native conversation pane', () => {
     expect(pi.dialog).not.toHaveBeenCalled(); expect(pi.answerQuestions).not.toHaveBeenCalled();
   });
 
-  describe('native image attachments', () => {
+  describe('native file drops and image attachments', () => {
+    const getPathForFile = vi.fn((_file: File) => '');
     const shot = (bytes = 'PNG') => new File([bytes], 'image.png', { type: 'image/png' });
     const paste = (...items: (File | string)[]) => {
       const event = new Event('paste', { bubbles: true, cancelable: true });
@@ -188,6 +189,8 @@ describe('shared native conversation pane', () => {
     };
     const chips = () => [...container.querySelectorAll<HTMLButtonElement>('.native-screenshot button:first-child')];
     beforeEach(() => {
+      getPathForFile.mockReset();
+      Object.assign(window.wmux, { shell: { getPathForFile } });
       vi.stubGlobal('URL', class extends URL {
         static createObjectURL = vi.fn(() => 'blob:preview');
         static revokeObjectURL = vi.fn();
@@ -243,12 +246,63 @@ describe('shared native conversation pane', () => {
       } finally { Reflect.deleteProperty(document, 'caretPositionFromPoint'); }
     });
 
-    it('refuses mixed unsupported file drops as a whole without replacing the draft', async () => {
+    it('inserts quoted local paths into the Pi draft without replacing a selection or attaching file bytes', async () => {
+      const piId = 'surf-shared-pi' as SurfaceId;
+      await act(async () => root.render(React.createElement(NativePane, { surface: { id: piId, type: 'pi' } })));
+      await draft('Read these');
+      const textarea = editor() as HTMLTextAreaElement;
+      textarea.setSelectionRange(0, 4);
+      getPathForFile.mockReturnValueOnce('C:\\repo\\a.ts').mockReturnValueOnce('C:\\my notes.txt');
+      act(() => drop(new File([], 'a.ts'), new File(['private'], 'my notes.txt')));
+      const text = 'Read C:\\repo\\a.ts "C:\\my notes.txt" these';
+      expect(textarea.value).toBe(text);
+      expect(textarea.selectionStart).toBe(text.indexOf(' these'));
+      expect(document.activeElement).toBe(textarea);
+      expect(pi.prompt).not.toHaveBeenCalled();
+      await act(async () => { enter(); });
+      expect(pi.prompt).toHaveBeenCalledExactlyOnceWith(piId, text);
+    });
+
+    it('sends a root-level POSIX path as text rather than a slash command', async () => {
+      await mount();
+      getPathForFile.mockReturnValueOnce('/README.md');
+      act(() => drop(new File([], 'README.md')));
+      await act(async () => { enter(); });
+      expect(bridge.command).not.toHaveBeenCalled();
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', '"/README.md"', undefined);
+    });
+
+    it('never resolves a pasted file to a local path', async () => {
+      await mount(); await draft('keep');
+      act(() => { paste(new File(['private'], 'notes.txt')); });
+      expect(getPathForFile).not.toHaveBeenCalled();
+      expect((editor() as HTMLTextAreaElement).value).toBe('keep');
+      expect(container.textContent).toContain('WebP');
+    });
+
+    it('keeps mixed drops in order and inserts paths around existing chips as plain text', async () => {
+      await mount();
+      getPathForFile.mockImplementation(file => `/repo/${file.name}`);
+      act(() => drop(new File([], 'a.ts'), shot('P'), new File([], 'b.ts')));
+      expect(chips()).toHaveLength(1);
+      expect(getPathForFile).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(editor());
+      expect(getSelection()!.focusNode).toBe(editor().lastChild);
+      expect(getSelection()!.focusOffset).toBe(editor().lastChild!.textContent!.length);
+      getSelection()!.collapse(editor().firstChild!, 0);
+      act(() => drop(new File([], '<b>.txt')));
+      expect(editor().querySelector('b')).toBeNull();
+      expect(chips()).toHaveLength(1);
+      await act(async () => { enter(); });
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', '/repo/<b>.txt /repo/a.ts [Image #1] /repo/b.ts', undefined, [new Uint8Array([80])]);
+    });
+
+    it('refuses mixed drops with an unresolved path as a whole without replacing the draft', async () => {
       await mount(); await draft('keep');
       act(() => drop(shot(), new File(['bad'], 'untrusted.svg', { type: 'image/svg+xml' })));
       expect(chips()).toHaveLength(0);
       expect((editor() as HTMLTextAreaElement).value).toBe('keep');
-      expect(container.textContent).toContain('WebP');
+      expect(container.textContent).toContain('No file path provided');
       expect(bridge.prompt).not.toHaveBeenCalled();
     });
 
