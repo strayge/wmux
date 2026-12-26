@@ -233,9 +233,9 @@ function pruneByPrefix(prefix: string, keep: number): void {
       })
       .sort((a, b) => b.savedAt - a.savedAt);
     for (const stale of backups.slice(keep)) {
-      try { fs.unlinkSync(stale.full); } catch {}
+      try { fs.unlinkSync(stale.full); } catch { /* Best-effort pruning; an undeletable backup must not fail the save. */ }
     }
-  } catch {}
+  } catch { /* Best-effort pruning; an unavailable backup listing must not fail the save. */ }
 }
 
 /** Keep only the newest AUTO_BACKUP_KEEP auto-backups so updates don't pile up clutter. */

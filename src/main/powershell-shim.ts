@@ -113,7 +113,6 @@ function runProbe(exe: string, script: string): Promise<ProbeOutcome> {
 /** Dir holding wmux.ps1 — packaged next to cli-bin, kept separate so it can be left off PATH. */
 export function getPsShimPath(): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { app } = require('electron') as typeof import('electron');
     if (app.isPackaged) return path.join(process.resourcesPath, 'cli-bin-ps');
   } catch {

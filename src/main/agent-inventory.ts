@@ -65,7 +65,7 @@ async function readJson(file: string): Promise<Record<string, unknown> | null> {
   const text = await readSmall(file);
   if (text === null) return null;
   try {
-    const value = JSON.parse(text.replace(/^﻿/, ''));
+    const value = JSON.parse(text.replace(/^\uFEFF/, ''));
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
   } catch {
     return null;
@@ -76,7 +76,7 @@ async function readJson(file: string): Promise<Record<string, unknown> | null> {
 export function parseSkillFrontmatter(text: string): { name?: string; description?: string } {
   // String search rather than one regex over the file: a lazy match across
   // the head backtracks on a file with no closing fence.
-  const body = text.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  const body = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   if (!body.startsWith('---\n')) return {};
   const end = body.indexOf('\n---', 3);
   if (end < 0) return {};

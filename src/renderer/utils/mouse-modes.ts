@@ -79,6 +79,7 @@ export function effectiveEncoding(state: MouseModeState): number | null {
  * every occurrence matters for the same reason — enabling and disabling in one
  * write is normal when an application switches modes.
  */
+// eslint-disable-next-line no-control-regex -- DEC private mode sequences begin with a literal ESC byte.
 const DEC_PRIVATE_MODE = /\x1b\[\?([0-9;]*)([hl])/g;
 
 /**

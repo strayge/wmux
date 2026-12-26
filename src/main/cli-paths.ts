@@ -28,7 +28,6 @@ export function getCliPath(): string {
  */
 export function getCliBinPath(): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { app } = require('electron') as typeof import('electron');
     if (app.isPackaged) {
       return path.join(process.resourcesPath, 'cli-bin');

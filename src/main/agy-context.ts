@@ -59,7 +59,6 @@ export function buildAgyHooks(): string {
 
 function getHookScriptSrcPath(): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { app } = require('electron') as typeof import('electron');
     if (app.isPackaged) return path.join(process.resourcesPath, 'agy-plugin', HOOK_SCRIPT);
   } catch { /* not running under Electron */ }

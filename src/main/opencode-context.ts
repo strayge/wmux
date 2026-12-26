@@ -80,7 +80,6 @@ export function ensureOpencodeContext(): void {
 
 function getPluginSrcPath(): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { app } = require('electron') as typeof import('electron');
     if (app.isPackaged) {
       return path.join(process.resourcesPath, 'opencode-plugin', 'wmux.js');

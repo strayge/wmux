@@ -152,7 +152,6 @@ export function attachErrorSink(
 export function installPtyCrashGuard(): boolean {
   if (process.platform !== 'win32') return false;
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const mod = require('node-pty/lib/windowsPtyAgent') as {
       WindowsPtyAgent?: { prototype?: ExitCallbackHost };
     };

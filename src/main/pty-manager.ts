@@ -395,7 +395,6 @@ export function parseShellSpec(spec: string | undefined): { command: string; arg
 
 function getShellIntegrationPath(): string {
   try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { app } = require('electron') as typeof import('electron');
     if (app.isPackaged) {
       return path.join(process.resourcesPath, 'shell-integration');
