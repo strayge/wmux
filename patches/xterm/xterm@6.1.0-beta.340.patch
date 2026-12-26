@@ -1,0 +1,49 @@
+diff --git a/src/common/CircularList.ts b/src/common/CircularList.ts
+index b773391..f6852e5 100644
+--- a/src/common/CircularList.ts
++++ b/src/common/CircularList.ts
+@@ -93,6 +93,11 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
+       for (let i = this._length; i < newLength; i++) {
+         this._array[i] = undefined;
+       }
++    } else if (newLength < this._length) {
++      // Orca: release vacated tail references so shrunk scrollback buffers can be GC'd immediately.
++      for (let i = newLength; i < this._length; i++) {
++        this._array[this._getCyclicIndex(i)] = undefined;
++      }
+     }
+     this._length = newLength;
+   }
+@@ -162,7 +167,10 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
+    * @returns The popped value.
+    */
+   public pop(): T | undefined {
+-    return this._array[this._getCyclicIndex(this._length-- - 1)];
++    const idx = this._getCyclicIndex(this._length-- - 1);
++    const value = this._array[idx];
++    this._array[idx] = undefined;
++    return value;
+   }
+ 
+   /**
+@@ -180,6 +188,9 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
+       for (let i = start; i < this._length - deleteCount; i++) {
+         this._array[this._getCyclicIndex(i)] = this._array[this._getCyclicIndex(i + deleteCount)];
+       }
++      for (let i = Math.max(start, this._length - deleteCount); i < this._length; i++) {
++        this._array[this._getCyclicIndex(i)] = undefined;
++      }
+       this._length -= deleteCount;
+       this.onDeleteEmitter.fire({ index: start, amount: deleteCount });
+     }
+@@ -214,6 +225,10 @@ export class CircularList<T> extends Disposable implements ICircularList<T> {
+     if (count > this._length) {
+       count = this._length;
+     }
++    // Orca: release trimmed scrollback slots immediately (e.g. ED 3 / clear / Cmd+K).
++    for (let i = 0; i < count; i++) {
++      this._array[this._getCyclicIndex(i)] = undefined;
++    }
+     this._startIndex += count;
+     this._length -= count;
+     this.onTrimEmitter.fire(count);

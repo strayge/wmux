@@ -1,0 +1,186 @@
+diff --git a/src/SerializeAddon.ts b/src/SerializeAddon.ts
+index 1bfa6f0..03f068a 100644
+--- a/src/SerializeAddon.ts
++++ b/src/SerializeAddon.ts
+@@ -5,13 +5,29 @@
+  * (EXPERIMENTAL) This Addon is still under development
+  */
+ 
+-import type { IBuffer, IBufferCell, IBufferRange, ITerminalAddon, Terminal } from '@xterm/xterm';
++import type { IBuffer, IBufferCell, IBufferLine, IBufferRange, ITerminalAddon, Terminal } from '@xterm/xterm';
+ import type { IHTMLSerializeOptions, SerializeAddon as ISerializeApi, ISerializeOptions, ISerializeRange } from '@xterm/addon-serialize';
+ import { IColor } from 'common/Types';
+ import { IAttributeData } from 'common/buffer/Types';
+ import { DEFAULT_ANSI_COLORS } from 'browser/Types';
+ import { UnderlineStyle } from 'common/buffer/Constants';
+ 
++// PATCH(orca): a wide glyph whose trailing half fell past the grid cannot be
++// replayed in the last column (it would wrap and shift every row below), so it
++// is serialized as a blank that keeps the row exactly the grid's width.
++function isClippedWideCell(line: IBufferLine, col: number, cols: number, cell: IBufferCell): boolean {
++  return col === cols - 1 && line.length > cols && cell.getWidth() > 1;
++}
++
++// Width 1 with no codepoint (CellData.content layout). A width-0 stand-in would read as a
++// wide glyph's trailer: skipped by _nextCell and treated as content by the wrap check.
++const BLANK_CELL_CONTENT = 1 << 22;
++
++function blankClippedWideCell(cell: IBufferCell): IBufferCell {
++  (cell as IBufferCell & { content: number }).content = BLANK_CELL_CONTENT;
++  return cell;
++}
++
+ function constrain(value: number, low: number, high: number): number {
+   return Math.max(low, Math.min(value, high));
+ }
+@@ -52,11 +68,14 @@ abstract class BaseSerializeHandler {
+         // A line can be longer than cols, so stop at the edge of the grid
+         const endLineColumn = row === range.end.y ? endColumn : Math.min(line.length, this._terminal.cols);
+         for (let col = startLineColumn; col < endLineColumn; col++) {
+-          const c = line.getCell(col, oldCell === cell1 ? cell2 : cell1);
++          let c = line.getCell(col, oldCell === cell1 ? cell2 : cell1);
+           if (!c) {
+             console.warn(`Can't get cell at row=${row}, col=${col}`);
+             continue;
+           }
++          if (isClippedWideCell(line, col, this._terminal.cols, c)) {
++            c = blankClippedWideCell(c);
++          }
+           this._nextCell(c, oldCell, row, col);
+           oldCell = c;
+         }
+@@ -150,12 +169,15 @@ class StringSerializeHandler extends BaseSerializeHandler {
+ 
+   // this is a null cell for reference for checking whether background is empty or not
+   private _backgroundCell: IBufferCell = this._buffer.getNullCell();
++  private _defaultCell: IBufferCell = this._buffer.getNullCell();
+ 
+   private _firstRow: number = 0;
+   private _lastCursorRow: number = 0;
+   private _lastCursorCol: number = 0;
+   private _lastContentCursorRow: number = 0;
+   private _lastContentCursorCol: number = 0;
++  private _lastBackgroundCursorRow: number = -1;
++  private _lastBackgroundCursorCol: number = 0;
+ 
+   protected _beforeSerialize(rows: number, start: number, end: number): void {
+     this._allRows = new Array<string>(rows);
+@@ -173,6 +195,9 @@ class StringSerializeHandler extends BaseSerializeHandler {
+     if (this._nullCellCount > 0 && !equalBg(this._cursorStyle, this._backgroundCell)) {
+       // use clear right to set background.
+       this._currentRow += `\u001b[${this._nullCellCount}X`;
++      // PATCH(orca): the erase paints this row, so _serializeString must not trim it as trailing blank.
++      this._lastBackgroundCursorRow = this._lastCursorRow;
++      this._lastBackgroundCursorCol = this._lastCursorCol;
+     }
+ 
+     let rowSeparator = '';
+@@ -199,7 +224,10 @@ class StringSerializeHandler extends BaseSerializeHandler {
+         this._lastCursorCol = 0;
+       } else {
+         rowSeparator = '';
+-        const thisRowLastChar = currentLine.getCell(currentLineLength - 1, this._thisRowLastChar)!;
++        let thisRowLastChar = currentLine.getCell(currentLineLength - 1, this._thisRowLastChar)!;
++        if (isClippedWideCell(currentLine, currentLineLength - 1, this._terminal.cols, thisRowLastChar)) {
++          thisRowLastChar = blankClippedWideCell(thisRowLastChar);
++        }
+         const thisRowLastSecondChar = currentLine.getCell(currentLineLength - 2, this._thisRowLastSecondChar)!;
+         const nextRowFirstChar = nextLine.getCell(0, this._nextRowFirstChar)!;
+         const isNextRowFirstCharDoubleWidth = nextRowFirstChar.getWidth() > 1;
+@@ -313,7 +341,15 @@ class StringSerializeHandler extends BaseSerializeHandler {
+         }
+         if (flagsChanged) {
+           if (cell.isInverse() !== oldCell.isInverse()) { sgrSeq.push(cell.isInverse() ? 7 : 27); }
+-          if (cell.isBold() !== oldCell.isBold()) { sgrSeq.push(cell.isBold() ? 1 : 22); }
++          // SGR 22 clears both bold and dim, so reset before restoring either flag.
++          const boldChanged = cell.isBold() !== oldCell.isBold();
++          const dimChanged = cell.isDim() !== oldCell.isDim();
++          if (boldChanged || dimChanged) {
++            const clearsIntensity = (boldChanged && !cell.isBold()) || (dimChanged && !cell.isDim());
++            if (clearsIntensity) { sgrSeq.push(22); }
++            if (cell.isBold() && (boldChanged || clearsIntensity)) { sgrSeq.push(1); }
++            if (cell.isDim() && (dimChanged || clearsIntensity)) { sgrSeq.push(2); }
++          }
+           if (!equalUnderline(cell, oldCell)) {
+             const style = cell.getUnderlineStyle();
+             if (style === UnderlineStyle.NONE) {
+@@ -340,7 +376,7 @@ class StringSerializeHandler extends BaseSerializeHandler {
+           if (cell.isBlink() !== oldCell.isBlink()) { sgrSeq.push(cell.isBlink() ? 5 : 25); }
+           if (cell.isInvisible() !== oldCell.isInvisible()) { sgrSeq.push(cell.isInvisible() ? 8 : 28); }
+           if (cell.isItalic() !== oldCell.isItalic()) { sgrSeq.push(cell.isItalic() ? 3 : 23); }
+-          if (cell.isDim() !== oldCell.isDim()) { sgrSeq.push(cell.isDim() ? 2 : 22); }
++          // PATCH(orca): dim handled in the intensity group above.
+           if (cell.isStrikethrough() !== oldCell.isStrikethrough()) { sgrSeq.push(cell.isStrikethrough() ? 9 : 29); }
+         }
+       }
+@@ -359,12 +395,21 @@ class StringSerializeHandler extends BaseSerializeHandler {
+ 
+     // this cell don't have content
+     const isEmptyCell = cell.getChars() === '';
++    const nextLine = isEmptyCell && cell.isInverse() ? this._buffer.getLine(row + 1) : undefined;
++    const nextRowFirstCell = nextLine?.getCell(0, this._nextRowFirstChar);
++    // A pending wide glyph recreates its own final-column padding during replay.
++    const isWideWrapPadding = col === this._terminal.cols - 1 &&
++      nextLine?.isWrapped &&
++      (nextRowFirstCell?.getWidth() ?? 0) > 1 &&
++      !!nextRowFirstCell && attributesEquals(cell, nextRowFirstCell);
++    // Cursor movement cannot reproduce an inverse cell's visible background.
++    const materializeEmptyCell = isEmptyCell && !!cell.isInverse() && !isWideWrapPadding;
+ 
+     const sgrSeq = this._diffStyle(cell, this._cursorStyle);
+ 
+-    // the empty cell style is only assumed to be changed when background changed, because
+-    // foreground is always 0.
+-    const styleChanged = isEmptyCell ? !equalBg(this._cursorStyle, cell) : sgrSeq.length > 0;
++    const styleChanged = isEmptyCell
++      ? materializeEmptyCell ? sgrSeq.length > 0 : !equalBg(this._cursorStyle, cell)
++      : sgrSeq.length > 0;
+ 
+     /**
+      *  handles style change
+@@ -398,7 +443,7 @@ class StringSerializeHandler extends BaseSerializeHandler {
+     /**
+      *  handles actual content
+      */
+-    if (isEmptyCell) {
++    if (isEmptyCell && !materializeEmptyCell) {
+       this._nullCellCount += cell.getWidth();
+     } else {
+       if (this._nullCellCount > 0) {
+@@ -414,7 +459,19 @@ class StringSerializeHandler extends BaseSerializeHandler {
+         this._nullCellCount = 0;
+       }
+ 
+-      this._currentRow += cell.getChars();
++      if (materializeEmptyCell) {
++        const hasDecoration = !!cell.isUnderline() || !!cell.isStrikethrough() || !!cell.isOverline();
++        if (hasDecoration) {
++          this._currentRow += '\u001b[24;29;55m';
++        }
++        this._currentRow += ' '.repeat(cell.getWidth());
++        if (hasDecoration) {
++          const restoreSgrSeq = this._diffStyle(cell, this._defaultCell);
++          this._currentRow += `\u001b[0m\u001b[${restoreSgrSeq.join(';')}m`;
++        }
++      } else {
++        this._currentRow += cell.getChars();
++      }
+ 
+       // update cursor
+       this._lastContentCursorRow = this._lastCursorRow = row;
+@@ -428,6 +485,15 @@ class StringSerializeHandler extends BaseSerializeHandler {
+     // the fixup is only required for data without scrollback
+     // because it will always be placed at last line otherwise
+     if (this._buffer.length - this._firstRow <= this._terminal.rows) {
++      // PATCH(orca): keep trailing background-only rows, unless the cursor is wrap-pending:
++      // relative moves back from those rows cannot re-create that state.
++      if (
++        this._lastBackgroundCursorRow > this._lastContentCursorRow &&
++        this._buffer.cursorX < this._terminal.cols
++      ) {
++        this._lastContentCursorRow = this._lastBackgroundCursorRow;
++        this._lastContentCursorCol = this._lastBackgroundCursorCol;
++      }
+       rowEnd = this._lastContentCursorRow + 1 - this._firstRow;
+       this._lastCursorCol = this._lastContentCursorCol;
+       this._lastCursorRow = this._lastContentCursorRow;

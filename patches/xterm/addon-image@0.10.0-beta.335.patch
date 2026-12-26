@@ -1,0 +1,414 @@
+diff --git a/src/kitty/KittyGraphicsHandler.ts b/src/kitty/KittyGraphicsHandler.ts
+index de889df..a7452ec 100644
+--- a/src/kitty/KittyGraphicsHandler.ts
++++ b/src/kitty/KittyGraphicsHandler.ts
+@@ -7,6 +7,7 @@ import { IDisposable } from '@xterm/xterm';
+ import { IApcHandler, IImageAddonOptions, IResetHandler, ITerminalExt, ImageLayer } from '../Types';
+ import { ImageRenderer } from '../ImageRenderer';
+ import { CELL_SIZE_DEFAULT } from '../ImageStorage';
++import { imageType } from '../IIPMetrics';
+ import { KittyImageStorage } from './KittyImageStorage';
+ import Base64Decoder, { type DecodeStatus } from 'xterm-wasm-parts/lib/base64/Base64Decoder.wasm';
+ import {
+@@ -74,7 +75,8 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     private readonly _coreTerminal: ITerminalExt
+   ) {
+     // Convert decoded size limit -> max encoded bytes.
+-    this._maxEncodedBytes = Math.ceil(this._opts.kittySizeLimit * 4 / 3);
++    // Leave space for decoder state and WASM page rounding even with a small storage limit.
++    this._maxEncodedBytes = Math.min(Math.ceil(this._opts.kittySizeLimit / 3) * 4, this._opts.storageLimit * 1000000 - 131072);
+     // ensure we preallocate more than configured limit while using 4mb initial size.
+     this._initialEncodedBytes = Math.min(Constants.DECODER_INITIAL_DATA, this._maxEncodedBytes);
+   }
+@@ -199,12 +201,29 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     if (pending?.decoder && !this._activeDecoder) {
+       this._activeDecoder = pending.decoder;
+     }
+-    if (!this._activeDecoder) {
+-      this._activeDecoder = new Base64Decoder(Constants.DECODER_KEEP_DATA, this._maxEncodedBytes, this._initialEncodedBytes);
+-      this._activeDecoder.init();
++    try {
++      if (!this._activeDecoder) {
++        // A separate WASM memory backs each unfinished upload. Reserve its
++        // worst-case capacity, not just the first chunk's size.
++        const maxPending = Math.floor(this._opts.storageLimit * 1000000 / (this._maxEncodedBytes + 131072));
++        if (maxPending < 1) throw new RangeError('insufficient decoder budget');
++        while (this._pendingTransmissions.size >= maxPending) {
++          const oldest = this._pendingTransmissions.entries().next().value!;
++          oldest[1].decoder.release();
++          this._removePendingEntry(oldest[0]);
++          const cmd = oldest[1].cmd;
++          if (cmd.id !== undefined) this._sendResponse(cmd.id, 'ENOMEM:pending image budget exceeded', cmd.quiet ?? 0);
++        }
++        this._activeDecoder = new Base64Decoder(Constants.DECODER_KEEP_DATA, this._maxEncodedBytes, this._initialEncodedBytes);
++        this._activeDecoder.init();
++      }
++      if (this._activeDecoder.put(data.subarray(start, end)) === DECODER_OK) return;
++    } catch {
++      // A failed allocation or memory growth must not wedge the terminal write queue.
++      this._aborted = true;
++      if (this._parsedCommand?.id !== undefined) this._sendResponse(this._parsedCommand.id, 'ENOMEM:image decoder', this._parsedCommand.quiet ?? 0);
+     }
+-
+-    if (this._activeDecoder.put(data.subarray(start, end)) !== DECODER_OK) {
++    if (this._activeDecoder) {
+       this._activeDecoder.release();
+       this._activeDecoder = null;
+       this._decodeError = true;
+@@ -285,6 +304,12 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     }
+     this._activeDecoder = null;
+ 
++    if (imageBytes.length > Math.min(this._opts.kittySizeLimit, this._opts.storageLimit * 1000000)) {
++      decoder?.release();
++      if (finalCmd.id !== undefined) this._sendResponse(finalCmd.id, 'ENOMEM:image too large', finalCmd.quiet ?? 0);
++      return true;
++    }
++
+     // Handle command first — handlers create Blob/ImageData from imageBytes,
+     // which copies the data. Only then is it safe to release the decoder's
+     // wasm memory that imageBytes points into.
+@@ -340,21 +365,9 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     const action = cmd.action ?? 't';
+ 
+     switch (action) {
+-      case KittyAction.TRANSMIT: {
+-        const result = this._handleTransmit(cmd, bytes, decodeError);
+-        // Only send response when _handleTransmit didn't already respond
+-        // (it handles unsupported transmission medium responses internally)
+-        if ((cmd.transmission ?? 'd') === 'd' && cmd.id !== undefined) {
+-          if (decodeError) {
+-            this._sendResponse(cmd.id, 'EINVAL:invalid base64 data', cmd.quiet ?? 0);
+-          } else if (bytes.length > 0) {
+-            this._sendResponse(cmd.id, 'OK', cmd.quiet ?? 0);
+-          }
+-        }
+-        return result;
+-      }
++      case KittyAction.TRANSMIT:
+       case KittyAction.TRANSMIT_DISPLAY:
+-        return this._handleTransmitDisplay(cmd, bytes, decodeError);
++        return this._handleTransmit(cmd, bytes, decodeError);
+       case KittyAction.QUERY:
+         return this._handleQuery(cmd, bytes, decodeError);
+       case KittyAction.PLACEMENT:
+@@ -389,60 +402,42 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     });
+   }
+ 
+-  private _handleTransmit(cmd: IKittyCommand, bytes: Uint8Array, decodeError: boolean): boolean {
+-    // TODO: Support file-based transmission modes (t=f, t=t, t=s)
+-    // Currently only supports direct transmission (t=d, the default).
+-    // - t=f (file): Payload is base64-encoded file path. Terminal reads image from that path.
+-    // - t=t (temp file): Payload is base64-encoded path in temp directory. Terminal reads, deletes.
+-    // - t=s: Payload is base64-encoded POSIX shm name. Terminal reads from shared memory.
+-    // These modes require filesystem/IPC access not available in browsers. For Node.js/Electron:
+-    // 1. Check cmd.transmission (t key) before treating bytes as image data
+-    // 2. For t=f/t/s: decode bytes as UTF-8 string (the path/name), then read file contents
+-    // 3. For t=d: treat bytes as image data (current behavior)
+-    // When implementing, also update _handleQuery to accept these transmission mediums.
+-    const transmission = cmd.transmission ?? 'd';
+-    if (transmission !== 'd') {
+-      if (cmd.id !== undefined) {
+-        this._sendResponse(cmd.id, 'EINVAL:unsupported transmission medium', cmd.quiet ?? 0);
+-      }
++  private async _handleTransmit(cmd: IKittyCommand, bytes: Uint8Array, decodeError: boolean): Promise<boolean> {
++    const reply = (message: string): boolean => {
++      if (cmd.id !== undefined) this._sendResponse(cmd.id, message, cmd.quiet ?? 0);
+       return true;
+-    }
+-
+-    if (decodeError || bytes.length === 0) return true;
+-
+-    this._kittyStorage.storeImage(cmd.id, {
+-      data: new Blob([bytes as BlobPart]),
+-      width: cmd.width ?? 0,
+-      height: cmd.height ?? 0,
+-      format: (cmd.format ?? KittyFormat.RGBA) as 24 | 32 | 100,
+-      compression: cmd.compression ?? ''
+-    });
+-    return true;
+-  }
+-
+-  private _handleTransmitDisplay(cmd: IKittyCommand, bytes: Uint8Array, decodeError: boolean): boolean | Promise<boolean> {
+-    if (decodeError) {
+-      if (cmd.id !== undefined) {
+-        this._sendResponse(cmd.id, 'EINVAL:invalid base64 data', cmd.quiet ?? 0);
++    };
++    if ((cmd.transmission ?? 'd') !== 'd') return reply('EINVAL:unsupported transmission medium');
++    if (decodeError || !bytes.length) return reply('EINVAL:invalid base64 data');
++    try {
++      // The decoder releases its borrowed WASM buffer as soon as we yield.
++      if (cmd.compression === KittyCompression.ZLIB) bytes = await this._decompressZlib(bytes.slice());
++      const format = cmd.format ?? KittyFormat.RGBA;
++      let width = cmd.width ?? 0;
++      let height = cmd.height ?? 0;
++      if (format === KittyFormat.PNG) {
++        const metrics = imageType(bytes);
++        if (metrics.mime !== 'image/png') return reply('EINVAL:invalid PNG');
++        width = metrics.width;
++        height = metrics.height;
++      } else if (format !== KittyFormat.RGB && format !== KittyFormat.RGBA) {
++        return reply('EINVAL:invalid image format');
++      } else if (bytes.length < width * height * (format / 8)) {
++        return reply('EINVAL:insufficient pixel data');
+       }
+-      return true;
+-    }
+-
+-    this._handleTransmit(cmd, bytes, decodeError);
+-
+-    const id = cmd.id ?? this._kittyStorage.lastImageId;
+-    const image = this._kittyStorage.getImage(id);
+-    if (image) {
+-      const result = this._displayImage(image, cmd);
+-      if (cmd.id !== undefined) {
+-        return result.then(success => {
+-          this._sendResponse(id, success ? 'OK' : 'EINVAL:image rendering failed', cmd.quiet ?? 0);
+-          return true;
+-        });
++      if (!(width > 0) || !(height > 0) || width * height > this._opts.pixelLimit) {
++        return reply('EINVAL:invalid image dimensions');
+       }
+-      return result.then(() => true);
++      // Validate before displacing another upload, even for replacement by the
++      // same ID. A bad placement, unlike a bad upload, can be retried later.
++      const image: Omit<IKittyImageData, 'id'> = { data: new Blob([bytes as BlobPart]), width, height, format };
++      const bitmap = cmd.action === KittyAction.TRANSMIT_DISPLAY ? await this._createBitmap(image) : undefined;
++      const id = this._kittyStorage.storeImage(cmd.id, image);
++      if (bitmap) await this._decodeAndDisplay({ ...image, id }, cmd, bitmap);
++      return reply('OK');
++    } catch {
++      return reply('EINVAL:image rendering failed');
+     }
+-    return true;
+   }
+ 
+   private _handleQuery(cmd: IKittyCommand, bytes: Uint8Array, decodeError: boolean): boolean {
+@@ -500,16 +495,18 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     // Per spec: default delete selector is 'a' (delete all visible placements)
+     const selector = cmd.deleteSelector ?? 'a';
+ 
+-    // TODO: Distinguish lowercase (delete placements only) from uppercase
+-    // (delete placements + free stored image data). Currently both variants
+-    // free everything since we don't separate stored data from placements.
++    // Fullscreen redraws remove placements, then reuse the existing uploads by ID.
+     switch (selector) {
+       case 'a':
++        this._kittyStorage.deleteAll(true);
++        break;
+       case 'A':
+         this._cleanupAllPending();
+         this._kittyStorage.deleteAll();
+         break;
+       case 'i':
++        if (cmd.id !== undefined) this._kittyStorage.deletePlacement(cmd.id);
++        break;
+       case 'I':
+         // TODO: When placement id tracking is implemented (see TODO in
+         // KittyImageStorage), d=i with p=<pid> should delete only that
+@@ -549,8 +546,8 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+       .catch(() => false);
+   }
+ 
+-  private async _decodeAndDisplay(image: IKittyImageData, cmd: IKittyCommand): Promise<void> {
+-    let bitmap: ImageBitmap | undefined = await this._createBitmap(image);
++  private async _decodeAndDisplay(image: IKittyImageData, cmd: IKittyCommand, bitmap?: ImageBitmap): Promise<void> {
++    bitmap ??= await this._createBitmap(image);
+ 
+     try {
+       const cropX = Math.max(0, cmd.x ?? 0);
+@@ -685,13 +682,8 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+   }
+ 
+   // Create ImageBitmap from already-decoded image data.
+-  private async _createBitmap(image: IKittyImageData): Promise<ImageBitmap> {
+-    let bytes: Uint8Array = new Uint8Array(await image.data.arrayBuffer());
+-
+-    if (image.compression === KittyCompression.ZLIB) {
+-      bytes = await this._decompressZlib(bytes);
+-    }
+-
++  private async _createBitmap(image: Omit<IKittyImageData, 'id'>): Promise<ImageBitmap> {
++    const bytes = new Uint8Array(await image.data.arrayBuffer());
+     if (image.format === KittyFormat.PNG) {
+       const blob = new Blob([bytes as BlobPart], { type: 'image/png' });
+       if (!window.createImageBitmap) {
+@@ -718,17 +710,6 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+     const width = image.width;
+     const height = image.height;
+ 
+-    if (!width || !height) {
+-      throw new Error('Width and height required for raw pixel data');
+-    }
+-
+-    const bytesPerPixel = image.format === KittyFormat.RGBA ? KittyPixelConstants.BYTES_PER_PIXEL_RGBA : KittyPixelConstants.BYTES_PER_PIXEL_RGB;
+-    const expectedBytes = width * height * bytesPerPixel;
+-
+-    if (bytes.length < expectedBytes) {
+-      throw new Error('Insufficient pixel data');
+-    }
+-
+     const pixelCount = width * height;
+ 
+     if (image.format === KittyFormat.RGBA) {
+@@ -775,27 +756,45 @@ export class KittyGraphicsHandler implements IApcHandler, IResetHandler, IDispos
+   private async _decompressZlib(compressed: Uint8Array): Promise<Uint8Array> {
+     try {
+       return await this._decompress(compressed, 'deflate');
+-    } catch {
++    } catch (error) {
++      if (error instanceof RangeError) throw error;
+       return await this._decompress(compressed, 'deflate-raw');
+     }
+   }
+ 
+   private async _decompress(compressed: Uint8Array, format: 'deflate' | 'deflate-raw'): Promise<Uint8Array> {
+-    const ds = new DecompressionStream(format);
+-    const writer = ds.writable.getWriter();
+-    writer.write(compressed as BufferSource);
+-    writer.close();
+-
++    const limit = Math.min(this._opts.kittySizeLimit, this._opts.pixelLimit * 4, this._opts.storageLimit * 1000000);
++    let offsetIn = 0;
++    // Bound inflation within one native transform before its output is budgeted.
++    const source = new ReadableStream<BufferSource>({
++      pull(controller) {
++        if (offsetIn >= compressed.length) {
++          controller.close();
++          return;
++        }
++        const end = Math.min(offsetIn + 4096, compressed.length);
++        controller.enqueue(new Uint8Array(compressed.subarray(offsetIn, end)));
++        offsetIn = end;
++      }
++    });
++    const reader = source.pipeThrough(new DecompressionStream(format)).getReader();
+     const chunks: Uint8Array[] = [];
+-    const reader = ds.readable.getReader();
+-
+-    while (true) {
+-      const { done, value } = await reader.read();
+-      if (done) break;
+-      chunks.push(value);
++    let totalLength = 0;
++    try {
++      while (true) {
++        const { done, value } = await reader.read();
++        if (done) break;
++        totalLength += value.byteLength;
++        if (totalLength > limit) {
++          await reader.cancel().catch(() => {});
++          throw new RangeError('decompressed image exceeds byte limit');
++        }
++        chunks.push(value);
++      }
++    } finally {
++      reader.releaseLock();
+     }
+ 
+-    const totalLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+     const result = new Uint8Array(totalLength);
+     let offset = 0;
+     for (const chunk of chunks) {
+diff --git a/src/kitty/KittyImageStorage.ts b/src/kitty/KittyImageStorage.ts
+index 1f5c09e..cb2106d 100644
+--- a/src/kitty/KittyImageStorage.ts
++++ b/src/kitty/KittyImageStorage.ts
+@@ -72,15 +72,19 @@ export class KittyImageStorage implements IDisposable {
+   public storeImage(id: number | undefined, imageData: Omit<IKittyImageData, 'id'>): number {
+     const imageId = id ?? this._nextImageId++;
+ 
+-    const oldStorageId = this._kittyIdToStorageId.get(imageId);
+-    if (oldStorageId !== undefined) {
+-      this._storage.deleteImage(oldStorageId);
+-      this._kittyIdToStorageId.delete(imageId);
+-      this._storageIdToKittyId.delete(oldStorageId);
+-    }
+-
+-    if (!this._images.has(imageId) && this._images.size >= KittyImageStorage._maxStoredImages) {
+-      this._evictUndisplayedImages();
++    this.deleteById(imageId);
++    // Retained uploads are Blobs, outside the decoded pixel budget. Prefer
++    // unplaced uploads and evict in least-recently-displayed order within each group.
++    const limit = this._storage.getLimit() * 1000000;
++    let bytes = imageData.data.size;
++    for (const image of this._images.values()) bytes += image.data.size;
++    for (const placed of [false, true]) {
++      for (const [id, image] of this._images) {
++        if (bytes <= limit && this._images.size < KittyImageStorage._maxStoredImages) break;
++        if (this._kittyIdToStorageId.has(id) !== placed) continue;
++        bytes -= image.data.size;
++        this.deleteById(id);
++      }
+     }
+ 
+     this._images.set(imageId, {
+@@ -105,29 +109,42 @@ export class KittyImageStorage implements IDisposable {
+     const storageId = this._storage.addImage(image, this._addImageOpts);
+     this._kittyIdToStorageId.set(kittyId, storageId);
+     this._storageIdToKittyId.set(storageId, kittyId);
++    this._touch(kittyId);
++  }
++
++  private _touch(kittyId: number): void {
++    const upload = this._images.get(kittyId);
++    if (upload) {
++      this._images.delete(kittyId);
++      this._images.set(kittyId, upload);
++    }
+   }
+ 
+   public getImage(kittyId: number): IKittyImageData | undefined {
+     return this._images.get(kittyId);
+   }
+ 
+-  public deleteById(kittyId: number): void {
+-    this._images.delete(kittyId);
++  public deletePlacement(kittyId: number): void {
+     const storageId = this._kittyIdToStorageId.get(kittyId);
+     if (storageId !== undefined) {
+-      this._storage.deleteImage(storageId);
++      // Unlink first so the eviction callback won't free the upload as well.
+       this._kittyIdToStorageId.delete(kittyId);
+       this._storageIdToKittyId.delete(storageId);
++      this._storage.deleteImage(storageId);
++      // Fullscreen redraws briefly unplace everything. Evict abandoned uploads
++      // before those that were visible immediately before the redraw.
++      this._touch(kittyId);
+     }
+   }
+ 
+-  public deleteAll(): void {
+-    this._images.clear();
+-    for (const storageId of this._kittyIdToStorageId.values()) {
+-      this._storage.deleteImage(storageId);
+-    }
+-    this._kittyIdToStorageId.clear();
+-    this._storageIdToKittyId.clear();
++  public deleteById(kittyId: number): void {
++    this._images.delete(kittyId);
++    this.deletePlacement(kittyId);
++  }
++
++  public deleteAll(keepUploads = false): void {
++    for (const id of this._kittyIdToStorageId.keys()) this.deletePlacement(id);
++    if (!keepUploads) this._images.clear();
+   }
+ 
+   public get images(): ReadonlyMap<number, IKittyImageData> {
+@@ -142,14 +159,4 @@ export class KittyImageStorage implements IDisposable {
+     return this._nextImageId - 1;
+   }
+ 
+-  private _evictUndisplayedImages(): void {
+-    for (const [kittyId] of this._images) {
+-      if (this._images.size <= KittyImageStorage._maxStoredImages / 2) {
+-        break;
+-      }
+-      if (!this._kittyIdToStorageId.has(kittyId)) {
+-        this._images.delete(kittyId);
+-      }
+-    }
+-  }
+ }

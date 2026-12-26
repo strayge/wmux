@@ -300,7 +300,30 @@ describe('terminal history codec with real xterm and SerializeAddon', () => {
     expect(destination.buffer.normal.getLine(0)!.translateToString(true)).toBe('  K');
   });
 
-  it.each(['bold', 'dim'] as const)('documents the accepted addon 0.14 bold-plus-dim to %s-only loss without changing text or colour', async (retained) => {
+  it('restores intensity and trailing background rows without replaying OSC links', async () => {
+    const source = make();
+    await write(source.terminal, '\x1b[2mA\x1b[22;1mB\x1b[0m\x1b]8;;https://example.org\x1b\\site\x1b]8;;\x1b\\'
+      + '\r\n\x1b[44m\x1b[2K\x1b[0m\x1b[H');
+    const record = capture(source);
+    expect(record.normal.ansi).not.toContain('\x1b]');
+    const destination = make().terminal;
+    await write(destination, record.normal.ansi);
+    const row = destination.buffer.normal.getLine(0)!;
+    expect(row.translateToString(true)).toBe('ABsite');
+    expect(row.getCell(1)!.isBold()).toBeTruthy();
+    expect(destination.buffer.normal.getLine(1)!.getCell(15)!.getBgColor()).toBe(4);
+  });
+
+  it('keeps inverse wide-character wrap padding from shifting the next row', async () => {
+    const source = make(8);
+    await write(source.terminal, '\x1b[7m1234567界Z\x1b[0m');
+    const destination = make(8).terminal;
+    await write(destination, capture(source).normal.ansi);
+    expect(lines(destination)).toEqual(lines(source.terminal));
+    expect(destination.buffer.normal.getLine(1)!.getCell(0)!.isInverse()).toBeTruthy();
+  });
+
+  it.each(['bold', 'dim'] as const)('restores the %s flag when the other intensity flag is cleared', async (retained) => {
     const source = make();
     await write(source.terminal, `\x1b[31;1;2mA\x1b[22;${retained === 'bold' ? 1 : 2}mB\x1b[0m`);
     const record = capture(source);
@@ -312,9 +335,8 @@ describe('terminal history codec with real xterm and SerializeAddon', () => {
     expect([Boolean(copied.getCell(0)!.isBold()), Boolean(copied.getCell(0)!.isDim())]).toEqual([true, true]);
     expect([Boolean(original.getCell(1)!.isBold()), Boolean(original.getCell(1)!.isDim())])
       .toEqual([retained === 'bold', retained === 'dim']);
-    // The addon emits 22 without re-enabling the still-active bold or dim flag.
-    expect(record.normal.ansi).toContain('\x1b[22mB');
-    expect([Boolean(copied.getCell(1)!.isBold()), Boolean(copied.getCell(1)!.isDim())]).toEqual([false, false]);
+    expect([Boolean(copied.getCell(1)!.isBold()), Boolean(copied.getCell(1)!.isDim())])
+      .toEqual([retained === 'bold', retained === 'dim']);
     expect(copied.translateToString(true)).toBe(original.translateToString(true));
     expect(copied.getCell(1)!.getFgColor()).toBe(original.getCell(1)!.getFgColor());
   });
