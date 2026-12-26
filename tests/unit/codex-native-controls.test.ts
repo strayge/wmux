@@ -157,7 +157,9 @@ describe('Codex session controls', () => {
     await click('Model B'); expect(bridge.configure).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'model-b', 'medium');
     expect(button('codex.selectModel').textContent).toBe('model-a ⌃');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await click('codex.selectEffort'); await click('high');
+    await click('codex.selectEffort');
+    expect(Array.from(document.querySelectorAll('[role="option"]'), el => el.textContent)).toEqual(['high', 'low']);
+    await click('high');
     expect(bridge.configure).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'model-a', 'high');
   });
   it('does not turn a click on the current model into an explicit effort choice', async () => {

@@ -667,7 +667,7 @@ function NativeContent(props: ContentProps) {
       {picker.kind === 'model' ? <NativeModelPicker agent="pi" bridge={bridge!} t={t} models={models} loading={selectionPending}
         current={model => projection?.model?.id === model.id && projection.model.provider === model.provider}
         select={model => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setModel(id, model.provider, model.id, picker.context)); }} />
-      : projection?.thinkingLevels?.map(level => <button key={level} role="option" aria-selected={projection.thinkingLevel === level} disabled={selectionPending} onClick={() => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setThinking(id, level, picker.context)); }}>{thinkingText(level, t)}</button>)}
+      : projection?.thinkingLevels?.slice().reverse().map(level => <button key={level} role="option" aria-selected={projection.thinkingLevel === level} disabled={selectionPending} onClick={() => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setThinking(id, level, picker.context)); }}>{thinkingText(level, t)}</button>)}
     </PiPopup>}
   </section>;
 }

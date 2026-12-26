@@ -216,7 +216,7 @@ function Controls(props: CodexControlProps) {
         </div>
         {!loading && !threadOptions.length && <span>{t(threads.length ? 'codex.noMatchingThreads' : 'codex.noThreads')}</span>}
       </> : <div className="pi-native__model-options" aria-label={t('codex.selectEffort')}>
-        {currentModel?.efforts.map(effort => <button type="button" role="option" key={effort} aria-selected={p.effort === effort} disabled={pending || loading} onClick={() => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))}>{effort}</button>)}
+        {currentModel?.efforts.slice().reverse().map(effort => <button type="button" role="option" key={effort} aria-selected={p.effort === effort} disabled={pending || loading} onClick={() => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))}>{effort}</button>)}
         {!loading && !currentModel?.efforts.length && <span>{t('codex.noEfforts')}</span>}
       </div>}
       {loading && picker.kind !== 'model' && <span role="status">{t('codex.loading')}</span>}

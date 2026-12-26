@@ -756,7 +756,7 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); await draft('retained');
     const control = () => container.querySelector<HTMLButtonElement>('[aria-label="Select thinking level"]')!;
     await act(async () => control().click());
-    expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['off', 'high', 'max']);
+    expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['max', 'high', 'off']);
     let resolve!: () => void; vi.mocked(rpc.bridge.setThinking).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
     await act(async () => button('max').click()); expect(rpc.bridge.setThinking).toHaveBeenCalledWith('surf-pi', 'max', expect.objectContaining({ generation: 'g', conversation: 'g' }));
     expect(control().disabled).toBe(true); expect(container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.disabled).toBe(true);
