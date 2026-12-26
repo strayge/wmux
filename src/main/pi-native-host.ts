@@ -211,6 +211,17 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       catch { return 'darwin:' + posix.normalize(file); }
     }
   }
+  /** A jump may focus a tab launched through a cwd alias; it never replaces its saved target. */
+  private matchesHistoryTarget(target: PiNativeTarget, writer: PiNativeTarget): boolean {
+    if (sameNativeTarget(target, writer)) return true;
+    if (target.host !== 'darwin' || writer.host !== 'darwin') return false;
+    try { return realpathSync.native(writer.cwd) === target.cwd; }
+    catch { return false; }
+  }
+  /** Resolve terminal aliases once per listing, but recheck live writers before every takeover. */
+  private terminalWriters(target: PiNativeTarget): Set<string> {
+    return new Set(this.deps.terminalSessions?.().map(file => this.sessionKey(target, file)));
+  }
   private writer(r: Runtime, key: string): Runtime | undefined {
     for (const other of this.records.values()) {
       if (other !== r && (other.switchingTo === key || other.sessionKey === key && (other.snapshot.phase === 'starting'
@@ -219,7 +230,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   }
   private reserveSession(r: Runtime, target: PiNativeTarget, file: string): void {
     const key = this.sessionKey(target, file);
-    if (this.writer(r, key) || this.deps.terminalSessionActive?.(target, file)) throw new PiSessionIdentityError('Native Pi session already has a writer');
+    if (this.writer(r, key) || this.terminalWriters(target).has(key)) throw new PiSessionIdentityError('Native Pi session already has a writer');
     r.sessionKey = key;
   }
   private setConversation(r: Runtime, state: SessionState): boolean {
@@ -569,16 +580,17 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     const items = await listPiHistory(r.target!, allFolders, r.controller.signal);
     this.checkEmpty(r, owner, context);
     if (r.recent !== listing) throw new Error('Stale Pi history');
+    const terminals = this.terminalWriters(r.target!);
     for (const item of items) {
       const key = this.sessionKey(r.target!, item.id);
       if (key === r.sessionKey) continue;
       const writer = this.writer(r, key);
       if (writer) {
         if (writer.owner.windowId === owner.windowId && writer.owner.webContentsId === owner.webContentsId && this.currentLive(writer)
-          && writer.sessionKey === key && writer.target && sameNativeTarget({ ...r.target!, cwd: item.cwd }, writer.target)) {
+          && writer.sessionKey === key && writer.target && this.matchesHistoryTarget({ ...r.target!, cwd: item.cwd }, writer.target)) {
           listing.items.push({ ...item, openSurfaceId: writer.snapshot.surfaceId });
         }
-      } else if (!this.deps.terminalSessionActive?.(r.target!, item.id)) listing.items.push(item);
+      } else if (!terminals.has(key)) listing.items.push(item);
     }
     return listing.items.map(({ id, title, cwd, updatedAt, openSurfaceId }) => ({ id, title, cwd, updatedAt, openSurfaceId }));
   }
@@ -599,7 +611,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     };
     const check = () => {
       if (destination !== id) checkSource();
-      if (this.deps.terminalSessionActive?.(target, session)) throw new PiSessionIdentityError('Pi session is active in a terminal');
+      if (this.terminalWriters(target).has(key)) throw new PiSessionIdentityError('Pi session is active in a terminal');
     };
     check();
     if (this.writer(r, key)) throw new PiSessionIdentityError('Native Pi session already has a writer');

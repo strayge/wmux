@@ -80,8 +80,11 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     }
     return key;
   }
+  private terminalWriters(): Set<string> {
+    return new Set(this.deps.terminalSessions?.().map(id => id.toLowerCase()));
+  }
   private reserve(r: Runtime, target: NativeTarget, thread: string): string {
-    if (this.deps.terminalSessionActive?.(target, thread)) throw new Error('Codex thread is active in a terminal');
+    if (this.terminalWriters().has(thread.toLowerCase())) throw new Error('Codex thread is active in a terminal');
     const key = this.writerKey(r, target, thread);
     if (!key) throw new Error('Codex thread already has a writer');
     return key;
@@ -516,8 +519,9 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     check();
     const cwd = await codexThreadFolder(target, target.cwd);
     check();
+    const terminals = this.terminalWriters();
     const items = new Map(recent.filter(item => item.id !== context.conversation && this.writerKey(r, target, item.id)
-      && !this.deps.terminalSessionActive?.(target, item.id)).map(item => [item.id, item]));
+      && !terminals.has(item.id.toLowerCase())).map(item => [item.id, item]));
     for (const other of this.records.values()) {
       const original = other.target, session = other.snapshot.sessionId;
       if (other === r || !original || !session || !this.currentLive(other) || other.switching
@@ -545,7 +549,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     const target: NativeTarget = { ...original, cwd: choice.cwd };
     this.validateTarget(target);
     const available = () => {
-      if (this.deps.terminalSessionActive?.(target, session)) throw new Error('Codex thread is active in a terminal');
+      if (this.terminalWriters().has(session.toLowerCase())) throw new Error('Codex thread is active in a terminal');
     };
     const check = () => {
       this.checkContext(r, owner, context, original); this.unused(r); available();

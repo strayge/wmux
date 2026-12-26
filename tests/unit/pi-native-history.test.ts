@@ -125,6 +125,23 @@ it.each(['windows', 'darwin'] as const)('lists genuine %s sessions in the exact 
   await expect(validatePiHistory(target(), items[0], signal())).resolves.toBeUndefined();
 });
 
+it('finds the physical macOS cwd through a launch alias without trusting an aliased session header', async () => {
+  state.windows = false; state.root = '/Users/test/.pi/agent'; state.files.clear(); directory(store());
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+  const alias = '/tmp/work', physical = '/private/tmp/work';
+  directory(alias); directory(physical);
+  state.files.get(alias)!.real = physical;
+  const saved = session(physical);
+  session('/private/tmp-work'); // Same bucket slug, different folder.
+  const launch = { host: 'darwin' as const, cwd: alias };
+  const items = await listPiHistory(launch, false, signal());
+  expect(items).toMatchObject([{ id: saved, cwd: physical }]);
+  await expect(validatePiHistory(launch, items[0], signal())).resolves.toBeUndefined();
+  await expect(validatePiHistory(launch, { ...items[0], cwd: alias }, signal())).rejects.toThrow();
+  state.files.delete(alias);
+  expect(await listPiHistory(launch, false, signal())).toEqual([]);
+});
+
 it('filters colliding cwd slugs by the actual header and excludes empty, malformed and child sessions', async () => {
   const good = session();
   session(cwd(), { id: 'subagent-helper-123' });

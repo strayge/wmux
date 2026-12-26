@@ -19,7 +19,7 @@ import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
 import { NativeRpcRejection, type NativeOwner } from './native-host';
 import { modelSettingsKeys, nativeModelSettings } from './native-model-preferences';
 import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
-import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart, NativeTarget } from '../shared/native-agent';
+import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart } from '../shared/native-agent';
 import type { CodexStartOptions } from '../shared/codex-native-state';
 import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
@@ -362,21 +362,18 @@ function publishNative(channel: string) {
   };
 }
 /** A dead PTY's retained restore handle isn't a live writer. Unreported external processes are unknowable. */
-function terminalSessionActive(provider: NativeAgent) {
-  return (target: NativeTarget, session: string) => ptyManager.liveSurfaceIds().some(id => {
+function terminalSessions(provider: NativeAgent): string[] {
+  return ptyManager.liveSurfaceIds().flatMap(id => {
     const running = getAgentSession(id);
-    if (running?.provider !== provider) return false;
-    if (provider === 'codex') return running.sessionId.toLowerCase() === session.toLowerCase();
-    const key = (file: string) => target.host === 'windows' ? path.win32.normalize(file).toLowerCase() : path.posix.normalize(file);
-    return key(running.sessionId) === key(session);
+    return running?.provider === provider ? [running.sessionId] : [];
   });
 }
 const modelSettings = { pi: nativeModelSettings('pi'), codex: nativeModelSettings('codex') };
 export const piNativeHost = new PiNativeHost({ ...nativeServices, ...modelSettings.pi, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget,
-  terminalSessionActive: terminalSessionActive('pi'),
+  terminalSessions: () => terminalSessions('pi'),
   publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS), notify: publishNative(IPC_CHANNELS.HOOK_EVENT) });
 export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...modelSettings.codex, ...codexProcessDeps,
-  terminalSessionActive: terminalSessionActive('codex'), publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
+  terminalSessions: () => terminalSessions('codex'), publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
 export const nativeHosts = [piNativeHost, codexNativeHost];
 
 export function reapOrphanedNativePi(): void {

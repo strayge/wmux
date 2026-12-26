@@ -71,6 +71,7 @@ async function readHistory(
     if (!request.item && (error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new Error('Pi history store is unavailable', { cause: error });
   }
+  let folder = request.cwd;
   const candidates: { file: string; modified: number }[] = [];
   let visited = 0;
   const collect = async (directory: string): Promise<void> => {
@@ -95,8 +96,11 @@ async function readHistory(
     await plainDirectory(paths.dirname(request.item.id));
     candidates.push({ file: request.item.id, modified: request.item.updatedAt });
   } else if (!request.allFolders) {
-    try { await collect(paths.join(root, slug(request.cwd))); }
-    catch (error) { check(); if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    try {
+      // Pi buckets use the physical process cwd. Resolve only the launch folder, never a stored path.
+      if (process.platform === 'darwin') folder = await io.realpath(folder);
+      await collect(paths.join(root, slug(folder)));
+    } catch (error) { check(); if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   } else {
     const entries = await io.opendir(root);
     let directories = 0;
@@ -135,7 +139,7 @@ async function readHistory(
         || header.id.startsWith('subagent-') || header.parentSession != null
         || !validPath(header.cwd) || typeof header.timestamp !== 'string' || !Number.isFinite(Date.parse(header.timestamp))
         || !same(paths.basename(paths.dirname(file)), slug(header.cwd))) continue;
-      if (!request.allFolders && !same(header.cwd, request.cwd)) continue;
+      if (!request.allFolders && !same(header.cwd, folder)) continue;
       if (++sampled > 500) break;
       let prompt = '';
       let name = '';

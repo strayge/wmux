@@ -28,7 +28,7 @@ const otherFolder = process.platform === 'win32' ? join(folder, 'other') : 'C:\\
 mkdirSync(join(folder, 'other'));
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 const threadId = '01900000-0000-7000-8000-000000abc001';
-const otherThread = '01900000-0000-7000-8000-000000000002';
+const otherThread = '01900000-0000-7000-8000-000000abc002';
 const forkId = '01900000-0000-7000-8000-000000000003';
 const turnId = '01900000-0000-7000-8000-000000000011';
 const nextTurn = '01900000-0000-7000-8000-000000000012';
@@ -146,14 +146,14 @@ function fixture(preferences?: NativeModelPreferences) {
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const publish = vi.fn<(_owner: unknown, batch: CodexBatch) => void>();
   const report = vi.fn(), modelPreferences = vi.fn(() => preferences!), recordModel = vi.fn();
-  const terminalSessionActive = vi.fn((_target: NativeTarget, _session: string) => false);
-  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel, terminalSessionActive,
+  const terminalSessions = vi.fn((): string[] => []);
+  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel, terminalSessions,
     ...(preferences ? { modelPreferences } : {}), requestMs: 300 });
   hosts.push(host);
   const snapshot = () => host.attach('s', owner);
   const start = () => host.start('s', owner, target, async () => {});
   const active = () => { children.at(-1)!.record({ method: 'turn/started', params: { threadId, turn: turn() } }); };
-  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, terminalSessionActive, start, snapshot, active };
+  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, terminalSessions, start, snapshot, active };
 }
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map(host => host.stopAll()));
@@ -1111,7 +1111,7 @@ describe('Codex empty-tab history', () => {
     if (failure === 'metadata') child.handlers.set('thread/read', () => ({ thread: thread(otherThread, { updatedAt: 3 }) }));
     if (failure === 'active') child.handlers.set('thread/read', () => ({ thread: thread(otherThread, { status: { type: 'active' } }) }));
     if (failure === 'empty') child.handlers.set('thread/turns/list', () => ({ data: [], nextCursor: null }));
-    const authorize = async () => { if (failure === 'terminal') f.terminalSessionActive.mockReturnValue(true); };
+    const authorize = async () => { if (failure === 'terminal') f.terminalSessions.mockReturnValue([otherThread.toUpperCase()]); };
     await expect(f.host.resumeRecent('s', owner, ctx, otherThread, authorize)).rejects.toThrow();
     expect(child.child.stdin.writableEnded).toBe(false);
     expect(f.snapshot()).toMatchObject({ generation: ctx.generation, phase: 'live', sessionId: null });
@@ -1203,7 +1203,7 @@ describe('Codex empty-tab history', () => {
     const resumed = f.host.resumeRecent('s', owner, ctx, otherThread, async () => {}, 'sibling');
     const rejected = expect(resumed).rejects.toThrow(/terminal/);
     await vi.waitFor(() => expect(f.invocation).toHaveBeenCalledTimes(2), { interval: 1 });
-    f.terminalSessionActive.mockReturnValue(true);
+    f.terminalSessions.mockReturnValue([otherThread]);
     invocation.resolve({ file: 'C:\\codex.exe', args: ['app-server'], cwd: target.cwd, env: {} });
     await rejected;
     expect(f.spawn).toHaveBeenCalledTimes(1);
@@ -1331,6 +1331,7 @@ describe('Codex native commands and exact branches', () => {
   });
   it('retains the original on ignored lastTurnId, metadata failure or authorization failure, with no retry', async () => {
     const f = fixture(); await f.start(); const context = branchContext(f); branchPages(f.child, branchHistory);
+    await vi.waitFor(() => expect(f.snapshot().projection.limits).toEqual([]), { interval: 1 });
     const before = f.snapshot();
     await expect(f.host.branch('s', owner, { ...context, entryId: 'prompt-2', destination: 's' }, async () => {})).rejects.toThrow('boundary');
     expect(f.snapshot()).toEqual(before);

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { mkdtempSync, writeFileSync, symlinkSync, rmSync, existsSync } from 'fs';
+import { mkdtempSync, writeFileSync, symlinkSync, rmSync, existsSync, realpathSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { PassThrough, Writable } from 'stream';
@@ -21,7 +21,7 @@ vi.mock('../../src/main/pi-context', async importOriginal => ({
 const owner = { windowId: 'win-1', webContentsId: 1 };
 const target = { host: 'windows' as const, cwd: 'C:\\work' };
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
-function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel' | 'notify' | 'terminalSessionActive'> = {}) {
+function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel' | 'notify' | 'terminalSessions'> = {}) {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams;
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
@@ -63,8 +63,8 @@ describe('Native Pi recent conversations', () => {
   const idle = { sessionId: 'new', isStreaming: false, isCompacting: false, pendingMessageCount: 0, messageCount: 0 };
   const authorize = async () => {};
   async function emptyTab() {
-    const terminalSessionActive = vi.fn(() => false);
-    const f = fixture(undefined, { terminalSessionActive });
+    const terminalSessions = vi.fn((): string[] => []);
+    const f = fixture(undefined, { terminalSessions });
     f.rpcData.set('get_state', idle);
     const { generation } = await f.host.start('s', owner, target, authorize);
     const context = { generation, conversation: generation };
@@ -72,7 +72,7 @@ describe('Native Pi recent conversations', () => {
     vi.mocked(validatePiHistory).mockReset().mockResolvedValue(undefined);
     const load = () => f.host.recent('s', owner, context, true);
     const resume = (destination = 's') => f.host.resumeRecent('s', owner, context, item.id, authorize, destination);
-    return { ...f, terminalSessionActive, context, load, resume };
+    return { ...f, terminalSessions, context, load, resume };
   }
   it.each(['s', 'sibling'])('opens only the listed session and folder in %s without sending a message', async destination => {
     const f = await emptyTab(), next = fixture();
@@ -93,14 +93,51 @@ describe('Native Pi recent conversations', () => {
     }
     await f.host.stopAll();
   });
+  it.skipIf(process.platform === 'win32')('excludes a macOS terminal writer by real path both during listing and after selection', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pi-terminal-writer-'));
+    const saved = join(dir, 'saved.jsonl'), alias = join(dir, 'alias.jsonl');
+    const terminalSessions = vi.fn(() => [alias]);
+    const f = fixture(undefined, { terminalSessions });
+    try {
+      writeFileSync(saved, '{}\n'); symlinkSync(saved, alias);
+      f.rpcData.set('get_state', idle);
+      const { generation } = await f.host.start('s', owner, { host: 'darwin', cwd: dir }, authorize);
+      const context = { generation, conversation: generation };
+      vi.mocked(listPiHistory).mockResolvedValue([{ ...item, id: saved, cwd: dir }]);
+      expect(await f.host.recent('s', owner, context, false)).toEqual([]);
+      terminalSessions.mockReturnValue([]);
+      expect(await f.host.recent('s', owner, context, false)).toMatchObject([{ id: saved }]);
+      terminalSessions.mockReturnValue([alias]);
+      await expect(f.host.resumeRecent('s', owner, context, saved, authorize)).rejects.toThrow(/terminal/);
+      expect(f.host.attach('s', owner).generation).toBe(generation);
+    } finally { await f.host.stopAll(); rmSync(dir, { recursive: true, force: true }); }
+  });
+  it.skipIf(process.platform === 'win32')('offers a jump to a Native Pi writer launched through a macOS cwd alias', async () => {
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'pi-open-folder-')));
+    const saved = join(dir, 'saved.jsonl'), alias = join(dir, 'link');
+    const f = fixture(), writer = fixture();
+    try {
+      writeFileSync(saved, '{}\n'); symlinkSync(dir, alias);
+      const mac = { host: 'darwin' as const, cwd: alias };
+      f.rpcData.set('get_state', idle);
+      const { generation } = await f.host.start('s', owner, mac, authorize);
+      writer.rpcData.set('get_state', { sessionId: item.sessionId, sessionFile: saved });
+      f.spawn.mockReturnValue(writer.child);
+      await f.host.start('writer', owner, mac, authorize, { sessionFile: saved });
+      vi.mocked(listPiHistory).mockResolvedValue([{ ...item, id: saved, cwd: dir }]);
+      const context = { generation, conversation: generation };
+      expect(await f.host.recent('s', owner, context, false)).toMatchObject([{ id: saved, openSurfaceId: 'writer' }]);
+      await expect(f.host.resumeRecent('s', owner, context, saved, authorize)).rejects.toThrow(/selection/);
+    } finally { await f.host.stopAll(); rmSync(dir, { recursive: true, force: true }); }
+  });
   it('keeps the original runtime on stale files, terminal writers and unseen user activity', async () => {
     const f = await emptyTab(); await f.load();
     vi.mocked(validatePiHistory).mockRejectedValueOnce(Error('file changed'));
     await expect(f.resume()).rejects.toThrow(/changed/);
-    f.terminalSessionActive.mockReturnValue(true);
+    f.terminalSessions.mockReturnValue([item.id.toUpperCase()]);
     await expect(f.resume()).rejects.toThrow(/terminal/);
     expect(await f.load()).toEqual([]);
-    f.terminalSessionActive.mockReturnValue(false); await f.load();
+    f.terminalSessions.mockReturnValue([]); await f.load();
     f.rpcData.set('get_state', { ...idle, messageCount: 1 });
     await expect(f.resume()).rejects.toThrow(/changed/);
     expect(f.host.attach('s', owner).generation).toBe(f.context.generation);

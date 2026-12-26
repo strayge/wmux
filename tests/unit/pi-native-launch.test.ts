@@ -160,6 +160,7 @@ describe('native Pi installation and argv', () => {
   });
 
   it('uses package metadata, adjacent Node and separate fresh/resume args', async () => {
+    vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
     npmInstall('other/new-entry.js');
     const cwd = 'C:\\space é\\project';
     const session = 'C:\\space é\\session & x.jsonl';

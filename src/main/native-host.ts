@@ -29,7 +29,7 @@ export interface NativeHostDeps<E> {
   ledger: { add(pid: number, image: string): void; remove(pid: number): void };
   publish(owner: NativeOwner, batch: NativeBatch<E>): void;
   report?(surfaceId: string, params?: ReportAgentParams): void;
-  terminalSessionActive?(target: NativeTarget, session: string): boolean;
+  terminalSessions?(): string[];
   modelPreferences?(): NativeModelPreferences;
   recordModel?(key: string, level?: string): void;
   requestMs?: number;
