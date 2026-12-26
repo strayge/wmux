@@ -1,6 +1,8 @@
 # xterm source patches
 
-`npm ci` runs `scripts/patch-xterm.mjs`. It applies these diffs in memory to the TypeScript in each pinned npm package, rebuilds both entry points, and invalidates Vite's optimized dependencies when the bundles change. After editing a patch, stop the dev server, run `npm run postinstall`, then restart it. `--ignore-scripts` deliberately skips the fixes.
+`npm ci`, `npm run dev` and `npm run build:renderer` run `scripts/patch-xterm.mjs`. It applies these diffs in memory to the TypeScript in each pinned npm package, rebuilds both entry points, and invalidates Vite's optimized dependencies only when the bundles change. Restart the dev server after editing a patch.
+
+`--ignore-scripts` skips the install and dev hooks, but `npm run build:renderer` applies the patches explicitly before Vite runs. Calling `vite build` directly bypasses that step.
 
 The patches are adapted from [Orca's MIT-licensed source patches](https://github.com/stablyai/orca/tree/325392ad042c71b39fb41e06f6ce98ae76133cee/config/patches/xterm-src) (see `LICENSE.orca`). Only the following changes are intended:
 
