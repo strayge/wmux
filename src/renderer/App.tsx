@@ -1146,6 +1146,17 @@ export default function App() {
   useEffect(() => {
     if (!window.wmux?.hook?.onEvent) return;
     const unsub = window.wmux.hook.onEvent((event: any) => {
+      if (event?.event === 'PiInput' || event?.event === 'PiFinished') {
+        const ws = workspaceForSurface(event.surfaceId);
+        if (!ws) return;
+        const input = event.event === 'PiInput';
+        const prefs = useStore.getState().notificationPrefs;
+        if (!(input ? prefs.agentInputNotify : prefs.agentStopNotify)) return;
+        const text = input ? t('app.agentNeedsInput', 'An agent needs your input')
+          : t('app.agentFinishedIn', 'Agent finished in {workspace}').replace('{workspace}', () => getStoredWorkspaceLabel(ws));
+        fireNotification(event.surfaceId, ws.id, text, addNotification, 'Pi');
+        return;
+      }
       // Agent lifecycle (issue #53): Notification = agent needs input/permission,
       // Stop = agent finished its turn. These have no `tool`, so handle first.
       if (event?.event === 'Notification' || event?.event === 'Stop') {

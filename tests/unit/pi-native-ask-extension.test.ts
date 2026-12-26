@@ -41,6 +41,15 @@ async function execute(input: any, signal?: AbortSignal) {
 }
 
 describe('launch-only Native Pi ask scope and context', () => {
+  it('claims only the exact native surface before terminal extensions load', async () => {
+    const on = vi.fn();
+    (await load()).default({ events: { on }, on: vi.fn() });
+    const claim = on.mock.calls.find(([name]) => name === 'wmux:pane-owner')![1];
+    const own = { surface: 'surf-native', claimed: false }, other = { surface: 'surf-other', claimed: false };
+    claim(own); claim(other);
+    expect(own.claimed).toBe(true);
+    expect(other.claimed).toBe(false);
+  });
   it.each(['tui', 'json', 'print'])('never registers tools or status in %s, including inherited native identity', async mode => {
     const { api, ctx, fire } = await extension(mode);
     fire('session_tree');

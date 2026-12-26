@@ -67,10 +67,12 @@ function providers(selected?: string): Provider[] {
     const knownSource = hash === '30753b8f633edcb4f9333fb7709cfcf1b58cad9e802567aa5529b2048e6fb8dc'
       || hash === 'e4cfb87cda4cc4179ee6369109804b0021343a824e1caecf5b38e2c9739d4126'
       || hash === '27ac9026ea03654b5a90dd9545ff3c7bf32586c68b5f04012ceb9eec4478372d'
-      || match[1] === piSource;
+      || hash === '95df022b932a41f77b924fdf3fa011ceac7578b1da9f2e72a6ad9aab26a5a5e5';
     try {
       const config = JSON.parse(match[2]);
-      return knownSource && typeof config.hooks === 'boolean' && (config.instructions === '' || config.instructions === piInstructionsForReference(piReference)) && Object.keys(config).length === 2;
+      if ((!knownSource && match[1] !== piSource) || typeof config.hooks !== 'boolean') return false;
+      const instructions = config.instructions === '' ? '' : piInstructionsForReference(piReference, knownSource ? 'legacy' : config.hooks);
+      return match[2] === JSON.stringify({ instructions, hooks: config.hooks });
     } catch { return false; }
   };
   const piEntry: IntegrationArtifact = { path: getPiExtensionPath(), legacy: piLegacy };
@@ -215,28 +217,11 @@ function inspect(provider: Provider, feature: IntegrationFeature): IntegrationEn
   return entry;
 }
 
-/** A linked context file can be read for overlap even though it cannot be edited. */
-function piLocalIssue(provider: Provider): string | undefined {
-  const dir = path.join(provider.home, 'extensions');
-  for (const relative of ['wmux/index.js', 'wmux/index.ts', 'wmux.js', 'wmux.ts']) {
-    const file = path.join(dir, relative);
-    try {
-      if (readIntegrationFile(file, true)?.includes('wmux-plugin-version:')) return integrationT()('settings.agents.detail.reviewExisting').replace('{file}', () => file);
-    } catch { return integrationT()('settings.agents.detail.cannotVerifyPi').replace('{file}', () => file); }
-  }
-  for (const name of PI_CONTEXT_FILE_NAMES) {
-    const file = path.join(provider.home, name);
-    try {
-      if (readIntegrationFile(file, true)?.includes('<!-- wmux:start')) return integrationT()('settings.agents.detail.reviewExisting').replace('{file}', () => file);
-    } catch { return integrationT()('settings.agents.detail.cannotVerifyPi').replace('{file}', () => file); }
-  }
-}
-
 function inspectProvider(provider: Provider): IntegrationTarget {
   return {
     id: provider.id,
     name: provider.name,
-    localIssue: provider.id === 'claude' ? claudePluginIssue() : provider.id === 'pi' ? piLocalIssue(provider) : undefined,
+    localIssue: provider.id === 'claude' ? claudePluginIssue() : undefined,
     available: directory(provider.home) && (!provider.id.startsWith('hermes:') || !!findHermesExecutable(getHermesHome())),
     status: inspect(provider, 'status'),
     instructions: inspect(provider, 'instructions'),

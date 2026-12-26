@@ -1,90 +1,102 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { applyPiPaneEnv } from '../../src/main/pi-pane-integration';
-import { normalizeAgentPreferences } from '../../src/shared/agent-integrations';
-import { mergeResume, scopedPiCommand } from '../../src/shared/agent-launcher';
+import { describe, expect, it } from 'vitest';
+import { applyPiPaneEnv, piPaneExtensionPath } from '../../src/main/pi-pane-integration';
+import { launchedAgent, mergeResume, quoteOmpArg, resolvePiLaunchers } from '../../src/shared/agent-launcher';
+import { legacyPiCommand } from './helpers/legacy-pi-command';
 
-const preferences = vi.hoisted(() => ({ piStatus: false, piInstructions: false }));
-vi.mock('../../src/main/agent-preferences', () => ({ agentPreferences: () => preferences }));
-afterEach(() => { preferences.piStatus = false; preferences.piInstructions = false; });
-
-describe('launch-local Pi consent', () => {
-  it('defaults only missing wmux-only settings to on and preserves saved opt-outs', () => {
-    expect(normalizeAgentPreferences(undefined)).toEqual({ automaticStatus: true, piStatus: true, piInstructions: true, claudeStatus: true });
-    const off = { automaticStatus: false, piStatus: false, piInstructions: false, claudeStatus: false };
-    expect(normalizeAgentPreferences(off)).toEqual(off);
-    expect(normalizeAgentPreferences({ piStatus: false })).toMatchObject({ piStatus: false, piInstructions: true, claudeStatus: true });
+describe('terminal Pi environment', () => {
+  it.each(['zsh', 'wsl', 'powershell', 'cmd'])('keeps only the image capability for %s without changing PATH', shell => {
+    const env: Record<string, string> = {
+      PATH: '/user/bin', WMUX_PI_EXTENSION: '/old', WMUX_PI_STATUS: '1',
+      WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/old-reference',
+      wmux_pi_owner: 'old-owner', wmux_native_pi: 'native-owner', wmux_pi_image_protocol: 'sixel',
+      WSLENV: 'LANG/u:WMUX_PI_EXTENSION/up:wmux_pi_status/u:WMUX_PI_INSTRUCTIONS/u:WMUX_PI_REFERENCE/up:WMUX_PI_OWNER/u:WMUX_NATIVE_PI/u:WMUX_PI_IMAGE_PROTOCOL/u',
+    };
+    applyPiPaneEnv(env, shell);
+    expect(env).toEqual({ PATH: '/user/bin', WMUX_PI_IMAGE_PROTOCOL: 'kitty',
+      WSLENV: shell === 'wsl' ? 'LANG/u:WMUX_PI_IMAGE_PROTOCOL/u' : 'LANG/u' });
+    applyPiPaneEnv(env, shell);
+    expect(env.WSLENV).toBe(shell === 'wsl' ? 'LANG/u:WMUX_PI_IMAGE_PROTOCOL/u' : 'LANG/u');
   });
 
-  it('drops inherited integration flags when disabled without changing PATH', () => {
-    const env = { PATH: '/user/bin', WMUX_PI_EXTENSION: '/old', WMUX_PI_STATUS: '1', WMUX_PI_IMAGE_PROTOCOL: 'kitty' };
-    applyPiPaneEnv(env, 'zsh');
-    expect(env).toEqual({ PATH: '/user/bin' });
-  });
-
-  it.each([[true, false], [false, true], [true, true]])('snapshots status=%s and instructions=%s independently', (status, instructions) => {
-    preferences.piStatus = status; preferences.piInstructions = instructions;
-    const env: Record<string, string> = { PATH: '/user/bin', WSLENV: 'LANG/u:WMUX_PI_EXTENSION/u' };
+  it('handles a differently cased WSLENV and preserves unrelated entries', () => {
+    const env = { wslenv: 'CUSTOM/up:wmux_native_pi/u:wmux_pi_owner/up' };
     applyPiPaneEnv(env, 'wsl');
-    expect(env.WMUX_PI_STATUS).toBe(status ? '1' : '0');
-    expect(env.WMUX_PI_IMAGE_PROTOCOL).toBe('kitty');
-    expect(env.WSLENV.split(':')).toContain('WMUX_PI_IMAGE_PROTOCOL/u');
-    expect(env.WMUX_PI_INSTRUCTIONS).toBe(instructions ? '1' : '0');
-    expect(env.WMUX_PI_EXTENSION).toMatch(/pi-extension[/\\]wmux\.js$/);
-    expect(env.WMUX_PI_REFERENCE).toMatch(/claude-instructions\.md$/);
-    expect(env.WSLENV.split(':').filter(entry => entry.startsWith('WMUX_PI_EXTENSION'))).toEqual(['WMUX_PI_EXTENSION/up']);
-    expect(env.PATH).toBe('/user/bin');
+    expect(env.wslenv).toBe('CUSTOM/up:WMUX_PI_IMAGE_PROTOCOL/u');
+  });
+
+  it('retains the extension resource path for native launches', () => {
+    expect(piPaneExtensionPath()).toMatch(/pi-extension[/\\]wmux\.js$/);
   });
 });
 
-describe('explicit Terminal Pi and exact generated resume', () => {
-  const file = '/home/user/session with space.jsonl';
-  it('loads the extension only on generated resumes, preserving user launchers and opt-outs', () => {
-    const generated = mergeResume(undefined, 'pi', file, 'zsh', 'darwin', true)!;
-    expect(generated).toEqual([scopedPiCommand(`--session '${file}'`, 'zsh')]);
-    expect(mergeResume(['pi --no-extensions'], 'pi', file, 'zsh', 'darwin', true)).toEqual([`pi --no-extensions --session '${file}'`]);
-    expect(mergeResume(['pi --no-session'], 'pi', file, 'zsh', 'darwin', true)).toBeNull();
-    expect(mergeResume(['pi --extension /personal/ext.js'], 'pi', file, 'zsh', 'darwin', true)).toEqual([`pi --extension /personal/ext.js --session '${file}'`]);
-  });
+describe('retired generated Terminal Pi launches', () => {
+  const windowsFile = "C:\\sessions\\it's ‘mine’ $HOME`&()!.jsonl";
+  const posixFile = "/home/me/it's ‘mine’ $HOME`&()!.jsonl";
 
-  it.each([['pwsh', 'win32', 'C:\\sessions\\saved.jsonl'], ['cmd', 'win32', 'C:\\sessions\\saved.jsonl'], ['wsl', 'win32', file], ['zsh', 'darwin', file], ['fish', 'linux', file]])('recognizes %s scoped launches and refuses another agent resume', (shell, platform, session) => {
-    const base = [scopedPiCommand('', shell)];
-    expect(mergeResume(base, 'claude', 'abcdef1234', shell, platform, true)).toBeNull();
-    for (const supplied of [shell, undefined, '']) {
-      const restored = mergeResume(base, 'pi', session, supplied, platform, true)!;
-      expect(restored).toHaveLength(1);
-      expect(restored[0]).toContain('--session');
-      expect(mergeResume(restored, 'claude', 'abcdef1234', supplied, platform, true)).toBeNull();
-      expect(mergeResume(restored, 'pi', session, supplied, platform, true)).toEqual(restored);
+  it.each(['pwsh', 'cmd', 'sh'])('migrates the exact bare %s template across shell families', source => {
+    const base = ['echo setup', legacyPiCommand('', source)];
+    for (const target of ['pwsh', 'cmd', 'wsl', 'zsh', 'fish']) {
+      expect(resolvePiLaunchers(base, target)).toEqual(['echo setup', 'pi']);
     }
+    expect(launchedAgent(base[1])).toBe('pi');
+    expect(base[1]).toBe(legacyPiCommand('', source));
   });
 
-  it('replaces its own explicit launch on restore rather than typing a second Pi into the TUI', () => {
-    const base = [scopedPiCommand('', 'wsl -d Ubuntu')];
-    expect(mergeResume(base, 'pi', file, 'wsl -d Ubuntu', 'win32', true)).toEqual([scopedPiCommand(`--session '${file}'`, 'wsl -d Ubuntu')]);
-    expect(base).toEqual([scopedPiCommand('', 'wsl -d Ubuntu')]);
+  it.each([
+    ['pwsh', 'cmd', 'win32', 'C:\\sessions\\safe file.jsonl'],
+    ['cmd', 'pwsh', 'win32', 'C:\\sessions\\safe file.jsonl'],
+    ['pwsh', 'bash.exe', 'win32', windowsFile],
+    ['sh', 'pwsh', 'win32', windowsFile],
+    ['pwsh', 'wsl.exe', 'win32', posixFile],
+    ['cmd', 'fish', 'darwin', '/home/me/safe file.jsonl'],
+    ['sh', 'zsh', 'darwin', posixFile],
+    ['pwsh', 'fish', 'linux', posixFile],
+  ])('decodes %s session quoting and requotes for %s on %s', (source, target, platform, file) => {
+    const sourceArg = quoteOmpArg(file, source)!;
+    const command = legacyPiCommand(`--session ${sourceArg}`, source);
+    expect(launchedAgent(command)).toBe('pi');
+    expect(resolvePiLaunchers([command], target, platform)).toEqual([`pi --session ${quoteOmpArg(file, target)}`]);
+    expect(mergeResume([command], 'pi', file, target, platform)).toEqual([`pi --session ${quoteOmpArg(file, target)}`]);
+    expect(mergeResume([command], 'claude', 'abcdef1234', target, platform)).toBeNull();
   });
 
-  it.skipIf(process.platform === 'win32')('passes literal extension and session paths through the POSIX launcher and fallback', () => {
-    const home = mkdtempSync(join(tmpdir(), 'wmux-pi-shell-'));
-    try {
-      writeFileSync(join(home, 'pi'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o700 });
-      const extension = "/wmux path/'$(touch never)/extension.js";
-      const command = scopedPiCommand(`--session '${file}'`, 'wsl');
-      const env = { ...process.env, HOME: home, PATH: `${home}:/usr/bin:/bin`, WMUX_PI_EXTENSION: extension };
-      expect(execFileSync('/bin/sh', ['-c', command], { env, encoding: 'utf8' }).trim().split('\n')).toEqual(['--extension', extension, '--session', file]);
-      env.WMUX_PI_EXTENSION = '';
-      expect(execFileSync('/bin/sh', ['-c', command], { env, encoding: 'utf8' }).trim().split('\n')).toEqual(['--session', file]);
-    } finally { rmSync(home, { recursive: true, force: true }); }
+  it.each(['C:\\sessions\\%USERPROFILE%.jsonl', 'C:\\sessions\\!USERPROFILE!.jsonl'])('suppresses an unsafe cmd session rather than changing the file: %s', file => {
+    expect(resolvePiLaunchers(['echo setup', legacyPiCommand(`--session ${quoteOmpArg(file, 'pwsh')}`, 'pwsh')], 'cmd')).toBeNull();
+    expect(mergeResume(undefined, 'pi', file, 'cmd')).toBeNull();
   });
 
-  it('quotes environment paths in each shell and retains a basic Pi fallback', () => {
-    expect(scopedPiCommand('', 'pwsh')).toContain('"$env:WMUX_PI_EXTENSION"');
-    expect(scopedPiCommand('', 'cmd')).toContain('"%WMUX_PI_EXTENSION%"');
-    expect(scopedPiCommand('', 'fish')).toContain('exec pi --extension "$WMUX_PI_EXTENSION" "$@"');
-    expect(scopedPiCommand('', 'wsl')).toContain('else exec pi "$@"');
+  it('also recognizes an old cmd-generated delayed-expansion path before refusing it', () => {
+    const command = legacyPiCommand('--session "C:\\sessions\\!VAR!.jsonl"', 'cmd');
+    expect(resolvePiLaunchers([command], 'cmd')).toBeNull();
+    expect(resolvePiLaunchers([command], 'pwsh')).toEqual(["pi --session 'C:\\sessions\\!VAR!.jsonl'"]);
+  });
+
+  it.each([
+    [legacyPiCommand("--session '/home/me/session.jsonl'", 'sh'), 'cmd', 'win32'],
+    [legacyPiCommand('--session "C:\\sessions\\file.jsonl"', 'cmd'), 'wsl', 'win32'],
+    [legacyPiCommand('--session "C:\\sessions\\file.jsonl"', 'cmd'), 'zsh', 'darwin'],
+  ])('does not silently reinterpret a saved file on another host', (command, shell, platform) => {
+    expect(resolvePiLaunchers([command], shell, platform)).toBeNull();
+  });
+
+  it('leaves custom or edited scripts byte-for-byte unchanged', () => {
+    const bare = legacyPiCommand('', 'pwsh');
+    const commands = [
+      ` ${bare}`, `${bare}; echo custom`, bare.replace('pi --extension', 'pi --model custom --extension'),
+      legacyPiCommand("--session '/tmp/saved.jsonl'; echo custom", 'sh'),
+      legacyPiCommand("--session '/tmp/saved.jsonl' --model custom", 'sh'),
+      legacyPiCommand('--session $HOME/saved.jsonl', 'pwsh'),
+      legacyPiCommand("--session 'C:\\saved.jsonl'", 'pwsh').replace("else { pi --session 'C:\\saved.jsonl'", "else { pi --session 'C:\\different.jsonl'"),
+      'pi --extension /personal/ext.js', 'sh -c "pi --model custom"',
+    ];
+    expect(resolvePiLaunchers(commands, 'cmd')).toEqual(commands);
+  });
+
+  it('resumes with ordinary pi and preserves personal extension flags and opt-outs', () => {
+    const file = '/home/me/session.jsonl';
+    expect(mergeResume(undefined, 'pi', file, 'zsh', 'darwin')).toEqual([`pi --session '${file}'`]);
+    expect(mergeResume(['pi --extension /personal/ext.js'], 'pi', file, 'zsh', 'darwin')).toEqual([`pi --extension /personal/ext.js --session '${file}'`]);
+    expect(mergeResume(['pi --no-extensions'], 'pi', file, 'zsh', 'darwin')).toEqual([`pi --no-extensions --session '${file}'`]);
+    expect(mergeResume(['pi --no-session'], 'pi', file, 'zsh', 'darwin')).toBeNull();
   });
 });

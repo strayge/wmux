@@ -362,7 +362,8 @@ function publishNative(channel: string) {
   };
 }
 const modelSettings = { pi: nativeModelSettings('pi'), codex: nativeModelSettings('codex') };
-export const piNativeHost = new PiNativeHost({ ...nativeServices, ...modelSettings.pi, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget, publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS) });
+export const piNativeHost = new PiNativeHost({ ...nativeServices, ...modelSettings.pi, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget,
+  publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS), notify: publishNative(IPC_CHANNELS.HOOK_EVENT) });
 export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...modelSettings.codex, ...codexProcessDeps, publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
 export const nativeHosts = [piNativeHost, codexNativeHost];
 

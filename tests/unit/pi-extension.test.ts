@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as path from 'path';
-import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import * as os from 'node:os';
 import { pluginNeedsUpdate } from '../../src/main/agent-plugin-file';
 
@@ -33,14 +34,22 @@ const CLI = 'C:\\wmux\\resources\\cli\\wmux.js';
 
 /** Every wmux CLI invocation the extension made, as flat argv minus the script. */
 const verbs = () => calls.map((c) => c.argv.slice(1));
+const piState = ['report-agent', '--surface', SURFACE, '--provider', 'pi', '--seq', expect.any(String)];
 
 type Handler = (event: any, ctx?: any) => any;
 
 /** A stand-in for pi's ExtensionAPI that records what the extension subscribes to. */
-function fakePi() {
+function fakePi(bus = new EventEmitter(), tools: unknown[] = []) {
   const handlers = new Map<string, Handler[]>();
   return {
-    api: { on: (name: string, fn: Handler) => { handlers.set(name, [...(handlers.get(name) ?? []), fn]); } },
+    api: {
+      events: {
+        on(name: string, fn: Handler) { bus.on(name, fn); return () => bus.off(name, fn); },
+        emit: bus.emit.bind(bus),
+      },
+      getAllTools: () => tools,
+      on: (name: string, fn: Handler) => { handlers.set(name, [...(handlers.get(name) ?? []), fn]); },
+    },
     handlers,
     fire: async (name: string, event: any = {}, ctx: any = {}) => {
       for (const fn of handlers.get(name) ?? []) await fn(event, ctx);
@@ -65,6 +74,11 @@ async function extensionWith(
   factory.config = config;
   const pi = fakePi();
   factory(pi.api);
+  const initial = calls.length, held = holdCallbacks;
+  holdCallbacks = false;
+  await pi.fire('session_start', {}, { mode: 'tui' });
+  holdCallbacks = held;
+  calls.splice(initial);
   return pi;
 }
 
@@ -73,10 +87,15 @@ const savedEnv = { ...process.env };
 beforeEach(() => {
   calls.length = 0;
   holdCallbacks = false;
+  delete process.env.WMUX_PI_OWNER;
+  delete process.env.WMUX_NATIVE_PI;
 });
 
 afterEach(() => {
-  for (const key of ['TERM', 'TMUX', 'WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME', 'USERPROFILE']) {
+  Reflect.deleteProperty(globalThis, Symbol.for('wmux:pi-owner'));
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  for (const key of ['WMUX_PI_OWNER', 'TERM', 'TMUX', 'WMUX', 'WMUX_NATIVE_PI', 'WMUX_SURFACE_ID', 'WMUX_CLI', 'WMUX_NODE', 'WMUX_NODE_ELECTRON', 'PI_IMAGE_PROTOCOL', 'WMUX_PI_IMAGE_PROTOCOL', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'PI_CODING_AGENT_DIR', 'HOME', 'USERPROFILE']) {
     if (savedEnv[key] === undefined) delete process.env[key];
     else process.env[key] = savedEnv[key];
   }
@@ -84,57 +103,35 @@ afterEach(() => {
 });
 
 describe('#231 pi extension: activation', () => {
-  it.each([
-    ['wmux/index.js', '// wmux-plugin-version: 5\n', true],
-    ['wmux.js', '// wmux-plugin-version: 3\n', true],
-    ['wmux.js', '// wmux-plugin-version: 4\n// Omp factories\n', true],
-    ['wmux/index.js', '// personal extension\n', false],
-  ])('checks the effective shell/--agent-dir profile for %s without suppressing installed config', async (relative, source, skip) => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-profile-'));
-    try {
-      const target = path.join(root, 'extensions', relative);
-      mkdirSync(path.dirname(target), { recursive: true });
-      writeFileSync(target, source);
-      await extensionWith({ PI_CODING_AGENT_DIR: root, WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/reference.md' });
-      const factory = (await load()).default;
-      delete factory.config;
-      const scoped = fakePi();
-      factory(scoped.api);
-      expect(scoped.has('agent_start')).toBe(!skip);
-      expect(scoped.has('before_agent_start')).toBe(!skip);
-      factory.config = { hooks: true, instructions: 'installed rules' };
-      const installed = fakePi();
-      factory(installed.api);
-      expect(installed.has('agent_start')).toBe(true);
-      expect(installed.has('before_agent_start')).toBe(true);
-    } finally { rmSync(root, { recursive: true, force: true }); }
-  });
-
-  it('finds a bridge installed after the pane launched in the default Pi profile', async () => {
-    const home = mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-default-'));
-    try {
-      await extensionWith({ HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: undefined, WMUX_PI_STATUS: '1' });
-      expect(os.homedir()).toBe(home);
-      const factory = (await load()).default;
-      delete factory.config;
-      const before = fakePi(); factory(before.api);
-      expect(before.has('agent_start')).toBe(true);
-      const dir = path.join(home, '.pi', 'agent', 'extensions');
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path.join(dir, 'wmux.js'), '// wmux-plugin-version: 5\n');
-      const after = fakePi(); factory(after.api);
-      expect(after.handlers.size).toBe(0);
-    } finally { rmSync(home, { recursive: true, force: true }); }
-  });
-
-  it.each([[false, false], [true, false], [false, true], [true, true]])('honors launch-local status=%s and instructions=%s without installed config', async (status, instructions) => {
-    await extensionWith({ WMUX_PI_STATUS: status ? '1' : '0', WMUX_PI_INSTRUCTIONS: instructions ? '1' : '0', WMUX_PI_REFERENCE: '/wmux/reference.md' });
+  it('ignores retired launch flags without installed consent', async () => {
+    await extensionWith({ WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/wmux/reference.md' });
     const factory = (await load()).default;
     delete factory.config;
     const pi = fakePi();
     factory(pi.api);
-    expect(pi.has('agent_start')).toBe(status);
-    expect(pi.has('before_agent_start')).toBe(instructions);
+    expect(pi.handlers.size).toBe(0);
+  });
+
+  it('keeps the first owner across buses and permits a replacement after reload', async () => {
+    const parent = await extensionWith();
+    const factory = (await load()).default;
+    expect(process.env.WMUX_PI_OWNER).toBe(`${SURFACE}:${process.pid}`);
+    const child = fakePi();
+    factory(child.api);
+    await child.fire('session_start', {}, { mode: 'tui' });
+    await child.fire('ui_prompt_start');
+    await child.fire('session_shutdown');
+    expect(calls).toEqual([]);
+    await parent.fire('session_shutdown', { reason: 'reload' });
+    const replacement = await extensionWith();
+    await replacement.fire('agent_start');
+    expect(verbs().some(v => v.includes('--run-depth'))).toBe(true);
+  });
+
+  it.each(['WMUX_PI_OWNER', 'PI_SUBAGENT_PARENT_SESSION', 'PI_SUBAGENT_NAME'])('rejects inherited child marker %s', async key => {
+    vi.stubEnv(key, 'other');
+    const pi = await extensionWith({}, { instructions: 'parent', hooks: true });
+    expect(pi.handlers.size).toBe(0);
   });
 
   it('keeps native RPC status authoritative when scoped instructions are enabled', async () => {
@@ -165,9 +162,9 @@ describe('#231 pi extension: activation', () => {
     expect(pi.handlers.size).toBe(0);
   });
 
-  it('keeps consented instructions but leaves RPC status and images to the native pane', async () => {
+  it('leaves instructions, RPC status and images to the native pane', async () => {
     const pi = await extensionWith({ WMUX_NATIVE_PI: SURFACE, PI_IMAGE_PROTOCOL: undefined }, { instructions: 'rules', hooks: true });
-    expect([...pi.handlers.keys()]).toEqual(['before_agent_start']);
+    expect(pi.handlers.size).toBe(0);
     expect(process.env.PI_IMAGE_PROTOCOL).toBeUndefined();
   });
 
@@ -222,9 +219,9 @@ describe('Pi scoped instructions', () => {
     { instructions: '', hooks: false },
   ])('keeps instruction and hook registration independent: %j', async (config) => {
     const pi = await extensionWith({}, config);
-    expect(pi.has('before_agent_start')).toBe(!!config.instructions);
+    expect(pi.has('before_agent_start')).toBe(!!config.instructions || config.hooks);
     expect(pi.has('agent_start')).toBe(config.hooks);
-    expect(pi.has('session_start')).toBe(config.hooks);
+    expect(pi.has('session_start')).toBe(true);
     if (!config.hooks) {
       await pi.fire('agent_start');
       expect(calls).toEqual([]);
@@ -292,8 +289,7 @@ describe('#231 pi extension: run state', () => {
     const pi = await extensionWith();
     await pi.fire('session_start', { reason: 'resume' });
     expect(verbs()).toEqual([
-      ['report-agent', '--surface', SURFACE, '--unblocked'],
-      ['report-agent', '--surface', SURFACE, '--run-depth', '0'],
+      [...piState, '--unblocked', '--run-depth', '0'],
     ]);
   });
 });
@@ -303,11 +299,11 @@ describe('#231 pi extension: parked on a human', () => {
     const pi = await extensionWith();
     await pi.fire('ui_prompt_start', { kind: 'confirm', title: 'Overwrite config?' });
     expect(verbs()).toContainEqual([
-      'report-agent', '--surface', SURFACE, '--blocked', 'Overwrite config?',
+      ...piState, '--notify', 'input', '--blocked', 'Overwrite config?',
     ]);
     calls.length = 0;
     await pi.fire('ui_prompt_end', { kind: 'confirm' });
-    expect(verbs()).toEqual([['report-agent', '--surface', SURFACE, '--unblocked']]);
+    expect(verbs()).toEqual([[...piState, '--unblocked']]);
   });
 
   it('falls back to the prompt kind when there is no title', async () => {
@@ -334,7 +330,7 @@ describe('#231 pi extension: parked on a human', () => {
     // from an instance that never saw the corresponding start.
     const pi = await extensionWith();
     await pi.fire('ui_prompt_end', { kind: 'confirm' });
-    expect(verbs()).toEqual([['report-agent', '--surface', SURFACE, '--unblocked']]);
+    expect(verbs()).toEqual([[...piState, '--unblocked']]);
   });
 
   it('does not unblock on events that are not session or run boundaries', async () => {
@@ -353,7 +349,7 @@ describe('#231 pi extension: parked on a human', () => {
     await pi.fire('ui_prompt_start', { kind: 'input', title: 'Name?' });
     calls.length = 0;
     await pi.fire('agent_start');
-    expect(verbs()[0]).toEqual(['report-agent', '--surface', SURFACE, '--unblocked']);
+    expect(verbs()[0]).toEqual([...piState, '--unblocked', '--run-depth', '1']);
   });
 
   it('does not treat tool activity as an answer (#189)', async () => {
@@ -363,6 +359,169 @@ describe('#231 pi extension: parked on a human', () => {
     await pi.fire('tool_execution_start', { toolName: 'bash' });
     await pi.fire('tool_execution_end', { toolName: 'bash' });
     expect(verbs().some((v) => v.includes('--unblocked'))).toBe(false);
+  });
+});
+
+describe('Pi worker and notification lifecycle', () => {
+  const alerts = () => verbs().filter(v => v.includes('--notify')).map(v => v[v.indexOf('--notify') + 1] === 'input' ? 'PiInput' : 'PiFinished');
+  const workers = () => verbs().filter(v => v[0] === 'report-subagent');
+  const ctx = { mode: 'tui', sessionManager: { getSessionId: () => 'parent' } };
+  const user = { messageType: 'user' };
+  let dir: string;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    dir = mkdtempSync(path.join(os.tmpdir(), 'pi-worker-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  async function withProvider(name: string, repository?: string) {
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, version: '27.0.0', repository: { url: repository } }));
+    const bus = new EventEmitter();
+    const tool = name === 'pi-subagents' || name.includes('gotgenes') ? 'subagent' : 'Agent';
+    const pi = fakePi(bus, [{ name: tool, sourceInfo: { path: path.join(dir, 'index.ts') } }]);
+    Object.assign(process.env, { WMUX: '1', WMUX_SURFACE_ID: SURFACE, WMUX_CLI: CLI, WMUX_NODE: process.execPath });
+    const factory = (await load()).default;
+    factory.config = { hooks: true };
+    factory(pi.api);
+    await pi.fire('session_start', {}, ctx);
+    await pi.fire('before_agent_start', user, ctx);
+    await pi.fire('agent_start', {}, ctx);
+    return { ...pi, bus };
+  }
+
+  it('alerts immediately for a prompt, only after quiet for a user, never for a standalone delivery or abort', async () => {
+    const pi = await extensionWith();
+    await pi.fire('before_agent_start', { messageType: 'custom' });
+    await pi.fire('agent_settled');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(alerts()).toEqual([]);
+    await pi.fire('before_agent_start', user);
+    await pi.fire('agent_settled');
+    await vi.advanceTimersByTimeAsync(1499);
+    await pi.fire('ui_prompt_start', { title: 'private' });
+    await pi.fire('ui_prompt_start', { title: 'private' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(alerts()).toEqual(['PiInput']);
+    await pi.fire('ui_prompt_end');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(alerts()).toEqual(['PiInput', 'PiFinished']);
+    for (const aborted of [true, false]) {
+      await pi.fire('before_agent_start', user);
+      await pi.fire('agent_settled', { aborted });
+      if (!aborted) await pi.fire('session_shutdown', { reason: 'reload' });
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(alerts()).toEqual(['PiInput', 'PiFinished']);
+  });
+
+  it('orders a fast delivery turn and lets a user steer arm its completion', async () => {
+    const pi = await extensionWith();
+    holdCallbacks = true;
+    await pi.fire('before_agent_start', { messageType: 'custom' });
+    await pi.fire('agent_start');
+    await pi.fire('message_start', { message: { role: 'user' } });
+    await pi.fire('agent_settled');
+    expect(calls).toHaveLength(2);
+    expect(calls[0].opts.timeout).toBeGreaterThan(4000);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(alerts()).toEqual([]);
+    holdCallbacks = false;
+    calls[1].cb(null);
+    calls[0].cb(null);
+    expect(verbs()[1].slice(-2)).toEqual(['--run-depth', '0']);
+    expect(Number(verbs()[1][6])).toBeGreaterThan(Number(verbs()[0][6]));
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(alerts()).toEqual(['PiFinished']);
+  });
+
+  it.each(['@strayge/pi-subagents', '@tintinweb/pi-subagents'])('tracks only the parent registry and serializes %s completion', async name => {
+    const record = { id: 'one', type: '--done', description: 'safe', status: 'running', rootSessionId: 'parent' };
+    vi.stubGlobal(Symbol.for('pi-subagents:manager'), { getRecord: (id: string) => id === record.id ? record : undefined });
+    const pi = await withProvider(name);
+    holdCallbacks = true;
+    pi.bus.emit('subagents:started', record);
+    await vi.advanceTimersByTimeAsync(0);
+    holdCallbacks = false;
+    await pi.fire('agent_settled');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(alerts()).toEqual([]);
+    expect(workers()).toHaveLength(1);
+    expect(workers()[0]).not.toContain('--done');
+    record.status = 'completed';
+    pi.bus.emit('subagents:completed', record);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(workers()).toHaveLength(1);
+    calls.find(c => c.argv[1] === 'report-subagent')!.cb(null);
+    expect(workers()[1]).toContain('--done');
+    expect(workers()[1][1]).toBe(workers()[0][1]);
+    await vi.advanceTimersByTimeAsync(1400);
+    await pi.fire('before_agent_start', { messageType: 'custom' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(alerts()).toEqual([]);
+    await pi.fire('agent_settled');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(alerts()).toEqual(['PiFinished']);
+    await pi.fire('session_shutdown');
+    expect(pi.bus.listenerCount('subagents:started')).toBe(0);
+  });
+
+  it('waits for the last Gotgenes child and never calls its controls', async () => {
+    const child = { id: 'one', status: 'running', type: 'reader', execution: { parentSession: { parentSessionId: 'parent' } } };
+    const service = { runtime: { getSessionInfo: () => ({ parentSessionId: 'parent' }) }, listAgents: () => [child], manager: { getRecord: () => child }, abort: vi.fn() };
+    vi.stubGlobal(Symbol.for('@gotgenes/pi-subagents:service'), service);
+    const pi = await withProvider('@gotgenes/pi-subagents');
+    await pi.fire('agent_settled');
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(alerts()).toEqual([]);
+    child.status = 'completed';
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(alerts()).toEqual(['PiFinished']);
+    expect(workers().at(-1)).toContain('--done');
+    expect(service.abort).not.toHaveBeenCalled();
+  });
+
+  it('keeps Nico work through a partial snapshot and retires it only on a complete roster', async () => {
+    const pi = await withProvider('pi-subagents', 'git+https://github.com/nicobailon/pi-subagents.git');
+    let omitted = 1;
+    const runs = [{ id: 'child', agent: 'reader', state: 'running' }];
+    pi.bus.on('subagents:rpc:v1:request', ({ requestId, method }) => {
+      expect(method).toBe('status');
+      pi.bus.emit(`subagents:rpc:v1:reply:${requestId}`, { version: 1, requestId, success: true, data: { asyncSnapshot: { version: 1, runs, omitted: { runs: omitted } } } });
+    });
+    pi.bus.emit('subagent:async-started', { id: 'foreign', sessionId: 'other' });
+    expect(workers()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(200);
+    runs.length = 0;
+    pi.bus.emit('subagent:async-complete', { id: 'child', sessionId: 'other' });
+    expect(workers()).toHaveLength(1);
+    await pi.fire('agent_settled');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(alerts()).toEqual([]);
+    omitted = 0;
+    pi.bus.emit('subagent:jobs-changed');
+    await vi.advanceTimersByTimeAsync(1700);
+    expect(alerts()).toEqual(['PiFinished']);
+    expect(workers().at(-1)).toContain('--done');
+  });
+
+  it.each([true, false])('matches Edxeth batch deliveries and watcher errors with session files: %s', async saved => {
+    const pi = await withProvider('pi-subagents', 'https://github.com/edxeth/pi-subagents');
+    const children = ['one', 'two', 'three'].map(id => ({ id, agent: 'agent', name: id, task: 'check', sessionFile: saved ? id : undefined, status: 'started' }));
+    await pi.fire('tool_execution_end', { type: 'tool_execution_end', toolName: 'subagent', result: { details: { children } } });
+    await pi.fire('agent_settled');
+    const deliver = (details: unknown, customType = 'subagent_result') => pi.fire('message_end', { message: { customType, details } });
+    await deliver({ ...children[0], status: 'completed' });
+    await deliver({ ...children[1], sessionFile: 'foreign' }, 'subagent_ping');
+    await deliver({ ...children[1], name: 'wrong' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(alerts()).toEqual([]);
+    await deliver({ ...children[1], name: saved ? 'subagent' : 'two' }, 'subagent_ping');
+    await deliver({ id: 'three', name: 'three', task: 'other', error: 'failed' });
+    expect(workers().filter(row => row.includes('--done'))).toHaveLength(2);
+    await deliver({ id: 'three', name: 'three', task: 'check', error: 'failed' });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(alerts()).toEqual(['PiFinished']);
+    expect(workers().filter(row => row.includes('--done'))).toHaveLength(3);
   });
 });
 
@@ -455,12 +614,27 @@ describe('#231 pi extension: shutdown', () => {
     calls.length = 0;
     await pi.fire('session_shutdown', { reason: 'reload' });
     expect(verbs()).toEqual([
-      ['report-agent', '--surface', SURFACE, '--run-depth', '0', '--unblocked'],
+      [...piState, '--run-depth', '0', '--unblocked'],
     ]);
     const replacement = await extensionWith({}, { instructions: 'compact rules', hooks: false });
     calls.length = 0;
     await replacement.fire('session_start');
     expect(calls).toEqual([]);
+  });
+
+  it.each(['new', 'reload', 'quit'])('dispatches %s cleanup immediately even with a slow block in flight', async reason => {
+    vi.useFakeTimers();
+    const pi = await extensionWith();
+    holdCallbacks = true;
+    await pi.fire('ui_prompt_start', { title: 'old' });
+    const finish = pi.fire('session_shutdown', { reason });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(verbs()).toHaveLength(2);
+    const last = verbs()[1];
+    expect(last).toContain(reason === 'quit' ? 'release-agent' : '--unblocked');
+    expect(Number(last[last.indexOf('--seq') + 1])).toBeGreaterThan(Number(verbs()[0][6]));
+    await vi.advanceTimersByTimeAsync(2000);
+    await finish;
   });
 
   it('releases the pane and waits for the call to land', async () => {
@@ -562,7 +736,7 @@ describe('#382 pi extension: session file reports', () => {
     writeFileSync(other, '{"type":"session"}\n');
     const first = await extensionWith();
     await first.fire('turn_end', {}, ctxFor(file));
-    // /new rebinds the extension: a NEW instance, the same module.
+    await first.fire('session_shutdown', { reason: 'new' });
     const second = await extensionWith();
     await second.fire('turn_end', {}, ctxFor(other));
     await second.fire('session_shutdown', { reason: 'quit' }, ctxFor(other));

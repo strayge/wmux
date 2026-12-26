@@ -20,8 +20,8 @@ A `*-context.ts` file writes what an agent needs into that agent's own config. A
 ## Settings and launch-local integrations
 
 - **Settings → Agents is flat.** `AgentIntegrationSettings.tsx` owns automatic status, provider controls and per-agent restore toggles. Keep `agentPreferences` (local behavior) separate from `workspacePrefs.restore<Agent>Sessions` (all default OFF) and persistent file inventory.
-- **Local defaults are ON, not home-write consent.** Pi terminal status and instructions and native-host Claude status default ON. `pi-pane-integration.ts` snapshots Pi switches for new PTYs; only explicit wmux launches load the bundled extension. `claude-pane-integration.ts` adds the bundled status plugin to new non-WSL panes. Never intercept bare agent commands with PATH wrappers or write shell profiles to enable these features.
-- **Prevent duplicate reports.** Inspect the effective agent home/configuration before enabling a local resource or persistent install. Pi's local extension serves both features, so either local switch blocks overlapping persistent installation. WSL Claude remains a separate, distro-specific persistent action.
+- **Local defaults are ON, not home-write consent.** Native Pi instructions and local Claude status default ON. Pi instructions apply only to new Native Pi launches, independently of optional persistent instructions or status extensions. There is no Terminal Pi action or launch-local terminal status extension. `claude-pane-integration.ts` adds the bundled status plugin to new panes, including WSL. Never intercept bare agent commands with PATH wrappers or write shell profiles to enable these features.
+- **Prevent duplicate Claude reports.** Inspect the effective agent home/configuration before enabling the local Claude resource or persistent status install. WSL Claude remains a separate, distro-specific persistent action. Native Pi instructions do not block Pi's explicit persistent install/remove actions; keep their ownership checks and confirmations.
 
 ## Hooks and plugins
 
@@ -50,7 +50,7 @@ Rules every provider follows:
 - **The handle gets typed into a shell, so validate it strictly** where it is reported and again in the renderer. Reject what isn't this pane's main session: a Qwen subagent's id, an OpenCode shared-server session.
 - **Keep or release.** A PTY exit or crash keeps the handle, since the conversation still exists. A deliberate exit releases it. A release that arrives while wmux quits is refused, so add the method to that check in `routeSpecialV2`.
 - **Late reports.** Reports from a previous session can land after a release. If your agent can do this, gate on a sequence number as `PiSeqGate` does.
-- **Never substitute a new conversation for a missing one.** Check each provider's pruning rules. On macOS `pruneRestoredPiSessions` retains Terminal Pi's requested session through PTY creation so a missing or empty file causes an explicit refusal, not an unintended new session.
+- **Never substitute a new conversation for a missing one.** Check each provider's pruning rules. On macOS `pruneRestoredPiSessions` retains a terminal's requested Pi session through PTY creation so a missing or empty file causes an explicit refusal, not an unintended new session.
 - **Respect the user's launcher.** A launcher already in the pane's startup commands keeps its args, and one that means something else (`--no-session`) is left alone. See `mergePiResume`.
 
 ## Native agents are not terminal sessions
@@ -67,4 +67,4 @@ Native Codex uses one installed `codex app-server` stdio child per `codex` surfa
 
 ## Tests
 
-Follow `tests/unit/qwen-context.test.ts`, `qwen-resume.test.ts` and `wmux-hook-qwen.test.ts`. Cover install, removal and the gate on the agent's home, plus every rejected id shape. For local launch behavior and Native Pi, also follow `pi-pane-integration.test.ts`, `claude-pane-integration.test.ts`, `pi-native-host.test.ts` and `pi-native-ask-extension.test.ts`; preserve no-home-write and stale-answer checks.
+Follow `tests/unit/qwen-context.test.ts`, `qwen-resume.test.ts` and `wmux-hook-qwen.test.ts`. Cover install, removal and the gate on the agent's home, plus every rejected id shape. For settings, local Claude launches and Native Pi, also follow `agent-integration-settings.test.ts`, `claude-pane-integration.test.ts`, `pi-native-host.test.ts` and `pi-native-ask-extension.test.ts`; preserve no-home-write and stale-answer checks.

@@ -1017,16 +1017,17 @@ export class PtyManager {
     const cwdFallback = !!expandedRequestedCwd && spawnCwd !== expandedRequestedCwd;
     if (cwdFallback) console.warn('[wmux] requested cwd is unavailable; project commands will not run in the fallback directory');
     const suppressStartup = lostRequestedWsl(spec.command, requested, shellType) || cwdFallback;
-    let startupCommands = suppressStartup ? [] : requestedStartupCommands;
-    let piResumeSkipped = suppressStartup && options.piSessionFile !== undefined;
-    if (!suppressStartup && process.platform === 'win32') {
-      // A POSIX cwd can substitute WSL. Only the final executable determines quoting.
+    // A fallback or POSIX cwd can change the shell on any platform. Migrate
+    // only exact retired templates, after the final executable is known.
+    const migratedCommands = suppressStartup ? [] : resolvePiLaunchers(requestedStartupCommands, path.basename(shell), process.platform);
+    let startupCommands = migratedCommands ?? [];
+    let piResumeSkipped = !migratedCommands || (suppressStartup && options.piSessionFile !== undefined);
+    if (!suppressStartup && migratedCommands && process.platform === 'win32') {
       const executable = path.basename(shell);
-      startupCommands = resolvePiLaunchers(startupCommands, executable);
       const file = options.piSessionFile;
       if (file !== undefined) {
         const merged = isValidPiSessionFile(file) && file.startsWith('/') === (shellType === 'wsl')
-          ? mergeResume(startupCommands, 'pi', file, executable, 'win32', !!env.WMUX_PI_EXTENSION) : null;
+          ? mergeResume(startupCommands, 'pi', file, executable, 'win32') : null;
         // Never run the base Pi command against a different conversation. Keep the shell usable.
         piResumeSkipped = !merged;
         startupCommands = merged ?? [];

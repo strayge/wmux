@@ -1,6 +1,6 @@
-// wmux-plugin-version: 9
-// wmux pi extension — scoped instructions and independently gated status reporting.
-// Loaded explicitly for wmux launches; legacy installed copies retain their consent snapshot.
+// wmux-plugin-version: 10
+// Installed as a single file with an explicit consent snapshot. Native Pi loads
+// the unconfigured copy for instructions only and owns its own RPC lifecycle.
 // No-ops entirely outside wmux (WMUX !== '1').
 //
 // ── Why this exists ──────────────────────────────────────────────────────────
@@ -69,8 +69,7 @@
 //   late is dropped instead of overwriting a newer one.
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 
 /** Basenames that can execute a .js file we hand them. */
@@ -260,23 +259,244 @@ function metadataArgs(ctx) {
   return args;
 }
 
-/** Inspect Pi's effective profile at load time, including shell/--agent-dir overrides. */
-function hasInstalledWmuxExtension() {
-  const override = process.env.PI_CODING_AGENT_DIR;
-  const root = override
-    ? override.replace(/^~(?=$|[\\/])/, homedir())
-    : path.join(homedir(), '.pi', 'agent');
-  // Omp honors PI_CODING_AGENT_DIR too and can own the legacy entry in a shared profile.
-  for (const relative of ['wmux/index.ts', 'wmux/index.js', 'wmux.ts', 'wmux.js']) {
-    try {
-      const file = path.join(root, 'extensions', relative);
-      const stat = statSync(file);
-      if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return true;
-      const source = readFileSync(file, 'utf8');
-      if (/^\/\/ wmux-plugin-version:[ \t]*\S+[ \t]*\r?$/m.test(source)) return true;
-    } catch { /* Missing/unreadable files are not proof of an installed bridge. */ }
+/** The registered tool's origin, not merely an installed package or a familiar tool name. */
+export function providerOf(pi) {
+  try {
+    const candidates = pi.getAllTools?.().filter(tool => ['Agent', 'subagent'].includes(tool.name));
+    if (candidates?.length !== 1) return;
+    const entry = candidates[0].sourceInfo?.path;
+    if (!entry || !path.isAbsolute(entry) || !/[/\\]index\.[jt]s$/.test(entry)) return;
+    const manifest = path.resolve(entry, /[/\\]src[/\\]index\.[jt]s$/.test(entry) ? '../../package.json' : '../package.json');
+    const { name, version, repository } = JSON.parse(readFileSync(manifest, 'utf8'));
+    if (candidates[0].name === 'Agent') {
+      if (name === '@strayge/pi-subagents') return 'strayge';
+      if (name === '@tintinweb/pi-subagents') return 'tintinweb';
+    } else {
+      if (name === '@gotgenes/pi-subagents' && version === '27.0.0') return 'gotgenes';
+      if (name === 'pi-subagents' && repository?.url === 'https://github.com/edxeth/pi-subagents') return 'edxeth';
+      if (name === 'pi-subagents' && repository?.url === 'git+https://github.com/nicobailon/pi-subagents.git') return 'nicobailon';
+    }
+  } catch { /* An unknown implementation keeps Pi's ordinary tool observations. */ }
+}
+
+/** A broadcast with ambiguous responders isn't a usable snapshot. */
+export function nicoStatus(pi, signal, params) {
+  const requestId = randomUUID();
+  return new Promise(resolve => {
+    let response, timer;
+    const finish = () => { clearTimeout(timer); off(); signal.removeEventListener('abort', finish); resolve(response); };
+    const off = pi.events.on(`subagents:rpc:v1:reply:${requestId}`, reply => {
+      if (response || reply?.version !== 1 || reply.requestId !== requestId || !reply.success) { response = undefined; finish(); return; }
+      response = reply.data;
+      clearTimeout(timer); timer = setTimeout(finish, 50);
+    });
+    signal.addEventListener('abort', finish, { once: true });
+    timer = setTimeout(finish, 3000);
+    pi.events.emit('subagents:rpc:v1:request', { version: 1, method: 'status', requestId, params });
+  });
+}
+
+export function edxethChildren(event) {
+  if (event.type !== 'tool_execution_end' || !['subagent', 'subagent_resume'].includes(event.toolName)) return [];
+  const details = event.result?.details;
+  return (Array.isArray(details?.children) ? details.children : [details]).filter(child =>
+    typeof child?.id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(child.id) && typeof child.name === 'string' && typeof child.agent === 'string');
+}
+
+/** A worker's final report must not race a previous CLI process and resurrect its row. */
+function trackWorkers(pi, ctx, send, changed) {
+  const provider = providerOf(pi);
+  if (!provider || !pi.events) return;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const rows = new Map(), draining = new Set();
+  const session = ctx.sessionManager.getSessionId();
+  const current = () => !signal.aborted && ctx.sessionManager.getSessionId() === session;
+  const listen = (name, handler) => signal.addEventListener('abort', pi.events.on(name, handler), { once: true });
+  const caption = (value, limit) => typeof value === 'string'
+    ? value.replace(/\p{Cc}/gu, ' ').trim().replace(/^--+/, '').slice(0, limit) : '';
+  let heartbeat, poll, pending = false;
+  function flush(row) {
+    if (row.sending || !row.dirty) return;
+    row.sending = true;
+    row.dirty = false;
+    const args = ['report-subagent', row.id, '--name', row.name];
+    if (row.detail) args.push('--detail', row.detail);
+    const done = row.done;
+    if (done) args.push('--done');
+    send(args, { onExit() {
+      row.sending = false;
+      if (done) { draining.delete(row.finished); row.resolve(); }
+      else flush(row);
+    } });
   }
-  return false;
+  function finish(id) {
+    const row = rows.get(id);
+    if (!row) return;
+    rows.delete(id);
+    row.done = row.dirty = true;
+    flush(row);
+    if (!rows.size) { clearInterval(heartbeat); heartbeat = undefined; }
+    changed();
+  }
+  function start(id, name, detail) {
+    if (typeof id !== 'string' || !id || id.length > 256 || !current()) return;
+    let row = rows.get(id);
+    name = caption(name, 64) || provider;
+    detail = caption(detail, 120);
+    if (row && row.name === name && row.detail === detail) return row;
+    if (!row) {
+      row = { id: `pi:${provider}:${randomUUID()}` };
+      row.finished = new Promise(resolve => { row.resolve = resolve; });
+      draining.add(row.finished);
+      rows.set(id, row);
+    }
+    Object.assign(row, { name, detail, dirty: true });
+    flush(row);
+    if (!heartbeat) {
+      heartbeat = setInterval(() => {
+        for (const worker of rows.values()) { worker.dirty = true; flush(worker); }
+      }, 60000);
+      heartbeat.unref?.();
+    }
+    changed();
+    return row;
+  }
+  function reconcile(ids) {
+    for (const id of rows.keys()) if (!ids.has(id)) finish(id);
+  }
+  function schedule(refresh, delay) {
+    clearTimeout(poll);
+    poll = setTimeout(refresh, delay);
+    poll.unref?.();
+  }
+  let observe;
+  if (provider === 'edxeth') {
+    // TUI launches may detach. Match a delivery to the child, never the batch tool ID.
+    observe = event => {
+      for (const child of edxethChildren(event)) {
+        if (child.status === 'started') {
+          const row = start(child.id, child.name, child.title);
+          if (row) { row.file = child.sessionFile; row.childName = child.name; row.task = child.task; }
+        } else finish(child.id);
+      }
+      const message = event.message, d = message?.details, row = rows.get(d?.id);
+      if (!row) return;
+      // A rejected watcher reports the original name and task, but no file.
+      if (message.customType === 'subagent_result' && d.sessionFile === undefined && typeof d.error === 'string') {
+        if (row.childName === d.name && typeof row.task === 'string' && row.task === d.task) finish(d.id);
+        return;
+      }
+      if (row.file !== d.sessionFile) return;
+      // A help ping ends the attempt without a later result. Its display name
+      // can be a fallback, so prefer the exact child ID and session file.
+      if (message.customType === 'subagent_ping' && (row.file || row.childName === d.name)
+        || message.customType === 'subagent_result' && row.childName === d.name) finish(d.id);
+    };
+  } else if (provider === 'nicobailon') {
+    let revision = 0, checking = false;
+    async function refresh() {
+      if (!current() || checking) return;
+      checking = true;
+      const version = revision;
+      const snapshot = (await nicoStatus(pi, signal, {}))?.asyncSnapshot;
+      checking = false;
+      if (!current()) return;
+      if (version !== revision) { schedule(refresh, 100); return; }
+      if (snapshot?.version === 1 && Array.isArray(snapshot.runs)) {
+        const ids = new Set();
+        for (const run of snapshot.runs) {
+          if (['queued', 'running'].includes(run.state)) {
+            ids.add(run.id);
+            start(run.id, run.agent || run.label, run.activity?.currentTool || run.label);
+          } else finish(run.id);
+        }
+        if (snapshot.omitted?.runs === 0 && !snapshot.omitted.byteLimitExceeded) reconcile(ids);
+        pending = false;
+        changed();
+      }
+      if (rows.size || pending) schedule(refresh, 2500);
+    }
+    function invalidate() {
+      revision++;
+      pending = true;
+      changed();
+      schedule(refresh, 100);
+    }
+    listen('subagent:jobs-changed', invalidate);
+    // A shared event bus also carries sibling sessions. Only the scoped status
+    // snapshot can add or retire rows; notifications merely invalidate it.
+    listen('subagent:async-started', invalidate);
+    listen('subagent:async-complete', invalidate);
+    observe = event => { if (event.toolName === 'subagent' && event.result?.details?.asyncId) invalidate(); };
+    schedule(refresh, 100);
+  } else if (provider === 'gotgenes') {
+    // Capture the parent service once. Nested Pi sessions can replace its global symbol.
+    const owner = globalThis[Symbol.for('@gotgenes/pi-subagents:service')];
+    if (typeof owner?.listAgents !== 'function') return;
+    function refresh() {
+      if (!current() || owner.runtime?.getSessionInfo?.().parentSessionId !== session) return;
+      const ids = new Set();
+      for (const info of owner.listAgents()) {
+        const record = owner.manager?.getRecord(info.id);
+        if (record?.execution?.parentSession?.parentSessionId !== session) continue;
+        if (info.status !== 'running' && info.status !== 'queued') continue;
+        ids.add(info.id);
+        start(info.id, info.type, info.description);
+      }
+      reconcile(ids);
+      if (rows.size) schedule(refresh, 1200);
+    }
+    const update = () => queueMicrotask(refresh);
+    for (const name of ['created', 'started', 'resuming', 'completed', 'failed', 'resumed', 'disposed']) listen(`subagents:${name}`, update);
+    observe = event => { if (['Agent', 'subagent', 'subagent_resume'].includes(event.toolName)) update(); };
+    update();
+  } else {
+    // Both Agent providers expose getRecord, not the manager's private listAgents.
+    const owner = globalThis[Symbol.for('pi-subagents:manager')];
+    if (typeof owner?.getRecord !== 'function') return;
+    function refresh(id, info) {
+      if (!current() || typeof id !== 'string') return;
+      const record = owner.getRecord(id);
+      const child = record ?? (provider === 'tintinweb' && (info?.parentAgentId || info?.workflowId) ? info : undefined);
+      if (!child || child.saved || child.rootSessionId && child.rootSessionId !== session) return finish(id);
+      if (child.status === 'running' || child.status === 'queued') start(id, child.type, child.description);
+      else finish(id);
+    }
+    function check() {
+      if (!current()) return;
+      for (const id of rows.keys()) if (owner.getRecord(id)) refresh(id);
+      pending = owner.hasRunning?.() === true;
+      if (pending || rows.size) schedule(check, 1200);
+      changed();
+    }
+    for (const name of ['created', 'started', 'completed', 'failed']) listen(`subagents:${name}`, info => {
+      queueMicrotask(() => { refresh(info?.id, info); check(); });
+    });
+    listen('subagents:disposed', () => { pending = false; reconcile(new Set()); });
+    observe = event => {
+      if (event.toolName !== 'Agent') return;
+      const id = event.result?.details?.agentId ?? event.args?.resume;
+      queueMicrotask(() => { refresh(id); check(); });
+    };
+    check();
+  }
+  return {
+    observe,
+    busy: () => pending || rows.size > 0,
+    async dispose() {
+      lifetime.abort();
+      clearTimeout(poll);
+      reconcile(new Set());
+      if (!draining.size) return;
+      let timer;
+      await Promise.race([Promise.all(draining), new Promise(resolve => {
+        timer = setTimeout(resolve, SHUTDOWN_DEADLINE_MS);
+        timer.unref?.();
+      })]);
+      clearTimeout(timer);
+    },
+  };
 }
 
 export default function wmuxExtension(pi) {
@@ -284,38 +504,60 @@ export default function wmuxExtension(pi) {
   // Outside wmux this file is inert. pi loads global extensions for every
   // session on the machine, including ones started from a plain terminal.
   if (process.env.WMUX !== "1" || !surface) return;
-  // Installed copies carry config and must remain active; only the bundled fallback yields.
-  if (wmuxExtension.config === undefined && hasInstalledWmuxExtension()) return;
+  const installed = wmuxExtension.config;
+  const native = process.env.WMUX_NATIVE_PI === surface;
+  if (installed ? process.env.WMUX_NATIVE_PI : !native) return;
+  if (installed) {
+    // Children may inherit the surface across processes, or get a separate bus
+    // in the same process. A reload is allowed to reclaim the same PID.
+    const owner = `${surface}:${process.pid}`;
+    if (process.env.WMUX_PI_OWNER && process.env.WMUX_PI_OWNER !== owner) return;
+    if (process.env.PI_SUBAGENT_PARENT_SESSION || process.env.PI_SUBAGENT_SESSION || process.env.PI_SUBAGENT_NAME) return;
+    const claim = { surface, claimed: false };
+    pi.events?.emit('wmux:pane-owner', claim);
+    if (claim.claimed) return;
+    process.env.WMUX_PI_OWNER = owner;
+  }
 
   // Pi can't detect wmux's renderer. Prefer direct Kitty graphics because
   // fullscreen Pi suppresses iTerm2 images. Native Pi uses RPC instead.
-  const native = process.env.WMUX_NATIVE_PI === surface;
   const multiplexed = process.env.TMUX || /^(tmux|screen)/.test(process.env.TERM ?? "");
   if (!native && !multiplexed) {
     process.env.PI_IMAGE_PROTOCOL ??= process.env.WMUX_PI_IMAGE_PROTOCOL === "kitty" ? "kitty" : "iterm2";
   }
 
-  // Installed prompts describe terminal reporting. Native Pi needs RPC guidance
-  // instead, but only when this installation actually enabled instructions.
-  const installed = wmuxExtension.config;
-  const reference = installed
-    ? (native && installed.instructions ? fileURLToPath(new URL('./reference.md', import.meta.url)) : undefined)
-    : (process.env.WMUX_PI_INSTRUCTIONS === '1' ? process.env.WMUX_PI_REFERENCE : undefined);
+  const reference = native && process.env.WMUX_PI_INSTRUCTIONS === '1' && process.env.WMUX_PI_REFERENCE;
   const instructions = reference ? [
     '# wmux',
     'This session is running inside wmux; no presence check is needed.',
-    '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.',
+    '- Use `wmux browser` when the user needs to see or interact with the page. For invisible checks use your usual tools. Honor the user’s explicit tool choice.',
     '- Open documents for user review with `wmux markdown` instead of dumping them into the terminal.',
-    '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
+    '- Pi subagents are tracked automatically. Use `wmux report-subagent` and `--done` only for other background workers.',
     `Before using wmux commands, read \`${reference}\` from its Browser section onward for syntax, examples, and limitations; ignore global-session presence checks.`,
-    native
-      ? '- Ask the user with `wmux_ask`; Native Pi owns waiting state through RPC. Do not manually report agent state.'
-      : '- When asking the user a question, declare `wmux report-agent --blocked` with actual answer keys/text; report `--unblocked` after acting on the answer.',
+    '- Ask the user with `wmux_ask`; Native Pi owns waiting state through RPC. Do not manually report agent state.',
     'If wmux is unavailable, report the failure and use your normal tools.',
   ].join('\n') : installed?.instructions;
-  const hooks = installed ? installed.hooks ?? true : process.env.WMUX_PI_STATUS === '1';
+  const hooks = installed && (installed.hooks ?? true);
+  const slot = Symbol.for('wmux:pi-owner');
+  const instance = {};
+  let active = false;
+  if (installed) {
+    pi.events?.on('wmux:pane-owner', request => {
+      if (active && request?.surface === surface) request.claimed = true;
+    });
+    pi.on('session_start', (_, ctx) => {
+      if (ctx.mode && ctx.mode !== 'tui' || globalThis[slot] && globalThis[slot] !== instance) return;
+      globalThis[slot] = instance;
+      active = true;
+    });
+    pi.on('session_shutdown', () => {
+      if (globalThis[slot] === instance) delete globalThis[slot];
+      if (!hooks) active = false;
+    });
+  }
   if (instructions) {
     pi.on("before_agent_start", (event) => {
+      if (!native && !active) return;
       if (event.systemPromptOptions?.sections) {
         event.systemPromptOptions.sections.wmux = instructions;
       } else {
@@ -323,23 +565,16 @@ export default function wmuxExtension(pi) {
       }
     });
   }
-  // RPC already owns native status and session identity; terminal hooks would report them twice.
-  if (native || !hooks) return;
+  if (!hooks) return;
+  const on = (name, handler) => pi.on(name, (event, ctx) => active ? handler(event, ctx) : undefined);
 
   const runtime = resolveNodeRuntime();
 
-  /**
-   * Run a wmux CLI verb. Fire-and-forget by default; never throws into pi.
-   *
-   * `wait: true` returns a promise that resolves when the call finishes or the
-   * deadline passes, and is used only by session_shutdown — pi awaits that
-   * handler, and without the wait the process can exit before the spawn lands,
-   * leaving the pane declared "working" with nothing alive to correct it.
-   * Bounded, because a wedged wmux must not be able to hang pi's exit.
-   */
-  function wmux(args, { wait = false, onExit } = {}) {
+  /** Bound CLI calls so a wedged wmux can't keep Pi alive or stall subsequent reports. */
+  function wmux(args, { onExit = () => {} } = {}) {
     const cli = process.env.WMUX_CLI;
-    const done = wait ? deferred() : null;
+    // Leave room for Node startup and the CLI's four-second busy-pipe retry budget.
+    const opts = { windowsHide: true, timeout: 6000 };
     try {
       // WMUX_CLI is always set alongside WMUX=1 by any wmux that installed this
       // file. Without it the only PATH entry on Windows is `wmux.cmd`, which
@@ -347,53 +582,36 @@ export default function wmuxExtension(pi) {
       // #154 keeps out of this path.
       if (!cli) {
         if (process.platform === "win32") {
-          onExit?.(new Error("WMUX_CLI is not set"));
-          return settle(done);
+          onExit(new Error('WMUX_CLI is not set'));
+          return;
         }
-        return spawn("wmux", args, {}, done, onExit);
+        execFile('wmux', args, opts, onExit);
+        return;
       }
-      const opts = { windowsHide: true };
       // wmux's own Electron binary is Node only with this set; without it the
       // same exe opens a second wmux window.
       if (runtime.electron) opts.env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
-      return spawn(runtime.file, [cli, ...args], opts, done, onExit);
+      execFile(runtime.file, [cli, ...args], opts, onExit);
     } catch (err) {
-      onExit?.(err);
-      return settle(done);
+      onExit(err);
     }
   }
 
-  function spawn(file, argv, opts, done, onExit) {
-    let timer = null;
-    if (done) {
-      timer = setTimeout(() => settle(done), SHUTDOWN_DEADLINE_MS);
-      // Never keep pi's event loop alive for a report nobody is waiting on.
-      timer.unref?.();
-    }
-    execFile(file, argv, opts, (error) => {
-      if (timer) clearTimeout(timer);
-      onExit?.(error);
-      settle(done);
+  // Pipe delivery can race across Pi instances. Main orders state by event time,
+  // so a block cannot outlive its prompt and shutdown never queues behind it.
+  let reporting = 0;
+  const stateArgs = (...args) => ['report-agent', '--surface', surface, '--provider', 'pi', '--seq', String(nextSeq()), ...args];
+  function report(...args) {
+    reporting++;
+    wmux(stateArgs(...args), { onExit() { reporting--; } });
+  }
+  function finalReport(args) {
+    return new Promise(resolve => {
+      const deadline = setTimeout(resolve, SHUTDOWN_DEADLINE_MS);
+      deadline.unref?.();
+      wmux(args, { onExit() { clearTimeout(deadline); resolve(); } });
     });
-    return done ? done.promise : undefined;
   }
-
-  function deferred() {
-    let resolve;
-    const promise = new Promise((r) => { resolve = r; });
-    return { promise, resolve, settled: false };
-  }
-
-  function settle(done) {
-    if (!done) return undefined;
-    if (!done.settled) {
-      done.settled = true;
-      done.resolve();
-    }
-    return done.promise;
-  }
-
-  const report = (...args) => wmux(["report-agent", "--surface", surface, ...args]);
 
   let lastActivityPing = 0;
 
@@ -444,16 +662,41 @@ export default function wmuxExtension(pi) {
 
   // ── Run state ──────────────────────────────────────────────────────────────
 
-  pi.on("agent_start", async (_event, ctx) => {
-    clearBlocked();
-    report("--run-depth", "1");
+  let workers, timer, context;
+  let pending = false, settled = true, promptOpen = false;
+  function scheduleCompletion() {
+    clearTimeout(timer);
+    if (!active || !pending || !settled || promptOpen || workers?.busy()) return;
+    timer = setTimeout(() => {
+      if (context?.isIdle?.() === false || context?.hasPendingMessages?.() || workers?.busy()) return;
+      if (reporting) { scheduleCompletion(); return; }
+      pending = false;
+      report('--notify', 'finished');
+    }, 1500);
+    timer.unref?.();
+  }
+  on('before_agent_start', (event, ctx) => {
+    // Delivery turns extend an existing request, never arm a second alert.
+    if (event.messageType === 'user') pending = true;
+    context = ctx;
+    settled = false;
+    clearTimeout(timer);
+  });
+  on("agent_start", async (_event, ctx) => {
+    settled = promptOpen = false;
+    clearTimeout(timer);
+    report('--unblocked', '--run-depth', '1');
     sendMetadata(ctx);
   });
 
   // agent_end is deliberately NOT handled: pi may still retry, compact or drain
   // queued follow-ups after it, and calling the pane idle there makes the
   // sidebar flicker through "idle" in the middle of work that is still running.
-  pi.on("agent_settled", async (_event, ctx) => {
+  on("agent_settled", async (event, ctx) => {
+    context = ctx;
+    settled = true;
+    if (event.aborted) pending = false;
+    scheduleCompletion();
     report("--run-depth", "0");
     sendMetadata(ctx);
     reportSession(ctx);
@@ -461,17 +704,25 @@ export default function wmuxExtension(pi) {
 
   // ── Parked on a human ──────────────────────────────────────────────────────
 
-  pi.on("ui_prompt_start", async (event) => {
-    report("--blocked", promptReason(event));
+  on("ui_prompt_start", async (event) => {
+    clearTimeout(timer);
+    report(...(promptOpen ? [] : ['--notify', 'input']), '--blocked', promptReason(event).replace(/^--/, ' --'));
+    promptOpen = true;
   });
 
-  pi.on("ui_prompt_end", async () => {
+  on("ui_prompt_end", async () => {
+    promptOpen = false;
     clearBlocked();
+    scheduleCompletion();
   });
 
   // ── Activity, so the sidebar can say what it is doing ──────────────────────
 
-  pi.on("tool_execution_start", async (event) => {
+  // A steer can become a user message inside a delivery turn, without a new run.
+  on('message_start', event => { if (event.message?.role === 'user') pending = true; });
+  on('message_end', event => workers?.observe(event));
+  on("tool_execution_start", async (event) => {
+    workers?.observe(event);
     const now = Date.now();
     if (now - lastActivityPing < ACTIVITY_THROTTLE_MS) return;
     lastActivityPing = now;
@@ -481,7 +732,8 @@ export default function wmuxExtension(pi) {
     wmux(args);
   });
 
-  pi.on("tool_execution_end", async (event) => {
+  on("tool_execution_end", async (event) => {
+    workers?.observe(event);
     const tool = typeof event?.toolName === "string" ? event.toolName : "";
     if (!tool || READ_ONLY_TOOLS.has(tool)) return;
     // Feeds the explorer's diff rollup the same way Claude Code's PostToolUse
@@ -490,38 +742,39 @@ export default function wmuxExtension(pi) {
   });
 
   // The first turn_end of a new session is the first moment its file exists.
-  pi.on("turn_end", async (_event, ctx) => {
+  on("turn_end", async (_event, ctx) => {
     sendMetadata(ctx);
     reportSession(ctx);
   });
 
-  pi.on("model_select", async (_event, ctx) => {
+  on("model_select", async (_event, ctx) => {
     sendMetadata(ctx);
   });
 
   // ── Session boundaries ─────────────────────────────────────────────────────
 
-  pi.on("session_start", async (_event, ctx) => {
+  on("session_start", async (_event, ctx) => {
+    workers = trackWorkers(pi, ctx, (args, opts) => wmux([...args, '--surface', surface], opts), scheduleCompletion);
     // A restored or switched session starts idle: state it, rather than letting
     // whatever the previous session declared stand.
-    clearBlocked();
-    report("--run-depth", "0");
+    report('--unblocked', '--run-depth', '0');
     sendMetadata(ctx);
     // A resumed or forked session already has its file; a new one does not,
     // and reports after its first turn instead.
     reportSession(ctx);
   });
 
-  pi.on("session_shutdown", async (event, ctx) => {
+  on("session_shutdown", async (event, ctx) => {
+    active = pending = false;
+    clearTimeout(timer);
+    const cleanup = workers?.dispose();
     const reason = typeof event?.reason === "string" ? event.reason : "quit";
     // A reload may disable hooks or remove the extension. Clear its live state
     // without releasing the session file used by the existing restore feature.
-    if (reason === "reload") {
-      await wmux(["report-agent", "--surface", surface, "--run-depth", "0", "--unblocked"], { wait: true });
+    if (reason !== 'quit') {
+      await Promise.all([cleanup, finalReport(stateArgs('--run-depth', '0', '--unblocked'))]);
       return;
     }
-    // A switch (/new, /resume, /fork): the next instance reports its own file.
-    if (reason !== "quit") return;
     // A pi release, not `--run-depth 0`: the pane stops having a declared
     // agent at all, so the sidebar falls back to the shell's own state rather
     // than showing a pi that is gone as "idle" forever. wmux refuses it while
@@ -530,7 +783,7 @@ export default function wmuxExtension(pi) {
     const file = namedSessionFile(ctx);
     if (file) args.push("--session", file);
     args.push("--seq", String(nextSeq()));
-    await wmux(args, { wait: true });
+    await Promise.all([cleanup, finalReport(args)]);
   });
 }
 

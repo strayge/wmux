@@ -51,7 +51,7 @@ export default function AgentIntegrationSettings() {
 
   const localSwitch = (key: keyof AgentPreferences, target?: IntegrationTarget) => {
     const sharedWithWsl = key === 'claudeStatus' && window.wmux.system?.platform === 'win32';
-    const blocked = !prefs[key] && key !== 'automaticStatus' && !sharedWithWsl && (!target || !!target.localIssue);
+    const blocked = !prefs[key] && key === 'claudeStatus' && !sharedWithWsl && (!target || !!target.localIssue);
     const label = t(`settings.agents.${key}`);
     return (
       <label className="settings-row">
@@ -97,7 +97,7 @@ export default function AgentIntegrationSettings() {
         );
       })}
       {target.available && features.some(f => target[f]?.state === 'absent' && localIntegrationEnabled(prefs, target.id, f)) && (
-        <p className="settings-hint">{t(target.id === 'pi' ? 'settings.agents.piLocalActive' : 'settings.agents.localActive')}</p>
+        <p className="settings-hint">{t('settings.agents.localActive')}</p>
       )}
     </div>
   );
@@ -106,27 +106,26 @@ export default function AgentIntegrationSettings() {
     const resume = Object.hasOwn(RESTORE_PREFERENCE, id) ? RESTORE_PREFERENCE[id as AgentSessionProvider] : undefined;
     const states = features.map(f => target?.[f]?.state);
     const state = (['conflict', 'pending', 'legacy', 'installed'] as const).find(s => states.includes(s));
-    const local = localIntegrationEnabled(prefs, id, 'status');
-    const summary = state ? t(`settings.agents.${state}`) : local && !target?.localIssue ? t('settings.agents.localOnly') : '';
-    const localBlocker = id === 'pi' ? state : target?.status?.state;
+    const local = id === 'pi' ? prefs.piInstructions : localIntegrationEnabled(prefs, id, 'status') && !target?.localIssue;
+    const summary = state ? t(`settings.agents.${state}`) : local ? t('settings.agents.localOnly') : '';
+    const resumeLabel = t(id === 'pi' ? 'settings.agents.piResume' : 'settings.agents.resume');
     return (
       <details className="agent-config__target" key={id}>
         <summary>{name}{summary && <span className="settings-value">{summary}</span>}</summary>
         <div className="agent-config__options">
           {id === 'claude' && localSwitch('claudeStatus', target)}
-          {id === 'pi' && localSwitch('piStatus', target)}
           {id === 'pi' && localSwitch('piInstructions', target)}
-          {target?.localIssue && <p className="settings-hint">
-            {id === 'claude' && window.wmux.system?.platform === 'win32' && 'Windows: '}
-            {localBlocker === 'installed' || localBlocker === 'legacy' ? t('settings.agents.persistentActive') : target.localIssue}
+          {id === 'claude' && target?.localIssue && <p className="settings-hint">
+            {window.wmux.system?.platform === 'win32' && 'Windows: '}
+            {target.status?.state === 'installed' || target.status?.state === 'legacy' ? t('settings.agents.persistentActive') : target.localIssue}
           </p>}
           {resume && (
             <label className="settings-row">
               <span className="settings-label">
-                {t('settings.agents.resume')}
+                {resumeLabel}
                 <span className="settings-hint">{t(`settings.workspacePanel.${resume}Hint`)}</span>
               </span>
-              <input type="checkbox" className="settings-toggle" aria-label={`${t('settings.agents.resume')} · ${name}`}
+              <input type="checkbox" className="settings-toggle" aria-label={`${resumeLabel} · ${name}`}
                 checked={workspacePrefs[resume]} onChange={e => setWorkspacePrefs({ [resume]: e.target.checked })} />
             </label>
           )}

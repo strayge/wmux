@@ -9,7 +9,6 @@ import NativePane from '../NativeAgent/NativePane';
 import { isNativeAgent } from '../../../shared/native-agent';
 import { openNativeCodex } from '../CodexNative/open-codex';
 import { openNativePi } from '../PiNative/open-pi';
-import { scopedPiCommand } from '../../../shared/agent-launcher';
 import { ExplorerPanel } from '../Explorer/ExplorerPanel';
 import MarkdownPane from '../Markdown/MarkdownPane';
 import DiffPane from '../Diff/DiffPane';
@@ -414,20 +413,9 @@ export default function PaneWrapper({
     }
   };
 
-  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'codex' | 'terminal-pi') => {
+  const handleNewSurfaceTyped = (type: 'terminal' | 'browser' | 'markdown' | 'prompts' | 'git' | 'pi' | 'codex') => {
     if (type === 'pi') { openNativePi(workspaceId, paneId); return; }
     if (type === 'codex') { openNativeCodex(workspaceId, paneId); return; }
-    if (type === 'terminal-pi') {
-      if (!activeWorkspaceId) return;
-      const state = useStore.getState();
-      if (!state.agentPreferences.piStatus && !state.agentPreferences.piInstructions) return;
-      const shell = activeTerminalShell(leaf) || workspace?.shell || state.workspacePrefs.defaultShell;
-      addSurface(activeWorkspaceId, paneId, 'terminal', {
-        shell,
-        startupCommands: [scopedPiCommand('', shell || (window.wmux.system.platform === 'darwin' ? 'zsh' : undefined))],
-      });
-      return;
-    }
     if (activeWorkspaceId) {
       // A Git tab pins the folder it opens on (#362) — this pane's terminal.
       const gitRoot = type === 'git' && workspace ? gitRootFor(workspace, paneId) : undefined;

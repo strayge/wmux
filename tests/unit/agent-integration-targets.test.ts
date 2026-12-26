@@ -141,7 +141,7 @@ describe('persistent provider inventory', () => {
     fs.symlinkSync(doc, path.join(home, '.pi/agent/AGENTS.md'));
     expect((await target('pi')).localIssue).toBeUndefined();
     fs.writeFileSync(doc, '<!-- wmux:start -->\nold bridge\n<!-- wmux:end -->');
-    expect((await target('pi')).localIssue).toContain('AGENTS.md');
+    expect((await target('pi')).localIssue).toBeUndefined();
     expect((await target('pi')).instructions?.state).toBe('conflict');
   });
 

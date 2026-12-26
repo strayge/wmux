@@ -2209,6 +2209,13 @@ function seqFlag(args: string[]): number | undefined {
 async function cmdReportAgent(args: string[]): Promise<void> {
   const surfaceId = reportingSurface(args, 'report-agent');
   const params: Record<string, any> = { surfaceId, seq: seqFlag(args) };
+  if (getFlag(args, '--provider') === 'pi') {
+    params.provider = 'pi';
+    params.notify = getFlag(args, '--notify');
+    if (!Number.isSafeInteger(params.seq) || params.seq <= 0 || (params.notify && !['input', 'finished'].includes(params.notify))) {
+      throw new Error('Pi reports require a positive --seq and optional --notify input|finished');
+    }
+  }
 
   // --blocked [reason] parks the pane on the user; --unblocked releases it.
   if (args.includes('--blocked')) {
@@ -2694,11 +2701,12 @@ export const COMMAND_SPECS = {
     usage: [
       'wmux report-agent --blocked [reason] [--choices <json>] | --unblocked',
       'wmux report-agent --run-start | --run-end | --run-depth <N>',
+      'wmux report-agent --provider pi --seq N [--notify input|finished]',
       `  [--seq N] [--surface <id>]   ${SURFACE_NOTE}`,
     ].join('\n'),
     // --blocked's reason is optional; treating it as value-taking only ever
     // skips one token that a later flag would have re-validated anyway.
-    value: ['--blocked', '--reason', '--choices', '--run-depth', '--seq', '--surface'],
+    value: ['--blocked', '--reason', '--choices', '--run-depth', '--seq', '--surface', '--provider', '--notify'],
     bool: ['--unblocked', '--run-start', '--run-end'],
   },
   'report-metadata': {

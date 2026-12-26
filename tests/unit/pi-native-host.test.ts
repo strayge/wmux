@@ -19,7 +19,7 @@ vi.mock('../../src/main/pi-context', async importOriginal => ({
 const owner = { windowId: 'win-1', webContentsId: 1 };
 const target = { host: 'windows' as const, cwd: 'C:\\work' };
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
-function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel'> = {}) {
+function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel' | 'notify'> = {}) {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams;
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
@@ -49,9 +49,10 @@ function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences:
   const force = vi.fn<(_child: ChildProcessWithoutNullStreams, _target: unknown, root?: { pid: number; startTime: string }) => Promise<void>>(async () => { if (child.exitCode === null) close(); });
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const report = vi.fn();
+  const notify = vi.fn<NonNullable<PiNativeHostDeps['notify']>>();
   const sessionExists = vi.fn(async (_target: unknown, _file: string) => true);
-  const host = new PiNativeHost({ resolveTarget, invocation, sessionExists, spawn, force, ledger, publish, report, requestMs: 200, ...preferences });
-  return { rpcData, sessionExists, host, child, sent, record, close, report, publish, spawn, invocation, force, ledger, onRequest: (handler: (request: PiRecord) => void) => { onRequest = handler; }, manual: () => { auto = false; }, manualDetails: () => { autoDetails = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
+  const host = new PiNativeHost({ resolveTarget, invocation, sessionExists, spawn, force, ledger, publish, report, notify, requestMs: 200, ...preferences });
+  return { rpcData, sessionExists, host, child, sent, record, close, report, notify, publish, spawn, invocation, force, ledger, onRequest: (handler: (request: PiRecord) => void) => { onRequest = handler; }, manual: () => { auto = false; }, manualDetails: () => { autoDetails = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -215,6 +216,181 @@ describe('native Pi JSONL and projection', () => {
   });
 });
 
+describe('Native Pi notifications', () => {
+  const context = '11111111-2222-4333-8444-555555555555';
+  const bind = { type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText: context };
+  const begin = (f: ReturnType<typeof fixture>) => {
+    f.record({ type: 'agent_start' });
+    f.record({ type: 'message_start', message: { role: 'user', content: 'private user text' } });
+  };
+  const settle = (f: ReturnType<typeof fixture>, aborted = false) => f.record({ type: 'agent_settled', aborted });
+
+  it('alerts only new visible dialogs, never private inputs, status, notify or reattachment', async () => {
+    const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:subagents:${invocation.env.WMUX_NATIVE_SUBAGENTS}`;
+    f.record(bind);
+    for (const fields of [
+      { method: 'input', title: key, placeholder: context, id: crypto.randomUUID() },
+      { method: 'setStatus', statusKey: key, statusText: '{}' },
+      { method: 'notify', message: 'not an input alert' },
+      { method: 'setStatus', statusKey: 'other', statusText: 'private status' },
+    ]) f.record({ type: 'extension_ui_request', ...fields });
+    expect(f.notify).not.toHaveBeenCalled();
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'real', title: 'private title' });
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'real', title: 'updated title' });
+    f.record({ type: 'extension_ui_request', method: 'confirm', id: 'another' });
+    f.host.attach('s', owner);
+    expect(f.notify.mock.calls).toEqual([
+      [owner, { event: 'PiInput', surfaceId: 's' }], [owner, { event: 'PiInput', surfaceId: 's' }],
+    ]);
+    expect(f.host.attach('s', owner).projection.dialogs.map(d => d.id)).toEqual(['real', 'another']);
+    await f.host.stopAll();
+  });
+
+  it('ignores startup and restored history, assistant-only runs and handled prompts', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const file = 'C:\\Users\\test\\.pi\\agent\\sessions\\--C-work--\\restored.jsonl';
+    f.rpcData.set('get_messages', { messages: [{ role: 'user', content: 'history' }] });
+    f.onRequest(request => {
+      if (request.type === 'get_state') {
+        f.record({ type: 'extension_ui_request', method: 'input', id: 'startup' });
+        begin(f); settle(f);
+      }
+    });
+    await f.host.start('s', owner, target, async () => {}, { sessionFile: file });
+    f.onRequest(() => {});
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    await f.host.dialog('s', owner, f.host.attach('s', owner).generation, 'startup', { cancelled: true });
+    await f.host.prompt('s', owner, '/handled');
+    f.record({ type: 'agent_start' });
+    f.record({ type: 'message_start', message: { role: 'assistant', content: [] } });
+    f.record({ type: 'agent_end' }); settle(f);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    begin(f); settle(f);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(owner, { event: 'PiFinished', surfaceId: 's' });
+    await f.host.stopAll();
+  });
+
+  it('requires a real user run and settled boundary, then 1500ms quiet, exactly once', async () => {
+    vi.useFakeTimers(); const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    begin(f);
+    await f.host.prompt('s', owner, '/handled-while-working');
+    f.record({ type: 'agent_end' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    settle(f);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(f.notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(owner, { event: 'PiFinished', surfaceId: 's' });
+    settle(f); await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).toHaveBeenCalledTimes(1);
+    begin(f); settle(f);
+    await vi.advanceTimersByTimeAsync(1000);
+    f.record({ type: 'auto_retry_start' });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).toHaveBeenCalledTimes(1);
+    settle(f); await vi.advanceTimersByTimeAsync(1500);
+    expect(f.notify).toHaveBeenCalledTimes(2);
+    await f.host.stopAll();
+  });
+
+  it('suppresses queued follow-ups and cancels a quiet-window finish before a new prompt is consumed', async () => {
+    vi.useFakeTimers(); const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    begin(f); settle(f);
+    f.record({ type: 'queue_update', steering: ['steer'], followUp: [] });
+    await vi.advanceTimersByTimeAsync(2000);
+    f.record({ type: 'queue_update', steering: [], followUp: ['follow up'] });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    begin(f);
+    f.record({ type: 'queue_update', steering: [], followUp: [] }); settle(f);
+    await vi.advanceTimersByTimeAsync(1000);
+    await f.host.prompt('s', owner, '/handled');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    begin(f); settle(f);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(f.notify).toHaveBeenCalledTimes(1);
+    await f.host.stopAll();
+  });
+
+  it('waits for live child completion without alerting on the private input channel', async () => {
+    vi.useFakeTimers(); const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:subagents:${invocation.env.WMUX_NATIVE_SUBAGENTS}`, token = crypto.randomUUID();
+    f.record(bind);
+    f.record({ type: 'extension_ui_request', method: 'input', title: key, placeholder: context, id: crypto.randomUUID() });
+    const row = (status: string) => f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: key,
+      statusText: JSON.stringify({ context, row: { token, provider: 'gotgenes', agentId: 'child', status } }) });
+    begin(f); row('accepted'); settle(f);
+    await vi.advanceTimersByTimeAsync(2000);
+    row('active'); await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    row('completed'); await vi.advanceTimersByTimeAsync(1499);
+    expect(f.notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(owner, { event: 'PiFinished', surfaceId: 's' });
+    await f.host.stopAll();
+  });
+
+  it('suppresses finished while a visible dialog or posted question remains', async () => {
+    vi.useFakeTimers(); const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    begin(f);
+    f.record({ type: 'extension_ui_request', method: 'confirm', id: 'dialog' }); settle(f);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify.mock.calls.map(([, event]) => event.event)).toEqual(['PiInput']);
+    await f.host.dialog('s', owner, f.host.attach('s', owner).generation, 'dialog', { confirmed: true });
+    f.record(bind); begin(f);
+    f.record({ type: 'tool_execution_update', toolName: 'wmux_ask', toolCallId: 'q',
+      partialResult: { details: { wmuxAsk: 1, question: { label: 'Choice', prompt: 'Choose', options: [{ id: 'a', label: 'A' }] } } } });
+    f.record({ type: 'tool_execution_end', toolName: 'wmux_ask', toolCallId: 'q', isError: false, result: { details: { wmuxAsk: 1 } } });
+    settle(f); await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify.mock.calls.map(([, event]) => event.event)).toEqual(['PiInput', 'PiInput']);
+    await f.host.stopAll();
+  });
+
+  it.each(['abort', 'settled-aborted', 'process-exit', 'close-owner', 'shutdown', 'replace', 'conversation'] as const)('cancels delayed finished on %s', async mode => {
+    vi.useFakeTimers(); const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    f.record(bind); begin(f); settle(f);
+    await vi.advanceTimersByTimeAsync(1000);
+    if (mode === 'abort') await f.host.abort('s', owner);
+    else if (mode === 'settled-aborted') settle(f, true);
+    else if (mode === 'process-exit') f.close();
+    else if (mode === 'close-owner') await f.host.closeOwner(owner);
+    else if (mode === 'shutdown') await f.host.stopAll();
+    else if (mode === 'replace') f.record({ ...bind, statusText: crypto.randomUUID() });
+    else {
+      f.rpcData.set('get_state', { sessionId: 'replacement' });
+      settle(f); await vi.advanceTimersByTimeAsync(0);
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+
+  it.each([undefined, () => { throw new Error('window closed'); }])('keeps notification delivery optional and independent of RPC/state', async notify => {
+    vi.useFakeTimers(); const f = fixture(undefined, { notify });
+    await f.host.start('s', owner, target, async () => {});
+    begin(f); settle(f); await vi.advanceTimersByTimeAsync(1500);
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'dialog' });
+    expect(f.host.attach('s', owner)).toMatchObject({ phase: 'live', projection: { busy: false, dialogs: [{ id: 'dialog' }] } });
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: true }));
+    await f.host.stopAll();
+  });
+});
+
 describe('nonblocking Native Pi questions', () => {
   const context = '11111111-2222-4333-8444-555555555555';
   const bind = (statusText = context) => ({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText });
@@ -243,7 +419,9 @@ describe('nonblocking Native Pi questions', () => {
     f.record(update('chart'));
     expect(f.snapshot().projection.questions).toBeUndefined();
     expect(JSON.stringify(f.snapshot())).not.toContain('<button>');
+    expect(f.notify).not.toHaveBeenCalled();
     f.record(finish('chart')); f.record(finish('chart'));
+    expect(f.notify.mock.calls).toEqual([[owner, { event: 'PiInput', surfaceId: 's' }]]);
     const current = f.snapshot().projection;
     expect(current).toMatchObject({ busy: true, questions: [{ ...q, id: 'chart' }], dialogs: [] });
     expect(current.statuses).toBeUndefined();
@@ -251,6 +429,21 @@ describe('nonblocking Native Pi questions', () => {
     f.record({ type: 'agent_settled' });
     expect(f.snapshot().projection.questions).toHaveLength(1);
     expect(reducePiEvent(emptyPiProjection(), { type: 'initial_history', messages: current.entries.map(e => e.message) }, 'old').questions).toBeUndefined();
+    await f.host.stopAll();
+  });
+  it('alerts only the first posted question in each batch, including arrivals during an answer write', async () => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    f.record(update('metrics')); f.record(finish('metrics'));
+    expect(f.notify).toHaveBeenCalledTimes(1);
+    f.holdNextWrite('prompt');
+    const sending = f.reply([answer, { requestId: 'metrics', selected: ['b'] }]);
+    await f.held;
+    f.record(update('later')); f.record(finish('later'));
+    f.record(update('last')); f.record(finish('last'));
+    expect(f.notify).toHaveBeenCalledTimes(2);
+    f.releaseWrite(); await sending;
+    expect(f.snapshot().projection.questions?.map(q => q.id)).toEqual(['later', 'last']);
     await f.host.stopAll();
   });
   it('keeps unsent answers when stdin was already disconnected before the attempted write', async () => {

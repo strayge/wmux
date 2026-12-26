@@ -38,7 +38,8 @@ describe('Pi scoped instruction installation', () => {
   });
 
   afterEach(() => {
-    for (const key of ['USERPROFILE', 'HOME', 'PI_CODING_AGENT_DIR', 'WMUX', 'WMUX_SURFACE_ID', 'WMUX_NATIVE_PI', 'WMUX_PI_REFERENCE', 'WMUX_PI_INSTRUCTIONS', 'PI_IMAGE_PROTOCOL']) {
+    Reflect.deleteProperty(globalThis, Symbol.for('wmux:pi-owner'));
+    for (const key of ['WMUX_PI_OWNER', 'USERPROFILE', 'HOME', 'PI_CODING_AGENT_DIR', 'WMUX', 'WMUX_SURFACE_ID', 'WMUX_NATIVE_PI', 'WMUX_PI_REFERENCE', 'WMUX_PI_INSTRUCTIONS', 'PI_IMAGE_PROTOCOL']) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
     }
@@ -86,14 +87,18 @@ describe('Pi scoped instruction installation', () => {
     process.env.WMUX = '1';
     process.env.WMUX_SURFACE_ID = 'surf-test';
     const factory = (await import(/* @vite-ignore */ dest())).default;
-    const handlers = new Map();
-    factory({ on: (name: string, handler: unknown) => handlers.set(name, handler) });
+    const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
+    factory({ on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, [...handlers.get(name) ?? [], handler]) });
+    const ctx = { mode: 'tui' };
+    for (const handler of handlers.get('session_start')!) await handler({}, ctx);
     const event = { systemPromptOptions: { sections: { personal: 'keep me' } } };
-    handlers.get('before_agent_start')(event);
+    for (const handler of handlers.get('before_agent_start')!) await handler(event, ctx);
     const sections = event.systemPromptOptions.sections as Record<string, string>;
     expect(sections.personal).toBe('keep me');
     expect(sections.wmux).toContain(reference());
     expect(sections.wmux).toContain('wmux browser');
+    expect(sections.wmux).toContain('invisible checks');
+    expect(sections.wmux).toContain('tracked automatically');
     expect(sections.wmux).toContain('wmux markdown');
     expect(sections.wmux).toContain('--blocked');
     expect(sections.wmux).toContain('--unblocked');
@@ -103,20 +108,13 @@ describe('Pi scoped instruction installation', () => {
     expect(sections.wmux.length).toBeLessThan(guide.length / 2);
   });
 
-  it('uses the installed reference but not terminal reporting instructions in Native Pi', async () => {
+  it('leaves Native Pi instructions to its bundle regardless of installed consent', async () => {
     ensurePiExtension({ instructions: true, hooks: false });
     Object.assign(process.env, { WMUX: '1', WMUX_SURFACE_ID: 'surf-test', WMUX_NATIVE_PI: 'surf-test', WMUX_PI_INSTRUCTIONS: '0' });
     const factory = (await import(/* @vite-ignore */ dest())).default;
     const handlers = new Map();
     factory({ on: (name: string, handler: unknown) => handlers.set(name, handler) });
-    expect([...handlers.keys()]).toEqual(['before_agent_start']);
-    const start = handlers.get('before_agent_start');
-    const sections = { wmux: '' };
-    start({ systemPromptOptions: { sections } });
-    expect(sections.wmux).toContain(reference());
-    expect(sections.wmux).toContain('wmux_ask');
-    expect(sections.wmux).not.toContain('report-agent');
-    expect(start({ systemPrompt: 'base' }).systemPrompt).toBe(`base\n\n${sections.wmux}`);
+    expect(handlers.size).toBe(0);
   });
 
   it('does not rewrite unchanged files, but updates consent even at the same version', () => {

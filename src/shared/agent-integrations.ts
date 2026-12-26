@@ -20,21 +20,19 @@ export interface IntegrationTarget {
 export const AGENT_PREFERENCES_KEY = 'wmux-agent-preferences';
 export interface AgentPreferences {
   automaticStatus: boolean;
-  piStatus: boolean;
   piInstructions: boolean;
   claudeStatus: boolean;
 }
 
-/** Pi uses one extension for both features; Claude's instructions are independent of its plugin. */
+/** Native Pi instructions are independent of persistent installs; only Claude status can overlap. */
 export function localIntegrationEnabled(prefs: AgentPreferences, id: string, feature: IntegrationFeature): boolean {
-  return id === 'pi' ? prefs.piStatus || prefs.piInstructions : id === 'claude' && feature === 'status' && prefs.claudeStatus;
+  return id === 'claude' && feature === 'status' && prefs.claudeStatus;
 }
 
 export function normalizeAgentPreferences(value: unknown): AgentPreferences {
   const prefs = value as Partial<AgentPreferences> | undefined;
   return {
     automaticStatus: prefs?.automaticStatus !== false,
-    piStatus: prefs?.piStatus === undefined || prefs.piStatus === true,
     piInstructions: prefs?.piInstructions === undefined || prefs.piInstructions === true,
     claudeStatus: prefs?.claudeStatus === undefined || prefs.claudeStatus === true,
   };

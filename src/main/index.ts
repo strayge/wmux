@@ -169,8 +169,13 @@ function routeSpecialV2(
     respond({ released: false });
     return true;
   }
+  if (request.method === 'pane.report_agent' && request.params?.provider === 'pi'
+    && (isQuitting || !ptyManager.has(request.params.surfaceId))) {
+    respond({ accepted: false });
+    return true;
+  }
   // Declared agent state (issue #128) — pane.report_agent and friends.
-  if (handleAgentStateV2(request.method, request.params, respond, respondError)) return true;
+  if (handleAgentStateV2(request.method, request.params, respond, respondError, notifyPi)) return true;
   return handleBridgeV2(request.method, request.params, respond, respondError);
 }
 
@@ -1131,8 +1136,17 @@ function hookOrigin(params: any): HookOrigin {
   };
 }
 
+/** A Pi bell must never apply Claude's Stop semantics to worker rows or session handles. */
+function notifyPi(surfaceId: SurfaceId, event: 'PiInput' | 'PiFinished'): void {
+  if (isQuitting || !ptyManager.has(surfaceId)) return;
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send(IPC_CHANNELS.HOOK_EVENT, { event, surfaceId });
+  }
+}
+
 /** One Claude Code hook event, fanned out to every consumer that wants it. */
 function handleHookEvent(params: any): void {
+  if (params?.event === 'PiInput' || params?.event === 'PiFinished') return;
   BrowserWindow.getAllWindows().forEach(w => {
     if (!w.isDestroyed()) w.webContents.send(IPC_CHANNELS.HOOK_EVENT, params);
   });

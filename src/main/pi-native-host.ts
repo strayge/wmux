@@ -36,13 +36,15 @@ interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
   detailsVersion?: number; detailsRefresh?: Promise<void>; detailsDirty?: boolean; detailsState?: DetailsState; modelVersion?: number;
   attention: Map<string, { answered: boolean; duringRun: boolean }>;
-  ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; rebinding: boolean };
+  notifications: { userRun?: boolean; settled?: boolean; queued?: boolean; timer?: ReturnType<typeof setTimeout> };
+  ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; claimedQuestions?: number; rebinding: boolean };
   declared?: string; reportedAt?: number; action?: symbol; historyVersion?: number; branching?: boolean;
   commandFailure?: { name: string; error?: string }; stagedSession?: string | null;
 }
 export interface PiNativeHostDeps extends NativeHostDeps<PiRecord> {
   invocation(target: PiNativeTarget, sessionFile?: string, fork?: boolean): Promise<PiNativeInvocation>;
   sessionExists?(target: PiNativeTarget, file: string): Promise<boolean>;
+  notify?(owner: PiNativeOwner, event: { event: 'PiInput' | 'PiFinished'; surfaceId: string }): void;
 }
 export const piNativeProcessDeps = {
   platform: process.platform,
@@ -74,6 +76,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   protected parser(r: Runtime): NativeJsonl { return new PiJsonl(event => this.receive(r, event), r.pending); }
   protected phase(r: Runtime): void { this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error }); }
   protected clear(r: Runtime): void {
+    this.resetNotifications(r);
     for (const timer of r.dialogs.values()) clearTimeout(timer);
     r.dialogs.clear();
     r.children.reset();
@@ -88,7 +91,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     fork?: { check(): void; action: symbol }): Promise<PiNativeSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
-    const r: Runtime = { children: new PiChildren(), controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), action: fork?.action, branching: !!fork, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+    const r: Runtime = { children: new PiChildren(), controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), notifications: {}, action: fork?.action, branching: !!fork, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     return this.launch(r, input, authorize, !!options.restart, () => {
       if (options.sessionFile !== undefined) {
         if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
@@ -330,9 +333,56 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (/^(message_|tool_execution_|agent_start|auto_retry_start|compaction_start|thinking_level_changed|queue_update)/.test(event.type)) r.historyVersion = (r.historyVersion ?? 0) + 1;
     const seq = ++r.snapshot.seq;
     if (event.type === 'session_metadata') r.snapshot.sessionFile = event.sessionFile as string | null;
-    r.snapshot.projection = reducePiEvent(r.snapshot.projection, event, `${r.snapshot.generation}:${seq}`);
+    const previous = r.snapshot.projection;
+    r.snapshot.projection = reducePiEvent(previous, event, `${r.snapshot.generation}:${seq}`);
     this.declare(r, event);
     this.queue(r, seq, event);
+    this.notify(r, event, previous);
+  }
+  private resetNotifications(r: Runtime): void {
+    clearTimeout(r.notifications.timer);
+    r.notifications = {};
+  }
+  private notify(r: Runtime, event: PiRecord, previous: PiNativeSnapshot['projection']): void {
+    // Startup/history, replacement branches and private child traffic are not user runs.
+    if (!this.deps.notify || !this.currentLive(r) || this.quitting || r.branching || r.ask?.rebinding
+      || event.type === 'conversation_reset' || event.type === 'questions_reset') {
+      this.resetNotifications(r);
+      return;
+    }
+    const n = r.notifications, projection = r.snapshot.projection;
+    const dialog = event.type === 'extension_ui_request' && typeof event.id === 'string'
+      && projection.dialogs.some(d => d.id === event.id) && !previous.dialogs.some(d => d.id === event.id);
+    const question = event.type === 'question_posted'
+      && (previous.questions?.length ?? 0) === (r.ask?.claimedQuestions ?? 0);
+    if (dialog || question) this.sendNotification(r, 'PiInput');
+    const progress = /^(agent_(start|end)|auto_retry_start|compaction_start|message_(start|update|end)|tool_execution_(start|update|end)|summarization_retry_attempt_start)$/.test(event.type);
+    if (progress) {
+      clearTimeout(n.timer); n.timer = undefined; n.settled = false;
+      if (event.type === 'message_start' && (event.message as { role?: string })?.role === 'user') n.userRun = true;
+    } else if (event.type === 'agent_settled') {
+      if (event.aborted === true) { this.resetNotifications(r); return; }
+      n.settled = true;
+    } else if (event.type === 'queue_update') {
+      n.queued = !Array.isArray(event.steering) || !Array.isArray(event.followUp) || event.steering.length > 0 || event.followUp.length > 0;
+    } else if (!dialog && !question && !['subagent_live', 'subagent_record', 'dialog_closed', 'questions_sent'].includes(event.type)) return;
+    clearTimeout(n.timer); n.timer = undefined;
+    const ready = () => n.userRun && n.settled && !n.queued && !r.snapshot.projection.busy;
+    if (!ready()) return;
+    n.timer = setTimeout(() => {
+      n.timer = undefined;
+      const current = r.snapshot.projection;
+      if (r.notifications !== n || !this.currentLive(r) || this.quitting || r.branching || r.ask?.rebinding || r.action || r.ask?.sending
+        || !ready() || current.dialogs.length || current.questions?.length || r.attention.size
+        || current.subagents?.some(child => child.status === 'accepted' || child.status === 'active')
+        || [...r.pending.values()].some(p => !p.command.startsWith('get_'))) return;
+      n.userRun = false;
+      this.sendNotification(r, 'PiFinished');
+    }, 1500);
+  }
+  private sendNotification(r: Runtime, event: 'PiInput' | 'PiFinished'): void {
+    // Notification delivery is best-effort and must never fail an RPC or alter blocking.
+    try { this.deps.notify?.(r.owner, { event, surfaceId: r.snapshot.surfaceId }); } catch { /* The owning window may be closing. */ }
   }
   private declare(r: Runtime, event: PiRecord): void {
     const closed = event.type === 'runtime_closed' || event.type === 'runtime_phase' && ['failed', 'stopped', 'stopping'].includes(String(event.phase));
@@ -456,6 +506,11 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       if (record.type === 'extension_ui_response' && conversation !== r.conversationVersion) throw new Error('Stale Pi dialog');
       if (record.type !== 'extension_ui_response' && !r.pending.has(String(record.id))) return false;
       beforeWrite?.();
+      if (record.type === 'prompt') {
+        const n = r.notifications;
+        clearTimeout(n.timer);
+        r.notifications = { userRun: r.snapshot.projection.busy && n.userRun, queued: n.queued };
+      } else if (record.type === 'abort' || record.type === 'compact') this.resetNotifications(r);
       return true;
     }, () => {
       // This is handoff to stdin, not acknowledgment that Pi consumed the answer.
@@ -609,6 +664,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     const adjacent = request.destination !== id;
     if (adjacent && (this.branchDestinations.has(request.destination) || this.attachIfPresent(request.destination, owner))) throw new Error('Native Pi branch destination is occupied');
     const action = source.action = Symbol('branch'); source.branching = true;
+    this.resetNotifications(source);
     if (adjacent) this.branchDestinations.add(request.destination);
     const version = source.conversationVersion, history = source.historyVersion, target = structuredClone(source.target!);
     const checkSource = () => {
@@ -726,6 +782,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     const message = questionPrompt(questions, answers, ask.context);
     // Claim synchronously. An arrival after this click belongs to the next batch.
     ask.sending = true;
+    ask.claimedQuestions = questions.length;
     let written = false;
     try {
       const disposition = await this.sendPrompt(r, message, () => {
@@ -740,12 +797,13 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       throw error;
     } finally {
       ask.sending = false;
+      ask.claimedQuestions = undefined;
       // Never replay an ambiguous write, or retire questions from a replacement branch.
       if (written && current()) this.emit(r, { type: 'questions_sent', count: questions.length });
     }
   }
   async abort(id: string, owner: PiNativeOwner): Promise<void> {
-    const r = this.live(id, owner); await this.cancelDialogs(r); await this.request(r, 'abort');
+    const r = this.live(id, owner); this.resetNotifications(r); await this.cancelDialogs(r); await this.request(r, 'abort');
   }
   async models(id: string, owner: PiNativeOwner): Promise<PiModel[]> {
     const data = await this.request(this.live(id, owner), 'get_available_models') as { models: PiModel[] };

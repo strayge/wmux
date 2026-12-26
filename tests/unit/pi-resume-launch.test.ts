@@ -5,7 +5,7 @@ import * as path from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as nodePty from 'node-pty';
 import { PtyManager, resetShellPathCache, shellEnv, shellProbe } from '../../src/main/pty-manager';
-import { scopedPiCommand } from '../../src/shared/agent-launcher';
+import { legacyPiCommand } from './helpers/legacy-pi-command';
 import { pruneDeadPiSessions } from '../../src/main/pi-resume';
 import { deliverStartupCommandsWhenReady } from '../../src/main/startup-commands';
 import { forceResumeOnSpawn, resetResumedSurfaces, withAgentResume } from '../../src/renderer/hooks/claude-resume-command';
@@ -44,17 +44,17 @@ describe.runIf(process.platform === 'win32')('Terminal Pi follows the shell actu
   });
 
   it.each(['pwsh.exe -NoLogo', 'cmd.exe /d'])('substitutes WSL before formatting the %s launch', shell => {
-    const base = ['echo setup', scopedPiCommand('', shell)];
+    const base = ['echo setup', legacyPiCommand('', shell)];
     const options = { shell, cwd: '/home/me', env: {}, surfaceId: ID, startupCommands: base };
     expect(manager.create(options).startupCommandsConsumed).toBe(true);
     expect(manager.create(options).reused).toBe(true);
     expect(nodePty.spawn).toHaveBeenCalledWith('wsl.exe', ['--cd', '/home/me'], expect.anything());
-    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['echo setup', scopedPiCommand('', 'wsl')]);
-    expect(base[1]).toBe(scopedPiCommand('', shell));
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledExactlyOnceWith(expect.anything(), ['echo setup', 'pi']);
+    expect(base[1]).toBe(legacyPiCommand('', shell));
   });
 
   it('passes the raw session once and quotes it only after WSL substitution', () => {
-    const base = ['echo setup', scopedPiCommand('', 'pwsh')];
+    const base = ['echo setup', legacyPiCommand('', 'pwsh')];
     const onPiResumeAttempt = vi.fn();
     const input = { base, surface: { id: ID, type: 'terminal' as const, piSessionFile: linuxFile },
       preferences: { restorePiSessions: true }, shell: 'pwsh.exe', platform: 'win32', onPiResumeAttempt };
@@ -63,7 +63,7 @@ describe.runIf(process.platform === 'win32')('Terminal Pi follows the shell actu
     expect(onPiResumeAttempt).toHaveBeenCalledExactlyOnceWith(linuxFile);
     manager.create({ shell: input.shell, cwd: '/home/me', env: {}, startupCommands: base, piSessionFile: linuxFile });
     expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), [
-      'echo setup', scopedPiCommand("--session '/home/me/it'\\''s mine.jsonl'", 'wsl'),
+      'echo setup', "pi --session '/home/me/it'\\''s mine.jsonl'",
     ]);
   });
 
@@ -87,10 +87,44 @@ describe.runIf(process.platform === 'win32')('Terminal Pi follows the shell actu
       expect(onPiResumeAttempt).toHaveBeenCalledOnce();
     });
 
+  it('migrates a saved generated session without requiring automatic restore', () => {
+    const command = legacyPiCommand("--session '/home/me/it'\\''s mine.jsonl'", 'sh');
+    manager.create({ shell: 'cmd.exe', cwd: '/home/me', env: {}, startupCommands: [command] });
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), ["pi --session '/home/me/it'\\''s mine.jsonl'"]);
+  });
+
+  it('suppresses all startup when a saved generated session cannot be quoted safely', () => {
+    const command = legacyPiCommand("--session 'C:\\pi\\sessions\\!VAR!.jsonl'", 'pwsh');
+    expect(manager.create({ shell: 'cmd.exe', env: {}, startupCommands: ['echo setup', command] })).toMatchObject({ piResumeSkipped: true });
+    expect(deliverStartupCommandsWhenReady).not.toHaveBeenCalled();
+  });
+
+  it('scrubs process and pane integration/native ownership but advertises Kitty to WSL', () => {
+    vi.stubEnv('WMUX_PI_OWNER', 'inherited-owner');
+    vi.stubEnv('WMUX_NATIVE_PI', 'inherited-native');
+    vi.stubEnv('WMUX_PI_EXTENSION', 'inherited-extension');
+    manager.create({ shell: 'wsl.exe', env: { WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: 'old-reference',
+      WSLENV: 'LANG/u:WMUX_NATIVE_PI/u:WMUX_PI_OWNER/u:WMUX_PI_EXTENSION/up' } });
+    const env = vi.mocked(nodePty.spawn).mock.calls[0][2]!.env!;
+    for (const key of ['WMUX_PI_OWNER', 'WMUX_NATIVE_PI', 'WMUX_PI_EXTENSION', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE']) {
+      expect(env).not.toHaveProperty(key);
+      expect(env.WSLENV).not.toContain(key);
+    }
+    expect(env.WMUX_PI_IMAGE_PROTOCOL).toBe('kitty');
+    expect(env.WSLENV.split(':')).toContain('WMUX_PI_IMAGE_PROTOCOL/u');
+  });
+
+  it('does not advertise Kitty when ConPTY falls back to the inbox implementation', () => {
+    vi.mocked(nodePty.spawn).mockImplementationOnce(() => { throw new Error('bundled ConPTY unavailable'); });
+    manager.create({ shell: 'cmd.exe', env: {} });
+    expect(nodePty.spawn).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(nodePty.spawn).mock.calls[1][2]!.env).not.toHaveProperty('WMUX_PI_IMAGE_PROTOCOL');
+  });
+
   it('uses POSIX quoting with a Windows session in Git Bash', () => {
     vi.spyOn(shellProbe, 'onPath').mockReturnValue('C:\\Git\\bin\\bash.exe');
-    manager.create({ shell: 'bash.exe', cwd: '', env: {}, startupCommands: [scopedPiCommand('', 'cmd')], piSessionFile: windowsFile });
-    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), [scopedPiCommand(`--session '${windowsFile}'`, 'bash')]);
+    manager.create({ shell: 'bash.exe', cwd: '', env: {}, startupCommands: [legacyPiCommand('', 'cmd')], piSessionFile: windowsFile });
+    expect(deliverStartupCommandsWhenReady).toHaveBeenCalledWith(expect.anything(), [`pi --session '${windowsFile}'`]);
   });
 });
 

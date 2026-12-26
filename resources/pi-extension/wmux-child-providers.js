@@ -1,6 +1,7 @@
 /* global setTimeout, clearTimeout, queueMicrotask */
 /** Lowercase `subagent` providers. Tool names alone are not a capability or a run identity. */
 import { randomUUID } from 'node:crypto';
+import { edxethChildren, nicoStatus } from './wmux.js';
 import { childStatus, edxethResult, nicoResult } from './pi-child-results.js';
 
 export function observeChildren(options) {
@@ -121,7 +122,7 @@ function gotgenes({ ctx, service, session, current, signal, attempts, update, re
 }
 
 /** RPC forces blocking launch. A batch has one tool ID but several independent child sessions. */
-function edxeth({ attempts, update, retire, identifier }) {
+function edxeth({ attempts, update, retire }) {
   return { observe(event) {
     const message = event.message;
     if (message) {
@@ -130,10 +131,7 @@ function edxeth({ attempts, update, retire, identifier }) {
       update(d.id, { status: message.customType === 'subagent_ping' ? 'active' : childStatus(d.status), activity: d.message, result: d.summary }, old.file);
       return;
     }
-    if (event.type !== 'tool_execution_end' || !['subagent', 'subagent_resume'].includes(event.toolName)) return;
-    const details = event.result?.details;
-    for (const child of Array.isArray(details?.children) ? details.children : [details]) {
-      if (!identifier(child?.id) || typeof child.name !== 'string' || typeof child.agent !== 'string') continue;
+    for (const child of edxethChildren(event)) {
       if (attempts.has(child.id) && attempts.get(child.id).row.toolCallId !== event.toolCallId) retire(child.id);
       update(child.id, { toolCallId: event.toolCallId, name: child.name, ...edxethResult(child, event.args), durationMs: child.elapsed * 1000,
         status: childStatus(child.status) }, child.sessionFile, child.agent);
@@ -143,21 +141,7 @@ function edxeth({ attempts, update, retire, identifier }) {
 
 /** Read-only v1 API. Never address a workflow as though it were one of its child runs. */
 function nicobailon({ pi, current, signal, on, update, count, text, identifier }) {
-  function status(params) {
-    const requestId = randomUUID();
-    return new Promise(resolve => {
-      let response, timer;
-      const finish = () => { clearTimeout(timer); off(); signal.removeEventListener('abort', finish); resolve(response); };
-      const off = pi.events.on(`subagents:rpc:v1:reply:${requestId}`, reply => {
-        if (response || reply?.version !== 1 || reply.requestId !== requestId || !reply.success) { response = undefined; finish(); return; }
-        response = reply.data;
-        clearTimeout(timer); timer = setTimeout(finish, 50);
-      });
-      signal.addEventListener('abort', finish, { once: true });
-      timer = setTimeout(finish, 3000);
-      pi.events.emit('subagents:rpc:v1:request', { version: 1, method: 'status', requestId, params });
-    });
-  }
+  const status = params => nicoStatus(pi, signal, params);
   function child(id, index, fields) {
     if (!identifier(id) || count(index) === undefined) return;
     const attempt = update(`${id}:${index}`, { ...fields, api: true });

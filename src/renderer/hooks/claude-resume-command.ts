@@ -82,7 +82,6 @@ export function withAgentResume(opts: {
   preferences: Partial<WorkspacePrefs>;
   shell?: string;
   platform?: string;
-  piScoped?: boolean;
   onPiResumeAttempt?: (file: string) => void;
 }): string[] | undefined {
   const { base, surface, preferences, shell, platform = 'win32' } = opts;
@@ -116,7 +115,7 @@ export function withAgentResume(opts: {
     resumedSurfaces.add(surfaceId);
     return base;
   }
-  const next = mergeResume(base, provider, id, shell, platform, opts.piScoped);
+  const next = mergeResume(base, provider, id, shell, platform);
   if (!next) return base;
   resumedSurfaces.add(surfaceId);
   return next;

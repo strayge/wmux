@@ -171,7 +171,7 @@ export function ensurePiExtension(features: PiExtensionFeatures, preserveReferen
     }
     const reference = features.instructions ? (preserveReference ? getPiReferencePath() : ensurePiReference()) : null;
     if (!features.instructions && !preserveReference) removePiReference();
-    const instructions = features.instructions && reference ? piInstructionsForReference(reference) : '';
+    const instructions = features.instructions && reference ? piInstructionsForReference(reference, features.hooks) : '';
     const rendered = `${src.trimEnd()}\n\nwmuxExtension.config = ${JSON.stringify({ instructions, hooks: features.hooks })};\n`;
     if (target !== rendered) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -184,14 +184,17 @@ export function ensurePiExtension(features: PiExtensionFeatures, preserveReferen
   }
 }
 
-export function piInstructionsForReference(reference: string): string {
+/** The legacy wording is retained only to recognize exact pre-receipt installations. */
+export function piInstructionsForReference(reference: string, hooks: boolean | 'legacy'): string {
   return [
       '# wmux',
       'This session is running inside wmux; no presence check is needed.',
-      '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.',
+      hooks === 'legacy' ? '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.'
+        : '- Use `wmux browser` when the user needs to see or interact with the page. For invisible checks use your usual tools. Honor the user’s explicit tool choice.',
       '- Open documents for user review with `wmux markdown` instead of dumping them into the terminal.',
       '- When asking the user a question, declare `wmux report-agent --blocked` with the actual answer keys/text; report `--unblocked` after acting on the answer.',
-      '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
+      hooks === true ? '- Supported Pi subagents are tracked automatically. Use `wmux report-subagent` and `--done` only for other background workers.'
+        : '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
       `Before using these commands, read \`${reference}\` for syntax, examples, and limitations.`,
       'If wmux is unavailable, report the failure and use your normal tools.',
     ].join('\n');

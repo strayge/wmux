@@ -5,7 +5,8 @@
 import { randomUUID } from 'node:crypto';
 import { observeChildren } from './wmux-child-providers.js';
 import { agentStatus } from './pi-child-results.js';
-import { constants, readFileSync } from 'node:fs';
+import { constants } from 'node:fs';
+import { providerOf } from './wmux.js';
 import { lstat, open, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -15,25 +16,6 @@ const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const identifier = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit).replace(/(?![\n\t])\p{Cc}/gu, '') : undefined;
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : undefined;
-
-function providerOf(pi) {
-  const candidates = pi.getAllTools?.().filter(tool => ['Agent', 'subagent'].includes(tool.name));
-  if (candidates?.length !== 1) return;
-  const entry = candidates[0].sourceInfo?.path;
-  if (!entry || !path.isAbsolute(entry) || !/[/\\]index\.[jt]s$/.test(entry)) return;
-  try {
-    const manifest = path.resolve(entry, /[/\\]src[/\\]index\.[jt]s$/.test(entry) ? '../../package.json' : '../package.json');
-    const { name, version, repository } = JSON.parse(readFileSync(manifest, 'utf8'));
-    if (candidates[0].name === 'Agent') {
-      if (name === '@strayge/pi-subagents') return 'strayge';
-      if (name === '@tintinweb/pi-subagents') return 'tintinweb';
-    } else {
-      if (name === '@gotgenes/pi-subagents' && version === '27.0.0') return 'gotgenes';
-      if (name === 'pi-subagents' && repository?.url === 'https://github.com/edxeth/pi-subagents') return 'edxeth';
-      if (name === 'pi-subagents' && repository?.url === 'git+https://github.com/nicobailon/pi-subagents.git') return 'nicobailon';
-    }
-  } catch { /* An unknown implementation keeps Pi's ordinary tool observations. */ }
-}
 
 // Mirror output-file.ts without calling sessionTaskDir: the provider helper mkdirs and chmods.
 function outputPath(ctx, id) {

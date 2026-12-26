@@ -1953,7 +1953,6 @@ export function useTerminal({ surfaceId, shell, cwd, visible = true, focused = t
           base: startupCommandsRef.current,
           surface,
           preferences: state.workspacePrefs,
-          piScoped: state.agentPreferences.piStatus || state.agentPreferences.piInstructions,
           shell: effectiveShell,
           platform: window.wmux.system.platform,
           onPiResumeAttempt: file => { attemptedPiSessionFile = file; },

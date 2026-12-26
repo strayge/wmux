@@ -1,7 +1,5 @@
-/** Launch-local Pi resources: no home writes, PATH interception, or shell aliases. */
+/** Native Pi's resource path and terminal image capability; no terminal extension injection. */
 import * as path from 'path';
-import { agentPreferences } from './agent-preferences';
-import { getInstructionsPath } from './agent-instructions';
 
 export function piPaneExtensionPath(): string {
   try {
@@ -11,25 +9,18 @@ export function piPaneExtensionPath(): string {
   return path.resolve(__dirname, '../../resources/pi-extension/wmux.js');
 }
 
-/** Snapshot consent for this new PTY; only explicit wmux launches load the file. */
+/** A terminal must never inherit native ownership or retired scoped integration flags. */
 export function applyPiPaneEnv(env: Record<string, string>, shellType: string): void {
-  // Inherited values are not consent for a new pane.
+  const retired = /^WMUX_(?:PI_(?:EXTENSION|STATUS|INSTRUCTIONS|REFERENCE|IMAGE_PROTOCOL|OWNER)|NATIVE_PI)$/i;
   for (const key of Object.keys(env)) {
-    if (/^WMUX_PI_(EXTENSION|STATUS|INSTRUCTIONS|REFERENCE|IMAGE_PROTOCOL)$/i.test(key)) delete env[key];
+    if (retired.test(key)) delete env[key];
+    if (key.toUpperCase() === 'WSLENV') {
+      env[key] = env[key].split(':').filter(entry => entry && !retired.test(entry.split('/')[0])).join(':');
+    }
   }
-  const preferences = agentPreferences();
-  if (!preferences.piStatus && !preferences.piInstructions) return;
-  Object.assign(env, {
-    WMUX_PI_EXTENSION: piPaneExtensionPath(),
-    WMUX_PI_IMAGE_PROTOCOL: 'kitty',
-    WMUX_PI_STATUS: preferences.piStatus ? '1' : '0',
-    WMUX_PI_INSTRUCTIONS: preferences.piInstructions ? '1' : '0',
-    WMUX_PI_REFERENCE: getInstructionsPath(),
-  });
+  env.WMUX_PI_IMAGE_PROTOCOL = 'kitty';
   if (shellType === 'wsl') {
     const key = Object.keys(env).find(key => key.toUpperCase() === 'WSLENV') ?? 'WSLENV';
-    const names = new Set(['WMUX_PI_EXTENSION', 'WMUX_PI_STATUS', 'WMUX_PI_INSTRUCTIONS', 'WMUX_PI_REFERENCE', 'WMUX_PI_IMAGE_PROTOCOL']);
-    const previous = (env[key] ?? '').split(':').filter(entry => entry && !names.has(entry.split('/')[0].toUpperCase()));
-    env[key] = [...previous, 'WMUX_PI_EXTENSION/up', 'WMUX_PI_STATUS/u', 'WMUX_PI_INSTRUCTIONS/u', 'WMUX_PI_REFERENCE/up', 'WMUX_PI_IMAGE_PROTOCOL/u'].join(':');
+    env[key] = [env[key], 'WMUX_PI_IMAGE_PROTOCOL/u'].filter(Boolean).join(':');
   }
 }

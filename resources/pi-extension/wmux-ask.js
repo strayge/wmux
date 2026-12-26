@@ -135,6 +135,11 @@ export default function wmuxAsk(pi) {
   // must never expose this tool, even if somebody explicitly loads this file.
   const surface = process.env.WMUX_NATIVE_PI;
   if (!surface || process.env.WMUX !== '1' || process.env.WMUX_SURFACE_ID !== surface) return;
+  // Claim the native pane before auto-discovered bridges register terminal hooks.
+  // Older cooperating bridges may only understand the event-bus handshake.
+  pi.events?.on('wmux:pane-owner', request => {
+    if (request?.surface === surface) request.claimed = true;
+  });
   const resetSubagents = installSubagents(pi);
   let context;
   let registered = false;

@@ -25,10 +25,6 @@ export function configureAgent(key: keyof AgentPreferences, value: boolean, owne
       const issue = claudePluginIssue();
       if (issue) throw new Error(issue);
     }
-    if (value && (key === 'piInstructions' || key === 'piStatus')) {
-      const target = inspectLocalIntegration('pi');
-      if (!target || target.localIssue) throw new Error(target?.localIssue ?? t('settings.agents.error.piUnavailable'));
-    }
     owner();
     return saveAgentPreference(key, value);
   });

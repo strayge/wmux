@@ -150,6 +150,40 @@ describe('pane.answer_agent routing (issue #128)', () => {
   });
 });
 
+describe('Pi state and alert ordering', () => {
+  it('rejects stale input, repeated completions, foreign callers and pre-quit state after release', async () => {
+    const surfaceId = 'surf-pi', notify = vi.fn();
+    const send = (seq: number, fields: Record<string, unknown>) => {
+      let accepted = false;
+      handleAgentStateV2('pane.report_agent', { provider: 'pi', surfaceId, caller: surfaceId, seq, ...fields },
+        result => { accepted = result.accepted; }, () => { throw new Error('Invalid report'); }, notify);
+      return accepted;
+    };
+    const input = { awaitingHuman: true, reason: 'Confirm?', notify: 'input' };
+    expect(send(10, { ...input, caller: 'other' })).toBe(false);
+    expect(send(1, { runDepth: 1, awaitingHuman: false })).toBe(true);
+    expect(send(3, { awaitingHuman: false })).toBe(true);
+    expect(send(2, input)).toBe(false);
+    expect(send(4, { notify: 'finished' })).toBe(false);
+    expect(notify).not.toHaveBeenCalled();
+    expect(send(5, input)).toBe(true);
+    expect(send(5, input)).toBe(false);
+    expect(send(7, { runDepth: 0 })).toBe(true);
+    expect(send(6, { awaitingHuman: false })).toBe(true);
+    expect(send(8, { notify: 'finished' })).toBe(true);
+    expect(send(8, { notify: 'finished' })).toBe(false);
+    expect(send(12, { runDepth: 0, awaitingHuman: false })).toBe(true);
+    expect(send(11, input)).toBe(false);
+    expect(send(10, { notify: 'finished' })).toBe(false);
+    const quit = (seq: number) => call('pane.release_pi_session', { surfaceId, seq, reason: 'quit' });
+    expect((await quit(9)).result.released).toBe(false);
+    expect((await quit(14)).result.released).toBe(true);
+    expect(send(13, input)).toBe(false);
+    expect(notify.mock.calls).toEqual([[surfaceId, 'PiInput'], [surfaceId, 'PiFinished']]);
+    expect((await call('pane.agent_state', { surfaceId })).result.state.state).toBe('unknown');
+  });
+});
+
 describe('pane.report_agent choices echo', () => {
   it('reports how many choices were KEPT, so a bad declaration is caught at the source', async () => {
     const res = await call('pane.report_agent', {

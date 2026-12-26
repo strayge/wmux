@@ -107,7 +107,7 @@ Each tab starts fresh. Use **⋯** to start a new session, reopen a recent sessi
 
 Run `pi` in a terminal for the full TUI, or choose **Native Pi** beside **+** or **New Native Pi** in the command palette for a conversation pane. Both options use your installed Pi. You can assign **New Native Pi** a shortcut under **Settings → Shortcuts → Agents**. Native Pi opens in the current folder on macOS, Windows or WSL. Install Pi with npm and make `node` and `pi` available on PATH (inside the selected distro for WSL). SSH origins are unsupported.
 
-Native Pi includes `wmux_ask` without changing terminal Pi or installing global hooks. Pi can post questions and keep working. Review them above the composer, add notes even on options you didn't choose, then **Send all** to reply in one message. Questions aren't approvals. Unsent drafts and questions last only for the live conversation.
+Native Pi includes `wmux_ask` without changing how `pi` runs in a shell or installing global hooks. Pi can post questions and keep working. Review them above the composer, add notes even on options you didn't choose, then **Send all** to reply in one message. Questions aren't approvals. Unsent drafts and questions last only for the live conversation.
 
 Drag the divider up for more room; double-click it to reset. Small offline HTML examples run inline; **Open ↗** shows a temporary preview panel. Click once to activate a preview. Exploring it never selects an answer. Question attachments are snapshots of files under Pi's working directory, not live files.
 
@@ -157,12 +157,12 @@ Remote Console is off by default. Turn it on in **Settings → Remote**. It list
 
 **Automatic terminal status** is on by default. When an agent supports OSC 7501, its activity appears in the sidebar without a plugin. These reports are display-only: they can't authorize actions, supply answers or restore a conversation.
 
-**wmux-only features** are on by default unless you’ve saved a different preference. They don’t edit agent files. Expand the agent in **Settings → Agents** to change them, then open a new terminal.
+**wmux-only features** are on by default unless you’ve saved a different preference. They don’t edit agent files. Expand the agent in **Settings → Agents** to change them, then open a new terminal or native pane.
 
-- **Pi:** Choose **Terminal Pi** from the new-tab menu for enhanced status and wmux instructions. The integration prefers Kitty graphics for inline images, including in fullscreen. If Windows falls back to its built-in ConPTY, use Pi’s regular mode for iTerm2 images. An explicit `PI_IMAGE_PROTOCOL` takes precedence. Typing `pi` in a shell stays unchanged. The instructions switch also applies to Native Pi, which has its own status and questions.
+- **Pi:** Open **Native Pi** for the conversation UI, or open a **Terminal** and run `pi` as usual. Native Pi has its own status, questions and instructions. The optional Pi extension adds status or instructions to `pi` in a wmux terminal.
 - **Claude Code:** Enhanced status uses a local plugin in new terminals. It needs Claude Code 2.1.280+ and permission to load plugins. Windows and macOS need Node.js on PATH. WSL uses Python 3 and Windows interop instead of Linux Node.js, and skips local reports when persistent wmux hooks are present. The plugin omits prompt text, notification text, file paths and task descriptions. Persistent Claude hooks can report these details.
 
-**Install…** and **Remove…** change the selected agent’s files, including for launches outside wmux. Review the paths before confirming. For WSL or Hermes, select a running distro or a specific profile. Turn off overlapping wmux-only options before installing. wmux leaves existing integrations alone and won’t repair a removed entry or act on an old blanket grant.
+**Install…** and **Remove…** change the selected agent’s files, including for launches outside wmux. Review the paths before confirming. For WSL or Hermes, select a running distro or a specific profile. Turn off Claude Code’s overlapping enhanced status before installing its persistent hooks. Pi’s optional installed integrations remain available alongside Native Pi instructions. wmux leaves existing integrations alone and won’t repair a removed entry or act on an old blanket grant.
 
 **Upgrading:** If previously installed Pi instructions tell Native Pi to report waiting state manually, remove and reinstall those instructions in **Settings → Agents → Pi**, then start a new pane. If you moved wmux or unpacked a portable build in a different folder, older hooks and instructions may still point to the old location. When wmux can’t verify ownership, it leaves those files for manual review. Older versions may still apply their saved decision if you downgrade.
 
@@ -173,7 +173,7 @@ Remote Console is off by default. Turn it on in **Settings → Remote**. It list
 | OpenCode | A plugin and an `AGENTS.md` block, plus session resume ([details](docs/opencode-plugin.md)) |
 | Qwen Code | Hooks, instructions and session resume |
 | Kiro | A wmux steering file in your Kiro folder |
-| pi | An extension, scoped instructions and session resume |
+| Pi | Native Pi needs no install. Optional extension for instructions, status, subagent activity and session resume in terminals |
 | omp (Oh My Pi) | An extension, an `AGENTS.md` block and session resume |
 | Grok Build | Hooks and a rules file in an existing Grok home |
 | Hermes | Status plugin and pane routing for the selected profile |

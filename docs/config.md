@@ -16,21 +16,35 @@ Terminal key remaps in `[keys]` are literal, not converted between platforms.
 **Settings → Agents** has one list of agents. Expand an agent for its resume switch
 and available **Status hooks** / **Agent instructions** file controls; there is no separate
 integration inventory. Claude Code, Codex, Pi, OpenCode, Oh My Pi, Antigravity and
-Qwen Code each have **Resume on workspace restore**, independently off by default.
+Qwen Code each have a workspace-restore switch, independently off by default.
+Pi’s **Resume terminal sessions on workspace restore** uses the last session file
+reported by the optional status extension. Without it, wmux cannot see later session
+switches or a normal quit and may reopen the last reported file. Native Pi restores separately.
 Codex automatic recording is limited to native Windows PowerShell/cmd terminals
 (see [Codex session restore](codex-session-restore.md)).
 
-**Automatic terminal status**, Pi's **Enhanced terminal status** and **wmux
-instructions**, and Claude Code's **Enhanced status** default to on. Automatic status
-shows compatible programs' OSC 7501 reports as display-only activity, not agent identity
-or permission requests. Pi's terminal extension loads on wmux-generated launches and
-resume, not a bare `pi` typed in the shell; its instructions also apply to Native Pi.
+**Automatic terminal status**, Pi's **Native Pi wmux instructions**, and Claude Code's
+**Enhanced status** default to on. Automatic status shows compatible programs' OSC 7501
+reports as display-only activity, not agent identity or permission requests. Pi's
+instructions switch applies only to new Native Pi panes and is independent of optional
+installed instructions and status hooks. Native Pi provides its own status and
+questions. Running `pi` in a terminal never injects an extension.
+
+With **Status hooks** installed, interactive `pi` reports its tools, model, session
+and supported background work to wmux. Both Pi interfaces use the agent input and
+completion notification settings. Completion waits for the user’s turn and observed
+children to settle, then for 1.5 seconds of quiet. Strayge, Tintinweb, Gotgenes,
+Nicobailon and Edxeth are supported. Standalone Dynamic Workflows and other
+unobserved jobs don't delay the alert.
+
 Claude's bundled status plugin applies to new terminals with Claude Code 2.1.280+.
 Windows and macOS need Node.js; WSL needs Python 3 and Windows interop. Persistent
-hooks take precedence in the environment where they are installed.
+Claude hooks take precedence in the environment where they are installed.
 
 These wmux-only switches do not authorize agent configuration writes. Only persistent
 Install/Remove actions show a confirmation for that target, feature and file paths.
+Pi's file controls remain available alongside Native Pi instructions; neither requires
+disabling the other. Conflicting or edited files are left for manual review.
 Startup never installs, updates or removes global agent hooks, instructions or browser
 MCP entries. WSL Claude targets are listed separately; start a stopped distro yourself,
 then refresh and explicitly confirm any hook change.

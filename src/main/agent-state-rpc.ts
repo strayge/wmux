@@ -30,7 +30,7 @@ import {
   type AnswerFailure,
 } from './agent-state';
 import { agentIdentity } from './agent-identity';
-import { piSessionSeqs, decidePiShutdown, isPiQuitReason } from './pi-resume';
+import { PiSeqGate, piSessionSeqs, decidePiShutdown, isPiQuitReason } from './pi-resume';
 import type { DeliverAnswerReason } from './remote-console/contract';
 import { CHOICE_ID_RE, isPromptId } from '../shared/remote-console-protocol';
 
@@ -45,6 +45,31 @@ type RespondError = (code: number, message: string) => void;
 export type AnswerWriter = (surfaceId: SurfaceId, payload: { key?: string; text?: string }) => Promise<void> | void;
 
 let writeAnswer: AnswerWriter | null = null;
+
+// A settle only sets depth; it must not suppress a late prompt end. Both streams
+// survive release and are independent of session-file reports and manual answers.
+const piDepth = new PiSeqGate(), piPrompt = new PiSeqGate(), piNotices = new PiSeqGate();
+type PiNotice = (surfaceId: SurfaceId, event: 'PiInput' | 'PiFinished') => void;
+
+function reportPi(surfaceId: SurfaceId, p: any, notify?: PiNotice) {
+  const { seq } = p;
+  if (!Number.isSafeInteger(seq) || seq <= 0 || p.caller !== surfaceId
+    || p.notify !== undefined && p.notify !== 'finished' && !(p.notify === 'input' && p.awaitingHuman === true)
+    || p.notify !== 'finished' && ![0, 1].includes(p.runDepth) && typeof p.awaitingHuman !== 'boolean') return { accepted: false };
+  const fresh = piNotices.accept(surfaceId, seq);
+  if (p.notify === 'finished') {
+    if (!fresh || getAgentState(surfaceId)?.state !== 'idle') return { accepted: false };
+    notify?.(surfaceId, 'PiFinished');
+    return { accepted: true };
+  }
+  const runDepth = (p.runDepth === 0 || p.runDepth === 1) && piDepth.accept(surfaceId, seq) ? p.runDepth : undefined;
+  const awaitingHuman = typeof p.awaitingHuman === 'boolean' && piPrompt.accept(surfaceId, seq) ? p.awaitingHuman : undefined;
+  if (runDepth === undefined && awaitingHuman === undefined) return { accepted: false };
+  const reason = awaitingHuman && typeof p.reason === 'string' ? p.reason.slice(0, 200) : undefined;
+  reportAgent(surfaceId, { runDepth, awaitingHuman, reason, choices: awaitingHuman ? [] : undefined });
+  if (fresh && awaitingHuman && p.notify === 'input') notify?.(surfaceId, 'PiInput');
+  return { accepted: true };
+}
 
 /** Wired once at startup by index.ts, which owns the key table and the PTY manager. */
 export function setAnswerWriter(writer: AnswerWriter): void {
@@ -159,6 +184,7 @@ export function handleAgentStateV2(
   params: any,
   respond: Respond,
   respondError: RespondError,
+  notifyPi?: PiNotice,
 ): boolean {
   // `pane.agent_state` with no target is a broadcast query, so it is the one
   // method here that does not need a surface.
@@ -210,7 +236,8 @@ export function handleAgentStateV2(
     return true;
   }
 
-  respond(handler!(surfaceId, params || {}));
+  if (method === 'pane.report_agent' && params.provider === 'pi') respond(reportPi(surfaceId, params, notifyPi));
+  else respond(handler!(surfaceId, params || {}));
   return true;
 }
 
@@ -294,6 +321,10 @@ const HANDLERS: Record<string, (surfaceId: SurfaceId, p: any) => any> = {
       current: current ? { provider: current.sessionProvider, sessionId: current.sessionId } : null,
     });
     if (decision !== 'release') return { released: false, decision };
+    // A late quit must neither erase a newer owner nor let old reports recreate it.
+    if (!piNotices.accept(surfaceId, p.seq)) return { released: false, decision: 'stale' };
+    piDepth.accept(surfaceId, p.seq);
+    piPrompt.accept(surfaceId, p.seq);
     // A restored pi quit before it re-reported: no record, but the handle in
     // session.json is still the one being left.
     const released = current ? releaseAgent(surfaceId) : named !== null && releasePiWithoutRecord(surfaceId);

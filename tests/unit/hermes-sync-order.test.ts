@@ -137,11 +137,34 @@ describe('explicit integration consent', () => {
     expect(changeIntegration).not.toHaveBeenCalled();
     expect(saveSetting).not.toHaveBeenCalled();
   });
-  it('does not silently replace a legacy integration or change a preference after a failed save', async () => {
+  it('keeps Native Pi instructions independent of legacy integration files', async () => {
     vi.mocked(inspectLocalIntegration).mockReturnValue({ id: 'pi', name: 'Pi', available: true, localIssue: 'Review existing integration.', status: { paths: ['pi.js'], state: 'legacy' } });
-    await expect(configureAgent('piStatus', true, owner)).rejects.toThrow('existing');
+    vi.mocked(saveSetting).mockReturnValue(true);
+    await expect(configureAgent('piInstructions', true, owner)).resolves.toMatchObject({ piInstructions: true });
+    expect(inspectLocalIntegration).not.toHaveBeenCalled();
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(changeIntegration).not.toHaveBeenCalled();
+    await expect(configureAgent('piStatus' as never, true, owner)).rejects.toThrow('Invalid');
     vi.mocked(saveSetting).mockReturnValue(false);
     await expect(configureAgent('automaticStatus', false, owner)).rejects.toThrow('save');
+  });
+  it.each(['status', 'instructions'] as const)('confirms Pi %s install and removal while Native Pi instructions are on', async feature => {
+    vi.mocked(saveSetting).mockReturnValue(true);
+    await configureAgent('piInstructions', true, owner);
+    for (const adding of [true, false]) {
+      const entry = { paths: [`pi/${feature}`], state: adding ? 'absent' as const : 'installed' as const };
+      vi.mocked(inspectLocalIntegration).mockReturnValue({ id: 'pi', name: 'Pi', available: true, [feature]: entry });
+      await expect(confirmIntegration('pi', feature, adding, owner)).resolves.toBe(true);
+      expect(dialog.showMessageBox.mock.calls.at(-1)![1]).toMatchObject({ defaultId: 0, cancelId: 0 });
+      expect(dialog.showMessageBox.mock.calls.at(-1)![1].detail).toContain(entry.paths[0]);
+      expect(changeIntegration).toHaveBeenLastCalledWith('pi', feature, adding, entry);
+    }
+  });
+  it.each(['status', 'instructions'] as const)('preserves Pi %s conflicts without confirmation or writes', async feature => {
+    vi.mocked(inspectLocalIntegration).mockReturnValue({ id: 'pi', name: 'Pi', available: true, [feature]: { paths: [`pi/${feature}`], state: 'conflict' } });
+    await expect(confirmIntegration('pi', feature, true, owner)).rejects.toThrow();
+    await expect(confirmIntegration('pi', feature, false, owner)).rejects.toThrow();
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
     expect(changeIntegration).not.toHaveBeenCalled();
   });
 });
