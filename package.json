@@ -8,7 +8,7 @@
     "wmux": "dist/cli/wmux.js"
   },
   "scripts": {
-    "postinstall": "node scripts/prepare-darwin-executables.mjs",
+    "postinstall": "node scripts/prepare-darwin-executables.mjs && node scripts/patch-xterm-images.mjs",
     "dev": "concurrently \"vite --port 5199\" \"wait-on http://localhost:5199 && electron .\"",
     "prebuild": "node scripts/prepare-darwin-executables.mjs",
     "build": "tsc -p tsconfig.node.json && vite build && electron-builder",
