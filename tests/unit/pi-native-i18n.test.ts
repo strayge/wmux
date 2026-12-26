@@ -182,9 +182,9 @@ describe('Native Pi application-owned translations', () => {
     snapshot.projection.entries = [{ id: 'img', complete: true, message: { role: 'toolResult', content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }] } }];
     await mount();
     expect(find('.pi-native__entry img').getAttribute('alt')).toBe(localized('pi.image.output'));
-    await act(async () => button(localized('pi.image.viewFullSize')).click());
+    await click(`[aria-label="${localized('pi.image.viewFullSize')}"]`);
     expect(find('dialog').getAttribute('aria-label')).toBe(localized('pi.image.fullSize'));
-    await act(async () => button(localized('pi.image.close')).click());
+    await click(`[aria-label="${localized('pi.image.close')}"]`);
     await click('button.pi-native__subagent-summary'); await click('.pi-native__subagent-row button');
     expect(find('.pi-native__child h3').textContent).toBe('[L] Provider child $& · details / results');
     expect(find('.pi-native__child').textContent).toContain(localized('pi.subagents.liveUnavailable'));

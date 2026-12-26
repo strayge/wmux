@@ -154,6 +154,8 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const openMenu = (owner: HTMLElement, x: number, y: number) => setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: owner.innerText ?? owner.textContent ?? '' });
   const literal = answerText !== undefined || provider === 'codex' && tool;
   const output = large && !outputExpanded ? displayedText.slice(0, 2400) : displayedText;
+  // Keep tool images visible outside collapsed details, but preserve assistant block order.
+  const toolImages: ReactNode[] = [];
   const body = <>
     {assistantFailure && <pre className="pi-native__failure">
       {entry.message.stopReason === 'aborted' ? t('pi.aborted') : t('pi.assistantError')}{errorMessage ? `: ${errorMessage}` : ''}
@@ -171,15 +173,11 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
         const args = block.arguments === undefined ? displayValue(block.argumentsText, t) : displayValue(block.arguments, t);
         return <details className="pi-native__tool is-pending" key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary><span className="pi-native__glyph">◌</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong><span className="pi-native__keyarg">{args.slice(0, 100)}</span><span className="pi-native__chevron">›</span></summary><pre>{args}</pre></details>;
       }
-      // Execution entries are the authoritative tool results, not another card here.
       if (block.type === 'image') {
         const src = piImageSource(block);
-        return src ? (
-          <details key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}>
-            <summary>{t('pi.outputImage')}</summary>
-            <PiImage src={src} visible={visible} />
-          </details>
-        ) : <span key={key}>{t('pi.unsupportedImage')}</span>;
+        const image = src ? <PiImage key={key} src={src} visible={visible} /> : <span key={key}>{t('pi.unsupportedImage')}</span>;
+        if (!tool) return image;
+        toolImages.push(image);
       }
       return null;
     })}
@@ -196,6 +194,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
   }}>
     {tool ? <details className={`pi-native__tool ${entry.message.isError ? 'is-error' : !entry.complete ? 'is-pending' : ''}`} open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}><summary><span className="pi-native__glyph">{backgroundLaunch ? '↳' : entry.message.isError ? '✕' : entry.message.status === 'unknown' ? '?' : entry.message.status === 'interrupted' ? '◼' : entry.complete ? '✓' : '◌'}</span><strong>{backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong><span className="pi-native__keyarg" title={argText}>{argText}</span><span className="pi-native__chevron">›</span>{errorPreview && <span className="pi-native__error-preview" title={errorPreview}>{errorPreview.slice(0, 200)}</span>}</summary>{body}</details> : body}
+    {toolImages}
     {menu && visible && <PiPopup anchor={menu} close={closeMenu} role={menu.confirm ? 'alertdialog' : 'menu'} label={t('pi.messageActions')}>
       {menu.confirm ? <>
         <p>{t(prompt ? 'native.rewindPrompt' : 'native.rewindReply')} {t('native.rewindKept')}</p>

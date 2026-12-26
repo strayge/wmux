@@ -56,8 +56,8 @@
 .pi-questions__preview-caption { display:none; }
 .pi-questions__embed { height:clamp(160px,19vh,190px); min-height:160px; }
 .pi-questions__image { min-height:0; position:relative; }
-.pi-questions__image > img { display:block; width:100%; max-height:clamp(155px,25vh,248px); object-fit:contain; }
-.pi-questions__image > button { display:block; width:100%; color:var(--ui-text-muted); font-size:.85em; border:0; border-top:1px solid rgba(var(--ui-overlay-rgb),.12); }
+.pi-questions__image .pi-native__image-preview { margin-inline:auto; }
+.pi-questions__image .pi-native__image-preview img { max-height:clamp(155px,25vh,248px); }
 .pi-questions__custom { border-color:transparent; background:transparent; margin-top:7px; }
 .pi-questions__custom .pi-questions__bar { min-height:28px; padding-block:0; }
 .pi-questions__custom label { color:var(--ui-text-muted); }

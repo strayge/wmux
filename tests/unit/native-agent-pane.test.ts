@@ -217,7 +217,7 @@ describe('shared native conversation pane', () => {
       expect(URL.createObjectURL).not.toHaveBeenCalled();
     });
 
-    it('mixes drops and pastes without sending filenames, converting bytes or auto-submitting', async () => {
+    it('mixes pathless drops and pastes without sending filenames, converting bytes or auto-submitting', async () => {
       await mount(); await draft('Compare: ');
       act(() => drop(new File(['J'], 'one.jpg', { type: 'image/jpeg' }), new File(['W'], 'two.WEBP')));
       act(() => { paste(new File(['G'], 'three.gif', { type: 'image/gif' })); });
@@ -282,10 +282,10 @@ describe('shared native conversation pane', () => {
 
     it('keeps mixed drops in order and inserts paths around existing chips as plain text', async () => {
       await mount();
-      getPathForFile.mockImplementation(file => `/repo/${file.name}`);
+      getPathForFile.mockImplementation(file => file.name === 'image.png' ? '' : `/repo/${file.name}`);
       act(() => drop(new File([], 'a.ts'), shot('P'), new File([], 'b.ts')));
       expect(chips()).toHaveLength(1);
-      expect(getPathForFile).toHaveBeenCalledTimes(2);
+      expect(getPathForFile).toHaveBeenCalledTimes(3);
       expect(document.activeElement).toBe(editor());
       expect(getSelection()!.focusNode).toBe(editor().lastChild);
       expect(getSelection()!.focusOffset).toBe(editor().lastChild!.textContent!.length);
@@ -295,6 +295,36 @@ describe('shared native conversation pane', () => {
       expect(chips()).toHaveLength(1);
       await act(async () => { enter(); });
       expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', '/repo/<b>.txt /repo/a.ts [Image #1] /repo/b.ts', undefined, [new Uint8Array([80])]);
+    });
+
+    it('inserts local image and document paths at the pointer without attaching bytes or replacing a selection', async () => {
+      getPathForFile.mockImplementation(file => `/tmp/${file.name}`);
+      await mount(); await draft('Read these');
+      const textarea = editor() as HTMLTextAreaElement;
+      textarea.select();
+      Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true, value: () => ({ offsetNode: textarea, offset: 5 }) });
+      try {
+        act(() => drop(shot(), new File(['text'], 'a b.txt')));
+        expect(textarea.value).toBe('Read /tmp/image.png "/tmp/a b.txt" these');
+        expect(chips()).toHaveLength(0);
+        expect(bridge.prompt).not.toHaveBeenCalled();
+        await act(async () => { enter(); });
+        expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', 'Read /tmp/image.png "/tmp/a b.txt" these', undefined);
+      } finally { Reflect.deleteProperty(document, 'caretPositionFromPoint'); }
+    });
+
+    it('keeps pasted image bytes separate from a path dropped next to a chip', async () => {
+      getPathForFile.mockImplementation(file => `/tmp/${file.name}`);
+      const piId = 'surf-shared-pi' as SurfaceId;
+      await act(async () => root.render(React.createElement(NativePane, { surface: { id: piId, type: 'pi' } })));
+      await draft('Compare');
+      act(() => { paste(shot('A')); });
+      act(() => drop(shot('B')));
+      expect(chips()).toHaveLength(1);
+      await act(async () => { enter(); });
+      expect(pi.prompt).toHaveBeenCalledExactlyOnceWith(piId, 'Compare [Image #1] /tmp/image.png', {
+        generation: 'pi-generation', conversation: 'pi-generation', images: [new Uint8Array([65])],
+      });
     });
 
     it('refuses mixed drops with an unresolved path as a whole without replacing the draft', async () => {

@@ -585,15 +585,17 @@ describe('native Pi surface', () => {
       { type: 'thinking', thinking: 'first thought' },
       { type: 'text', text: '```ts' }, { type: 'text', text: 'const x = 1;\n```' },
       { type: 'thinking', thinking: 'second thought' },
+      { type: 'image', mimeType: 'image/png', data: 'AAAA' },
       { type: 'text', text: '**Conclusion**' },
     ];
     vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
     await mount();
     const entry = container.querySelector('[data-entry="m"]')!;
-    expect([...entry.children].map(node => node.tagName)).toEqual(['DETAILS', 'DIV', 'DETAILS', 'DIV']);
+    expect([...entry.children].map(node => node.tagName)).toEqual(['DETAILS', 'DIV', 'DETAILS', 'BUTTON', 'DIV']);
     expect(entry.querySelector('details[open]')).toBeNull();
     expect(entry.children[1].querySelector('code')?.textContent?.trim()).toBe('const x = 1;');
-    expect(entry.children[3].querySelector('strong')?.textContent).toBe('Conclusion');
+    expect(entry.children[3].querySelector('img')).not.toBeNull();
+    expect(entry.children[4].querySelector('strong')?.textContent).toBe('Conclusion');
     await click('Copy Markdown');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('```ts\nconst x = 1;\n```\n**Conclusion**');
   });
@@ -765,25 +767,33 @@ describe('native Pi surface', () => {
     header.writeUInt32BE(2048); header.writeUInt32BE(1200, 4); header[8] = 8; header[9] = 6;
     const data = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.alloc((2048 * 4 + 1) * 1200))), chunk('IEND', Buffer.alloc(0))]).toString('base64');
     const image = snapshot();
-    image.projection.entries[0].message.content = [{ type: 'image', mimeType: 'image/png', data }];
+    image.projection.entries[0].message = { role: 'toolResult', toolName: 'read', content: [{ type: 'image', mimeType: 'image/png', data }] };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(image);
     const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function () { this.open = true; });
     const close = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function () { this.open = false; });
     await mount();
-    await click('View full-size image');
+    const preview = () => container.querySelector<HTMLImageElement>('.pi-native__entry img')!;
+    expect(container.querySelector('.pi-native__tool[open]')).toBeNull();
+    expect(preview().closest('details')).toBeNull();
+    await act(async () => preview().click());
     expect(show).toHaveBeenCalledOnce();
     expect(container.querySelector('dialog img')?.getAttribute('src')).toBe(`data:image/png;base64,${data}`);
     await act(async () => container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
     expect(container.querySelector('dialog')).toBeNull();
-    expect(document.activeElement).toBe(button('View full-size image'));
-    await click('View full-size image');
+    expect(document.activeElement).toBe(preview().closest('button'));
+    await act(async () => preview().click());
+    await act(async () => container.querySelector('dialog img')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(container.querySelector('dialog')).not.toBeNull();
+    await act(async () => container.querySelector('dialog')!.click());
+    expect(container.querySelector('dialog')).toBeNull();
+    await act(async () => preview().click());
     await act(async () => root.render(React.createElement(PiNativePane, { surface: surface(), bridge: rpc.bridge, visible: false })));
     expect(container.querySelector('dialog')).toBeNull();
     await mount();
     expect(container.querySelector('dialog')).toBeNull();
-    await click('View full-size image');
+    await act(async () => preview().click());
     await act(async () => root.render(null));
-    expect(close).toHaveBeenCalledTimes(3);
+    expect(close).toHaveBeenCalledTimes(4);
     show.mockRestore(); close.mockRestore();
   });
   function Palette({ focusedPaneId }: { focusedPaneId: PaneId }) {

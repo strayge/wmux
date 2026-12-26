@@ -206,14 +206,20 @@ export default function NativeComposer({ presentation, editor, label, active, re
   const attach = (el: Editor, incoming: File[], drop?: React.DragEvent<Editor>) => {
     if (!active || !incoming.length) return;
     // Only an explicit drop may put local paths into the prompt, never a clipboard paste.
-    const items = incoming.map(file => drop && !isImage(file) ? window.wmux.shell.getPathForFile(file) : file);
+    const items = incoming.map(file => {
+      if (!drop) return file;
+      const path = window.wmux.shell.getPathForFile(file);
+      return !path && isImage(file) ? file : path;
+    });
     const images = items.filter(item => typeof item !== 'string');
     const selection = getSelection();
     // A live document range can also move the textarea's selection in Chromium.
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
     if (!el.contains(range.commonAncestorContainer)) { range.selectNodeContents(el); range.collapse(false); }
     // A file drop inserts at a point; unlike paste it must never erase a selection.
-    const point = drop && document.caretPositionFromPoint?.(drop.clientX, drop.clientY);
+    // Chromium maps the entire top padding to offset zero, even to the right of the text.
+    const point = drop && document.caretPositionFromPoint?.(drop.clientX,
+      Math.max(drop.clientY, el.getBoundingClientRect().top + (parseFloat(getComputedStyle(el).paddingTop) || 0) + 1));
     if (drop && el instanceof HTMLDivElement) {
       range.collapse(false);
       if (point && el.contains(point.offsetNode)) {
@@ -241,7 +247,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
       const parts = items.map((item, i) => {
         if (typeof item !== 'string') return item;
         // A root-level POSIX path would otherwise look like a slash command.
-        const path = /\s|^\/[^/]+$/.test(item) ? `"${item}"` : item;
+        const path = /[\s"]|^\/[^/]+$/.test(item) ? `"${item.replaceAll('"', '\\"')}"` : item;
         const left = i > 0 || /\S/.test(draft.charAt(offset - 1));
         const right = i === items.length - 1 && /\S/.test(draft.charAt(offset));
         return (left ? ' ' : '') + path + (right ? ' ' : '');
