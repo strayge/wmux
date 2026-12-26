@@ -52,10 +52,9 @@ afterEach(async () => {
 });
 
 /**
- * A wmux instance that answers `config.get` and nothing else, over the same
- * newline-delimited JSON-RPC the real pipe server speaks.
+ * A wmux instance that answers over the same newline-delimited JSON-RPC as the pipe server.
  */
-function startFakeInstance(token: string): Promise<number> {
+function startFakeInstance(token: string, requests: unknown[] = []): Promise<number> {
   return new Promise((resolve, reject) => {
     server = net.createServer((sock) => {
       let buf = '';
@@ -68,6 +67,7 @@ function startFakeInstance(token: string): Promise<number> {
           if (!line) continue;
           let req: { id?: unknown; method?: string; token?: string };
           try { req = JSON.parse(line); } catch { continue; }
+          requests.push(req);
           if (req.token !== token) {
             sock.write(JSON.stringify({ id: req.id, error: 'unauthorized' }) + '\n');
             continue;
@@ -102,6 +102,27 @@ function runCli(args: string[], env: Record<string, string>): Promise<string> {
     child.on('close', () => resolve(out.trim()));
   });
 }
+
+describe('remote caller isolation', () => {
+  it('does not send a local pipe token for remote discovery', async () => {
+    const requests: unknown[] = [];
+    const port = await startFakeInstance('', requests);
+    await runCli(['whoami'], { WMUX_PIPE_TOKEN: 'local-only', WMUX_REMOTE_TOKEN: '', WMUX_REMOTE: `127.0.0.1:${port}`, WMUX_SURFACE_ID: 'surf-local' });
+    expect(requests).toMatchObject([{ method: 'workspace.current', token: '' }]);
+  });
+
+  it('only carries the caller across a configured bridge, not an explicit remote target', async () => {
+    const requests: unknown[] = [];
+    const port = await startFakeInstance('remote', requests);
+    const env = { WMUX_SURFACE_ID: 'surf-local', WMUX_REMOTE_TOKEN: 'remote', WMUX_REMOTE: `127.0.0.1:${port}` };
+    await runCli(['--remote', env.WMUX_REMOTE, 'new-surface'], env);
+    await runCli(['new-surface'], env);
+    expect(requests).toEqual([
+      expect.objectContaining({ method: 'surface.create', params: { type: 'terminal' }, token: 'remote' }),
+      expect.objectContaining({ method: 'surface.create', params: { type: 'terminal', caller: 'surf-local' }, token: 'remote' }),
+    ]);
+  });
+});
 
 describe('wmux config path', () => {
   it("prints the instance's own path, not one rebuilt from the local $HOME", async () => {

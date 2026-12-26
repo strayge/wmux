@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { changeIntegration, inspectLocalIntegration, listIntegrations } from '../../src/main/agent-integration';
+import { piInstructions, piInstructionsForReference } from '../../src/main/pi-context';
+import * as ownership from '../../src/main/integration-ownership';
 
 const settings = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../../src/main/settings-store', () => ({
@@ -37,14 +39,14 @@ describe('Pi instruction and status consent', () => {
       const pi = (await listIntegrations()).find(target => target.id === 'pi')!;
       expect(pi.status?.state).toBe(status ? 'installed' : 'absent');
       expect(pi.instructions?.state).toBe(instructions ? 'installed' : 'absent');
-      expect(fs.existsSync(reference)).toBe(instructions);
+      expect(fs.existsSync(reference)).toBe(false);
       if (status || instructions) {
         const config = JSON.parse(fs.readFileSync(extension, 'utf8').match(/wmuxExtension\.config = (\{.*\});/)![1]);
         expect(config.hooks).toBe(status);
         expect(!!config.instructions).toBe(instructions);
-        expect(config.instructions.includes('wmux report-agent --blocked')).toBe(instructions && !status);
-        expect(config.instructions.includes('--unblocked')).toBe(instructions && !status);
-        if (instructions && !status) expect(config.instructions).toContain('only a reason, never choices');
+        expect(config.instructions).toBe(instructions ? piInstructions() : '');
+        expect(config.instructions).not.toContain('report-agent');
+        expect(config.instructions).not.toContain('reference.md');
       } else expect(fs.existsSync(extension)).toBe(false);
     }
     await changeIntegration('pi', first, true);
@@ -58,6 +60,35 @@ describe('Pi instruction and status consent', () => {
     expect(fs.readdirSync(home)).toEqual(['.pi']);
   });
 
+  it('keeps status usable and legacy cleanup retryable after a failed instruction removal', async () => {
+    fs.mkdirSync(root, { recursive: true });
+    await changeIntegration('pi', 'status', true);
+    await changeIntegration('pi', 'instructions', true);
+    const dir = path.join(root, 'extensions', 'wmux');
+    const file = path.join(dir, 'index.js');
+    const reference = path.join(dir, 'reference.md');
+    const old = piInstructionsForReference(reference, true, 'v11');
+    const source = fs.readFileSync(file, 'utf8').replace(JSON.stringify(piInstructions()), () => JSON.stringify(old));
+    fs.writeFileSync(file, source);
+    fs.writeFileSync(reference, 'old managed reference');
+    ownership.rememberArtifacts([file, reference].map(path => ({ path, owner: 'pi' })));
+    const before = inspectLocalIntegration('pi')!;
+    expect(before.status?.detail).toContain('older instructions');
+    expect(before.instructions).toMatchObject({ state: 'installed', updateAvailable: true });
+    expect(fs.readFileSync(file, 'utf8')).toBe(source);
+    const failure = vi.spyOn(ownership, 'removeArtifacts').mockImplementationOnce(() => { throw new Error('in use'); });
+    try {
+      await expect(changeIntegration('pi', 'instructions', false, before.instructions)).rejects.toThrow('in use');
+    } finally { failure.mockRestore(); }
+    const retry = inspectLocalIntegration('pi')!;
+    expect(retry.status?.state).toBe('installed');
+    expect(retry.instructions).toMatchObject({ state: 'installed', updateAvailable: true });
+    await changeIntegration('pi', 'instructions', false, retry.instructions);
+    expect(fs.existsSync(reference)).toBe(false);
+    expect(inspectLocalIntegration('pi')!.status?.state).toBe('installed');
+    expect(inspectLocalIntegration('pi')!.instructions?.state).toBe('absent');
+  });
+
   it('does not accept an obsolete prompt spliced into a newer extension without a receipt', async () => {
     fs.mkdirSync(root, { recursive: true });
     await changeIntegration('pi', 'instructions', true);
@@ -65,7 +96,6 @@ describe('Pi instruction and status consent', () => {
     const entry = path.join(root, 'extensions', 'wmux', 'index.js');
     const source = fs.readFileSync(entry, 'utf8');
     const config = JSON.parse(source.match(/wmuxExtension\.config = (\{.*\});/)![1]);
-    const { piInstructionsForReference } = await import('../../src/main/pi-context');
     const previous = piInstructionsForReference(path.join(path.dirname(entry), 'reference.md'), true, 'v10');
     expect(previous).toContain('wmux report-agent --blocked');
     settings.clear();

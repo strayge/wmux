@@ -82,7 +82,6 @@ function isDirectory(p: string): boolean {
 export function ensureQwenContext(): void {
   try {
     if (!isDirectory(getQwenHome())) return;
-    // Rendered, not read: carries this install's absolute CLI path (#158).
     const wmuxBlock = readRenderedInstructions();
     if (wmuxBlock === null) return;
     const contextPath = getQwenContextPath();

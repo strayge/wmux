@@ -89,7 +89,6 @@ export function getOmpAgentsMdPath(agentDir = getOmpAgentDir()): string {
 export function ensureOmpContext(): void {
   try {
     if (!fs.existsSync(getOmpAgentDir())) return;
-    // Rendered, not read: carries this install's absolute CLI path.
     const wmuxBlock = readRenderedInstructions();
     if (wmuxBlock === null) return;
 

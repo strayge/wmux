@@ -1,11 +1,8 @@
 /**
  * Where the `wmux` CLI entry points live on this install.
  *
- * Split out of pty-manager.ts because two very different callers need the same
- * answer and must not disagree about it: the PTY spawner, which prepends these
- * directories to PATH so bare `wmux` resolves inside a pane, and the agent
- * context writers, which have to tell a session that is NOT inside a pane where
- * to find the CLI (issue #158).
+ * The PTY spawner adds the shims to PATH. Legacy instruction checks also
+ * need the old install-specific location to recognize unedited guides.
  */
 import * as path from 'path';
 

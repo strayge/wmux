@@ -54,6 +54,18 @@ it('shows wmux-only defaults and file actions together without listing ordinary 
   expect(integration.change).toHaveBeenCalledExactlyOnceWith('pi', 'instructions', true);
 });
 
+it('explains how to replace an older note without triggering a migration', async () => {
+  integration.inspect.mockResolvedValueOnce([{
+    id: 'pi', name: 'Pi', available: true,
+    instructions: { state: 'installed', updateAvailable: true, paths: ['/pi/extension.js'] },
+  }]);
+  await act(async () => root.render(createElement(AgentIntegrationSettings)));
+  const pi = host.querySelector('input[aria-label^="Native Pi wmux instructions"]')!.closest('details')!;
+  expect(pi.querySelector('summary')?.textContent).toContain('Update available');
+  expect(pi.textContent).toContain('Remove… → Install…');
+  expect(integration.change).not.toHaveBeenCalled();
+});
+
 it('drops retired terminal status without resetting the saved Native Pi preference', () => {
   expect(normalizeAgentPreferences(undefined)).toEqual({ automaticStatus: true, piInstructions: true, claudeStatus: true });
   expect(normalizeAgentPreferences({ piStatus: true, piInstructions: false })).toEqual({ automaticStatus: true, piInstructions: false, claudeStatus: true });

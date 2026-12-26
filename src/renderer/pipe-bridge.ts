@@ -408,11 +408,16 @@ export function initPipeBridge(): void {
     return { wsId: owner.id, paneId };
   };
 
-  /** The first unlocked pane of the caller's (or active) workspace, as before #494. */
+  /** A supplied caller must still exist in the live layout before choosing its workspace. */
   const defaultPaneTarget = (params?: CreateSurfaceParams):
     { wsId: WorkspaceId; paneId: PaneId } | { error: string } | null => {
     const store = useStore.getState();
-    const wsId = (params?.workspaceId || store.activeWorkspaceId) as WorkspaceId;
+    let wsId = (params?.workspaceId || store.activeWorkspaceId) as WorkspaceId;
+    if (!params?.workspaceId && typeof params?.caller === 'string' && params.caller.length > 0) {
+      const at = locateSurface(store, params.caller);
+      if (!at) return { error: 'Calling surface not found' };
+      wsId = at.workspaceId as WorkspaceId;
+    }
     const ws = wsId ? store.workspaces.find(x => x.id === wsId) : undefined;
     if (!ws || getAllPaneIds(ws.splitTree).length === 0) return null;
     const paneId = unlockedPaneIds(ws.splitTree)[0];

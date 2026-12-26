@@ -3,15 +3,17 @@ import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import {
   ensurePiExtension,
   getPiAgentDir,
   getPiExtensionPath,
-  removePiContext,
+  piInstructions,
+  piInstructionsForReference,
   removePiExtension,
   PI_CONTEXT_FILE_NAMES,
 } from '../../src/main/pi-context';
-import { CLI_BIN_PLACEHOLDER } from '../../src/main/agent-instructions';
+import * as instructionSource from '../../src/main/agent-instructions';
 
 const require_ = createRequire(import.meta.url);
 const { AGENTS } = require_('../../resources/wmux-orchestrator/scripts/launch-agent.js') as {
@@ -75,20 +77,12 @@ describe('Pi scoped instruction installation', () => {
     expect(getPiAgentDir()).toBe(agentDir());
   });
 
-  it('installs compact rules and a separate detailed reference, without a presence probe or global context', async () => {
+  it('delivers the shared static note without treating inherited environment as launch verification', async () => {
+    Object.assign(process.env, { WMUX: '1', WMUX_SURFACE_ID: 'surf-test' });
     ensurePiExtension(BOTH);
-    const guide = read(reference());
-    expect(guide).toContain('wmux browser --surface <full-surf-ID> snapshot');
-    expect(guide).toContain('wmux markdown set');
-    expect(guide).toContain('Manual reporting — terminal only');
-    expect(guide).not.toContain('wmux_ask');
-    expect(guide).toContain('wmux report-agent');
-    expect(guide).not.toContain('wmux ping');
-    expect(guide).not.toContain(CLI_BIN_PLACEHOLDER);
+    expect(fs.existsSync(reference())).toBe(false);
     for (const name of PI_CONTEXT_FILE_NAMES) expect(fs.existsSync(path.join(agentDir(), name))).toBe(false);
 
-    process.env.WMUX = '1';
-    process.env.WMUX_SURFACE_ID = 'surf-test';
     const factory = (await import(/* @vite-ignore */ dest())).default;
     const handlers = new Map<string, Array<(event: unknown, ctx: unknown) => unknown>>();
     factory({ on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, [...handlers.get(name) ?? [], handler]) });
@@ -98,20 +92,14 @@ describe('Pi scoped instruction installation', () => {
     for (const handler of handlers.get('before_agent_start')!) await handler(event, ctx);
     const sections = event.systemPromptOptions.sections as Record<string, string>;
     expect(sections.personal).toBe('keep me');
-    expect(sections.wmux).toContain(reference());
-    expect(sections.wmux).toContain('wmux browser');
-    expect(sections.wmux).toContain('invisible checks');
-    expect(sections.wmux).toContain('tracked automatically');
+    expect(sections.wmux).toBe(instructionSource.readRenderedInstructions()!.trim());
+    expect(sections.wmux).not.toContain('This session is running inside wmux.');
+    expect(sections.wmux).toContain('wmux help browser');
     expect(sections.wmux).toContain('wmux markdown');
-    expect(sections.wmux).toContain('Delegated workers');
-    expect(sections.wmux).toContain('Pi status hooks');
-    expect(sections.wmux).not.toContain('wmux_ask');
+    expect(sections.wmux).not.toContain('reference.md');
     expect(sections.wmux).not.toContain('report-agent');
-    expect(sections.wmux).not.toContain('--unblocked');
-    expect(sections.wmux).toContain('wmux report-subagent');
     expect(sections.wmux).not.toContain('wmux ping');
-    expect(sections.wmux).not.toContain('wmux browser snapshot');
-    expect(sections.wmux.length).toBeLessThan(guide.length / 2);
+    expect(sections.wmux).not.toContain('{{WMUX_CLI_BIN}}');
   });
 
   it('leaves Native Pi instructions to its bundle regardless of installed consent', async () => {
@@ -126,9 +114,9 @@ describe('Pi scoped instruction installation', () => {
   it('does not rewrite unchanged files, but updates consent even at the same version', () => {
     ensurePiExtension(BOTH);
     const source = read();
-    const times = [dest(), reference()].map(file => fs.statSync(file).mtimeMs);
+    const mtime = fs.statSync(dest()).mtimeMs;
     ensurePiExtension(BOTH);
-    expect([dest(), reference()].map(file => fs.statSync(file).mtimeMs)).toEqual(times);
+    expect(fs.statSync(dest()).mtimeMs).toBe(mtime);
     ensurePiExtension({ instructions: false, hooks: true });
     expect(read()).not.toBe(source);
     expect(read()).toContain('"instructions":"","hooks":true');
@@ -165,13 +153,16 @@ describe('Pi scoped instruction installation', () => {
     expect(fs.existsSync(reference())).toBe(false);
   });
 
-  it('keeps an unmanaged reference and installs hooks without pointing instructions at it', () => {
-    write(reference(), '# My reference\n');
+  it.each(['# My reference\n', '<!-- wmux-pi-reference — AUTO-MANAGED BY wmux. -->\nold guide\n'])('never reads, rewrites or removes a pre-existing reference', contents => {
+    write(reference(), contents);
+    const mtime = fs.statSync(reference()).mtimeMs;
     ensurePiExtension(BOTH);
-    expect(read(reference())).toBe('# My reference\n');
-    expect(read()).toContain('"instructions":"","hooks":true');
+    expect(read(reference())).toBe(contents);
+    expect(read()).toContain(JSON.stringify(piInstructions()));
+    ensurePiExtension({ instructions: false, hooks: true });
     removePiExtension();
-    expect(read(reference())).toBe('# My reference\n');
+    expect(read(reference())).toBe(contents);
+    expect(fs.statSync(reference()).mtimeMs).toBe(mtime);
   });
 
   it('does not remove the legacy entry point if replacement installation fails', () => {
@@ -208,25 +199,38 @@ describe('Pi scoped instruction installation', () => {
     expect(fs.existsSync(legacy())).toBe(false);
   });
 
-  it('migrates every legacy context filename while preserving user text', () => {
+  it('leaves legacy context blocks to the explicit instructions action', () => {
     for (const name of PI_CONTEXT_FILE_NAMES) write(path.join(agentDir(), name), `# Mine\n\n${BLOCK}\n\nKeep this.\n`);
-    removePiContext();
+    ensurePiExtension(BOTH);
+    ensurePiExtension({ instructions: false, hooks: true });
+    removePiExtension();
     for (const name of PI_CONTEXT_FILE_NAMES) {
-      expect(read(path.join(agentDir(), name))).toBe('# Mine\n\nKeep this.\n');
+      expect(read(path.join(agentDir(), name))).toBe(`# Mine\n\n${BLOCK}\n\nKeep this.\n`);
     }
   });
 
-  it('removes a context file containing only the old block and leaves unmanaged files untouched', () => {
-    const agents = path.join(agentDir(), 'AGENTS.md');
-    const override = path.join(agentDir(), 'AGENTS.override.md');
-    write(agents, BLOCK);
-    write(override, '# Mine\n');
-    const mtime = fs.statSync(override).mtimeMs;
-    removePiContext();
-    expect(fs.existsSync(agents)).toBe(false);
-    expect(read(override)).toBe('# Mine\n');
-    expect(fs.statSync(override).mtimeMs).toBe(mtime);
-    expect(() => removePiContext()).not.toThrow();
+  it('fails before changing an existing extension when enabled instructions are unavailable', () => {
+    ensurePiExtension(BOTH);
+    const previous = read();
+    vi.spyOn(instructionSource, 'readRenderedInstructions').mockReturnValue(null);
+    expect(() => ensurePiExtension(BOTH)).toThrow('instructions are unavailable');
+    expect(read()).toBe(previous);
+    expect(fs.existsSync(reference())).toBe(false);
+    expect(() => ensurePiExtension({ instructions: false, hooks: true })).not.toThrow();
+  });
+});
+
+describe('Pi legacy instruction recognition', () => {
+  it.each([
+    ['legacy', false, '44d1f30f0d6efca45dfd1e6ec788e028141fe159c78837413d0694cd8e78ae75'],
+    ['legacy', true, '44d1f30f0d6efca45dfd1e6ec788e028141fe159c78837413d0694cd8e78ae75'],
+    ['v10', false, 'd64e3b777c4976f37f98bf50fdc9b4c6b0638f4c0f208ad239b28e74a81e7df8'],
+    ['v10', true, '8a0b614d7f4f6d99f2095f90af93c00a0acafd8d28d8459ea17110b4c5238d78'],
+    ['v11', false, '9c0aa6c62919b4dccc4f52799b6a22e6d1a091a083cf1d2e8a048746ee136191'],
+    ['v11', true, '59bc2bb63c7e337edcb95f3cc6eb591236fa164878f87ef3468bd0045413b15a'],
+  ] as const)('preserves exact %s instructions with hooks %s', (version, hooks, expected) => {
+    const instructions = piInstructionsForReference('/reference.md', hooks, version);
+    expect(createHash('sha256').update(instructions).digest('hex')).toBe(expected);
   });
 });
 

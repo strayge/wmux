@@ -4,12 +4,13 @@ import * as path from 'path';
 import * as os from 'os';
 import { createHash } from 'crypto';
 import type { IntegrationEntry, IntegrationFeature, IntegrationTarget } from '../shared/agent-integrations';
-import { readRenderedInstructions, buildContextStub, buildSkillFile, CLI_BIN_PLACEHOLDER, getCliBinDirForInstructions } from './agent-instructions';
+import { readRenderedInstructions } from './agent-instructions';
+import { getCliBinPath } from './cli-paths';
 import { ensureClaudeContext, ensureClaudeHooks, getClaudeMdPath, getClaudeSkillPath, getHookScriptPath, applyWmuxHooks, claudePluginIssue } from './claude-context';
 import { ensureOpencodeContext, ensureOpencodePlugin } from './opencode-context';
 import { ensureKiroContext, getKiroSteeringPath } from './kiro-context';
 import { ensureOmpContext, ensureOmpExtension, getOmpAgentDir, getOmpAgentsMdPath } from './omp-context';
-import { buildPiReference, ensurePiExtension, getPiAgentDir, getPiExtensionPath, piInstructionsForReference, PI_CONTEXT_FILE_NAMES } from './pi-context';
+import { ensurePiExtension, getPiAgentDir, getPiExtensionPath, piInstructions, piInstructionsForReference, PI_CONTEXT_FILE_NAMES } from './pi-context';
 import { ensureGrokHooks, getGrokHome, getGrokRulesPath, getGrokHooksPath, buildGrokHooks } from './grok-context';
 import { ensureQwenContext, ensureQwenHooks, getQwenHome, getQwenContextPath, getQwenSettingsPath, applyQwenHooks, qwenHookStubSource, QWEN_HOOK_STUB } from './qwen-context';
 import { ensureAgyPlugin, getAgyPluginDir, buildAgyHooks, buildAgyPluginManifest } from './agy-context';
@@ -39,13 +40,13 @@ const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 // Pre-receipt Windows packages can contain CRLF. Normalize only for matching
 // known releases, never for saved receipts or the revision a user confirmed.
 function legacyGuide(payload: string, ...hashes: string[]): boolean {
-  const original = payload.replaceAll('\r\n', '\n').replaceAll(getCliBinDirForInstructions(), () => CLI_BIN_PLACEHOLDER);
+  const original = payload.replaceAll('\r\n', '\n').replaceAll(getCliBinPath(), '{{WMUX_CLI_BIN}}');
   return hashes.includes(sha256(original));
 }
 const legacyInstructions = (payload: string) => payload.endsWith('\n')
-  ? legacyGuide(payload, 'c223c924811f813eaca52cce62412fdb2e0bcff6aa20d81bce4fa2446afb7c4c',
+  ? legacyGuide(payload, '2b3a8fb442d2150206752c18468e27ae6ec712925eea3dc44e7537498bfe34d1', 'c223c924811f813eaca52cce62412fdb2e0bcff6aa20d81bce4fa2446afb7c4c',
     'f98fedf1da6c3a9cb558a9a38a392b57d4ce1a4c968626195ad41c299355215a', 'dd5f3c39e01a297cfa3f61c2cfb7bd2bfdd8641dd16671a31dcea16ebbdeec3a', 'cd74d7fa1683215444510e8dafdf745ec91c057b2d0a7d36c7266024d119c254')
-  : legacyGuide(payload, '13f9ef94d15160274ab0c5e3c7a4a0b8c53e3250cfc0171c0821622c5e2d5a25',
+  : legacyGuide(payload, '9e7f9b93798853ed935f5ec7ba80b32bc7f3ec2737ca6c30867b9e4bb7edc857', '13f9ef94d15160274ab0c5e3c7a4a0b8c53e3250cfc0171c0821622c5e2d5a25',
     '958c6e87b0dfc5b5dec28486b353c90bbd4efd80d368cf328cbfd633cdd82116', '4ece4f1ae040bb280d470c785ed6a780d1d90df66e7b8f509b82dcdfc3b86b81', 'fc9ccf3fe69815707621f10f301e484b1e3dd7a82b56dea3037952538c38781d');
 
 /** Pin only Pi's discovery directory. Invalid links stay on the normal refusal path. */
@@ -89,17 +90,20 @@ function providers(selected?: string): Provider[] {
     try {
       const config = JSON.parse(match[2]);
       const version = knownSource ? 'legacy' : hash === '7826af95470657657c88e2c2b5950807bc8be44d78f98836d1045174f587dc02'
-        ? 'v10' : match[1] === piSource ? 'current' : undefined;
+        ? 'v10' : hash === '2d79d0e352130810e5bce13cdd55d254149a1e47676e9160f0074f1174c8dd2c'
+          ? 'v11' : match[1] === piSource ? 'current' : undefined;
       if (!version || typeof config.hooks !== 'boolean') return false;
-      const instructions = config.instructions === '' ? '' : piInstructionsForReference(piReference.path, config.hooks, version);
+      const instructions = config.instructions === '' ? '' : version === 'current'
+        ? block?.trim() : piInstructionsForReference(piReference.path, config.hooks, version);
+      if (instructions === undefined) return false;
       return match[2] === JSON.stringify({ instructions, hooks: config.hooks });
     } catch { return false; }
   };
   piEntry.legacy = piLegacy;
   const piOldEntry: IntegrationArtifact = { ...piFile(path.join(extensions, 'wmux.js')), legacy: piLegacy, legacyOnly: true };
   const reference: IntegrationArtifact = {
-    ...piReference, expected: block ? buildPiReference(block) : undefined,
-    legacy: text => legacyGuide(text, '7f4d14f34fd9dc4c7e9efbc966b2d4aff775aa2025c90d162a206665eb58957f',
+    ...piReference, legacyOnly: true,
+    legacy: text => legacyGuide(text, 'b162e9bbae150b09c4c11045df43a936c8da63c9a017d684282f356766f3e050', '7f4d14f34fd9dc4c7e9efbc966b2d4aff775aa2025c90d162a206665eb58957f',
       'f39f09352eb9e8ccc34927d5de2fe41c7aadf3a9fdf5db343c3f79178babe951', '67cf310d9171cfa0542c6f42f37d1fe7190b65f76d7f787859f151a7ce6d0820', '5426dde5c36cc84e893dec773781292d6cb1682ac75636450e4b04bb9b6c47ee'),
   };
   const agy = getAgyPluginDir();
@@ -108,10 +112,11 @@ function providers(selected?: string): Provider[] {
     {
       id: 'claude', name: 'Claude Code', home: claudeHome,
       instructions: [
-        { ...context(getClaudeMdPath()), expected: buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath()).trim(),
-          legacy: text => legacyInstructions(text) || text.replaceAll('\r\n', '\n') === buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath(), true).trim() },
-        { path: getClaudeSkillPath(), expected: block ? buildSkillFile(block) : undefined,
-          legacy: text => legacyGuide(text, '5d092ba715dc5521cee5bb7b568567bcaaeeb92af662d87431654a5146ed96e7',
+        { ...context(getClaudeMdPath()),
+          legacy: text => legacyInstructions(text) || legacyGuide(text.replace(getClaudeSkillPath(), '{{WMUX_SKILL}}'),
+            '4e09fe9add280f513acae19b013f4cfc65d218b99590a22a9464e67106e4b643', '9c1b29b2417bae5c974553d796cdcebd05bbf360848f30d9ce94b63990ed65fd') },
+        { path: getClaudeSkillPath(), legacyOnly: true,
+          legacy: text => legacyGuide(text, '153671ce9ca5fe769b06991fef34ac6b7846e3d89b2d41b567f70ec42e17701a', '5d092ba715dc5521cee5bb7b568567bcaaeeb92af662d87431654a5146ed96e7',
             '3517a71ed7c78fcc68e65489742da053da560eb803c49862af2532ba9e52e1e3', '82800cd5988b9545bc41f71869187c660a3e6031084901364e71ed6189546bda', 'e07d9b2189c9150af6b148fe529a94e7927ae7c90fb583e20a0889ae4e2ae55f') },
       ],
       status: [hooks(path.join(claudeHome, 'settings.json'), applyWmuxHooks({}, getHookScriptPath()))],
@@ -195,12 +200,11 @@ function providers(selected?: string): Provider[] {
 }
 
 /** Only inspect the config suffix after the extension itself passed ownership checks. */
-function piFeatures([entry, legacy]: IntegrationArtifact[]): { instructions: boolean; hooks: boolean } {
+function piFeatures([entry, legacy]: IntegrationArtifact[]): { instructions: string; hooks: boolean } {
   const raw = artifactPayload(entry) ?? artifactPayload(legacy);
   const match = raw && /\nwmuxExtension\.config = (\{[^\n]*\});\r?\n?$/.exec(raw);
-  if (!match) return { instructions: false, hooks: false };
-  const config = JSON.parse(match[1]);
-  return { instructions: !!config.instructions, hooks: config.hooks === true };
+  if (!match) return { instructions: '', hooks: false };
+  return JSON.parse(match[1]);
 }
 
 function inspect(provider: Provider, feature: IntegrationFeature): IntegrationEntry | undefined {
@@ -208,15 +212,22 @@ function inspect(provider: Provider, feature: IntegrationFeature): IntegrationEn
   if (!artifacts) return undefined;
   const entry = inspectArtifacts(artifacts);
   if (entry.state === 'conflict') return entry;
-  if (provider.id === 'pi' && (entry.state === 'installed' || entry.state === 'legacy')) {
-    const enabled = piFeatures(artifacts)[feature === 'status' ? 'hooks' : 'instructions'];
-    const leftover = feature === 'instructions' && artifacts.slice(2).some(a => artifactPayload(a) !== null);
-    if (!enabled && !leftover) {
-      entry.state = 'absent';
-      delete entry.detail;
+  if (artifacts[0].logicalPath) entry.detail = `${path.join(provider.home, 'extensions')} → ${artifacts[0].root}`;
+  if (entry.state === 'installed' || entry.state === 'legacy') {
+    if (provider.id === 'pi') {
+      const { instructions, hooks } = piFeatures(artifacts);
+      const stale = instructions && instructions !== piInstructions();
+      if (feature === 'status') {
+        if (!hooks) entry.state = 'absent';
+        if (stale) entry.detail = [entry.detail, integrationT()('settings.agents.detail.piRefresh')].filter(Boolean).join('\n');
+      } else if (artifacts.slice(2).some(a => artifactPayload(a) !== null) || stale) {
+        entry.updateAvailable = true;
+      } else if (!instructions) entry.state = 'absent';
+    } else if (feature === 'instructions' && artifacts.some(a => a.legacyOnly
+      ? artifactPayload(a) !== null : artifactPayload(a) !== a.expected)) {
+      entry.updateAvailable = true;
     }
   }
-  if (artifacts[0].logicalPath) entry.detail = `${path.join(provider.home, 'extensions')} → ${artifacts[0].root}`;
   if (provider.id.startsWith('hermes:')) {
     const configPath = path.join(provider.home, 'config.yaml');
     entry.paths.push(configPath);
@@ -274,20 +285,27 @@ export async function changeIntegration(id: string, feature: IntegrationFeature,
   if (install !== (before.state === 'absent')) throw new Error('Review the existing integration before changing it.');
 
   if (id === 'pi') {
-    const flags = piFeatures(artifacts);
-    flags[feature === 'status' ? 'hooks' : 'instructions'] = install;
-    if (flags.instructions || flags.hooks) {
-      if (feature === 'instructions' && !install) removeArtifacts(artifacts.filter(a => a.kind === 'block'));
-      ensurePiExtension(flags, feature === 'status', artifacts[0].path);
-      rememberArtifacts(artifacts);
+    const current = piFeatures(artifacts);
+    const hooks = feature === 'status' ? install : current.hooks;
+    const instructions = feature === 'instructions' ? install : !!current.instructions;
+    if (instructions || hooks) {
+      ensurePiExtension({ instructions, hooks }, artifacts[0].path);
+      const written = piFeatures(artifacts);
+      if (written.hooks !== hooks || written.instructions !== (instructions ? piInstructions() : '')) {
+        throw new Error('Could not verify the Pi extension');
+      }
+      // Commit the shared entry first: failed legacy cleanup must remain retryable.
+      rememberArtifacts(artifacts.slice(0, 2));
+      if (feature === 'instructions' && !install) removeArtifacts(artifacts.slice(2));
     } else removeArtifacts(artifacts);
   } else if (install) {
     if (id.startsWith('hermes:') && !findHermesExecutable(getHermesHome())) {
       throw new Error('Hermes executable is unavailable; no profile was changed');
     }
     await (feature === 'status' ? provider.installStatus?.() : provider.installInstructions?.());
-    verifyArtifactsInstalled(artifacts);
-    rememberArtifacts(artifacts);
+    const installed = artifacts.filter(a => !a.legacyOnly);
+    verifyArtifactsInstalled(installed);
+    rememberArtifacts(installed);
   } else {
     if (id.startsWith('hermes:')) await removeHermesPlugin({ profile: id.slice(7) });
     removeArtifacts(artifacts);

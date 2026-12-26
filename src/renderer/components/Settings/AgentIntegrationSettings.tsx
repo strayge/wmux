@@ -80,7 +80,8 @@ export default function AgentIntegrationSettings() {
           <div className="settings-row" key={feature}>
             <div className="settings-label">
               {label}
-              {!install && <span className="settings-value"> · {t(`settings.agents.${state}`)}</span>}
+              {!install && <span className="settings-value"> · {entry.updateAvailable ? t('titlebar.updateAvailable') : t(`settings.agents.${state}`)}</span>}
+              {entry.updateAvailable && <span className="settings-hint">{t('settings.agents.remove')} → {t('settings.agents.install')}</span>}
               {entry.detail && <span className="settings-hint">{entry.detail}</span>}
               {state === 'conflict' && <>
                 {!entry.detail && entry.paths.map(file => <code key={file} dir="ltr">{file}</code>)}
@@ -107,7 +108,8 @@ export default function AgentIntegrationSettings() {
     const states = features.map(f => target?.[f]?.state);
     const state = (['conflict', 'pending', 'legacy', 'installed'] as const).find(s => states.includes(s));
     const local = id === 'pi' ? prefs.piInstructions : localIntegrationEnabled(prefs, id, 'status') && !target?.localIssue;
-    const summary = state ? t(`settings.agents.${state}`) : local ? t('settings.agents.localOnly') : '';
+    const summary = target?.instructions?.updateAvailable && state !== 'conflict' ? t('titlebar.updateAvailable')
+      : state ? t(`settings.agents.${state}`) : local ? t('settings.agents.localOnly') : '';
     const resumeLabel = t(id === 'pi' ? 'settings.agents.piResume' : 'settings.agents.resume');
     return (
       <details className="agent-config__target" key={id}>

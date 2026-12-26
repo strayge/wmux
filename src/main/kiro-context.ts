@@ -29,10 +29,8 @@
  * No hooks. Kiro's hooks live in .kiro/hooks/ *per project*, with no global
  * equivalent, so wiring the sidebar the way ensureClaudeHooks does would mean
  * writing into every repository the user opens. That is precisely the complaint
- * in #132, and it is not worth a status indicator. Kiro reports state the same
- * way any agent can without a plugin: the instructions block documents
- * `wmux report-agent`, and the declared-state protocol (#128) takes it from
- * there.
+ * in #132, and it is not worth a status indicator. The instruction block does
+ * not ask the model to compensate for missing hooks.
  *
  * Inclusion modes are also skipped: Kiro CLI ignores them and loads every
  * steering file unconditionally, and the default in the IDE is already
@@ -63,7 +61,6 @@ export function isWmuxManaged(content: string): boolean {
 export function ensureKiroContext(): void {
   try {
     if (!fs.existsSync(path.join(os.homedir(), '.kiro'))) return;
-    // Rendered, not read: carries this install's absolute CLI path.
     const rendered = readRenderedInstructions();
     if (rendered === null) return;
     const block = rendered.trimEnd() + '\n';

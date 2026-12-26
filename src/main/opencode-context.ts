@@ -61,7 +61,6 @@ function getAgentsMdPath(): string {
 /** Ensures ~/.config/opencode/AGENTS.md contains the wmux block. */
 export function ensureOpencodeContext(): void {
   try {
-    // Rendered, not read: carries this install's absolute CLI path (#158).
     const wmuxBlock = readRenderedInstructions();
     if (wmuxBlock === null) return;
     const agentsPath = getAgentsMdPath();

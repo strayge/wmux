@@ -11,7 +11,7 @@ import {
   ensureOmpExtension,
   removeOmpExtension,
 } from '../../src/main/omp-context';
-import { CLI_BIN_PLACEHOLDER, injectWmuxBlock } from '../../src/main/agent-instructions';
+import { readRenderedInstructions, injectWmuxBlock } from '../../src/main/agent-instructions';
 
 const require_ = createRequire(import.meta.url);
 const { AGENTS } = require_('../../resources/wmux-orchestrator/scripts/launch-agent.js') as {
@@ -74,9 +74,9 @@ describe('#165 omp context', () => {
     expect(read()).toContain('wmux browser open');
   });
 
-  it('renders the CLI path like every other agent gets it (#158)', () => {
+  it('uses the guarded note in global instructions', () => {
     ensureOmpContext();
-    expect(read()).not.toContain(CLI_BIN_PLACEHOLDER);
+    expect(read().trim()).toBe(readRenderedInstructions()?.trim());
   });
 
   it('leaves the user\'s own instructions alone', () => {

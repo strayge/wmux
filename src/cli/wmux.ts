@@ -78,7 +78,7 @@ const PIPE_PATH = cliPipePath(process.env);
 // remote machine. Auth is unchanged: the remote instance's pipe token must be
 // supplied via --token or WMUX_REMOTE_TOKEN (print it there with `wmux token`).
 const DEFAULT_BRIDGE_PORT = 9787;
-let remoteTarget: { host: string; port: number } | null = null;
+let remoteTarget: { host: string; port: number; explicit: boolean } | null = null;
 
 // How long `wmux bridge` lets a relay keep draining after its client socket has
 // closed, before forcing teardown. Must exceed the pipe round-trip, or the frame
@@ -324,7 +324,10 @@ function sendV2(
   timeoutMs: number = DEFAULT_V2_TIMEOUT_MS,
 ): Promise<any> {
   // Caller identifies workspace context, never an implicit mutation target.
-  if (params.caller === undefined && process.env.WMUX_SURFACE_ID) {
+  // An explicit remote instance has no local caller. A devcontainer using
+  // WMUX_REMOTE can still inherit a valid surface from the host.
+  const remoteCreate = remoteTarget?.explicit && method === 'surface.create' && !params.callerPane;
+  if (!remoteCreate && params.caller === undefined && process.env.WMUX_SURFACE_ID) {
     params = { ...params, caller: process.env.WMUX_SURFACE_ID };
   }
   return new Promise((resolve, reject) => {
@@ -2601,16 +2604,33 @@ export const COMMAND_SPECS = {
   browser: {
     usage: [
       'wmux browser list   # all open web tabs and panels, including sleeping tabs',
-      'wmux browser open <http(s)-url> [--workspace <id>]   # always creates a fresh tab',
-      'wmux browser navigate <http(s)-url> --surface <surfaceId>',
-      'wmux browser snapshot | screenshot [--full] | get-text [ref] | wait <ref> [ms]',
-      'wmux browser click <ref> | type <ref> <text> | fill <ref> <value> | eval <js>',
-      'wmux browser back | forward | reload',
-      '  Existing-tab changes (including eval) require --surface <full surf-UUID>. open rejects --surface.',
-      '  Reads may infer only the sole browser in the caller workspace.',
-      '  Copy complete refs from the latest snapshot. Click sends a single Chromium left click.',
+      'wmux browser open <http(s)-url> [--workspace <id>]   # fresh web tab; returns surfaceId',
+      'wmux browser --surface <surfaceId> snapshot',
+      'wmux browser --surface <surfaceId> click <ref> | type <ref> <text> | fill <ref> <value> | eval <js>',
+      'wmux browser --surface <surfaceId> navigate <http(s)-url>',
+      'wmux browser --surface <surfaceId> screenshot [--full] | get-text [ref] | wait <ref> [ms]',
+      'wmux browser --surface <surfaceId> back | forward | reload',
+      '  Use for visible pages the user needs to see or interact with; honor their explicit tool choice.',
+      '  list returns {browsers:[{surfaceId,workspaceId,workspaceName,title,url,...}]}.',
+      '  Choose a browser in your caller workspace; keep its full returned surfaceId (surf-UUID).',
+      '  Workflow: list/open → targeted snapshot → click/fill → targeted snapshot again.',
+      '  WMUX_SURFACE_ID is caller context, not the browser target. Never guess from the focused tab.',
+      '  Without caller context, give open --workspace <workspaceId>; open rejects --surface.',
+      '  Existing-tab changes (including eval, back/forward/reload) require explicit --surface.',
+      '  Only snapshot, screenshot, get-text and wait may omit it when the caller workspace has one browser.',
+      '  Copy the entire ref= value, including its suffix, from the latest snapshot of that surface.',
+      '  A new snapshot, navigation, driver/app restart or idle disconnect invalidates old refs.',
+      '  A failure or timeout may have acted; never blindly retry an action with an unknown outcome.',
+      '  Inspect a fresh targeted snapshot before deciding whether another action is needed.',
+      '  Click sends a single Chromium left click, not a JavaScript .click().',
       '  Clicks and screenshots work without focus. On macOS, minimize (Cmd+M) is OK, hide (Cmd+H) is not.',
       '  On Windows, restore the wmux window first.',
+      '  Tabs are embedded Chromium with isolated, memory-only site data, cleared on close or quit.',
+      '  Only automation needs agent-browser on the wmux host: npm install -g agent-browser@0.45.1',
+      '  Browser commands need authentication (normally injected WMUX_PIPE_TOKEN); ping does not.',
+      '  WSL: use the injected CLI/runtime and transport; a host path is not a Linux executable.',
+      '  Do not start a bridge or copy credentials to connect an SSH/remote session.',
+      '  No browser MCP/global CDP setup; leave existing browser/MCP entries untouched.',
       '  Use -- before literal --surface, --workspace or --panel. Global --remote and --token',
       '  are still parsed even after --; do not pass them as separate data arguments.',
     ].join('\n'),
@@ -2636,6 +2656,8 @@ export const COMMAND_SPECS = {
       'wmux markdown set <id> --content <text> [--title T]',
       'wmux markdown set <id> --file <path>',
       'wmux markdown get <id>',
+      '  Files: .md, .markdown, .mdx, .txt, .text, .rst; at most 5 MiB (5 × 1024 × 1024 bytes).',
+      '  Relative file paths (including set --file) resolve against the CLI caller\'s cwd.',
     ].join('\n'),
     passthrough: true,
   },
@@ -3001,11 +3023,15 @@ async function main() {
   let args = process.argv.slice(2);
 
   // Global flags (issue #78 remote management) — may appear anywhere in argv.
-  const remoteSpec = getFlag(args, '--remote') ?? process.env.WMUX_REMOTE;
+  const remoteFlag = getFlag(args, '--remote');
+  const remoteSpec = remoteFlag ?? process.env.WMUX_REMOTE;
   const tokenOverride = getFlag(args, '--token') ?? process.env.WMUX_REMOTE_TOKEN;
   args = stripFlag(stripFlag(args, '--remote'), '--token');
-  if (remoteSpec) remoteTarget = parseRemoteTarget(remoteSpec);
-  if (tokenOverride) PIPE_TOKEN = tokenOverride;
+  if (remoteSpec) {
+    remoteTarget = { ...parseRemoteTarget(remoteSpec), explicit: !!remoteFlag };
+    // Never send the local pipe credential to a TCP endpoint, even for discovery.
+    PIPE_TOKEN = tokenOverride || '';
+  } else if (tokenOverride) PIPE_TOKEN = tokenOverride;
 
   const command = args[0];
 
@@ -3090,12 +3116,12 @@ Perf:       perf [--runs N] [--skip <text>] [--no-run] [--json]
             (runs Claude Code hooks and the status line, including project commands.
              These can have side effects. Inspect hooks with --no-run --json and check
              statusLine separately in user and project settings first.)
-Agent state: report-agent --blocked [reason] [--choices <json>] | --unblocked
+Agent state: report-agent --blocked [reason] [--choices <json>] | --unblocked   # for integrations
             report-agent --run-start | --run-end | --run-depth N   [--seq N] [--surface <id>]
             answer-agent --surface <id> --prompt-id <promptId> --choice <id>   # use the agent-state snapshot promptId
             report-metadata [--model M] [--tokens T] [--context-pct N] [--ttl ms]
             report-session <id> | release-agent | agent-state [--surface <id>]
-            report-subagent <id> [--name N] [--detail D] [--done]   # a line under your pane
+            report-subagent <id> [--name N] [--detail D] [--done]   # for integrations; a line under your pane
             (reporting defaults to $WMUX_SURFACE_ID; answering always needs --surface)
 Config:     config show|reload|path   (edits ~/.wmux/config.toml — see docs)
             reload-config             (shorthand for 'config reload')

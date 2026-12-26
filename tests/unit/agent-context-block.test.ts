@@ -3,11 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { stripLegacyBlocks, stripWmuxBlock } from '../../src/main/claude-context';
 import { injectWmuxBlock } from '../../src/main/opencode-context';
+import { readRenderedInstructions } from '../../src/main/agent-instructions';
 
-const BLOCK = fs.readFileSync(
-  path.join(__dirname, '..', '..', 'resources', 'claude-instructions.md'),
-  'utf-8',
-);
+const BLOCK = readRenderedInstructions()!;
 
 /**
  * The block wmux writes lands in three GLOBAL files — ~/.claude/CLAUDE.md,
@@ -30,33 +28,12 @@ describe('global agent-context block (issue #152)', () => {
   });
 
   it('gives the reader a way to find out, before anything depends on the answer', () => {
-    const beforeBrowser = BLOCK.substring(0, BLOCK.indexOf('## Browser'));
-    // `wmux ping` is answered before the pipe's auth gate and fails fast when
-    // nothing is listening, which is what makes it usable as the gate here.
-    expect(beforeBrowser).toMatch(/Skip this check if the session already identifies itself as running inside\s+wmux/);
-    expect(beforeBrowser).toContain('wmux ping');
+    const beforeBrowser = BLOCK.substring(0, BLOCK.indexOf('wmux browser open'));
+    expect(beforeBrowser).toMatch(/WMUX=1.*WMUX_SURFACE_ID.*wmux whoami/);
   });
 
   it('says what to do when the check fails, so a false premise has an exit', () => {
-    // \s+ because the source is hard-wrapped — the sentence may straddle a line.
-    expect(BLOCK).toMatch(/wmux is not\s+running for this\s+session/i);
-    expect(BLOCK).toMatch(/use your (normal|own)\s+tools/i);
-  });
-
-  it('does not read a missing — or WRONG — CLI as a missing wmux (issues #158, #282)', () => {
-    // wmux only puts `wmux` on PATH for terminals it spawns, so "command not
-    // found" is the NORMAL state of every session this globally-loaded block
-    // was written to reach (#158). And since #282 a bare `wmux` may be another
-    // app's CLI (openwong2kim/wmux puts its own on the user PATH), which
-    // answers something other than `pong` while this wmux runs fine. So no
-    // first answer is evidence of absence: anything but `pong` leads to the
-    // absolute path, and only THAT failing concludes.
-    expect(BLOCK).toMatch(/anything else[^]*do not\s+conclude yet/i);
-    expect(BLOCK).toMatch(/different program also called `wmux`/i);
-    const absolute = BLOCK.indexOf('{{WMUX_CLI_BIN}}/wmux" ping');
-    const conclusion = BLOCK.search(/wmux is not\s+running for this\s+session/i);
-    expect(absolute).toBeGreaterThan(-1);
-    expect(conclusion).toBeGreaterThan(absolute);
+    expect(BLOCK).toContain('ignore this section');
   });
 
   it('never removes the reader\'s alternatives outright', () => {
@@ -64,30 +41,12 @@ describe('global agent-context block (issue #152)', () => {
     // — it was "Do NOT use Playwright, Firecrawl, or WebSearch", which leaves an
     // agent that believes it with no reason to look for another way.
     expect(BLOCK).not.toMatch(/Do NOT use Playwright/);
-    expect(BLOCK).toMatch(/Use `wmux browser` when the user needs to see or interact with the page/);
-    expect(BLOCK).toMatch(/invisible checks use your usual tools/);
-  });
-
-  it('keeps terminal fallback instructions outside the shared Native Pi reading range', () => {
-    const headings = [...BLOCK.matchAll(/^## (.+)$/gm)].map(match => match[1]);
-    expect(headings).toEqual(['Browser', 'Markdown', 'Locked panes', 'Subagents and background tasks', 'Manual reporting — terminal only']);
-    const [shared, manual] = BLOCK.split('## Manual reporting — terminal only');
-    expect(shared).toContain('Delegated workers');
-    expect(shared).not.toContain('report-agent --');
-    expect(manual).toContain('leave it to the tool');
-    expect(manual).toContain('Clear only a wait you reported yourself');
-    expect(manual).toContain('--prompt-id <promptId>');
+    expect(BLOCK).toContain('Respect explicit tool choices');
+    expect(BLOCK).toContain('For invisible checks, use your normal tools');
   });
 
   it('is one file AND one reader, so all three agents get the same fix', () => {
-    // Claude, OpenCode and Kiro are all written from this one source; a
-    // per-agent variant is how they drift.
-    //
-    // Tightened for #158: sharing the FILE is no longer enough, because the
-    // block is no longer static — it carries an interpolated install path, and
-    // a fact substituted in two of three writers is worse than one substituted
-    // nowhere. So they must all go through the single renderer, and none may
-    // still resolve or read the resource for itself.
+    // Reading the native note directly would assert membership in a global file.
     for (const file of ['claude-context.ts', 'opencode-context.ts', 'kiro-context.ts']) {
       const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', file), 'utf-8');
       expect(src).toContain('readRenderedInstructions');
@@ -219,17 +178,5 @@ describe('stale MARKED duplicates of the block', () => {
     expect(out).not.toContain('wmux:start');
     expect(out).toContain('# Mine');
     expect(out).toContain('tail');
-  });
-});
-
-/**
- * The same block is the reference every agent gets — pi's reference.md, the
- * OpenCode, Qwen, Kiro and omp context files — not only Claude Code's skill.
- * A sentence addressed to Claude Code reads as a wrong claim about the agent
- * reading it (issue #430).
- */
-describe('agent-neutral command reference (issue #430)', () => {
-  it('does not name Claude Code in the shared block', () => {
-    expect(BLOCK).not.toMatch(/Claude Code/);
   });
 });

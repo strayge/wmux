@@ -271,7 +271,6 @@ const isOurRules = (s: string) => s.includes(START_MARKER);
 export function ensureGrokContext(): void {
   try {
     if (grokReadsClaudeContext()) { removeGrokContext(); return; }
-    // Rendered, not read: carries this install's absolute CLI path (#158).
     const rendered = readRenderedInstructions();
     if (rendered === null) return;
     writeOwnedFile(getGrokRulesPath(), rendered.trimEnd() + '\n', isOurRules);

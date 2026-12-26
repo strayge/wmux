@@ -148,7 +148,9 @@ Two variables. Add them to your `devcontainer.json`:
 ```
 
 Export `WMUX_REMOTE_TOKEN` on the host before launching, so the token is not
-committed to the repo. The equivalent for a hand-rolled `docker run`:
+committed to the repo. For TCP connections the CLI uses `WMUX_REMOTE_TOKEN`
+or `--token`, never the local pipe token as a fallback. The equivalent for a
+hand-rolled `docker run`:
 
 ```bash
 docker run --add-host=host.docker.internal:host-gateway \

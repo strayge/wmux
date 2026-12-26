@@ -134,23 +134,52 @@ describe('#231 pi extension: activation', () => {
     expect(pi.handlers.size).toBe(0);
   });
 
-  it('keeps native RPC status authoritative when scoped instructions are enabled', async () => {
-    await extensionWith({ WMUX_NATIVE_PI: SURFACE, WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: '/wmux/reference.md' });
+  it('loads the whole packaged runtime note while native RPC status remains authoritative', async () => {
+    const reference = path.resolve(__dirname, '../../resources/claude-instructions.md');
+    await extensionWith({ WMUX_NATIVE_PI: SURFACE, WMUX_PI_STATUS: '1', WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: reference });
     const factory = (await load()).default;
     delete factory.config;
     const pi = fakePi();
     factory(pi.api);
     expect([...pi.handlers.keys()]).toEqual(['before_agent_start']);
-    const event = { systemPrompt: 'base' };
-    const result = await pi.handlers.get('before_agent_start')![0](event);
-    expect(result.systemPrompt).toContain('no presence check is needed');
-    expect(result.systemPrompt).not.toContain('wmux ping');
-    expect(result.systemPrompt).toContain('wmux_ask');
-    expect(result.systemPrompt).toContain('Posting is not an answer or approval');
-    expect(result.systemPrompt).toContain('Delegated workers');
-    expect(result.systemPrompt).toContain('invisible checks');
-    expect(result.systemPrompt).toContain('“Browser” through “Subagents and background tasks”');
-    expect(result.systemPrompt).not.toContain('report-agent --blocked');
+    const result = await pi.handlers.get('before_agent_start')![0]({ systemPrompt: 'base' });
+    const instructions = readFileSync(reference, 'utf8').replaceAll('\r\n', '\n').trim();
+    expect(result.systemPrompt).toBe(`base\n\n${instructions}`);
+    expect(instructions).toContain('# wmux\n\nThis session is running inside wmux.\n\n');
+    expect(instructions).toContain('wmux help browser');
+    expect(instructions).not.toContain('wmux:start');
+    expect(instructions).not.toContain('report-agent');
+    expect(calls).toEqual([]);
+  });
+
+  it('normalizes native runtime text and preserves existing system prompt sections', async () => {
+    const tmp = mkdtempSync(path.join(os.tmpdir(), 'wmux-pi-runtime-'));
+    const reference = path.join(tmp, 'claude-instructions.md');
+    const body = '# wmux\n\nThis session is running inside wmux.\n\nShared commands\n';
+    writeFileSync(reference, body.replaceAll('\n', '\r\n'));
+    try {
+      await extensionWith({ WMUX_NATIVE_PI: SURFACE, WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_REFERENCE: reference });
+      const factory = (await load()).default;
+      delete factory.config;
+      const pi = fakePi();
+      factory(pi.api);
+      const event = { systemPromptOptions: { sections: { personal: 'keep' } } };
+      await pi.fire('before_agent_start', event);
+      expect(event.systemPromptOptions.sections).toEqual({ personal: 'keep', wmux: body.trim() });
+      expect(calls).toEqual([]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['missing', 'disabled'])('does not inject native guidance when the resource is %s', async state => {
+    await extensionWith({ WMUX_NATIVE_PI: SURFACE, WMUX_PI_INSTRUCTIONS: state === 'disabled' ? '0' : '1', WMUX_PI_REFERENCE: '/missing/wmux.md' });
+    const factory = (await load()).default;
+    delete factory.config;
+    const pi = fakePi();
+    expect(() => factory(pi.api)).not.toThrow();
+    expect(pi.handlers.size).toBe(0);
+    expect(calls).toEqual([]);
   });
 
   it('is completely inert outside wmux', async () => {

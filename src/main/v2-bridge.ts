@@ -35,6 +35,9 @@ interface BridgeSpec {
    * deliberately NOT scoped: the renderer resolves those ids window-wide.
    */
   callerScoped?: boolean;
+  // Implicit creation must resolve a supplied caller, then let the renderer
+  // recheck its live workspace instead of injecting main's possibly stale one.
+  requireImplicitCaller?: boolean;
   // Reject bad params before any window is looked up. Returns the -32602 message.
   validate?: (params: any) => string | null;
   // Fill in what only main knows, after validation and before the renderer
@@ -170,7 +173,7 @@ export function validateSurfaceCreateParams(params: unknown): string | null {
   if (params === undefined || params === null) return null;
   if (typeof params !== 'object' || Array.isArray(params)) return 'surface.create params must be an object';
   const p = params as Record<string, unknown>;
-  for (const key of ['type', 'paneId', 'workspaceId', 'colorScheme', 'url']) {
+  for (const key of ['type', 'paneId', 'workspaceId', 'colorScheme', 'url', 'caller']) {
     if (p[key] !== undefined && typeof p[key] !== 'string') return `${key} must be a string`;
   }
   if (p.paneId !== undefined && p.callerPane === true) return 'Give paneId or callerPane, not both';
@@ -314,6 +317,7 @@ const SPECS: Record<string, BridgeSpec> = {
     callerScoped: true,
   },
   'surface.create': {
+    requireImplicitCaller: true,
     validate: validateSurfaceCreateParams,
     js: (p) => `window.__wmux_createSurface?.(${S(p || {})})`,
     requireResult: 'No active workspace or panes',
@@ -403,9 +407,16 @@ function runBridge(spec: BridgeSpec, params: any, respond: Respond, respondError
         respondError(-32000, 'No window');
         return;
       }
-      // An explicit --workspace always wins; the caller's workspace is only a
-      // default for the methods that would otherwise guess (issue #143).
-      const scoped = spec.callerScoped && target.workspaceId && !params?.workspaceId
+      const requireCaller = spec.requireImplicitCaller
+        && typeof params?.caller === 'string' && params.caller.length > 0
+        && !params.workspaceId && !params.paneId && !params.callerPane;
+      if (requireCaller && !target.workspaceId) {
+        respondError(-32000, 'Calling surface not found');
+        return;
+      }
+      // An explicit --workspace always wins. Implicit creation rechecks the
+      // caller in the live renderer layout rather than trusting this snapshot.
+      const scoped = spec.callerScoped && !requireCaller && target.workspaceId && !params?.workspaceId
         ? { ...params, workspaceId: target.workspaceId }
         : params;
       const result = await callTarget(spec, target.win, scoped);

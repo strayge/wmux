@@ -6,6 +6,7 @@ export interface IntegrationEntry {
   state: 'absent' | 'installed' | 'legacy' | 'conflict' | 'pending' | 'unavailable';
   detail?: string;
   revision?: string;
+  updateAvailable?: boolean;
 }
 export interface IntegrationTarget {
   id: string;

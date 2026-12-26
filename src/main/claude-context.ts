@@ -3,15 +3,7 @@
  * `~/.claude/CLAUDE.md` and configures hooks in `~/.claude/settings.json`.
  * Browser automation uses wmux's private browser CLI, never agent MCP config.
  *
- * Since #386 the instructions are a SKILL, `~/.claude/skills/wmux/SKILL.md`,
- * built by `buildSkillFile` from the same `readRenderedInstructions` text, and
- * CLAUDE.md keeps only `buildContextStub`: the `wmux ping` check, the moments
- * to load the skill, and the SKILL.md's absolute path for readers that load
- * CLAUDE.md but not skills (Grok compat). The stub replaces the full block ONLY
- * when the skill is on disk and carries `SKILL_OWNER_MARKER`; a user's own
- * `skills/wmux` is never touched and keeps the full block inline. Other agents
- * (OpenCode, Kiro, pi, omp, Qwen) still get the full block.
- *
+ * Only the inventory handles removal of verified legacy skills.
  * Deprecated orchestrator and browser MCP entries left by older releases are untouched.
  */
 import * as fs from 'fs';
@@ -19,13 +11,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { readIntegrationFile, writeIntegrationFile } from './integration-file';
 import { integrationT } from './agent-integration-i18n';
-import {
-  SKILL_OWNER_MARKER,
-  buildContextStub,
-  buildSkillFile,
-  getCliBinDirForInstructions,
-  readRenderedInstructions,
-} from './agent-instructions';
+import { injectWmuxBlock, readRenderedInstructions } from './agent-instructions';
 
 const START_MARKER = '<!-- wmux:start';
 const END_MARKER = '<!-- wmux:end -->';
@@ -171,59 +157,13 @@ function collapse(text: string): string {
 export function ensureClaudeContext(): void {
   try {
     if (!fs.existsSync(getClaudeHome())) return;
-    // Rendered rather than read: the block carries this install's absolute CLI
-    // path, so a session that wmux did not spawn (and therefore has no `wmux`
-    // on PATH) can still tell "not running" from "not reachable" — issue #158.
-    const fullBlock = readRenderedInstructions();
-    if (fullBlock === null) return;
-    // The skill holds the guidance and CLAUDE.md keeps a stub (issue #386) —
-    // but only once the skill is really on disk and really ours. Otherwise the
-    // full block stays inline, as before: a stub pointing at nothing is worse
-    // than the 118 lines it replaced.
-    const wmuxBlock = ensureClaudeSkill(fullBlock)
-      ? buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath())
-      : fullBlock;
-    const claudeMdPath = getClaudeMdPath();
-
-    if (!fs.existsSync(claudeMdPath)) {
-      // No CLAUDE.md yet — create with just the wmux block
-      writeIntegrationFile(claudeMdPath, wmuxBlock);
-      console.log('[wmux] Created ~/.claude/CLAUDE.md with wmux context');
-      return;
-    }
-
-    // CLAUDE.md exists — check for existing wmux block
-    const raw = fs.readFileSync(claudeMdPath, 'utf-8');
+    const block = readRenderedInstructions();
+    if (block === null) return;
+    const file = getClaudeMdPath();
+    const raw = readIntegrationFile(file) ?? '';
     if (hasIncompleteWmuxBlock(raw)) return;
-    const existing = stripLegacyBlocks(raw);
-    const startIdx = existing.indexOf(START_MARKER);
-    const endIdx = existing.indexOf(END_MARKER);
-
-    if (startIdx === -1) {
-      // No wmux block — append it
-      if (existing.trim() === '') {
-        writeIntegrationFile(claudeMdPath, wmuxBlock);
-      } else {
-        const separator = existing.endsWith('\n') ? '\n' : '\n\n';
-        writeIntegrationFile(claudeMdPath, existing + separator + wmuxBlock);
-      }
-      console.log('[wmux] Appended wmux context to ~/.claude/CLAUDE.md');
-      return;
-    }
-
-    if (endIdx === -1) return;
-
-    // Both markers found — replace the block
-    const currentBlock = existing.substring(startIdx, endIdx + END_MARKER.length);
-    if (currentBlock.trim() === wmuxBlock.trim() && existing === raw) {
-      // Already up to date, and nothing stale left beside it
-      return;
-    }
-
-    const before = existing.substring(0, startIdx);
-    const after = existing.substring(endIdx + END_MARKER.length);
-    writeIntegrationFile(claudeMdPath, before + wmuxBlock + after);
-    console.log('[wmux] Updated wmux context in ~/.claude/CLAUDE.md');
+    const next = injectWmuxBlock(raw, block, stripLegacyBlocks);
+    if (next !== raw) writeIntegrationFile(file, next);
   } catch (err) {
     console.warn('[wmux] Failed to update Claude context:', err);
   }
@@ -260,7 +200,6 @@ export function stripWmuxBlock(content: string): string | null {
  * for.
  */
 export function removeClaudeContext(): void {
-  removeClaudeSkill();
   try {
     const claudeMdPath = getClaudeMdPath();
     if (!fs.existsSync(claudeMdPath)) return;
@@ -276,46 +215,6 @@ export function removeClaudeContext(): void {
 
 export function getClaudeSkillPath(): string {
   return path.join(getClaudeHome(), 'skills', 'wmux', 'SKILL.md');
-}
-
-const isOurSkill = (content: string): boolean => content.includes(SKILL_OWNER_MARKER);
-
-/**
- * Write wmux's guidance as `~/.claude/skills/wmux/SKILL.md` (issue #386).
- * Returns whether the skill on disk is now ours and current. A SKILL.md there
- * without our marker is the user's own skill of the same name: it is left
- * exactly as it is, and the caller falls back to the inline block.
- */
-export function ensureClaudeSkill(renderedBlock: string): boolean {
-  try {
-    const skillPath = getClaudeSkillPath();
-    const wanted = buildSkillFile(renderedBlock);
-    if (fs.existsSync(skillPath)) {
-      const current = fs.readFileSync(skillPath, 'utf-8');
-      if (!isOurSkill(current)) return false;
-      if (current === wanted) return true;
-    }
-    fs.mkdirSync(path.dirname(skillPath), { recursive: true });
-    fs.writeFileSync(skillPath, wanted, 'utf-8');
-    return true;
-  } catch (err) {
-    console.warn('[wmux] Failed to write the wmux skill:', err);
-    return false;
-  }
-}
-
-/** The inverse: our SKILL.md, then its folder if nothing else is in it. */
-export function removeClaudeSkill(): void {
-  try {
-    const skillPath = getClaudeSkillPath();
-    if (!fs.existsSync(skillPath) || !isOurSkill(fs.readFileSync(skillPath, 'utf-8'))) return;
-    fs.unlinkSync(skillPath);
-    const dir = path.dirname(skillPath);
-    if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-    console.log('[wmux] Removed the wmux skill from ~/.claude/skills');
-  } catch (err) {
-    console.warn('[wmux] Failed to remove the wmux skill:', err);
-  }
 }
 
 const isRecord = (value: any): value is Record<string, any> =>

@@ -20,6 +20,7 @@ const en = {
   'settings.agents.error.changed': 'This integration has changed or is unavailable. Refresh to review it.',
   'settings.agents.error.localActive': 'Turn off the wmux-only integration first to avoid duplicate reports.',
   'settings.agents.error.savePreferences': 'Could not save agent preferences.',
+  'settings.agents.detail.piRefresh': 'Changing status also updates the older instructions embedded in the same Pi extension.',
   'settings.agents.detail.hermesInstall': 'Runs hermes plugins enable wmux and config get/set terminal.client_env_passthrough for this profile only.',
   'settings.agents.detail.hermesRemove': 'Removal keeps Hermes enable/disable preferences and routing entries that wmux has no record of adding.',
   'settings.agents.detail.hermesPending': 'The installed Hermes plugin is not enabled or its routing is incomplete.',
@@ -46,6 +47,7 @@ type IntegrationMessages = Record<keyof typeof en, string>;
 const translations: Record<string, IntegrationMessages> = {
   en,
   'fr': {
+    'settings.agents.detail.piRefresh': 'Modifier le statut met aussi à jour les anciennes instructions intégrées à la même extension Pi.',
     'settings.agents.confirm.installStatus': 'Installer l’intégration de l’état de {agent} ?',
     'settings.agents.confirm.installInstructions': 'Installer les instructions de {agent} ?',
     'settings.agents.confirm.removeStatus': 'Supprimer l’intégration de l’état de {agent} ?',
@@ -84,6 +86,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Géré par une autre intégration : {file}',
   },
   'es': {
+    'settings.agents.detail.piRefresh': 'Cambiar el estado también actualiza las instrucciones antiguas incluidas en la misma extensión de Pi.',
     'settings.agents.confirm.installStatus': '¿Instalar la integración de estado de {agent}?',
     'settings.agents.confirm.installInstructions': '¿Instalar las instrucciones de {agent}?',
     'settings.agents.confirm.removeStatus': '¿Eliminar la integración de estado de {agent}?',
@@ -122,6 +125,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Gestionado por otra integración: {file}',
   },
   'de': {
+    'settings.agents.detail.piRefresh': 'Eine Statusänderung aktualisiert auch die älteren Anweisungen in derselben Pi-Erweiterung.',
     'settings.agents.confirm.installStatus': 'Statusintegration für {agent} installieren?',
     'settings.agents.confirm.installInstructions': 'Anweisungen für {agent} installieren?',
     'settings.agents.confirm.removeStatus': 'Statusintegration für {agent} entfernen?',
@@ -160,6 +164,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Von einer anderen Integration verwaltet: {file}',
   },
   'pt': {
+    'settings.agents.detail.piRefresh': 'Alterar o estado também atualiza as instruções antigas incluídas na mesma extensão do Pi.',
     'settings.agents.confirm.installStatus': 'Instalar a integração de status do {agent}?',
     'settings.agents.confirm.installInstructions': 'Instalar as instruções do {agent}?',
     'settings.agents.confirm.removeStatus': 'Remover a integração de status do {agent}?',
@@ -198,6 +203,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Gerenciado por outra integração: {file}',
   },
   'it': {
+    'settings.agents.detail.piRefresh': 'La modifica dello stato aggiorna anche le vecchie istruzioni incluse nella stessa estensione di Pi.',
     'settings.agents.confirm.installStatus': 'Installare l’integrazione dello stato di {agent}?',
     'settings.agents.confirm.installInstructions': 'Installare le istruzioni di {agent}?',
     'settings.agents.confirm.removeStatus': 'Rimuovere l’integrazione dello stato di {agent}?',
@@ -236,6 +242,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Gestito da un’altra integrazione: {file}',
   },
   'nl': {
+    'settings.agents.detail.piRefresh': 'Bij een statuswijziging worden ook de oudere instructies in dezelfde Pi-extensie bijgewerkt.',
     'settings.agents.confirm.installStatus': 'Statusintegratie voor {agent} installeren?',
     'settings.agents.confirm.installInstructions': 'Instructies voor {agent} installeren?',
     'settings.agents.confirm.removeStatus': 'Statusintegratie voor {agent} verwijderen?',
@@ -274,6 +281,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Beheerd door een andere integratie: {file}',
   },
   'pl': {
+    'settings.agents.detail.piRefresh': 'Zmiana statusu zaktualizuje również starsze instrukcje w tym samym rozszerzeniu Pi.',
     'settings.agents.confirm.installStatus': 'Zainstalować integrację stanu {agent}?',
     'settings.agents.confirm.installInstructions': 'Zainstalować instrukcje {agent}?',
     'settings.agents.confirm.removeStatus': 'Usunąć integrację stanu {agent}?',
@@ -312,6 +320,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Zarządzane przez inną integrację: {file}',
   },
   'tr': {
+    'settings.agents.detail.piRefresh': 'Durum değişikliği aynı Pi uzantısındaki eski talimatları da günceller.',
     'settings.agents.confirm.installStatus': '{agent} durum entegrasyonu yüklensin mi?',
     'settings.agents.confirm.installInstructions': '{agent} talimatları yüklensin mi?',
     'settings.agents.confirm.removeStatus': '{agent} durum entegrasyonu kaldırılsın mı?',
@@ -350,6 +359,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Başka bir entegrasyon tarafından yönetiliyor: {file}',
   },
   'ru': {
+    'settings.agents.detail.piRefresh': 'При изменении настройки статуса также обновятся устаревшие инструкции в том же расширении Pi.',
     'settings.agents.confirm.installStatus': 'Установить интеграцию состояния {agent}?',
     'settings.agents.confirm.installInstructions': 'Установить инструкции {agent}?',
     'settings.agents.confirm.removeStatus': 'Удалить интеграцию состояния {agent}?',
@@ -388,6 +398,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Управляется другой интеграцией: {file}',
   },
   'uk': {
+    'settings.agents.detail.piRefresh': 'Зміна налаштування статусу також оновить застарілі інструкції в тому самому розширенні Pi.',
     'settings.agents.confirm.installStatus': 'Установити інтеграцію стану {agent}?',
     'settings.agents.confirm.installInstructions': 'Установити інструкції {agent}?',
     'settings.agents.confirm.removeStatus': 'Видалити інтеграцію стану {agent}?',
@@ -426,6 +437,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Керується іншою інтеграцією: {file}',
   },
   'zh': {
+    'settings.agents.detail.piRefresh': '更改状态设置也会更新同一 Pi 扩展中内置的旧版指令。',
     'settings.agents.confirm.installStatus': '安装 {agent} 状态集成？',
     'settings.agents.confirm.installInstructions': '安装 {agent} 指令？',
     'settings.agents.confirm.removeStatus': '移除 {agent} 状态集成？',
@@ -464,6 +476,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': '由其他集成管理：{file}',
   },
   'zh-TW': {
+    'settings.agents.detail.piRefresh': '變更狀態設定也會更新同一個 Pi 擴充功能中內建的舊版指令。',
     'settings.agents.confirm.installStatus': '安裝 {agent} 狀態整合？',
     'settings.agents.confirm.installInstructions': '安裝 {agent} 指示？',
     'settings.agents.confirm.removeStatus': '移除 {agent} 狀態整合？',
@@ -502,6 +515,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': '由其他整合管理：{file}',
   },
   'ja': {
+    'settings.agents.detail.piRefresh': 'ステータス設定を変更すると、同じ Pi 拡張機能に含まれる古い指示も更新されます。',
     'settings.agents.confirm.installStatus': '{agent} の状態連携をインストールしますか？',
     'settings.agents.confirm.installInstructions': '{agent} の指示をインストールしますか？',
     'settings.agents.confirm.removeStatus': '{agent} の状態連携を削除しますか？',
@@ -540,6 +554,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': '別の連携が管理しています: {file}',
   },
   'ko': {
+    'settings.agents.detail.piRefresh': '상태 설정을 변경하면 같은 Pi 확장 프로그램에 포함된 이전 지침도 업데이트됩니다.',
     'settings.agents.confirm.installStatus': '{agent} 상태 연동을 설치할까요?',
     'settings.agents.confirm.installInstructions': '{agent} 지침을 설치할까요?',
     'settings.agents.confirm.removeStatus': '{agent} 상태 연동을 제거할까요?',
@@ -578,6 +593,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': '다른 연동에서 관리함: {file}',
   },
   'hi': {
+    'settings.agents.detail.piRefresh': 'स्थिति बदलने पर उसी Pi एक्सटेंशन में मौजूद पुराने निर्देश भी अपडेट हो जाते हैं।',
     'settings.agents.confirm.installStatus': '{agent} का स्थिति एकीकरण इंस्टॉल करें?',
     'settings.agents.confirm.installInstructions': '{agent} के निर्देश इंस्टॉल करें?',
     'settings.agents.confirm.removeStatus': '{agent} का स्थिति एकीकरण हटाएँ?',
@@ -616,6 +632,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'किसी अन्य एकीकरण द्वारा प्रबंधित: {file}',
   },
   'sv': {
+    'settings.agents.detail.piRefresh': 'När du ändrar status uppdateras även de äldre instruktionerna i samma Pi-tillägg.',
     'settings.agents.confirm.installStatus': 'Installera statusintegrering för {agent}?',
     'settings.agents.confirm.installInstructions': 'Installera instruktioner för {agent}?',
     'settings.agents.confirm.removeStatus': 'Ta bort statusintegrering för {agent}?',
@@ -654,6 +671,7 @@ const translations: Record<string, IntegrationMessages> = {
     'settings.agents.detail.otherOwner': 'Hanteras av en annan integrering: {file}',
   },
   'cs': {
+    'settings.agents.detail.piRefresh': 'Změna stavu aktualizuje také starší pokyny ve stejném rozšíření Pi.',
     'settings.agents.confirm.installStatus': 'Nainstalovat integraci stavu {agent}?',
     'settings.agents.confirm.installInstructions': 'Nainstalovat instrukce {agent}?',
     'settings.agents.confirm.removeStatus': 'Odebrat integraci stavu {agent}?',

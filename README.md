@@ -164,7 +164,7 @@ Remote Console is off by default. Turn it on in **Settings → Remote**. It list
 
 **Install…** and **Remove…** change the selected agent’s files, including for launches outside wmux. Review the paths before confirming. For WSL or Hermes, select a running distro or a specific profile. Turn off Claude Code’s overlapping enhanced status before installing its persistent hooks. Pi’s optional installed integrations remain available alongside Native Pi instructions. wmux leaves existing integrations alone and won’t repair a removed entry or act on an old blanket grant.
 
-**Upgrading:** If previously installed Pi instructions tell Native Pi to report waiting state manually, remove and reinstall those instructions in **Settings → Agents → Pi**, then start a new pane. If you moved wmux or unpacked a portable build in a different folder, older hooks and instructions may still point to the old location. When wmux can’t verify ownership, it leaves those files for manual review. Older versions may still apply their saved decision if you downgrade.
+**Upgrading:** When **Settings → Agents** shows **Update available**, remove and reinstall that agent’s instructions, then start a new session. This replaces older guides with a short note that applies only inside wmux. Use `wmux help browser` and `wmux help markdown` for details. Status comes from the agent or its integration, not manual reporting by the model. Without hooks, some questions and background tasks may not appear in the sidebar. wmux leaves unverifiable files for manual review.
 
 | Agent | What wmux adds |
 | --- | --- |

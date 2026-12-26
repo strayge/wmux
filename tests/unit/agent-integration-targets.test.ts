@@ -36,6 +36,32 @@ describe('persistent provider inventory', () => {
     await expect(changeIntegration('claude', 'status', true)).rejects.toThrow('home does not exist');
   });
 
+  it('offers replacement of verified older Claude guidance only on explicit removal and install', async () => {
+    mkdir('.claude/skills/wmux');
+    const file = path.join(home, '.claude/CLAUDE.md');
+    const skill = path.join(home, '.claude/skills/wmux/SKILL.md');
+    const old = '# Mine\n\n<!-- wmux:start -->\nold stub\n<!-- wmux:end -->';
+    fs.writeFileSync(file, old);
+    fs.writeFileSync(skill, 'old skill');
+    const { rememberArtifacts } = await import('../../src/main/integration-ownership');
+    rememberArtifacts([{ owner: 'claude', path: file, kind: 'block' }, { owner: 'claude', path: skill }]);
+    const preview = (await target('claude')).instructions!;
+    expect(preview).toMatchObject({ state: 'installed', updateAvailable: true, paths: [file, skill] });
+    expect(fs.readFileSync(file, 'utf8')).toBe(old);
+    fs.appendFileSync(skill, ' changed');
+    await expect(changeIntegration('claude', 'instructions', false, preview)).rejects.toThrow('changed since confirmation');
+    expect((await target('claude')).instructions?.state).toBe('conflict');
+    fs.writeFileSync(skill, 'old skill');
+    await changeIntegration('claude', 'instructions', false, preview);
+    expect(fs.readFileSync(file, 'utf8').trim()).toBe('# Mine');
+    const install = (await target('claude')).instructions!;
+    expect(install.paths).toEqual([file]);
+    await changeIntegration('claude', 'instructions', true, install);
+    expect((await target('claude')).instructions?.updateAvailable).toBeFalsy();
+    expect(fs.existsSync(skill)).toBe(false);
+    expect(fs.readFileSync(file, 'utf8')).toContain('wmux whoami');
+  });
+
   it('changes only the selected provider and feature and persists ownership', async () => {
     mkdir('.omp/agent'); mkdir('.qwen');
     const preview = (await target('omp')).status!;
