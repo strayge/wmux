@@ -129,6 +129,28 @@ describe('desktop IPC ownership', () => {
     } finally { prompt.mockRestore(); }
   });
 
+  it('fences recent conversations by frame, scope, provider and destination', async () => {
+    const h = owner(); registerIpcHandlers(h.manager as any);
+    const destination = 'surf-99999999-2222-3333-4444-555555555555';
+    const recent = registeredIpc.handles.get(IPC_CHANNELS.NATIVE_RECENT)!;
+    const resume = registeredIpc.handles.get(IPC_CHANNELS.NATIVE_RESUME_RECENT)!;
+    const context = { generation: 'g', conversation: 'session' };
+    const load = vi.spyOn(piNativeHost, 'recent').mockResolvedValue([]);
+    const open = vi.spyOn(piNativeHost, 'resumeRecent').mockImplementation(async (_id, _owner, _context, _session, authorize) => authorize());
+    try {
+      await expect(recent({ ...h.event, senderFrame: {} }, 'pi', SURF, context, false)).rejects.toThrow('Unauthorized');
+      await expect(recent(h.event, 'pi', SURF, context, 'true')).rejects.toThrow('scope');
+      expect(load).not.toHaveBeenCalled();
+      await expect(recent(h.event, 'pi', SURF, context, false)).resolves.toEqual([]);
+      h.sender.executeJavaScript.mockImplementation(async (script: string) => (0, eval)(script));
+      const invoke = () => resume(h.event, 'pi', SURF, context, 'selected', destination);
+      seed([surface(SURF, { type: 'pi' }), surface(destination, { type: 'codex' })]);
+      await expect(invoke()).rejects.toThrow('Unauthorized');
+      seed([surface(SURF, { type: 'pi' }), surface(destination, { type: 'pi' })]);
+      await expect(invoke()).resolves.toBeUndefined();
+    } finally { load.mockRestore(); open.mockRestore(); delete (globalThis as any).window; }
+  });
+
   it('checks the destination provider in the desktop tree before an adjacent branch', async () => {
     const h = owner(); registerIpcHandlers(h.manager as any);
     const destination = 'surf-99999999-2222-3333-4444-555555555555';

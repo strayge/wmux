@@ -782,6 +782,8 @@ export const IPC_CHANNELS = {
   CODEX_NATIVE_ATTACH: 'codex-native:attach',
   NATIVE_STEER: 'native:steer',
   NATIVE_MODEL_PREFERENCES: 'native:model-preferences',
+  NATIVE_RECENT: 'native:recent',
+  NATIVE_RESUME_RECENT: 'native:resume-recent',
   NATIVE_COMMANDS: 'native:commands',
   NATIVE_COMMAND: 'native:command',
   NATIVE_BRANCH: 'native:branch',

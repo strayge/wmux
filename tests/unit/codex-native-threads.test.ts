@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, rm, symlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { listCodexModels, listCodexThreads, openCodexThread, type CodexCall } from '../../src/main/codex-native-threads';
+import { listCodexModels, listCodexThreads, listCodexHistory, checkCodexRecent, codexThreadFolder, openCodexThread, type CodexCall } from '../../src/main/codex-native-threads';
 import type { NativeTarget } from '../../src/shared/native-agent';
 
 const ID = '01900000-0000-7000-8000-000000000001';
@@ -302,6 +302,92 @@ describe('Codex pinned folders', () => {
     expect(call).toHaveBeenCalledWith('thread/start', { cwd: alias });
     const bad = fixture({ 'thread/start': () => response({ cwd: root, thread: thread({ cwd: root }) }) });
     await expect(openCodexThread(bad.call, { host: 'darwin', cwd: real }, 'new')).rejects.toThrow('different folder');
+  });
+});
+
+describe('Codex empty-tab history discovery and preflight', () => {
+  it('can discover other original folders without changing the app-server host or overriding thread cwd', async () => {
+    const { call } = fixture({ 'thread/list': () => page([
+      thread(), thread({ id: FORK, cwd: '/srv/another/./', updatedAt: 120 }),
+      thread({ id: SESSION, cwd: '/srv/../escape' }), thread({ id: SESSION, cwd: 'relative' }),
+    ]) });
+    expect(await listCodexHistory(call, target, true)).toEqual([
+      { id: ID, title: 'A conversation', cwd: '/srv/project', updatedAt: 123000 },
+      { id: FORK, title: 'A conversation', cwd: '/srv/another', updatedAt: 120000 },
+    ]);
+    expect(call.mock.calls).toEqual([['thread/list', expect.objectContaining({ sortKey: 'updated_at', sortDirection: 'desc' })]]);
+    expect((await listCodexHistory(call, target, false)).map(item => item.id)).toEqual([ID]);
+  });
+
+  it('bounds search/show-more metadata to 500 choices and ten pages', async () => {
+    const { call } = fixture({ 'thread/list': params => {
+      const pageIndex = Number(params.cursor ?? 0);
+      return page(Array.from({ length: 100 }, (_, i) => thread({ id: `01900000-0000-7000-8000-${String(pageIndex * 100 + i).padStart(12, '0')}` })), String(pageIndex + 1));
+    } });
+    expect(await listCodexHistory(call, target, true)).toHaveLength(500);
+    expect(call).toHaveBeenCalledTimes(5);
+    const empty = fixture({ 'thread/list': params => page([thread({ parentThreadId: FORK })], `${params.cursor ?? ''}next`) });
+    expect(await listCodexHistory(empty.call, target, true)).toEqual([]);
+    expect(empty.call).toHaveBeenCalledTimes(10);
+  });
+
+  it('checks exact identity, original folder and a completed recorded turn before any acquisition', async () => {
+    const { call } = fixture();
+    await checkCodexRecent(call, target, ID, 123000);
+    expect(call.mock.calls).toEqual([
+      ['thread/read', { threadId: ID, includeTurns: false }],
+      ['thread/turns/list', { threadId: ID, sortDirection: 'desc', itemsView: 'notLoaded', limit: 1 }],
+      ['thread/read', { threadId: ID, includeTurns: false }],
+    ]);
+  });
+
+  it('does not trust a not-loaded path alone when the selected thread is empty or active', async () => {
+    for (const data of [[], [turn('active', { status: 'inProgress' })]]) {
+      const { call } = fixture({ 'thread/turns/list': () => page(data) });
+      await expect(checkCodexRecent(call, target, ID, 123000)).rejects.toThrow(/recorded turns|active/);
+      expect(call.mock.calls.some(([method]) => method === 'thread/resume')).toBe(false);
+    }
+  });
+
+  it('refuses a thread moved to another folder while the preflight request is pending', async () => {
+    let reads = 0;
+    const { call } = fixture({ 'thread/read': () => ({ thread: thread(++reads === 2 ? { cwd: '/different' } : {}) }) });
+    await expect(checkCodexRecent(call, target, ID, 123000)).rejects.toThrow(/different folder/);
+  });
+
+  it.each([1, 2])('rejects updated metadata in preflight read %s without acquiring the thread', async changedRead => {
+    let reads = 0;
+    const { call } = fixture({ 'thread/read': () => ({ thread: thread({ updatedAt: ++reads === changedRead ? 124 : 123 }) }) });
+    await expect(checkCodexRecent(call, target, ID, 123000)).rejects.toThrow(/changed since listing/);
+    expect(call.mock.calls).toHaveLength(changedRead === 1 ? 1 : 3);
+  });
+
+  it('accepts a rounded Windows thread/read timestamp only when recency still matches the listing', async () => {
+    const { call } = fixture({ 'thread/read': () => ({ thread: thread({ updatedAt: 124, recencyAt: 123 }) }) });
+    await expect(checkCodexRecent(call, target, ID, 123000)).resolves.toBe(124000);
+    await expect(checkCodexRecent(call, target, ID, 122000)).rejects.toThrow(/changed since listing/);
+  });
+
+  it('pins listed metadata and canonical cwd again on the acquiring app-server read', async () => {
+    const { call } = fixture({ 'thread/read': () => ({ thread: thread({ updatedAt: 124 }) }) });
+    await expect(openCodexThread(call, target, 'resume', ID, { cwd: target.cwd, updatedAt: 123000 })).rejects.toThrow(/changed since listing/);
+    expect(call.mock.calls).toHaveLength(1);
+    call.mockClear();
+    await expect(openCodexThread(call, target, 'resume', ID, { cwd: '/old-folder', updatedAt: 124000 })).rejects.toThrow(/folder changed/);
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('returns a stable nonblank title from name, preview or the fallback', async () => {
+    const { call } = fixture({ 'thread/list': () => page([
+      thread({ name: '  Named  ' }), thread({ id: FORK, name: '   ', preview: '  Preview  ' }),
+      thread({ id: SESSION, name: '  ', preview: '\n\t' }),
+    ]) });
+    expect((await listCodexHistory(call, target)).map(item => item.title)).toEqual(['Named', 'Preview', 'Untitled thread']);
+  });
+
+  it('keeps canonical filesystem roots absolute', async () => {
+    expect(await codexThreadFolder(target, '/')).toBe('/');
+    if (process.platform !== 'win32') expect(await codexThreadFolder({ host: 'windows', cwd: 'C:\\' }, 'C:\\')).toBe('c:\\');
   });
 });
 

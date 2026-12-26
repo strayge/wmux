@@ -387,7 +387,7 @@ export default function PaneWrapper({
               baseRef={worktreeDiffBase(surface.cwd ?? workspace?.cwd, workspace?.worktree)}
             />
           )}
-          {isNativeAgent(surface.type) && <NativePane surface={surface} visible={isVisible} onForkPane={focusFork} />}
+          {isNativeAgent(surface.type) && <NativePane surface={surface} visible={isVisible} focused={isFocused && isVisible} onForkPane={focusFork} />}
           {surface.type === 'code' && <CodePane surfaceId={surface.id} />}
           {surface.type === 'explorer' && (
             <ExplorerPanel docked workspaceId={workspaceId} rootSurfaceId={surface.explorerRootSurfaceId}

@@ -29,6 +29,8 @@ function nativeActions(provider: NativeAgent): NativeActions {
   return {
     steer: (id, context, text, images) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_STEER, provider, id, context, text, images),
     modelPreferences: change => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_MODEL_PREFERENCES, provider, change),
+    recent: (id, context, allFolders) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_RECENT, provider, id, context, allFolders),
+    resumeRecent: (id, context, session, destination) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_RESUME_RECENT, provider, id, context, session, destination),
     commands: (id, context) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMANDS, provider, id, context),
     command: (id, context, text) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMAND, provider, id, context, text),
     branch: (id, request) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_BRANCH, provider, id, request),

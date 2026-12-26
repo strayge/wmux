@@ -146,13 +146,14 @@ function fixture(preferences?: NativeModelPreferences) {
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const publish = vi.fn<(_owner: unknown, batch: CodexBatch) => void>();
   const report = vi.fn(), modelPreferences = vi.fn(() => preferences!), recordModel = vi.fn();
-  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel,
+  const terminalSessionActive = vi.fn((_target: NativeTarget, _session: string) => false);
+  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel, terminalSessionActive,
     ...(preferences ? { modelPreferences } : {}), requestMs: 300 });
   hosts.push(host);
   const snapshot = () => host.attach('s', owner);
   const start = () => host.start('s', owner, target, async () => {});
   const active = () => { children.at(-1)!.record({ method: 'turn/started', params: { threadId, turn: turn() } }); };
-  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, start, snapshot, active };
+  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, terminalSessionActive, start, snapshot, active };
 }
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map(host => host.stopAll()));
@@ -1015,6 +1016,212 @@ const branchContext = (f: ReturnType<typeof fixture>) => ({ generation: f.snapsh
 const branchPages = (child: ReturnType<typeof fakeChild>, forkTurns = branchHistory.slice(0, 1)) => {
   child.handlers.set('thread/turns/list', request => ({ data: request.params.threadId === threadId ? branchHistory : forkTurns, nextCursor: null }));
 };
+
+describe('Codex empty-tab history', () => {
+  const context = (f: ReturnType<typeof fixture>) => ({ generation: f.snapshot().generation, conversation: f.snapshot().projection.threadId! });
+
+  it('lists only persisted same-folder choices by default, excludes self/active rows and keeps main-owned copies', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f);
+    f.child.handlers.set('thread/list', () => ({ data: [thread(), thread(otherThread), thread(forkId, { cwd: otherFolder }),
+      thread(turnId, { status: { type: 'active' } })], nextCursor: null }));
+    const current = await f.host.recent('s', owner, ctx, false);
+    expect(current).toEqual([{ id: otherThread, title: 'Fixture conversation', cwd: target.cwd.toLowerCase(), updatedAt: 2000 }]);
+    current[0].id = forkId; current[0].cwd = otherFolder;
+    await expect(f.host.resumeRecent('s', owner, ctx, forkId, async () => {})).rejects.toThrow(/selection/);
+    const all = await f.host.recent('s', owner, ctx, true);
+    expect(all.map(item => item.id)).toEqual([otherThread, forkId]);
+    expect(all[1].cwd).toBe(otherFolder.toLowerCase());
+    await f.host.recent('s', owner, ctx, false);
+    await expect(f.host.resumeRecent('s', owner, ctx, forkId, async () => {})).rejects.toThrow(/selection/);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reserve the composer while a metadata read waits for the server', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f);
+    f.child.handlers.set('thread/list', () => undefined);
+    const listing = f.host.recent('s', owner, ctx, false).catch(error => error);
+    const request = await waitForRequest(f.child, 'thread/list');
+    await f.host.prompt('s', owner, ctx.generation, 'Keep my prompt');
+    f.child.reply(request, { data: [thread(otherThread)], nextCursor: null });
+    expect(await listing).toBeInstanceOf(Error);
+    expect(f.child.request('turn/start').params.input[0].text).toBe('Keep my prompt');
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+  });
+
+  it('rejects unauthorized/stale/nonempty source tabs without issuing a history RPC', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f);
+    await expect(f.host.recent('s', { ...owner, webContentsId: 99 }, ctx, true)).rejects.toThrow(/owner/);
+    await expect(f.host.recent('s', owner, { ...ctx, conversation: otherThread }, true)).rejects.toThrow(/context/);
+    await f.host.start('saved', owner, target, async () => {}, { sessionId: otherThread });
+    const saved = f.host.attach('saved', owner);
+    await expect(f.host.recent('saved', owner, { generation: saved.generation, conversation: otherThread }, true)).rejects.toThrow(/unused/);
+    expect(f.children[0].request('thread/list')).toBeUndefined();
+    f.children[0].record({ method: 'turn/started', params: { threadId, turn: turn() } });
+    await expect(f.host.recent('s', owner, ctx, true)).rejects.toThrow(/context|busy/);
+  });
+
+  it('advertises already-open same-window native sessions for focus, but never resumes them again', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f);
+    await f.host.start('open', owner, target, async () => {}, { sessionId: otherThread });
+    f.children[1].record({ method: 'turn/started', params: { threadId: otherThread, turn: turn() } });
+    f.children[0].handlers.set('thread/list', () => ({ data: [thread(otherThread, { status: { type: 'active' } })], nextCursor: null }));
+    expect(await f.host.recent('s', owner, ctx, true)).toEqual([expect.objectContaining({ id: otherThread, openSurfaceId: 'open' })]);
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, async () => {}, 'duplicate')).rejects.toThrow(/selection/);
+    expect(f.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not advertise a native writer in another window', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f);
+    await f.host.start('other-window', { windowId: 'win-other', webContentsId: 2 }, target, async () => {}, { sessionId: otherThread });
+    expect(await f.host.recent('s', owner, ctx, true)).toEqual([]);
+  });
+
+  it('keeps WSL discovery on the exact distro and user', async () => {
+    const f = fixture();
+    const wsl: NativeTarget = { host: 'wsl', distro: 'Ubuntu', user: 'alice', cwd: '/srv/project' };
+    f.prepare.mockImplementation(child => {
+      child.handlers.set('thread/start', () => ({ ...opened(thread(threadId, { cwd: wsl.cwd })), cwd: wsl.cwd }));
+      child.handlers.set('thread/read', request => ({ thread: thread(request.params.threadId, { cwd: wsl.cwd }) }));
+      child.handlers.set('thread/resume', request => ({ ...opened(thread(request.params.threadId, { cwd: wsl.cwd })), cwd: wsl.cwd }));
+      child.handlers.set('thread/list', () => ({ data: [], nextCursor: null }));
+    });
+    const source = await f.host.start('s', owner, wsl, async () => {});
+    await f.host.start('same', owner, wsl, async () => {}, { sessionId: otherThread });
+    await f.host.start('user', owner, { ...wsl, user: 'bob' }, async () => {}, { sessionId: forkId });
+    await f.host.start('distro', owner, { ...wsl, distro: 'Debian' }, async () => {}, { sessionId: turnId });
+    const choices = await f.host.recent('s', owner, { generation: source.generation, conversation: threadId }, true);
+    expect(choices.map(item => item.openSurfaceId)).toEqual(['same']);
+  });
+
+  it('requires an exact main-listed choice and checks authorization before stopping the source', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), child = f.child;
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, async () => {})).rejects.toThrow(/selection/);
+    await f.host.recent('s', owner, ctx, false);
+    await expect(f.host.resumeRecent('s', owner, ctx, `${otherThread}\n`, async () => {})).rejects.toThrow(/selection/);
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, async () => { throw new Error('Locked'); })).rejects.toThrow('Locked');
+    expect(child.child.stdin.writableEnded).toBe(false);
+    expect(f.snapshot().generation).toBe(ctx.generation);
+    expect(child.request('thread/read')).toBeUndefined();
+  });
+
+  it.each(['folder', 'metadata', 'active', 'empty', 'terminal'])('rechecks %s before stopping or replacing an empty tab', async failure => {
+    const f = fixture(); await f.start(); const ctx = context(f), child = f.child;
+    await f.host.recent('s', owner, ctx, false);
+    if (failure === 'folder') child.handlers.set('thread/read', () => ({ thread: thread(otherThread, { cwd: otherFolder }) }));
+    if (failure === 'metadata') child.handlers.set('thread/read', () => ({ thread: thread(otherThread, { updatedAt: 3 }) }));
+    if (failure === 'active') child.handlers.set('thread/read', () => ({ thread: thread(otherThread, { status: { type: 'active' } }) }));
+    if (failure === 'empty') child.handlers.set('thread/turns/list', () => ({ data: [], nextCursor: null }));
+    const authorize = async () => { if (failure === 'terminal') f.terminalSessionActive.mockReturnValue(true); };
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, authorize)).rejects.toThrow();
+    expect(child.child.stdin.writableEnded).toBe(false);
+    expect(f.snapshot()).toMatchObject({ generation: ctx.generation, phase: 'live', sessionId: null });
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('reserves the selected writer during authorization and safely restarts the same tab', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), original = f.child, gate = deferred();
+    await f.host.recent('s', owner, ctx, false);
+    const resumed = f.host.resumeRecent('s', owner, ctx, otherThread, () => gate.promise);
+    await expect(f.host.start('racer', owner, target, async () => {}, { sessionId: otherThread })).rejects.toThrow(/writer/);
+    gate.resolve(); await resumed;
+    expect(original.child.stdin.writableEnded).toBe(true);
+    expect(f.snapshot()).toMatchObject({ phase: 'live', sessionId: otherThread, projection: { threadId: otherThread } });
+    expect(f.snapshot().generation).not.toBe(ctx.generation);
+    expect(f.child.request('thread/resume').params).toEqual({ threadId: otherThread, excludeTurns: true });
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, async () => {})).rejects.toThrow(/Stale/);
+  });
+
+  it('opens a sibling at the original listed folder, without stopping or resetting the source/draft generation', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), original = f.child;
+    original.handlers.set('thread/list', () => ({ data: [thread(otherThread, { cwd: otherFolder })], nextCursor: null }));
+    original.handlers.set('thread/read', () => ({ thread: thread(otherThread, { cwd: otherFolder }) }));
+    f.prepare.mockImplementation(child => {
+      child.handlers.set('thread/read', () => ({ thread: thread(otherThread, { cwd: otherFolder }) }));
+      child.handlers.set('thread/resume', () => ({ ...opened(thread(otherThread, { cwd: otherFolder })), cwd: otherFolder }));
+    });
+    await f.host.recent('s', owner, ctx, true);
+    await f.host.resumeRecent('s', owner, ctx, otherThread, async () => {}, 'sibling');
+    expect(original.child.stdin.writableEnded).toBe(false);
+    expect(f.snapshot()).toMatchObject({ generation: ctx.generation, sessionId: null, projection: { entries: [] } });
+    expect(f.host.attach('sibling', owner)).toMatchObject({ phase: 'live', sessionId: otherThread, target: { cwd: otherFolder.toLowerCase() } });
+    expect(f.invocation).toHaveBeenLastCalledWith({ ...target, cwd: otherFolder.toLowerCase() });
+    expect(f.child.request('thread/resume').params).toEqual({ threadId: otherThread, excludeTurns: true });
+    await expect(f.host.start('duplicate', owner, target, async () => {}, { sessionId: otherThread })).rejects.toThrow(/writer/);
+  });
+
+  it('keeps the destination reservation through its own authorization after sibling handoff', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), gate = deferred();
+    await f.host.recent('s', owner, ctx, false);
+    let authorizations = 0;
+    const authorize = vi.fn(() => ++authorizations === 2 ? gate.promise : Promise.resolve());
+    const resumed = f.host.resumeRecent('s', owner, ctx, otherThread, authorize, 'sibling');
+    await vi.waitFor(() => expect(authorize).toHaveBeenCalledTimes(2), { interval: 1 });
+    await expect(f.host.start('racer', owner, target, async () => {}, { sessionId: otherThread })).rejects.toThrow(/writer/);
+    gate.resolve(); await resumed;
+    expect(f.snapshot()).toMatchObject({ generation: ctx.generation, phase: 'live', sessionId: null });
+    expect(f.host.attach('sibling', owner).sessionId).toBe(otherThread);
+  });
+
+  it('rejects a formerly listed selection once the source has begun an ordinary prompt', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f);
+    await f.host.recent('s', owner, ctx, false);
+    await f.host.prompt('s', owner, ctx.generation, 'Keep working here');
+    const authorize = vi.fn(async () => {});
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, authorize, 'sibling')).rejects.toThrow(/context|busy/);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an occupied sibling after authorization instead of attaching or replacing it', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), original = f.child, gate = deferred();
+    await f.host.recent('s', owner, ctx, false);
+    const resumed = f.host.resumeRecent('s', owner, ctx, otherThread, () => gate.promise, 'occupied');
+    await f.host.start('occupied', owner, target, async () => {}, { sessionId: forkId });
+    gate.resolve(); await expect(resumed).rejects.toThrow(/already exists/);
+    expect(original.child.stdin.writableEnded).toBe(false);
+    expect(f.host.attach('occupied', owner).sessionId).toBe(forkId);
+    expect(f.spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('revalidates source ownership/liveness after destination discovery without spawning on stale source', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), invocation = deferred<Awaited<ReturnType<typeof f.invocation>>>();
+    await f.host.recent('s', owner, ctx, false);
+    f.invocation.mockImplementationOnce(() => invocation.promise);
+    const resumed = f.host.resumeRecent('s', owner, ctx, otherThread, async () => {}, 'sibling');
+    const rejected = expect(resumed).rejects.toThrow(/Stale|owner/);
+    await vi.waitFor(() => expect(f.invocation).toHaveBeenCalledTimes(2), { interval: 1 });
+    await f.host.stop('s', owner);
+    invocation.resolve({ file: 'C:\\codex.exe', args: ['app-server'], cwd: target.cwd, env: {} });
+    await rejected;
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it('rechecks terminal activity after destination invocation discovery before spawning', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), invocation = deferred<Awaited<ReturnType<typeof f.invocation>>>();
+    await f.host.recent('s', owner, ctx, false);
+    f.invocation.mockImplementationOnce(() => invocation.promise);
+    const resumed = f.host.resumeRecent('s', owner, ctx, otherThread, async () => {}, 'sibling');
+    const rejected = expect(resumed).rejects.toThrow(/terminal/);
+    await vi.waitFor(() => expect(f.invocation).toHaveBeenCalledTimes(2), { interval: 1 });
+    f.terminalSessionActive.mockReturnValue(true);
+    invocation.resolve({ file: 'C:\\codex.exe', args: ['app-server'], cwd: target.cwd, env: {} });
+    await rejected;
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(f.snapshot()).toMatchObject({ generation: ctx.generation, phase: 'live' });
+  });
+
+  it('never falls back to a new conversation if exact sibling resume fails', async () => {
+    const f = fixture(); await f.start(); const ctx = context(f), original = f.child;
+    await f.host.recent('s', owner, ctx, false);
+    f.prepare.mockImplementation(child => child.handlers.set('thread/read', request => {
+      child.record({ id: request.id, error: { code: -1, message: 'Thread disappeared' } }); return undefined;
+    }));
+    await expect(f.host.resumeRecent('s', owner, ctx, otherThread, async () => {}, 'sibling')).rejects.toThrow(/disappeared/);
+    expect(f.snapshot().generation).toBe(ctx.generation);
+    expect(original.child.stdin.writableEnded).toBe(false);
+    expect(f.children[1].request('thread/start')).toBeUndefined();
+  });
+});
 
 describe('Codex native commands and exact branches', () => {
   it('lists skills and dispatches native compact/structured skill input without forwarding slash text', async () => {

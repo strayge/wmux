@@ -29,6 +29,7 @@ export interface NativeHostDeps<E> {
   ledger: { add(pid: number, image: string): void; remove(pid: number): void };
   publish(owner: NativeOwner, batch: NativeBatch<E>): void;
   report?(surfaceId: string, params?: ReportAgentParams): void;
+  terminalSessionActive?(target: NativeTarget, session: string): boolean;
   modelPreferences?(): NativeModelPreferences;
   recordModel?(key: string, level?: string): void;
   requestMs?: number;
@@ -318,7 +319,7 @@ export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends
     this.records.delete(r.snapshot.surfaceId);
     r.child = undefined; r.root = undefined; r.diagnostics = ''; r.snapshot.projection = this.empty();
   }
-  stop(id: string, owner: NativeOwner, destructive = true): Promise<void> {
+  stop(id: string, owner: NativeOwner, destructive = true, timeoutMs = 1700): Promise<void> {
     if (this.tombstones.has(id)) { this.attach(id, owner); return Promise.resolve(); }
     const r = this.owned(id, owner);
     r.destructive ||= destructive;
@@ -333,7 +334,7 @@ export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends
         const force = () => this.forceRuntime(r);
         // close means both pipes drained; a WSL wrapper can still leave its Linux root.
         if (r.closed) await force();
-        else await stopNative(r.child, () => this.shutdown(r), force, 1700);
+        else await stopNative(r.child, () => this.shutdown(r), force, timeoutMs);
       }
       succeeded = true;
       this.finishStop(r);

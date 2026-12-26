@@ -12,14 +12,14 @@ import { BROWSER_SURFACE_ID_RE, IPC_CHANNELS, SurfaceId, WindowId, WorkspaceId, 
 import { observePtyData, clearActivity } from './claude-observer';
 import { createPtyDataBatcher } from './pty-data-batcher';
 import { createPtyFlowControl, type PtyFlowControl } from './pty-flow-control';
-import { reportAgent, clearAgentState, noteHumanInput, listAgentStates } from './agent-state';
+import { reportAgent, clearAgentState, getAgentSession, noteHumanInput, listAgentStates } from './agent-state';
 import { PtyManager } from './pty-manager';
 import { PtyLedger, reapOrphans } from './pty-ledger';
 import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
 import { NativeRpcRejection, type NativeOwner } from './native-host';
 import { modelSettingsKeys, nativeModelSettings } from './native-model-preferences';
 import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
-import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart } from '../shared/native-agent';
+import type { NativeAgent, NativeBranchRequest, NativeContext, NativeStart, NativeTarget } from '../shared/native-agent';
 import type { CodexStartOptions } from '../shared/codex-native-state';
 import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
@@ -361,10 +361,22 @@ function publishNative(channel: string) {
     if (sender && !sender.isDestroyed()) sender.send(channel, batch);
   };
 }
+/** A dead PTY's retained restore handle isn't a live writer. Unreported external processes are unknowable. */
+function terminalSessionActive(provider: NativeAgent) {
+  return (target: NativeTarget, session: string) => ptyManager.liveSurfaceIds().some(id => {
+    const running = getAgentSession(id);
+    if (running?.provider !== provider) return false;
+    if (provider === 'codex') return running.sessionId.toLowerCase() === session.toLowerCase();
+    const key = (file: string) => target.host === 'windows' ? path.win32.normalize(file).toLowerCase() : path.posix.normalize(file);
+    return key(running.sessionId) === key(session);
+  });
+}
 const modelSettings = { pi: nativeModelSettings('pi'), codex: nativeModelSettings('codex') };
 export const piNativeHost = new PiNativeHost({ ...nativeServices, ...modelSettings.pi, ...piNativeProcessDeps, resolveTarget: resolvePiNativeTarget,
+  terminalSessionActive: terminalSessionActive('pi'),
   publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS), notify: publishNative(IPC_CHANNELS.HOOK_EVENT) });
-export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...modelSettings.codex, ...codexProcessDeps, publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
+export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...modelSettings.codex, ...codexProcessDeps,
+  terminalSessionActive: terminalSessionActive('codex'), publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
 export const nativeHosts = [piNativeHost, codexNativeHost];
 
 export function reapOrphanedNativePi(): void {
@@ -419,6 +431,21 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     if (!isAgentDesktopSender(e, windowManager) || getAppLock().isLocked() || (provider !== 'pi' && provider !== 'codex')) throw new Error('Unauthorized model preferences');
     const settings = modelSettings[provider];
     return change === undefined ? settings.modelPreferences() : settings.changeModelPreference(change);
+  });
+  ipcMain.handle(IPC_CHANNELS.NATIVE_RECENT, async (e, provider: NativeAgent, id, context, allFolders) => {
+    const owner = nativeOwner(e, id, true);
+    if (typeof allFolders !== 'boolean') throw Error('Invalid conversation scope');
+    const rows = await nativeHost(provider).recent(id, owner, context, allFolders);
+    nativeOwner(e, id, true);
+    return rows;
+  });
+  ipcMain.handle(IPC_CHANNELS.NATIVE_RESUME_RECENT, (e, provider: NativeAgent, id, context, session, destination) => {
+    const owner = nativeOwner(e, id, true);
+    nativeOwner(e, destination, true);
+    return nativeHost(provider).resumeRecent(id, owner, context, session, async () => {
+      await authorizeNative(e, destination, provider)();
+      nativeOwner(e, id, true);
+    }, destination);
   });
   ipcMain.handle(IPC_CHANNELS.NATIVE_COMMANDS, (e, provider, id, context) =>
     nativeHost(provider).commands(id, nativeOwner(e, id, true), context));

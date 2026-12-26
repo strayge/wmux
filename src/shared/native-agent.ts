@@ -45,7 +45,11 @@ export interface NativeContext { generation: string; conversation: string; turnI
 export interface NativeCommand { name: string; description: string; source: string }
 export interface NativeBranchRequest extends NativeContext { entryId: string; destination: string }
 export interface NativeBranchResult extends NativeContext { draft?: { text: string; images?: Uint8Array[] } }
+/** Main resolves a selection against the live tab's last listing, never a renderer-supplied folder. */
+export interface NativeHistoryItem { id: string; title: string; cwd: string; updatedAt: number; openSurfaceId?: string }
 export interface NativeActions {
+  recent(id: string, context: NativeContext, allFolders: boolean): Promise<NativeHistoryItem[]>;
+  resumeRecent(id: string, context: NativeContext, session: string, destination: string): Promise<void>;
   modelPreferences(change?: NativeModelChange): Promise<NativeModelPreferences>;
   steer(id: string, context: NativeContext, text: string, images?: Uint8Array[]): Promise<{ written: boolean; rejected?: boolean; started?: boolean; error?: string }>;
   commands(id: string, context: NativeContext): Promise<NativeCommand[]>;

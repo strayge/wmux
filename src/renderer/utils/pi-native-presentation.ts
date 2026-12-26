@@ -82,7 +82,7 @@ export interface PiPresentation {
   editorHeight?: number;
   startPending?: boolean;
   startOwner?: string;
-  startMode?: 'new' | 'restore' | 'retry';
+  startMode?: 'new' | 'restore' | 'retry' | 'history';
   startError?: string;
   requestTarget?: import('../../shared/native-agent').NativeStart;
   metadataToken?: number;

@@ -1,7 +1,7 @@
 /** Metadata/continuations never start a turn or override CLI permissions; bounded forks verified against 0.166.0 v2. */
 import { realpath } from 'fs/promises';
 import { posix, win32 } from 'path';
-import { MAX_NATIVE_HISTORY_BYTES, type NativeTarget } from '../shared/native-agent';
+import { MAX_NATIVE_HISTORY_BYTES, type NativeTarget, type NativeHistoryItem } from '../shared/native-agent';
 import type { CodexModel, CodexProjection, CodexThread } from '../shared/codex-native-state';
 import { codexBranchPlan, sameCodexHistory, type CodexBranchPlan } from './codex-native-branch';
 
@@ -11,6 +11,7 @@ const record = (value: unknown): RecordValue => value !== null && typeof value =
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
 export const isCodexThreadId = (value: unknown): value is string => typeof value === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(value);
 const terminal = (value: unknown): boolean => ['completed', 'interrupted', 'failed'].includes(String(value));
+const sameUpdatedAt = (thread: RecordValue, ms: number): boolean => typeof thread.updatedAt === 'number' && thread.updatedAt * 1000 === ms;
 
 async function folder(target: NativeTarget, value: unknown): Promise<string> {
   if (!text(value) || /[\0\r\n]/.test(value)) throw new Error('Invalid Codex folder');
@@ -23,8 +24,10 @@ async function folder(target: NativeTarget, value: unknown): Promise<string> {
     || !windows && value.startsWith('//')) throw new Error('Invalid Codex folder');
   const local = target.host === 'darwin' && process.platform === 'darwin' || windows && process.platform === 'win32';
   const canonical = path.normalize(local ? await realpath(value) : value);
-  return (windows ? canonical.toLowerCase() : canonical).replace(windows ? /[\\/]+$/ : /\/+$/, '') || '/';
+  const normalized = windows ? canonical.toLowerCase() : canonical;
+  return normalized === path.parse(normalized).root ? normalized : normalized.replace(windows ? /[\\/]+$/ : /\/+$/, '');
 }
+export { folder as codexThreadFolder };
 
 function usable(thread: RecordValue, persisted: boolean): boolean {
   return isCodexThreadId(thread.id) && thread.ephemeral === false && thread.parentThreadId == null
@@ -139,14 +142,16 @@ function settings(response: RecordValue): Partial<CodexProjection> {
 }
 
 export async function openCodexThread(
-  call: CodexCall, target: NativeTarget, action: 'new' | 'resume' | 'fork', id?: string,
+  call: CodexCall, target: NativeTarget, action: 'new' | 'resume' | 'fork', id?: string, expected?: Pick<NativeHistoryItem, 'cwd' | 'updatedAt'>,
 ): Promise<{ threadId: string; turns: unknown[]; persisted: boolean; settings: Partial<CodexProjection> }> {
   if (!['new', 'resume', 'fork'].includes(action) || action === 'new' && id !== undefined
     || action !== 'new' && !isCodexThreadId(id)) throw new Error('An exact Codex thread ID is required');
   const cwd = await folder(target, target.cwd);
+  if (expected && cwd !== expected.cwd) throw new Error('Codex history folder changed');
   if (action !== 'new') {
     const source = await checkedThread(await call('thread/read', { threadId: id, includeTurns: false }), target, cwd, id);
     if (!usable(source, true)) throw new Error('Codex thread is not persisted');
+    if (expected && !sameUpdatedAt(source, expected.updatedAt)) throw new Error('Codex history changed since listing');
     // Loaded-but-unused threads have a path before the rollout actually exists.
     if (record(source.status).type === 'idle') {
       const last = await call('thread/turns/list', { threadId: id, sortDirection: 'desc', itemsView: 'notLoaded', limit: 1 });
@@ -201,16 +206,45 @@ export async function openCodexBranch(call: CodexCall, target: NativeTarget, pla
   return { threadId: thread.id as string, turns, persisted: true, settings: settings(response) };
 }
 
-export async function listCodexThreads(call: CodexCall, target: NativeTarget): Promise<CodexThread[]> {
+/** Recheck the listed folder and recorded history without acquiring the thread's writer. */
+export async function checkCodexRecent(call: CodexCall, target: NativeTarget, id: string, updatedAt: number): Promise<number> {
+  if (!isCodexThreadId(id)) throw new Error('An exact Codex thread ID is required');
   const cwd = await folder(target, target.cwd);
-  const result: CodexThread[] = [];
+  if (cwd !== target.cwd) throw new Error('Codex history folder changed');
+  const source = await checkedThread(await call('thread/read', { threadId: id, includeTurns: false }), target, cwd, id);
+  if (!usable(source, true)) throw new Error('Codex thread is not persisted');
+  // On Windows thread/list truncates fractional seconds but thread/read can round up.
+  // Allow that discrepancy only with matching recency, then pin the exact read timestamp.
+  if (!sameUpdatedAt(source, updatedAt) && !(sameUpdatedAt(source, updatedAt + 1000)
+    && source.recencyAt === updatedAt / 1000)) throw new Error('Codex history changed since listing');
+  const last = await call('thread/turns/list', { threadId: id, sortDirection: 'desc', itemsView: 'notLoaded', limit: 1 });
+  if (!Array.isArray(last.data) || !last.data.length || !terminal(record(last.data[0]).status)) {
+    throw new Error('Codex thread has no recorded turns or is active');
+  }
+  const current = await checkedThread(await call('thread/read', { threadId: id, includeTurns: false }), target, cwd, id);
+  if (current.updatedAt !== source.updatedAt || !usable(current, true)) throw new Error('Codex history changed since listing');
+  return (source.updatedAt as number) * 1000;
+}
+
+export async function listCodexThreads(call: CodexCall, target: NativeTarget): Promise<CodexThread[]> {
+  return (await listCodexHistory(call, target, false, 50)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+}
+
+/** A bounded recent-first metadata scan supports client-side search without reading transcripts. */
+export async function listCodexHistory(call: CodexCall, target: NativeTarget, allFolders = false, limit = 500): Promise<NativeHistoryItem[]> {
+  const cwd = await folder(target, target.cwd);
+  const result: NativeHistoryItem[] = [];
   const seen = new Set<string>();
   let scannedPages = 0;
   // Filter locally as well: server equality filters miss symlink aliases such as macOS /tmp.
   for await (const page of pages(call, 'thread/list', { archived: false, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [] }, budget())) {
     for (const thread of page) {
       if (!usable(thread, true) || seen.has(thread.id as string) || typeof thread.updatedAt !== 'number' || !Number.isFinite(thread.updatedAt)) continue;
-      try { if (await folder(target, thread.cwd) !== cwd) continue; } catch { continue; }
+      let originalFolder: string;
+      try {
+        originalFolder = await folder(target, thread.cwd);
+        if (!allFolders && originalFolder !== cwd) continue;
+      } catch { continue; }
       seen.add(thread.id as string);
       if (record(thread.status).type === 'idle') {
         try {
@@ -218,8 +252,10 @@ export async function listCodexThreads(call: CodexCall, target: NativeTarget): P
           if (!Array.isArray(last.data) || !last.data.length || !terminal(record(last.data[0]).status)) continue;
         } catch { continue; }
       }
-      result.push({ id: thread.id as string, title: text(thread.name) ? thread.name : text(thread.preview) ? thread.preview : 'Untitled thread', updatedAt: thread.updatedAt * 1000 });
-      if (result.length === 50) return result;
+      const updatedAt = thread.updatedAt * 1000;
+      if (!Number.isFinite(updatedAt)) continue;
+      result.push({ id: thread.id as string, title: (text(thread.name) && thread.name.trim()) || (text(thread.preview) && thread.preview.trim()) || 'Untitled thread', cwd: originalFolder, updatedAt });
+      if (result.length === limit) return result;
     }
     if (++scannedPages === 10) return result;
   }

@@ -1,6 +1,6 @@
 /** Codex app-server stdio; native actions verified against the installed 0.166.0 v2 protocol. */
 import { randomUUID } from 'node:crypto';
-import { sameNativeTarget, type NativeStart, type NativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
+import { sameNativeTarget, type NativeStart, type NativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult, type NativeHistoryItem } from '../shared/native-agent';
 import { blocksCodexTurn, reduceCodexEvent, type CodexAnswer, type CodexEvent, type CodexModel, type CodexProjection, type CodexSnapshot, type CodexStartOptions, type CodexThread } from '../shared/codex-native-state';
 import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
 import { forceNative, parseNativeLinuxRoot, spawnNative, type NativeInvocation } from './native-launch';
@@ -8,7 +8,7 @@ import { resolveNativeTarget } from './native-target';
 import { bindCodexSurface, codexInvocation } from './codex-native-launch';
 import { CodexItems } from './codex-native-items';
 import { codexRequest } from './codex-native-requests';
-import { isCodexThreadId, listCodexModels, listCodexThreads, openCodexThread, openCodexBranch, readCodexBranch, type CodexCall } from './codex-native-threads';
+import { isCodexThreadId, listCodexModels, listCodexThreads, listCodexHistory, checkCodexRecent, codexThreadFolder, openCodexThread, openCodexBranch, readCodexBranch, type CodexCall } from './codex-native-threads';
 import type { CodexBranchPlan } from './codex-native-branch';
 import { codexCompact, listCodexSkills } from './codex-native-commands';
 import { nativeModelKey } from '../shared/native-model-preferences';
@@ -29,6 +29,7 @@ interface Runtime extends NativeRuntime<CodexSnapshot, CodexEvent> {
   sending?: boolean; switching?: boolean; interrupting?: string; declared?: string; reportedAt?: number;
   models?: CodexModel[]; threads?: CodexThread[]; selection?: { model: string; effort?: string };
   heldThreads: Set<string>; launchGuard?: () => void;
+  recent?: { items: NativeHistoryItem[]; target: NativeTarget };
 }
 interface Deps extends NativeHostDeps<CodexEvent> { invocation(target: NativeTarget): Promise<NativeInvocation> }
 export const codexProcessDeps = {
@@ -80,6 +81,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     return key;
   }
   private reserve(r: Runtime, target: NativeTarget, thread: string): string {
+    if (this.deps.terminalSessionActive?.(target, thread)) throw new Error('Codex thread is active in a terminal');
     const key = this.writerKey(r, target, thread);
     if (!key) throw new Error('Codex thread already has a writer');
     return key;
@@ -88,25 +90,34 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     return this.startWith(id, owner, input, authorize, options, { fork });
   }
   private startWith(id: string, owner: NativeOwner, input: NativeStart, authorize: () => Promise<void>, options: CodexStartOptions,
-    { fork, branch, selection }: { fork?: string; branch?: { plan: CodexBranchPlan; check: () => void }; selection?: Runtime['selection'] }): Promise<CodexSnapshot> {
+    { fork, branch, selection, history }: { fork?: string; branch?: { plan: CodexBranchPlan; check: () => void }; selection?: Runtime['selection'];
+      history?: { check: () => void; choice: NativeHistoryItem; reservation?: Runtime } }): Promise<CodexSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionId') && !isCodexThreadId(options.sessionId)) return Promise.reject(new Error('Invalid Native Codex start options'));
     const session = options.sessionId;
     const r: Runtime = {
       controller: new AbortController(), owner, closed: false, diagnostics: '', writes: Promise.resolve(), writeTimers: new Set(), batch: [],
       snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, phase: 'starting', projection: empty() },
-      pending: new Map(), incoming: new Map(), children: new Map(), heldThreads: new Set(), launchGuard: branch?.check, selection,
+      pending: new Map(), incoming: new Map(), children: new Map(), heldThreads: new Set(), launchGuard: branch?.check ?? history?.check, selection,
       call: (method, params) => this.call(r, method, params), items: new CodexItems(event => this.emit(r, event)),
     };
     return this.launch(r, input, authorize, !!options.restart, () => {
       if (session) {
         if (input?.host === 'context') throw new Error('Resume requires a captured Codex target');
         this.validateTarget(input);
+        history?.check();
+        if (history?.reservation) {
+          if (history.reservation.switchingTo !== this.reserve(history.reservation, input, session)) throw new Error('Stale Codex reservation');
+          history.reservation.switchingTo = undefined;
+        }
         r.sessionKey = this.reserve(r, input, session);
       }
-    }, target => {
+    }, async target => {
       this.emit(r, { type: 'runtime_target', target });
-      return this.deps.invocation(target);
+      const invocation = await this.deps.invocation(target);
+      if (history && await codexThreadFolder(target, target.cwd) !== target.cwd) throw new Error('Codex history folder changed');
+      history?.check();
+      return invocation;
     }, async () => {
       await r.call('initialize', { clientInfo: { name: 'wmux', title: 'wmux', version: '1.0.0' },
         capabilities: { experimentalApi: true, requiredHumanApproval: true, requestAttestation: false } });
@@ -114,7 +125,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       await this.send(r, { method: 'initialized' }, () => { r.launchGuard?.(); return r.snapshot.phase === 'starting'; });
       const target = r.target!;
       const thread = branch ? await openCodexBranch(r.call, target, branch.plan)
-        : await openCodexThread(r.call, target, fork ? 'fork' : session ? 'resume' : 'new', fork ?? session);
+        : await openCodexThread(r.call, target, fork ? 'fork' : session ? 'resume' : 'new', fork ?? session, history?.choice);
       this.checkStarting(r); r.launchGuard?.();
       r.sessionKey = this.reserve(r, target, thread.threadId);
       if (!branch && !fork && !session) await this.defaultSelection(r, thread.settings);
@@ -424,7 +435,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       // A batch never mixes the old generation's transcript with its replacement.
       clearTimeout(r.timer); r.timer = undefined; r.batch = [];
       r.snapshot = { ...r.snapshot, generation: randomUUID(), seq: 0, projection: empty() };
-      r.completed = undefined; r.threads = undefined; r.selection = selection;
+      r.completed = undefined; r.threads = undefined; r.recent = undefined; r.selection = selection;
       this.emit(r, { type: 'state', patch: { ...opened.settings, ...r.selection, threadId: opened.threadId } });
       r.items.history(opened.turns);
       this.emit(r, { type: 'session_metadata', sessionId: opened.persisted ? opened.threadId : null });
@@ -473,6 +484,106 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     r.selection = { model, effort: effort ?? selected.defaultEffort };
     this.emit(r, { type: 'state', patch: r.selection });
     this.deps.recordModel?.(nativeModelKey('codex', selected.id), chosenEffort);
+  }
+  private unused(r: Runtime): void {
+    this.idle(r);
+    if (r.snapshot.sessionId || r.snapshot.projection.entries.length || r.snapshot.projection.subagents.length) throw new Error('Codex history requires an unused empty tab');
+  }
+  async recent(id: string, owner: NativeOwner, context: NativeContext, allFolders: boolean): Promise<NativeHistoryItem[]> {
+    const r = this.actionRuntime(id, owner, context), target = structuredClone(r.target!);
+    this.unused(r);
+    if (typeof allFolders !== 'boolean') throw new Error('Invalid Codex history scope');
+    const listing = r.recent = { items: [] as NativeHistoryItem[], target };
+    const deadline = Date.now() + Math.min(this.deps.requestMs ?? 30000, 10000);
+    const check = () => {
+      this.checkContext(r, owner, context, target); this.unused(r);
+      if (r.switching || r.recent !== listing) throw new Error('Stale Codex history');
+    };
+    const recent = await listCodexHistory(async (method, params) => {
+      check();
+      const remaining = deadline - Date.now();
+      try {
+        if (remaining <= 0) throw new Error('Codex history deadline');
+        const result = await this.call(r, method, params, remaining, check);
+        check(); return result;
+      } catch (error) {
+        check();
+        // A slow continuation must not discard the earlier, fully checked pages.
+        if (method === 'thread/list' && params.cursor && Date.now() >= deadline) return { data: [], nextCursor: null };
+        throw error;
+      }
+    }, target, allFolders);
+    check();
+    const cwd = await codexThreadFolder(target, target.cwd);
+    check();
+    const items = new Map(recent.filter(item => item.id !== context.conversation && this.writerKey(r, target, item.id)
+      && !this.deps.terminalSessionActive?.(target, item.id)).map(item => [item.id, item]));
+    for (const other of this.records.values()) {
+      const original = other.target, session = other.snapshot.sessionId;
+      if (other === r || !original || !session || !this.currentLive(other) || other.switching
+        || other.owner.windowId !== owner.windowId || other.owner.webContentsId !== owner.webContentsId
+        || !sameNativeTarget({ ...target, cwd: original.cwd }, original)) continue;
+      let originalFolder: string;
+      try { originalFolder = await codexThreadFolder(original, original.cwd); } catch { continue; }
+      check();
+      if (!allFolders && originalFolder !== cwd) continue;
+      const listed = recent.find(item => item.id === session);
+      const first = other.snapshot.projection.entries.find(entry => entry.message.role === 'user' && typeof entry.message.content === 'string');
+      items.set(session, { id: session, title: listed?.title ?? ((typeof first?.message.content === 'string' && first.message.content.trim().slice(0, 200)) || 'Open conversation'),
+        cwd: originalFolder, updatedAt: listed?.updatedAt ?? other.reportedAt ?? 0, openSurfaceId: other.snapshot.surfaceId });
+    }
+    check();
+    listing.items = [...items.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 500);
+    return structuredClone(listing.items);
+  }
+  async resumeRecent(id: string, owner: NativeOwner, context: NativeContext, session: string, authorize: () => Promise<void>, destination = id): Promise<void> {
+    const r = this.actionRuntime(id, owner, context), listing = r.recent, original = structuredClone(r.target!);
+    this.unused(r);
+    const choice = listing?.items.find(item => item.id === session);
+    if (!isCodexThreadId(session) || !choice || choice.openSurfaceId || !listing || !sameNativeTarget(listing.target, original)
+      || typeof destination !== 'string' || !destination) throw new Error('Invalid Codex history selection');
+    const target: NativeTarget = { ...original, cwd: choice.cwd };
+    this.validateTarget(target);
+    const available = () => {
+      if (this.deps.terminalSessionActive?.(target, session)) throw new Error('Codex thread is active in a terminal');
+    };
+    const check = () => {
+      this.checkContext(r, owner, context, original); this.unused(r); available();
+      if (r.recent !== listing) throw new Error('Stale Codex history');
+      if (destination !== id && this.attachIfPresent(destination, owner)) throw new Error('Codex history destination already exists');
+    };
+    check();
+    r.switchingTo = this.reserve(r, target, session);
+    r.switching = true;
+    try {
+      await launchDeadline(authorize(), this.deps.requestMs ?? 30000); check();
+      if (await codexThreadFolder(target, choice.cwd) !== choice.cwd) throw new Error('Codex history folder changed');
+      check();
+      const updatedAt = await checkCodexRecent(async (method, params) => {
+        check(); const result = await this.call(r, method, params, undefined, check); check(); return result;
+      }, target, session, choice.updatedAt);
+      check(); this.reserve(r, target, session);
+      const verified = { ...choice, updatedAt };
+      if (destination !== id) {
+        // Transfer the reservation synchronously into the new lifetime before its first await.
+        const sourceCheck = () => {
+          this.checkContext(r, owner, context, original); this.unused(r); available();
+          if (r.recent !== listing) throw new Error('Stale Codex history');
+        };
+        await this.startWith(destination, owner, target, async () => { sourceCheck(); await authorize(); sourceCheck(); }, { sessionId: session },
+          { history: { check: sourceCheck, choice: verified, reservation: r } });
+        try { sourceCheck(); } catch (error) { await this.stop(destination, owner).catch(() => {}); throw error; }
+      } else {
+        // Windows app-server helpers can hold inherited pipes for several seconds after exit.
+        // Wait for close before reusing this surface; ordinary shutdown keeps its shorter budget.
+        await this.stop(id, owner, false, original.host === 'windows' ? 10000 : undefined);
+        if (r.destructive || this.records.get(id) !== r || this.quitting || !sameNativeTarget(r.target, original)
+          || r.snapshot.generation !== context.generation || r.recent !== listing) throw new Error('Stale Codex history');
+        available(); this.reserve(r, target, session);
+        await this.startWith(id, owner, target, async () => { available(); await authorize(); available(); }, { restart: true, sessionId: session },
+          { history: { check: available, choice: verified } });
+      }
+    } finally { r.switchingTo = undefined; r.switching = false; }
   }
   async threads(id: string, owner: NativeOwner, generation: string): Promise<CodexThread[]> {
     const r = this.live(id, owner, generation);

@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PiJsonl, PiNativeHost, type PiNativeHostDeps } from '../../src/main/pi-native-host';
 import { nativeModelKey, type NativeModelPreferences } from '../../src/shared/native-model-preferences';
 import { piSessionsDir } from '../../src/main/pi-resume';
+import { listPiHistory, validatePiHistory } from '../../src/main/pi-native-history';
+vi.mock('../../src/main/pi-native-history', () => ({ listPiHistory: vi.fn(), validatePiHistory: vi.fn() }));
 import { planQuit } from '../../src/main/quit-sequence';
 import { applyPiNativeBatch, emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeBatch } from '../../src/shared/pi-native-state';
 
@@ -19,7 +21,7 @@ vi.mock('../../src/main/pi-context', async importOriginal => ({
 const owner = { windowId: 'win-1', webContentsId: 1 };
 const target = { host: 'windows' as const, cwd: 'C:\\work' };
 const deferred = () => { let resolve!: () => void; const promise = new Promise<void>(r => { resolve = r; }); return { promise, resolve }; };
-function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel' | 'notify'> = {}) {
+function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences: Pick<PiNativeHostDeps, 'modelPreferences' | 'recordModel' | 'notify' | 'terminalSessionActive'> = {}) {
   const child = new EventEmitter() as ChildProcessWithoutNullStreams;
   Object.assign(child, { pid: 123, exitCode: null, signalCode: null, stdout: new PassThrough(), stderr: new PassThrough() });
   const sent: PiRecord[] = [];
@@ -55,6 +57,72 @@ function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences:
   return { rpcData, sessionExists, host, child, sent, record, close, report, notify, publish, spawn, invocation, force, ledger, onRequest: (handler: (request: PiRecord) => void) => { onRequest = handler; }, manual: () => { auto = false; }, manualDetails: () => { autoDetails = false; }, automatic: () => { auto = true; }, holdNextResponse: () => { heldType = 'extension_ui_response'; }, holdNextWrite: (type: string) => { heldType = type; }, held: held.promise, releaseWrite: (error?: Error) => releaseWrite(error) };
 }
 afterEach(() => vi.useRealTimers());
+
+describe('Native Pi recent conversations', () => {
+  const item = { id: 'C:\\Users\\test\\.pi\\agent\\sessions\\--C--other--\\saved.jsonl', sessionId: 'original', title: 'Saved', cwd: 'C:\\other', updatedAt: 123 };
+  const idle = { sessionId: 'new', isStreaming: false, isCompacting: false, pendingMessageCount: 0, messageCount: 0 };
+  const authorize = async () => {};
+  async function emptyTab() {
+    const terminalSessionActive = vi.fn(() => false);
+    const f = fixture(undefined, { terminalSessionActive });
+    f.rpcData.set('get_state', idle);
+    const { generation } = await f.host.start('s', owner, target, authorize);
+    const context = { generation, conversation: generation };
+    vi.mocked(listPiHistory).mockResolvedValue([item]);
+    vi.mocked(validatePiHistory).mockReset().mockResolvedValue(undefined);
+    const load = () => f.host.recent('s', owner, context, true);
+    const resume = (destination = 's') => f.host.resumeRecent('s', owner, context, item.id, authorize, destination);
+    return { ...f, terminalSessionActive, context, load, resume };
+  }
+  it.each(['s', 'sibling'])('opens only the listed session and folder in %s without sending a message', async destination => {
+    const f = await emptyTab(), next = fixture();
+    await expect(f.resume()).rejects.toThrow(/selection/);
+    expect(await f.load()).toMatchObject([{ id: item.id, cwd: item.cwd }]);
+    next.rpcData.set('get_state', { sessionId: item.sessionId, sessionFile: item.id });
+    next.rpcData.set('get_messages', { messages: [{ role: 'user', content: 'first prompt' }] });
+    f.spawn.mockReturnValue(next.child);
+    await f.resume(destination);
+    expect(f.invocation).toHaveBeenLastCalledWith({ host: 'windows', cwd: item.cwd }, item.id);
+    expect(f.host.attach(destination, owner)).toMatchObject({ phase: 'live', sessionFile: item.id, target: { cwd: item.cwd } });
+    expect(next.sent.some(request => request.type === 'prompt')).toBe(false);
+    expect(f.sent.some(request => request.type === 'abort')).toBe(destination === 's');
+    await expect(f.host.recent(destination, owner, f.context, false)).rejects.toThrow();
+    if (destination !== 's') {
+      expect(await f.load()).toMatchObject([{ openSurfaceId: destination }]);
+      await expect(f.resume()).rejects.toThrow(/selection/);
+    }
+    await f.host.stopAll();
+  });
+  it('keeps the original runtime on stale files, terminal writers and unseen user activity', async () => {
+    const f = await emptyTab(); await f.load();
+    vi.mocked(validatePiHistory).mockRejectedValueOnce(Error('file changed'));
+    await expect(f.resume()).rejects.toThrow(/changed/);
+    f.terminalSessionActive.mockReturnValue(true);
+    await expect(f.resume()).rejects.toThrow(/terminal/);
+    expect(await f.load()).toEqual([]);
+    f.terminalSessionActive.mockReturnValue(false); await f.load();
+    f.rpcData.set('get_state', { ...idle, messageCount: 1 });
+    await expect(f.resume()).rejects.toThrow(/changed/);
+    expect(f.host.attach('s', owner).generation).toBe(f.context.generation);
+    expect(f.sent.some(request => request.type === 'abort')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('reserves the writer before authorization and cancels a sibling launch when the source closes', async () => {
+    const f = await emptyTab(), gate = deferred(); await f.load();
+    const pending = f.host.resumeRecent('s', owner, f.context, item.id, () => gate.promise, 'sibling');
+    await expect(f.host.start('other', owner, target, authorize, { sessionFile: item.id })).rejects.toThrow(/writer/);
+    await f.host.stop('s', owner); gate.resolve();
+    await expect(pending).rejects.toThrow(); expect(f.spawn).toHaveBeenCalledTimes(1);
+    await f.host.stopAll();
+  });
+  it('rejects a replaced session at the same path before requesting its messages', async () => {
+    const f = await emptyTab(), next = fixture(); await f.load();
+    next.rpcData.set('get_state', { sessionId: 'wrong', sessionFile: item.id }); f.spawn.mockReturnValue(next.child);
+    await expect(f.resume()).rejects.toThrow(/identity/);
+    expect(next.sent.some(request => request.type === 'get_messages')).toBe(false);
+    await f.host.stopAll();
+  });
+});
 
 describe('native Pi JSONL and projection', () => {
   it('prioritizes an exact stop over a slow inspection only after Pi has re-armed', async () => {

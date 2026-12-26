@@ -8,6 +8,8 @@ import NativeComposer, { promptText } from './NativeComposer';
 import { NativeSteers, nativeContext, slashName } from './native-steers';
 import NativeSteerList from './NativeSteerList';
 import NativeModelPicker from './NativeModelPicker';
+import { NativeHistory } from './NativeHistory';
+import { resumeNative } from './resume-native';
 import { branchNative, restoreBranchDraft } from './native-branch';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
@@ -193,7 +195,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
 });
 
 export type PiPaneProps = { surface: SurfaceRef; visible?: boolean; bridge?: PiNativeBridge };
-type PaneProps = { surface: SurfaceRef; visible?: boolean; onForkPane?: (pane: PaneId) => void };
+type PaneProps = { surface: SurfaceRef; visible?: boolean; focused?: boolean; onForkPane?: (pane: PaneId) => void };
 type ContentProps = PaneProps & ({ provider: 'pi'; bridge: PiNativeBridge } | { provider: 'codex'; bridge: CodexBridge });
 class PaneErrorBoundary extends Component<{ children: ReactNode; t: Translator; provider: NativeAgent }, { failed: boolean }> {
   state = { failed: false };
@@ -345,7 +347,7 @@ function NativeContent(props: ContentProps) {
   }, [props.bridge, provider, id, presentation.startRevision]);
   const position = () => {
     const el = log.current;
-    if (!el || !visible || presentation.subagents?.selected || !el.clientHeight) return;
+    if (!el || !visible || presentation.subagents?.selected || !el.clientHeight || el.hasAttribute('data-history')) return;
     if (presentation.follow) { el.scrollTop = el.scrollHeight; return; }
     const anchor = presentation.anchor && Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(row => row.dataset.entry === presentation.anchor?.id);
     el.scrollTop = anchor && presentation.anchor
@@ -557,6 +559,19 @@ function NativeContent(props: ContentProps) {
   };
   const failure = (presentation.startError || piSnapshot?.error)?.replace(/^(?:Error: )?(?:Error invoking remote method '(?:pi|codex)-native:start': )?(?:Error: )?/, '');
   const savedSession = provider === 'pi' ? surface.piSessionFile : surface.codexSessionId;
+  const showHistory = visible && !childSelected && branchReady && !presentation.startPending && !failure && !savedSession
+    && !piSnapshot?.sessionFile && !codexSnapshot?.sessionId && !snapshot.projection.entries.length
+    && !observedSubagents.some(child => child.status === 'accepted' || child.status === 'active');
+  const loadHistory = useCallback((allFolders: boolean) => {
+    const current = latestSnapshot.current;
+    if (!current || current.phase !== 'live') return Promise.resolve([]);
+    return props.bridge.recent(id, nativeContext(current), allFolders);
+  }, [props.bridge, id]);
+  useLayoutEffect(() => {
+    if (!props.focused || !visible || childSelected || presentation.branching || requests) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('[data-hidden-layer]')) editor.current?.focus({ preventScroll: true });
+  }, [props.focused, visible, childSelected, presentation.branching, requests, snapshot?.phase]);
   const start = (mode: 'new' | 'retry') => props.provider === 'pi'
     ? startNativePi(id, mode, undefined, props.bridge)
     : startNativeCodex(id, mode, undefined, props.bridge);
@@ -573,8 +588,8 @@ function NativeContent(props: ContentProps) {
   }}>
     {presentation.branching && <div role="status" className="pi-native__notice">{t('native.branchBusy')}</div>}
     {!childSelected && !presentation.branching && !snapshot && !savedSession && !presentation.startError && <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(provider === 'pi' ? 'pi.start' : 'codex.start')}</button>}
-    {!childSelected && (presentation.startError || snapshot?.phase === 'failed' || snapshot?.phase === 'stopped' || !snapshot && savedSession) && <div className="pi-native__notice">
-      <button disabled={presentation.startPending} onClick={() => void start('retry')}>{t(provider === 'pi' ? 'pi.retry' : 'codex.retry')}</button>
+    {!childSelected && !presentation.branching && (presentation.startError || snapshot?.phase === 'failed' || snapshot?.phase === 'stopped' || !snapshot && savedSession) && <div className="pi-native__notice">
+      {(savedSession || presentation.startMode !== 'history') && <button disabled={presentation.startPending} onClick={() => void start('retry')}>{t(provider === 'pi' ? 'pi.retry' : 'codex.retry')}</button>}
       <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(provider === 'pi' ? 'pi.startNew' : 'codex.startNew')}</button>
     </div>}
     {[failure, notice, presentation.promptNotice].map((notice, index) => {
@@ -583,9 +598,9 @@ function NativeContent(props: ContentProps) {
       return <div key={index} role="status" className="pi-native__notice">{childSelected ? t('pi.parentNotice').replace('{notice}', () => text) : text}</div>;
     })}
     {childSelected && subagents && <PiSubagentDetails surface={id} bridge={bridge} generation={piSnapshot?.phase === 'live' ? piSnapshot.generation : undefined} state={subagents} visible={visible} agent={selectedChild} />}
-    <div hidden={childSelected} className="pi-native__log" ref={log} tabIndex={0} role="log" aria-label={t('pi.conversation')} onScroll={() => {
+    <div hidden={childSelected} className="pi-native__log" ref={log} data-history={showHistory || undefined} tabIndex={0} role={showHistory ? undefined : 'log'} aria-label={t('pi.conversation')} onScroll={() => {
       const el = log.current;
-      if (!el || !visible || childSelected || !el.clientHeight) return;
+      if (!el || !visible || childSelected || showHistory || !el.clientHeight) return;
       presentation.top = el.scrollTop;
       presentation.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
       if (!presentation.follow) {
@@ -594,12 +609,19 @@ function NativeContent(props: ContentProps) {
         if (row) presentation.anchor = { id: row.dataset.entry!, offset: row.getBoundingClientRect().top - top };
       }
       setFollowing(presentation.follow);
-    }}><div ref={content}>{snapshot?.projection.entries.map(entry => <Entry key={entry.id} entry={entry} surfaceId={id} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />)}</div></div>
+    }}><div ref={content}>
+      {showHistory && <NativeHistory key={`${snapshot.generation}:${conversation}`} load={loadHistory} pending={selectionPending}
+        onSelect={item => {
+          if (snapshot !== latestSnapshot.current || !isCurrentPiPresentation(id, presentation)) return;
+          void resumeNative(provider, props.bridge, id, nativeContext(snapshot), item, props.onForkPane)
+            .catch(() => setNotice(t('native.history.unavailable')));
+        }} />}
+      {snapshot?.projection.entries.map(entry => <Entry key={entry.id} entry={entry} surfaceId={id} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />)}</div></div>
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
       {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} />}
       {!!projection?.notifications?.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(projection.notifications.length))}</summary>{projection.notifications.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {questionNotificationText(n.message, n.kind, t)}</div>)}</details>}
     </div>
-    {!childSelected && !following && <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>}
+    {!childSelected && !showHistory && !following && <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>}
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>

@@ -24,6 +24,7 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   listeners = new Set(); seq = 0;
   bridge = {
+    recent: vi.fn(async () => []), resumeRecent: vi.fn(),
     steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => initial()), attach: vi.fn(async () => initial()), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
@@ -33,6 +34,7 @@ beforeEach(() => {
   };
   const piSnapshot: PiNativeSnapshot = { surfaceId: 'surf-shared-pi', generation: 'pi-generation', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries: [{ id: 'pi-answer', complete: true, message: { role: 'assistant', content: 'Pi uses **shared** rows' } }] } };
   pi = {
+    recent: vi.fn(async () => []), resumeRecent: vi.fn(),
     steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => piSnapshot), attach: vi.fn(async () => piSnapshot), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => 'started' as const), answerQuestions: vi.fn(async () => 'started' as const), abort: vi.fn(async () => {}), dialog: vi.fn(async () => {}),
@@ -79,6 +81,78 @@ describe('shared native conversation pane', () => {
     expect(bridge.start).not.toHaveBeenCalled(); expect(pi.start).not.toHaveBeenCalled();
     await act(async () => root.render(null));
     expect(bridge.stop).not.toHaveBeenCalled(); expect(pi.stop).not.toHaveBeenCalled();
+  });
+
+  describe('Resume conversation', () => {
+    const workspaceId = 'ws-test' as WorkspaceId, paneId = 'pane-test' as PaneId;
+    const row = { id: 'existing', title: 'Recent work', cwd: '/other', updatedAt: 30 };
+    const context = { generation: 'generation', conversation: 'thread', turnId: undefined };
+    const pick = () => act(async () => container.querySelector<HTMLButtonElement>('.native-history__item')!.click());
+    let before: ReturnType<typeof useStore.getState>;
+    beforeEach(() => {
+      before = useStore.getState();
+      useStore.setState({ workspaces: [{ id: workspaceId, title: 'Test', shell: 'pwsh', pinned: false, unreadCount: 0, shellState: 'idle',
+        splitTree: { type: 'leaf', paneId, activeSurfaceIndex: 0, surfaces: [surface] } }], activeWorkspaceId: workspaceId });
+      const empty = initial(); empty.projection.entries = [];
+      vi.mocked(bridge.attach).mockResolvedValue(empty);
+      vi.mocked(bridge.recent).mockResolvedValue([row]);
+      vi.mocked(bridge.resumeRecent).mockImplementation(async (_source, _context, sessionId, destination) => {
+        const resumed = { ...initial(), surfaceId: destination, generation: 'resumed', sessionId, target: { host: 'darwin' as const, cwd: row.cwd } };
+        vi.mocked(bridge.attach).mockImplementation(async surface => surface === destination ? resumed : empty);
+      });
+    });
+    afterEach(() => useStore.setState({ workspaces: before.workspaces, activeWorkspaceId: before.activeWorkspaceId }));
+    it('keeps the composer focused, skips hidden tabs, and pins the confirmed session in the same empty tab', async () => {
+      await mount(false); expect(bridge.recent).not.toHaveBeenCalled();
+      await act(async () => root.render(React.createElement(NativePane, { surface, visible: true, focused: true })));
+      expect(document.activeElement).toBe(editor());
+      expect(bridge.recent).toHaveBeenCalledExactlyOnceWith(id, context, false);
+      await pick();
+      expect(bridge.resumeRecent).toHaveBeenCalledExactlyOnceWith(id, context, row.id, id);
+      expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [{ id, codexTarget: { cwd: row.cwd }, codexSessionId: row.id }] });
+      expect(container.querySelector('.native-history')).toBeNull();
+      expect(bridge.prompt).not.toHaveBeenCalled(); expect(bridge.start).not.toHaveBeenCalled();
+    });
+    it.each(['text', 'attachment'])('leaves the %s draft in its original tab and opens a sibling', async kind => {
+      const p = piPresentation(id);
+      const file = new File(['image'], 'image.png', { type: 'image/png' });
+      if (kind === 'attachment') p.screenshots = [{ file, offset: 0 }]; else p.draft = 'keep this';
+      await mount(); await pick();
+      const tree = useStore.getState().workspaces[0].splitTree;
+      if (tree.type !== 'leaf') throw Error('Expected tabs');
+      expect(tree.surfaces).toHaveLength(2); expect(tree.activeSurfaceIndex).toBe(1);
+      const other = tree.surfaces[1];
+      expect(bridge.resumeRecent).toHaveBeenCalledExactlyOnceWith(id, context, row.id, other.id);
+      expect(other.codexSessionId).toBe(row.id); expect(tree.surfaces[0].codexSessionId).toBeUndefined();
+      if (kind === 'attachment') expect(p.screenshots?.[0].file).toBe(file); else expect(p.draft).toBe('keep this');
+      disposePiPresentation(other.id);
+    });
+    it('raises an already open tab without starting a second writer', async () => {
+      const other = useStore.getState().addSurface(workspaceId, paneId, 'codex', { background: true })!;
+      useStore.getState().updateSurface(workspaceId, paneId, other, { codexSessionId: row.id });
+      vi.mocked(bridge.recent).mockResolvedValue([{ ...row, openSurfaceId: other }]);
+      await mount(); await pick();
+      expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ activeSurfaceIndex: 1 });
+      expect(bridge.resumeRecent).not.toHaveBeenCalled();
+    });
+    it('does not offer a fresh launch disguised as Retry after a failed resume', async () => {
+      vi.mocked(bridge.resumeRecent).mockImplementation(async () => {
+        vi.mocked(bridge.attach).mockResolvedValue({ ...initial(), phase: 'failed' }); throw Error('Changed');
+      });
+      await mount(); await pick();
+      expect(container.textContent).toContain('Could not resume');
+      expect(container.textContent).not.toContain('Retry'); expect(bridge.start).not.toHaveBeenCalled();
+    });
+    it('uses only Pi history in an empty Pi tab and never lists a saved session', async () => {
+      const piSurface = { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const };
+      const empty = (await pi.attach(piSurface.id))!; empty.projection.entries = [];
+      vi.mocked(pi.recent).mockResolvedValue([row]);
+      const render = () => act(async () => root.render(React.createElement(NativePane, { surface: piSurface })));
+      vi.mocked(pi.attach).mockResolvedValue({ ...empty, sessionFile: 'saved.jsonl' });
+      await render(); expect(pi.recent).not.toHaveBeenCalled();
+      await act(async () => root.render(null)); vi.mocked(pi.attach).mockResolvedValue(empty); await render();
+      expect(pi.recent).toHaveBeenCalledOnce(); expect(bridge.recent).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps Codex transcript text literal instead of interpreting Pi answers or extension notifications', async () => {
