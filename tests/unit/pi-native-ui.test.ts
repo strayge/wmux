@@ -421,6 +421,28 @@ describe('native Pi surface', () => {
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'AAAA' })).toBe('data:image/png;base64,AAAA');
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'bad<script>' })).toBeUndefined();
   });
+  it('shows long replies in full while streaming and after completion but still folds tool output', async () => {
+    const initial = snapshot();
+    const content = 'Long answer. '.repeat(2500) + '**Conclusion**';
+    initial.projection.entries = [
+      { id: 'stream', complete: false, message: { role: 'assistant', content: [{ type: 'text', text: content }] } },
+      { id: 'reply', complete: true, message: { role: 'assistant', content } },
+      { id: 'tool', complete: true, message: { role: 'toolResult', toolName: 'read', content } },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    for (const id of ['stream', 'reply']) {
+      const entry = container.querySelector(`[data-entry="${id}"]`)!;
+      expect(entry.querySelector('strong')?.textContent).toBe('Conclusion');
+      expect(entry.querySelector('button[aria-expanded]')).toBeNull();
+    }
+    const tool = container.querySelector('[data-entry="tool"]')!;
+    expect(tool.textContent).not.toContain('Conclusion');
+    const expand = tool.querySelector('button')!;
+    expect(expand.textContent).toBe('Expand output');
+    act(() => expand.click());
+    expect(tool.textContent).toContain('Conclusion');
+  });
   it('highlights only complete prose, memoizes history and copies untouched Markdown', async () => {
     const raw = '```ts\r\n\tconst x = "hello";\r\n```';
     const initial = snapshot();

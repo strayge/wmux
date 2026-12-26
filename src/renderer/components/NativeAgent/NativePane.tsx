@@ -121,7 +121,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const displayedText = answerText ?? text;
   const content = Array.isArray(entry.message.content) ? entry.message.content.filter((block): block is NativeBlock => !!block && typeof block === 'object' && typeof block.type === 'string') : [];
   const toggle = (id: string, open: boolean) => { if (open) state.expanded.add(id); else state.expanded.delete(id); };
-  const large = displayedText.length > 2400;
+  const large = entry.message.role !== 'assistant' && displayedText.length > 2400;
   const expanded = state.expanded.has(entry.id);
   const outputExpanded = state.expanded.has(`${entry.id}:output`);
   const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
