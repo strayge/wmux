@@ -3,7 +3,13 @@
 # wmux
 
 wmux is a local macOS/Windows terminal multiplexer with visible embedded browsers.
-Guidance may be explicitly installed globally or launch-scoped. Check access:
+These instructions are for the interactive pane owner. Delegated workers: return
+questions and results to your parent. Never report the parent’s state. Don’t ask
+the user directly or open visible UI unless explicitly asked to do so.
+
+**Skip this check if the session already identifies itself as running inside
+wmux.** Do not run a command to reconfirm it. Otherwise, a globally installed
+copy of this guide is not evidence that wmux is running. Check once per session:
 
 ```bash
 wmux ping     # "pong" → wmux is here
@@ -27,7 +33,7 @@ Nothing here is a restriction on what you may otherwise do.
 PowerShell: `& "<cli-bin>/wmux.cmd" ping`, using that same absolute directory.
 WSL uses its injected CLI/runtime and transport; a host path is not a Linux executable.
 Do not start a bridge or copy credentials to make an SSH/remote session connect.
-Check once per session; ping needs no auth, browser/reporting commands do.
+Ping needs no auth; browser and reporting commands do.
 
 Setup stays quiet: no startup changes to agent files. Persistent changes need
 per-target, per-feature confirmation in Settings → Agents. Scoped Claude/Pi
@@ -35,8 +41,8 @@ launches need no home-file install; status, instructions and restore are indepen
 
 ## Browser
 
-Prefer `wmux browser` for browsing the user can watch. An explicit user tool
-choice takes precedence; use normal web tools when wmux is unavailable.
+Use `wmux browser` when the user needs to see or interact with the page. For
+invisible checks use your usual tools. Honor the user’s explicit tool choice.
 
 ```bash
 wmux browser list                                  # discover browser surfaces
@@ -83,42 +89,6 @@ wmux markdown get <id>                           # read the buffer
 
 Relative paths resolve against your cwd; text/markdown files must be at most 5 MB.
 
-## Asking the user something
-
-In Native Pi, ask with `wmux_ask`; posting is not an answer or approval. Do only
-independent work until later WMUX answers arrive. RPC owns waiting/session state;
-do not manually report agent state. Terminal reports use `WMUX_SURFACE_ID` (or an
-explicit `--surface <id>`); a successful ping alone supplies no reporting target.
-Automatic terminal status is display-only, not identity or a resumable session;
-session capture alone is not live activity.
-
-For terminal questions, declare actual answers: the sidebar shows **"Needs you"**
-and answer buttons without switching panes.
-
-```bash
-wmux report-agent --blocked "Run the migration against prod?" --choices '[
-  {"id":"yes","label":"Yes, run it","key":"1"},
-  {"id":"no","label":"No, stop","key":"2","isDefault":true}
-]'
-```
-
-Each choice needs an `id`, a human-readable `label`, and **exactly what to send**
-— either `key` (a key name: `enter`, `esc`, `1`, `y`, …) or `text` (sent
-literally). wmux never guesses: choices with neither are dropped; the reply
-reports how many were kept.
-
-To answer another pane from the CLI, inspect `wmux agent-state` first, then use
-`wmux answer-agent --surface <id> --prompt-id <promptId> --choice <choiceId>`.
-Copy the positive safe decimal integer `promptId` and choice from the same
-snapshot. If stale, inspect again before choosing; never fetch a new prompt ID
-just to retry an old answer.
-
-Answering does **not** clear blocked state; after acting on the answer, report:
-
-```bash
-wmux report-agent --unblocked
-```
-
 ## Locked panes
 
 The user can lock a pane two independent ways, and `wmux list-panes` and
@@ -150,5 +120,44 @@ update/heartbeat, `--done` to finish:
 wmux report-subagent planner-1 --name planner --detail "calling create_file"
 wmux report-subagent planner-1 --done
 ```
+
+## Manual reporting — terminal only
+
+Only the interactive pane owner reports a wait. Never duplicate a dialog that
+an integration reports automatically. If you’re unsure whether a tool reports
+its own dialog, leave it to the tool. Automatic terminal activity and session
+capture alone do not tell you whether a dialog is tracked.
+
+For an untracked prompt you manage yourself, or when you know there are no
+status hooks for the dialog, report the wait. Use `WMUX_SURFACE_ID` or an
+explicit `--surface <id>` for your own pane; a successful ping is not a target.
+For a tool-owned dialog, send only a reason:
+
+```bash
+wmux report-agent --blocked "Waiting for your selection"
+```
+
+Only add `--choices` for a prompt you control when you know the exact terminal
+input for each answer. For example, if it accepts single keys `1` and `2`:
+
+```bash
+wmux report-agent --blocked "Run the tests?" --choices '[
+  {"id":"yes","label":"Yes, run them","key":"1"},
+  {"id":"no","label":"No, skip them","key":"2"}
+]'
+```
+
+Each choice needs an `id`, a human-readable `label`, and **exactly what to send**
+— either `key` (a key name: `enter`, `esc`, `1`, `y`, …) or `text` (sent
+literally). Never guess from a label or the order of options.
+
+Clear only a wait you reported yourself. After acting on the answer or handling
+cancellation, run `wmux report-agent --unblocked`.
+
+To answer another pane from the CLI, inspect `wmux agent-state` first, then use
+`wmux answer-agent --surface <id> --prompt-id <promptId> --choice <choiceId>`.
+Copy the positive safe decimal integer `promptId` and choice from the same
+snapshot. If stale, inspect again before choosing; never fetch a new prompt ID
+just to retry an old answer.
 
 <!-- wmux:end -->

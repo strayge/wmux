@@ -10,6 +10,7 @@ import { integrationT } from './agent-integration-i18n';
 
 export interface IntegrationArtifact {
   path: string;
+  logicalPath?: string;
   owner?: string;
   kind?: 'block' | 'hooks';
   expected?: string;
@@ -18,7 +19,10 @@ export interface IntegrationArtifact {
   legacyOnly?: boolean;
 }
 const KEY = 'integrationOwnership';
-const receiptKey = (artifact: IntegrationArtifact) => `${artifact.owner ?? 'wsl'}:${artifact.path}`;
+// A redirected folder keeps its logical receipt slot, but a copy at a new destination isn't ours.
+const receiptKey = (artifact: IntegrationArtifact) => `${artifact.owner ?? 'wsl'}:${artifact.logicalPath ?? artifact.path}`;
+const receiptDigest = (artifact: IntegrationArtifact, payload: string) =>
+  digest(artifact.logicalPath ? JSON.stringify([artifact.path, payload]) : payload);
 function canonical(value: any): string {
   const sort = (item: any): any => {
     if (Array.isArray(item)) return item.map(sort);
@@ -106,7 +110,7 @@ export function inspectArtifacts(artifacts: IntegrationArtifact[], snapshot?: st
         return conflict('otherOwner');
       }
       if (receipt) {
-        if (receipt !== digest(payload)) return conflict('edited');
+        if (receipt !== receiptDigest(artifact, payload)) return conflict('edited');
         if (state === 'absent') state = 'installed';
       } else {
         const expected = expectedPayload(artifact);
@@ -132,7 +136,7 @@ export function verifyArtifactsInstalled(artifacts: IntegrationArtifact[]): void
 }
 function updateReceipt(receipts: Record<string, string>, artifact: IntegrationArtifact, payload: string | null): void {
   if (payload === null) delete receipts[receiptKey(artifact)];
-  else receipts[receiptKey(artifact)] = digest(payload);
+  else receipts[receiptKey(artifact)] = receiptDigest(artifact, payload);
 }
 function saveReceipts(receipts: Record<string, string>): void {
   if (!saveSetting(KEY, receipts)) throw new Error('Integration changed, but wmux could not save its ownership receipt');

@@ -1,4 +1,4 @@
-// wmux-plugin-version: 10
+// wmux-plugin-version: 11
 // Installed as a single file with an explicit consent snapshot. Native Pi loads
 // the unconfigured copy for instructions only and owns its own RPC lifecycle.
 // No-ops entirely outside wmux (WMUX !== '1').
@@ -530,11 +530,12 @@ export default function wmuxExtension(pi) {
   const instructions = reference ? [
     '# wmux',
     'This session is running inside wmux; no presence check is needed.',
+    'The rules below are for the interactive pane owner. Delegated workers: return questions and results to your parent. Never report the parent’s state. Don’t ask the user directly or open visible UI unless explicitly delegated.',
     '- Use `wmux browser` when the user needs to see or interact with the page. For invisible checks use your usual tools. Honor the user’s explicit tool choice.',
     '- Open documents for user review with `wmux markdown` instead of dumping them into the terminal.',
     '- Pi subagents are tracked automatically. Use `wmux report-subagent` and `--done` only for other background workers.',
-    `Before using wmux commands, read \`${reference}\` from its Browser section onward for syntax, examples, and limitations; ignore global-session presence checks.`,
-    '- Ask the user with `wmux_ask`; Native Pi owns waiting state through RPC. Do not manually report agent state.',
+    `Before using wmux commands, read only the sections from “Browser” through “Subagents and background tasks” in \`${reference}\`. Skip terminal reporting instructions.`,
+    '- Ask with `wmux_ask`. Posting is not an answer or approval. Do only independent work until WMUX answers arrive. RPC owns waiting state; do not manually report agent state.',
     'If wmux is unavailable, report the failure and use your normal tools.',
   ].join('\n') : installed?.instructions;
   const hooks = installed && (installed.hooks ?? true);

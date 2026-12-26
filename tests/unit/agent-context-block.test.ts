@@ -33,6 +33,7 @@ describe('global agent-context block (issue #152)', () => {
     const beforeBrowser = BLOCK.substring(0, BLOCK.indexOf('## Browser'));
     // `wmux ping` is answered before the pipe's auth gate and fails fast when
     // nothing is listening, which is what makes it usable as the gate here.
+    expect(beforeBrowser).toMatch(/Skip this check if the session already identifies itself as running inside\s+wmux/);
     expect(beforeBrowser).toContain('wmux ping');
   });
 
@@ -63,7 +64,19 @@ describe('global agent-context block (issue #152)', () => {
     // — it was "Do NOT use Playwright, Firecrawl, or WebSearch", which leaves an
     // agent that believes it with no reason to look for another way.
     expect(BLOCK).not.toMatch(/Do NOT use Playwright/);
-    expect(BLOCK).toMatch(/prefer the `wmux browser` commands|prefer/i);
+    expect(BLOCK).toMatch(/Use `wmux browser` when the user needs to see or interact with the page/);
+    expect(BLOCK).toMatch(/invisible checks use your usual tools/);
+  });
+
+  it('keeps terminal fallback instructions outside the shared Native Pi reading range', () => {
+    const headings = [...BLOCK.matchAll(/^## (.+)$/gm)].map(match => match[1]);
+    expect(headings).toEqual(['Browser', 'Markdown', 'Locked panes', 'Subagents and background tasks', 'Manual reporting — terminal only']);
+    const [shared, manual] = BLOCK.split('## Manual reporting — terminal only');
+    expect(shared).toContain('Delegated workers');
+    expect(shared).not.toContain('report-agent --');
+    expect(manual).toContain('leave it to the tool');
+    expect(manual).toContain('Clear only a wait you reported yourself');
+    expect(manual).toContain('--prompt-id <promptId>');
   });
 
   it('is one file AND one reader, so all three agents get the same fix', () => {

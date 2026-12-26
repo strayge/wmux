@@ -30,7 +30,7 @@ describe('wmux guidance as a Claude Code skill (issue #386)', () => {
     expect(skill).toContain(SKILL_OWNER_MARKER);
     expect(skill).not.toContain('<!-- wmux:start');
     expect(skill).not.toContain('<!-- wmux:end');
-    for (const section of ['## Browser', '## Markdown', '## Asking the user something', 'report-subagent']) {
+    for (const section of ['## Browser', '## Markdown', '## Manual reporting — terminal only', 'report-subagent']) {
       expect(skill).toContain(section);
     }
     expect(skill).toContain('C:\\wmux\\cli-bin/wmux" ping');
@@ -40,6 +40,8 @@ describe('wmux guidance as a Claude Code skill (issue #386)', () => {
     const stub = buildContextStub('C:\\wmux\\cli-bin', 'C:\\home\\.claude\\skills\\wmux\\SKILL.md');
     expect(stub.split('\n').length).toBeLessThan(25);
     expect(stub).toContain('wmux ping');
+    expect(stub).toContain('show a web page to the user');
+    expect(stub).toContain('Skip the check');
     expect(stub).toContain('"C:\\wmux\\cli-bin/wmux" ping');
     expect(stub).toMatch(/ignore this section/i);
     expect(stub).not.toMatch(/You are running inside wmux/);

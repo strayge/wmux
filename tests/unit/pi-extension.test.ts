@@ -143,7 +143,13 @@ describe('#231 pi extension: activation', () => {
     expect([...pi.handlers.keys()]).toEqual(['before_agent_start']);
     const event = { systemPrompt: 'base' };
     const result = await pi.handlers.get('before_agent_start')![0](event);
+    expect(result.systemPrompt).toContain('no presence check is needed');
+    expect(result.systemPrompt).not.toContain('wmux ping');
     expect(result.systemPrompt).toContain('wmux_ask');
+    expect(result.systemPrompt).toContain('Posting is not an answer or approval');
+    expect(result.systemPrompt).toContain('Delegated workers');
+    expect(result.systemPrompt).toContain('invisible checks');
+    expect(result.systemPrompt).toContain('“Browser” through “Subagents and background tasks”');
     expect(result.systemPrompt).not.toContain('report-agent --blocked');
   });
 
@@ -191,7 +197,7 @@ describe('#231 pi extension: activation', () => {
 
   it('has a distinct version marker from earlier extension sources', () => {
     const source = readFileSync(EXTENSION, 'utf8');
-    expect(pluginNeedsUpdate(source, '// wmux-plugin-version: 8\nold source')).toBe(true);
+    expect(pluginNeedsUpdate(source, '// wmux-plugin-version: 10\nold source')).toBe(true);
   });
 
   it('runs the CLI through WMUX_NODE, never the host binary (#187)', async () => {

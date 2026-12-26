@@ -43,8 +43,20 @@ function legacyGuide(payload: string, ...hashes: string[]): boolean {
   return hashes.includes(sha256(original));
 }
 const legacyInstructions = (payload: string) => payload.endsWith('\n')
-  ? legacyGuide(payload, 'f98fedf1da6c3a9cb558a9a38a392b57d4ce1a4c968626195ad41c299355215a', 'dd5f3c39e01a297cfa3f61c2cfb7bd2bfdd8641dd16671a31dcea16ebbdeec3a', 'cd74d7fa1683215444510e8dafdf745ec91c057b2d0a7d36c7266024d119c254')
-  : legacyGuide(payload, '958c6e87b0dfc5b5dec28486b353c90bbd4efd80d368cf328cbfd633cdd82116', '4ece4f1ae040bb280d470c785ed6a780d1d90df66e7b8f509b82dcdfc3b86b81', 'fc9ccf3fe69815707621f10f301e484b1e3dd7a82b56dea3037952538c38781d');
+  ? legacyGuide(payload, 'c223c924811f813eaca52cce62412fdb2e0bcff6aa20d81bce4fa2446afb7c4c',
+    'f98fedf1da6c3a9cb558a9a38a392b57d4ce1a4c968626195ad41c299355215a', 'dd5f3c39e01a297cfa3f61c2cfb7bd2bfdd8641dd16671a31dcea16ebbdeec3a', 'cd74d7fa1683215444510e8dafdf745ec91c057b2d0a7d36c7266024d119c254')
+  : legacyGuide(payload, '13f9ef94d15160274ab0c5e3c7a4a0b8c53e3250cfc0171c0821622c5e2d5a25',
+    '958c6e87b0dfc5b5dec28486b353c90bbd4efd80d368cf328cbfd633cdd82116', '4ece4f1ae040bb280d470c785ed6a780d1d90df66e7b8f509b82dcdfc3b86b81', 'fc9ccf3fe69815707621f10f301e484b1e3dd7a82b56dea3037952538c38781d');
+
+/** Pin only Pi's discovery directory. Invalid links stay on the normal refusal path. */
+function linkedPiExtensions(home: string): string | undefined {
+  const extensions = path.join(home, 'extensions');
+  try {
+    if (!fs.lstatSync(home).isDirectory() || !fs.lstatSync(extensions).isSymbolicLink()) return;
+    const target = fs.realpathSync(extensions);
+    if (directory(target)) return target;
+  } catch { /* Missing, broken or inaccessible; let artifact inspection report it. */ }
+}
 
 function providers(selected?: string): Provider[] {
   const home = os.homedir();
@@ -58,7 +70,13 @@ function providers(selected?: string): Provider[] {
   const rules = (file: string): IntegrationArtifact => ({ path: file, expected: block ? block.trimEnd() + '\n' : undefined, legacy: legacyInstructions });
   const hooks = (file: string, expected: unknown): IntegrationArtifact => ({ path: file, kind: 'hooks', expected: JSON.stringify(expected) });
   const pi = getPiAgentDir();
-  const piReference = path.join(path.dirname(getPiExtensionPath()), 'reference.md');
+  const linked = !selected || selected === 'pi' ? linkedPiExtensions(pi) : undefined;
+  const extensions = path.join(pi, 'extensions');
+  const piFile = (file: string): IntegrationArtifact => linked
+    ? { path: path.join(linked, path.relative(extensions, file)), root: linked, logicalPath: file }
+    : { path: file };
+  const piEntry = piFile(getPiExtensionPath());
+  const piReference = piFile(path.join(path.dirname(getPiExtensionPath()), 'reference.md'));
   const piSource = resource('pi-extension', 'wmux.js')?.replaceAll('\r\n', '\n').trimEnd();
   const piLegacy = (payload: string): boolean => {
     const match = /^([\s\S]*)\n\nwmuxExtension\.config = (\{[^\n]*\});\n?$/.exec(payload.replaceAll('\r\n', '\n'));
@@ -70,16 +88,19 @@ function providers(selected?: string): Provider[] {
       || hash === '95df022b932a41f77b924fdf3fa011ceac7578b1da9f2e72a6ad9aab26a5a5e5';
     try {
       const config = JSON.parse(match[2]);
-      if ((!knownSource && match[1] !== piSource) || typeof config.hooks !== 'boolean') return false;
-      const instructions = config.instructions === '' ? '' : piInstructionsForReference(piReference, knownSource ? 'legacy' : config.hooks);
+      const version = knownSource ? 'legacy' : hash === '7826af95470657657c88e2c2b5950807bc8be44d78f98836d1045174f587dc02'
+        ? 'v10' : match[1] === piSource ? 'current' : undefined;
+      if (!version || typeof config.hooks !== 'boolean') return false;
+      const instructions = config.instructions === '' ? '' : piInstructionsForReference(piReference.path, config.hooks, version);
       return match[2] === JSON.stringify({ instructions, hooks: config.hooks });
     } catch { return false; }
   };
-  const piEntry: IntegrationArtifact = { path: getPiExtensionPath(), legacy: piLegacy };
-  const piOldEntry: IntegrationArtifact = { path: path.join(pi, 'extensions/wmux.js'), legacy: piLegacy, legacyOnly: true };
+  piEntry.legacy = piLegacy;
+  const piOldEntry: IntegrationArtifact = { ...piFile(path.join(extensions, 'wmux.js')), legacy: piLegacy, legacyOnly: true };
   const reference: IntegrationArtifact = {
-    path: piReference, expected: block ? buildPiReference(block) : undefined,
-    legacy: text => legacyGuide(text, 'f39f09352eb9e8ccc34927d5de2fe41c7aadf3a9fdf5db343c3f79178babe951', '67cf310d9171cfa0542c6f42f37d1fe7190b65f76d7f787859f151a7ce6d0820', '5426dde5c36cc84e893dec773781292d6cb1682ac75636450e4b04bb9b6c47ee'),
+    ...piReference, expected: block ? buildPiReference(block) : undefined,
+    legacy: text => legacyGuide(text, '7f4d14f34fd9dc4c7e9efbc966b2d4aff775aa2025c90d162a206665eb58957f',
+      'f39f09352eb9e8ccc34927d5de2fe41c7aadf3a9fdf5db343c3f79178babe951', '67cf310d9171cfa0542c6f42f37d1fe7190b65f76d7f787859f151a7ce6d0820', '5426dde5c36cc84e893dec773781292d6cb1682ac75636450e4b04bb9b6c47ee'),
   };
   const agy = getAgyPluginDir();
   const qwenStub = path.join(getQwenHome(), QWEN_HOOK_STUB);
@@ -87,9 +108,11 @@ function providers(selected?: string): Provider[] {
     {
       id: 'claude', name: 'Claude Code', home: claudeHome,
       instructions: [
-        { ...context(getClaudeMdPath()), expected: buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath()).trim() },
+        { ...context(getClaudeMdPath()), expected: buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath()).trim(),
+          legacy: text => legacyInstructions(text) || text.replaceAll('\r\n', '\n') === buildContextStub(getCliBinDirForInstructions(), getClaudeSkillPath(), true).trim() },
         { path: getClaudeSkillPath(), expected: block ? buildSkillFile(block) : undefined,
-          legacy: text => legacyGuide(text, '3517a71ed7c78fcc68e65489742da053da560eb803c49862af2532ba9e52e1e3', '82800cd5988b9545bc41f71869187c660a3e6031084901364e71ed6189546bda', 'e07d9b2189c9150af6b148fe529a94e7927ae7c90fb583e20a0889ae4e2ae55f') },
+          legacy: text => legacyGuide(text, '5d092ba715dc5521cee5bb7b568567bcaaeeb92af662d87431654a5146ed96e7',
+            '3517a71ed7c78fcc68e65489742da053da560eb803c49862af2532ba9e52e1e3', '82800cd5988b9545bc41f71869187c660a3e6031084901364e71ed6189546bda', 'e07d9b2189c9150af6b148fe529a94e7927ae7c90fb583e20a0889ae4e2ae55f') },
       ],
       status: [hooks(path.join(claudeHome, 'settings.json'), applyWmuxHooks({}, getHookScriptPath()))],
       installInstructions: ensureClaudeContext, installStatus: ensureClaudeHooks,
@@ -164,7 +187,7 @@ function providers(selected?: string): Provider[] {
   }
   for (const provider of result) {
     for (const artifact of [...provider.instructions ?? [], ...provider.status ?? []]) {
-      artifact.root = provider.id === 'agy' ? path.join(home, '.gemini') : provider.home;
+      artifact.root ??= provider.id === 'agy' ? path.join(home, '.gemini') : provider.home;
       artifact.owner = provider.id;
     }
   }
@@ -172,8 +195,8 @@ function providers(selected?: string): Provider[] {
 }
 
 /** Only inspect the config suffix after the extension itself passed ownership checks. */
-function piFeatures(): { instructions: boolean; hooks: boolean } {
-  const raw = readIntegrationFile(getPiExtensionPath()) ?? readIntegrationFile(path.join(getPiAgentDir(), 'extensions/wmux.js'));
+function piFeatures([entry, legacy]: IntegrationArtifact[]): { instructions: boolean; hooks: boolean } {
+  const raw = artifactPayload(entry) ?? artifactPayload(legacy);
   const match = raw && /\nwmuxExtension\.config = (\{[^\n]*\});\r?\n?$/.exec(raw);
   if (!match) return { instructions: false, hooks: false };
   const config = JSON.parse(match[1]);
@@ -186,13 +209,14 @@ function inspect(provider: Provider, feature: IntegrationFeature): IntegrationEn
   const entry = inspectArtifacts(artifacts);
   if (entry.state === 'conflict') return entry;
   if (provider.id === 'pi' && (entry.state === 'installed' || entry.state === 'legacy')) {
-    const enabled = piFeatures()[feature === 'status' ? 'hooks' : 'instructions'];
+    const enabled = piFeatures(artifacts)[feature === 'status' ? 'hooks' : 'instructions'];
     const leftover = feature === 'instructions' && artifacts.slice(2).some(a => artifactPayload(a) !== null);
     if (!enabled && !leftover) {
       entry.state = 'absent';
       delete entry.detail;
     }
   }
+  if (artifacts[0].logicalPath) entry.detail = `${path.join(provider.home, 'extensions')} → ${artifacts[0].root}`;
   if (provider.id.startsWith('hermes:')) {
     const configPath = path.join(provider.home, 'config.yaml');
     entry.paths.push(configPath);
@@ -250,11 +274,11 @@ export async function changeIntegration(id: string, feature: IntegrationFeature,
   if (install !== (before.state === 'absent')) throw new Error('Review the existing integration before changing it.');
 
   if (id === 'pi') {
-    const flags = piFeatures();
+    const flags = piFeatures(artifacts);
     flags[feature === 'status' ? 'hooks' : 'instructions'] = install;
     if (flags.instructions || flags.hooks) {
       if (feature === 'instructions' && !install) removeArtifacts(artifacts.filter(a => a.kind === 'block'));
-      ensurePiExtension(flags, feature === 'status');
+      ensurePiExtension(flags, feature === 'status', artifacts[0].path);
       rememberArtifacts(artifacts);
     } else removeArtifacts(artifacts);
   } else if (install) {

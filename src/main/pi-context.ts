@@ -2,6 +2,7 @@
  * Pi's extension scopes instructions to wmux sessions without installing them in
  * personal context files. Compact rules load automatically; the detailed reference is
  * read on demand. Instructions and status reporting have independent consent.
+ * Pi 1.10.0 emits prompt start/end even for custom TUI dialogs such as ask_user.
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -103,26 +104,24 @@ function getPiExtensionSrcPath(): string {
 }
 
 /** A Markdown sibling is not auto-loaded as an extension, skill, or context file. */
-function getPiReferencePath(): string {
-  return path.join(path.dirname(getPiExtensionPath()), 'reference.md');
+function getPiReferencePath(entry = getPiExtensionPath()): string {
+  return path.join(path.dirname(entry), 'reference.md');
 }
 
 export function buildPiReference(block: string): string | undefined {
   const start = block.indexOf('## Browser');
   if (start < 0) return undefined;
   return `${REFERENCE_MARKER}\n\n# wmux command reference\n\n${block.slice(start)
-    .replace('`wmux ping` says wmux is absent', 'wmux is unavailable')
     .replace(/\s*<!-- wmux:end -->\s*$/, '\n')}`;
 }
 
 /** Reuse the shared command guide without its global-session presence checks. */
-function ensurePiReference(): string | null {
+function ensurePiReference(dest: string): string | null {
   try {
     const block = readRenderedInstructions();
     if (block === null) return null;
     const reference = buildPiReference(block);
     if (!reference) throw new Error('wmux command reference is missing');
-    const dest = getPiReferencePath();
     const existing = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf-8') : null;
     if (existing !== null && !existing.startsWith(REFERENCE_MARKER)) {
       throw new Error(`Leaving an unmanaged pi reference untouched: ${dest}`);
@@ -137,9 +136,8 @@ function ensurePiReference(): string | null {
 }
 
 /** Never remove a reference just because its filename matches. */
-function removePiReference(): void {
+function removePiReference(dest = getPiReferencePath()): void {
   try {
-    const dest = getPiReferencePath();
     if (fs.existsSync(dest) && fs.readFileSync(dest, 'utf-8').startsWith(REFERENCE_MARKER)) fs.unlinkSync(dest);
   } catch (err) {
     console.warn('[wmux] Failed to remove the pi reference:', err);
@@ -147,7 +145,7 @@ function removePiReference(): void {
 }
 
 /** Embed a consent snapshot so changes apply on Pi's next reload, without polling. */
-export function ensurePiExtension(features: PiExtensionFeatures, preserveReference = false): void {
+export function ensurePiExtension(features: PiExtensionFeatures, preserveReference = false, dest = getPiExtensionPath()): void {
   try {
     if (!fs.existsSync(getPiAgentDir())) return;
     const srcPath = getPiExtensionSrcPath();
@@ -156,21 +154,21 @@ export function ensurePiExtension(features: PiExtensionFeatures, preserveReferen
       return;
     }
     const src = fs.readFileSync(srcPath, 'utf-8');
-    const dest = getPiExtensionPath();
     // Pi prefers these entry points over index.js; do not migrate into a user's extension.
     if (['index.ts', 'package.json'].some(name => fs.existsSync(path.join(path.dirname(dest), name)))) {
       console.warn('[wmux] Leaving an existing pi extension directory untouched');
       return;
     }
-    const legacy = path.join(getPiAgentDir(), 'extensions', 'wmux.js');
+    const legacy = path.join(path.dirname(dest), '..', 'wmux.js');
     const target = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf-8') : null;
     const previous = fs.existsSync(legacy) ? fs.readFileSync(legacy, 'utf-8') : null;
     if ((target !== null && !isWmuxPluginFile(target)) || (previous !== null && !isWmuxPluginFile(previous))) {
       console.warn('[wmux] Leaving an unmanaged pi extension untouched');
       return;
     }
-    const reference = features.instructions ? (preserveReference ? getPiReferencePath() : ensurePiReference()) : null;
-    if (!features.instructions && !preserveReference) removePiReference();
+    const referencePath = getPiReferencePath(dest);
+    const reference = features.instructions ? (preserveReference ? referencePath : ensurePiReference(referencePath)) : null;
+    if (!features.instructions && !preserveReference) removePiReference(referencePath);
     const instructions = features.instructions && reference ? piInstructionsForReference(reference, features.hooks) : '';
     const rendered = `${src.trimEnd()}\n\nwmuxExtension.config = ${JSON.stringify({ instructions, hooks: features.hooks })};\n`;
     if (target !== rendered) {
@@ -185,19 +183,24 @@ export function ensurePiExtension(features: PiExtensionFeatures, preserveReferen
 }
 
 /** The legacy wording is retained only to recognize exact pre-receipt installations. */
-export function piInstructionsForReference(reference: string, hooks: boolean | 'legacy'): string {
+export function piInstructionsForReference(reference: string, hooks: boolean, version: 'legacy' | 'v10' | 'current' = 'current'): string {
+  const lines = ['# wmux', 'This session is running inside wmux; no presence check is needed.'];
+  if (version === 'current') {
+    lines.push('The rules below are for the interactive pane owner. Delegated workers: return questions and results to your parent. Never report the parent’s state. Don’t ask the user directly or open visible UI unless explicitly delegated.');
+  }
   return [
-      '# wmux',
-      'This session is running inside wmux; no presence check is needed.',
-      hooks === 'legacy' ? '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.'
-        : '- Use `wmux browser` when the user needs to see or interact with the page. For invisible checks use your usual tools. Honor the user’s explicit tool choice.',
-      '- Open documents for user review with `wmux markdown` instead of dumping them into the terminal.',
-      '- When asking the user a question, declare `wmux report-agent --blocked` with the actual answer keys/text; report `--unblocked` after acting on the answer.',
-      hooks === true ? '- Supported Pi subagents are tracked automatically. Use `wmux report-subagent` and `--done` only for other background workers.'
-        : '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
-      `Before using these commands, read \`${reference}\` for syntax, examples, and limitations.`,
-      'If wmux is unavailable, report the failure and use your normal tools.',
-    ].join('\n');
+    ...lines,
+    version === 'legacy' ? '- Prefer `wmux browser` for browsing so the user can watch; an explicit user tool choice takes precedence.'
+      : '- Use `wmux browser` when the user needs to see or interact with the page. For invisible checks use your usual tools. Honor the user’s explicit tool choice.',
+    '- Open documents for user review with `wmux markdown` instead of dumping them into the terminal.',
+    version !== 'current' ? '- When asking the user a question, declare `wmux report-agent --blocked` with the actual answer keys/text; report `--unblocked` after acting on the answer.'
+      : hooks ? '- Pi status hooks automatically report when dialogs open and close, including `ask_user`. Do not manually report waiting, resuming or answer choices for these dialogs.'
+        : '- Pi status hooks are off. Use `wmux report-agent --blocked` before waiting for input. For tool dialogs send only a reason, never choices. Clear your own wait with `--unblocked` after answering or cancellation.',
+    hooks && version !== 'legacy' ? '- Supported Pi subagents are tracked automatically. Use `wmux report-subagent` and `--done` only for other background workers.'
+      : '- Declare background workers with `wmux report-subagent` and mark them `--done` when finished.',
+    `Before using these commands, read \`${reference}\` for syntax, examples, and limitations.`,
+    'If wmux is unavailable, report the failure and use your normal tools.',
+  ].join('\n');
 }
 
 /**

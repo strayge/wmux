@@ -116,7 +116,7 @@ export const SKILL_OWNER_MARKER = '<!-- wmux-skill — AUTO-MANAGED BY wmux. Do 
  * trigger missing here is guidance the agent never reads.
  */
 const SKILL_DESCRIPTION =
-  'Use when wmux is running (`wmux ping` answers pong) and you are about to browse the web, '
+  'Use when wmux is running and you are about to show a web page to the user, '
   + 'show the user a markdown document (a plan, a spec, a README), stop to ask the user a question or '
   + 'confirmation, or run background work or subagents of your own. Covers `wmux browser`, '
   + '`wmux markdown`, `wmux report-agent` and `wmux report-subagent`.';
@@ -153,16 +153,18 @@ export function buildSkillFile(renderedBlock: string): string {
  * agent thinks of it. The absolute SKILL.md path is for any reader that loads
  * CLAUDE.md but not Claude Code's skills (Grok's Claude compatibility).
  */
-export function buildContextStub(cliBinDir: string, skillPath: string): string {
+export function buildContextStub(cliBinDir: string, skillPath: string, legacy = false): string {
   return [
     `${START_MARKER} — AUTO-MANAGED BY wmux. Do not edit this section manually. -->`,
     '',
     '# wmux',
     '',
     'wmux is a terminal multiplexer with a browser panel the user watches. This file is',
-    'global, so this session may not be running inside it. Before you browse the web,',
+    legacy ? 'global, so this session may not be running inside it. Before you browse the web,'
+      : 'global, so this session may not be running inside it. Before you show a web page to the user,',
     'show the user a markdown document, stop to ask them something, or run work in the',
-    'background, check once per session:',
+    legacy ? 'background, check once per session:' : 'background, load the wmux skill if this session already identifies itself as running',
+    ...(legacy ? [] : ['inside wmux. Skip the check in that case. Otherwise, check once per session:']),
     '',
     '```bash',
     'wmux ping                     # "pong" → wmux is here',

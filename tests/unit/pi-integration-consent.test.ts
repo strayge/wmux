@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { changeIntegration, listIntegrations } from '../../src/main/agent-integration';
+import { changeIntegration, inspectLocalIntegration, listIntegrations } from '../../src/main/agent-integration';
 
 const settings = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../../src/main/settings-store', () => ({
@@ -42,6 +42,9 @@ describe('Pi instruction and status consent', () => {
         const config = JSON.parse(fs.readFileSync(extension, 'utf8').match(/wmuxExtension\.config = (\{.*\});/)![1]);
         expect(config.hooks).toBe(status);
         expect(!!config.instructions).toBe(instructions);
+        expect(config.instructions.includes('wmux report-agent --blocked')).toBe(instructions && !status);
+        expect(config.instructions.includes('--unblocked')).toBe(instructions && !status);
+        if (instructions && !status) expect(config.instructions).toContain('only a reason, never choices');
       } else expect(fs.existsSync(extension)).toBe(false);
     }
     await changeIntegration('pi', first, true);
@@ -54,6 +57,86 @@ describe('Pi instruction and status consent', () => {
     await check(false, false);
     expect(fs.readdirSync(home)).toEqual(['.pi']);
   });
+
+  it('does not accept an obsolete prompt spliced into a newer extension without a receipt', async () => {
+    fs.mkdirSync(root, { recursive: true });
+    await changeIntegration('pi', 'instructions', true);
+    await changeIntegration('pi', 'status', true);
+    const entry = path.join(root, 'extensions', 'wmux', 'index.js');
+    const source = fs.readFileSync(entry, 'utf8');
+    const config = JSON.parse(source.match(/wmuxExtension\.config = (\{.*\});/)![1]);
+    const { piInstructionsForReference } = await import('../../src/main/pi-context');
+    const previous = piInstructionsForReference(path.join(path.dirname(entry), 'reference.md'), true, 'v10');
+    expect(previous).toContain('wmux report-agent --blocked');
+    settings.clear();
+    expect(inspectLocalIntegration('pi')!.status!.state).toBe('legacy');
+    fs.writeFileSync(entry, source.replace(JSON.stringify(config.instructions), () => JSON.stringify(previous)));
+    expect(inspectLocalIntegration('pi')!.status!.state).toBe('conflict');
+  });
+
+  it('confirms the actual destination and manages both features through a linked extensions directory', async () => {
+    const link = path.join(root, 'extensions');
+    const target = path.join(home, 'my extensions');
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, link, 'junction');
+    const preview = inspectLocalIntegration('pi')!.instructions!;
+    const entry = path.join(fs.realpathSync(target), 'wmux', 'index.js');
+    expect(preview.state).toBe('absent');
+    expect(preview.detail).toContain(link);
+    expect(preview.paths).toContain(entry);
+    await changeIntegration('pi', 'instructions', true, preview);
+    await changeIntegration('pi', 'status', true);
+    expect(fs.readFileSync(entry, 'utf8')).toContain('"hooks":true');
+    await changeIntegration('pi', 'instructions', false);
+    expect(fs.existsSync(path.join(target, 'wmux', 'reference.md'))).toBe(false);
+    const removal = inspectLocalIntegration('pi')!.status!;
+    expect(removal.detail).toContain(link);
+    expect(removal.paths).toContain(entry);
+    await changeIntegration('pi', 'status', false, removal);
+    expect(fs.existsSync(entry)).toBe(false);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+  });
+
+  it('rejects a redirected confirmation and never transfers ownership to a copy', async () => {
+    const link = path.join(root, 'extensions');
+    const first = path.join(home, 'first');
+    const second = path.join(home, 'second');
+    fs.mkdirSync(root, { recursive: true });
+    fs.mkdirSync(first);
+    fs.mkdirSync(second);
+    fs.symlinkSync(first, link, 'junction');
+    const preview = inspectLocalIntegration('pi')!.status!;
+    fs.unlinkSync(link);
+    fs.symlinkSync(second, link, 'junction');
+    await expect(changeIntegration('pi', 'status', true, preview)).rejects.toThrow('changed since confirmation');
+    expect(fs.readdirSync(second)).toEqual([]);
+    await changeIntegration('pi', 'status', true);
+    fs.cpSync(second, first, { recursive: true });
+    fs.unlinkSync(link);
+    fs.symlinkSync(first, link, 'junction');
+    expect(inspectLocalIntegration('pi')!.status!.state).toBe('conflict');
+    await expect(changeIntegration('pi', 'status', false)).rejects.toThrow();
+    expect(fs.existsSync(path.join(first, 'wmux', 'index.js'))).toBe(true);
+  });
+
+  it('still rejects dangling, nested and agent-home links', async () => {
+    const link = path.join(root, 'extensions');
+    const target = path.join(home, 'target');
+    fs.mkdirSync(root, { recursive: true });
+    fs.symlinkSync(target, link, 'junction');
+    expect(inspectLocalIntegration('pi')!.status!.state).toBe('conflict');
+    fs.mkdirSync(target);
+    fs.symlinkSync(home, path.join(target, 'wmux'), 'junction');
+    await expect(changeIntegration('pi', 'status', true)).rejects.toThrow('symlink');
+    expect(fs.existsSync(path.join(home, 'index.js'))).toBe(false);
+    fs.unlinkSync(path.join(target, 'wmux'));
+    const alias = path.join(home, 'alias');
+    fs.symlinkSync(root, alias, 'junction');
+    vi.stubEnv('PI_CODING_AGENT_DIR', alias);
+    expect(inspectLocalIntegration('pi')!.status!.state).toBe('conflict');
+  });
+
   it.each(['granted', 'declined', 'unset', 'unknown'])('never creates Pi’s home from a %s decision', async decision => {
     settings.set('agentIntegration', { decision, features: { hooks: true } });
     const pi = (await listIntegrations()).find(item => item.id === 'pi');

@@ -32,6 +32,7 @@ describe('Pi scoped instruction installation', () => {
     process.env.HOME = tmp;
     delete process.env.PI_CODING_AGENT_DIR;
     delete process.env.WMUX_NATIVE_PI;
+    delete process.env.WMUX_PI_OWNER;
     delete process.env.WMUX_PI_REFERENCE;
     expect(os.homedir()).toBe(tmp);
     fs.mkdirSync(path.join(tmp, '.pi/agent'), { recursive: true });
@@ -79,6 +80,8 @@ describe('Pi scoped instruction installation', () => {
     const guide = read(reference());
     expect(guide).toContain('wmux browser --surface <full-surf-ID> snapshot');
     expect(guide).toContain('wmux markdown set');
+    expect(guide).toContain('Manual reporting — terminal only');
+    expect(guide).not.toContain('wmux_ask');
     expect(guide).toContain('wmux report-agent');
     expect(guide).not.toContain('wmux ping');
     expect(guide).not.toContain(CLI_BIN_PLACEHOLDER);
@@ -100,8 +103,11 @@ describe('Pi scoped instruction installation', () => {
     expect(sections.wmux).toContain('invisible checks');
     expect(sections.wmux).toContain('tracked automatically');
     expect(sections.wmux).toContain('wmux markdown');
-    expect(sections.wmux).toContain('--blocked');
-    expect(sections.wmux).toContain('--unblocked');
+    expect(sections.wmux).toContain('Delegated workers');
+    expect(sections.wmux).toContain('Pi status hooks');
+    expect(sections.wmux).not.toContain('wmux_ask');
+    expect(sections.wmux).not.toContain('report-agent');
+    expect(sections.wmux).not.toContain('--unblocked');
     expect(sections.wmux).toContain('wmux report-subagent');
     expect(sections.wmux).not.toContain('wmux ping');
     expect(sections.wmux).not.toContain('wmux browser snapshot');
