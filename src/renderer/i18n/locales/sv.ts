@@ -806,10 +806,9 @@ export const sv: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Bakgrundens opacitet',
   // Inställningar — terminalpanel
   'settings.terminalPanel.font': 'Typsnitt',
-  'settings.terminalPanel.customStack': 'Egen typsnittsstack…',
-  'settings.terminalPanel.pickInstalledFont': 'Välj ett installerat typsnitt ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Typsnittsstack (avancerat)',
-  'settings.terminalPanel.fontStackPlaceholder': 't.ex. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Standard',
+  'settings.terminalPanel.monospace': 'Fast teckenbredd',
+  'settings.terminalPanel.otherFonts': 'Andra typsnitt',
   'settings.terminalPanel.fontSize': 'Teckenstorlek',
   'settings.terminalPanel.colorSchemeSection': 'Färgschema',
   'settings.terminalPanel.defaultScheme': 'Standardschema',

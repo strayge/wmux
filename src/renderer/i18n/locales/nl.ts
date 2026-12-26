@@ -806,10 +806,9 @@ export const nl: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Achtergronddekking',
   // Instellingen — terminalpaneel
   'settings.terminalPanel.font': 'Lettertype',
-  'settings.terminalPanel.customStack': 'Aangepaste stack…',
-  'settings.terminalPanel.pickInstalledFont': 'Kies een geïnstalleerd lettertype ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Lettertypestack (geavanceerd)',
-  'settings.terminalPanel.fontStackPlaceholder': 'bijv. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Standaard',
+  'settings.terminalPanel.monospace': 'Vaste tekenbreedte',
+  'settings.terminalPanel.otherFonts': 'Andere lettertypen',
   'settings.terminalPanel.fontSize': 'Lettergrootte',
   'settings.terminalPanel.colorSchemeSection': 'Kleurenschema',
   'settings.terminalPanel.defaultScheme': 'Standaardschema',

@@ -701,10 +701,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     return detectShells();
   });
 
-  // Installed font families for the Settings font picker (issue #89).
-  ipcMain.handle(IPC_CHANNELS.SYSTEM_GET_FONTS, async () => {
-    return process.platform === 'win32' ? listSystemFonts() : [];
-  });
+  ipcMain.handle(IPC_CHANNELS.SYSTEM_GET_FONTS, () => listSystemFonts());
 
   // http(s), plus mailto since the browser panel's "Open link in system
   // browser" (#439) offers it for an email link. Parsed, never prefix-matched;

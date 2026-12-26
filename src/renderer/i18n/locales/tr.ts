@@ -817,10 +817,9 @@ export const tr: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Arka plan opaklığı',
   // Ayarlar — Terminal paneli
   'settings.terminalPanel.font': 'Yazı Tipi',
-  'settings.terminalPanel.customStack': 'Özel yığın…',
-  'settings.terminalPanel.pickInstalledFont': 'Yüklü bir yazı tipi seçin ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Yazı tipi yığını (gelişmiş)',
-  'settings.terminalPanel.fontStackPlaceholder': 'örn. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Varsayılan',
+  'settings.terminalPanel.monospace': 'Eş aralıklı',
+  'settings.terminalPanel.otherFonts': 'Diğer yazı tipleri',
   'settings.terminalPanel.fontSize': 'Yazı boyutu',
   'settings.terminalPanel.colorSchemeSection': 'Renk düzeni',
   'settings.terminalPanel.defaultScheme': 'Varsayılan düzen',

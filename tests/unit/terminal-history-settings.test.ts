@@ -66,6 +66,46 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('terminal font picker', () => {
+  afterEach(() => { settings.terminalPrefs = DEFAULT_TERMINAL_PREFS; });
+
+  it('groups by rendered widths and only writes a new stack on selection', async () => {
+    window.wmux.system = { platform: 'darwin', getFonts: async () => ['Arial', 'Courier New', 'Demo Nerd Font Propo', 'Menlo'] };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      font: '',
+      measureText(char: string) { return { width: this.font.includes('Arial') && char === 'i' ? 5 : 10 }; },
+    } as CanvasRenderingContext2D);
+    await mount();
+    const picker = host.querySelector<HTMLSelectElement>('#terminal-font')!;
+    expect(picker.selectedOptions[0].text).toBe('Default (Menlo)');
+    expect(Array.from(picker.querySelectorAll('optgroup'), group =>
+      [group.label, ...Array.from(group.children, option => option.textContent)])).toEqual([
+      ['Monospace', 'Courier New', 'Menlo'], ['Other fonts', 'Arial', 'Demo Nerd Font Propo'],
+    ]);
+    expect(settings.setTerminalPrefs).not.toHaveBeenCalled();
+    act(() => {
+      picker.value = 'Courier New';
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(settings.setTerminalPrefs).toHaveBeenCalledWith({ fontFamily: "'Courier New', monospace" });
+  });
+
+  it('keeps an imported stack visible and offers defaults when discovery fails', async () => {
+    window.wmux.system = { platform: 'win32', getFonts: async () => { throw new Error('unavailable'); } };
+    settings.terminalPrefs = { ...DEFAULT_TERMINAL_PREFS, fontFamily: "'Private Font', Consolas, monospace" };
+    await mount();
+    const picker = host.querySelector<HTMLSelectElement>('#terminal-font')!;
+    expect(picker.value).toBe('Private Font');
+    expect(Array.from(picker.options, option => option.value)).toContain('Consolas');
+    expect(settings.setTerminalPrefs).not.toHaveBeenCalled();
+    act(() => {
+      picker.value = '';
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(settings.setTerminalPrefs).toHaveBeenCalledWith({ fontFamily: DEFAULT_TERMINAL_PREFS.fontFamily });
+  });
+});
+
 describe('main-owned terminal output setting', () => {
   it('defaults off, subscribes before seeding and associates the description with the control', async () => {
     const seed = deferred<HistoryResult<TerminalHistoryState>>();

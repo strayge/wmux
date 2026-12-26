@@ -865,10 +865,9 @@ export const zhTW: Translation = {
   'settings.sidebarPanel.backgroundOpacity': '背景不透明度',
   // 設定 — 終端機面板
   'settings.terminalPanel.font': '字型',
-  'settings.terminalPanel.customStack': '自訂字型堆疊…',
-  'settings.terminalPanel.pickInstalledFont': '挑選已安裝的字型（{count}）…',
-  'settings.terminalPanel.fontStackAdvanced': '字型堆疊（進階）',
-  'settings.terminalPanel.fontStackPlaceholder': '例如 Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': '預設',
+  'settings.terminalPanel.monospace': '等寬字型',
+  'settings.terminalPanel.otherFonts': '其他字型',
   'settings.terminalPanel.fontSize': '字型大小',
   'settings.terminalPanel.colorSchemeSection': '配色方案',
   // 設定 — 終端機面板 — 匯入其他終端機的設定

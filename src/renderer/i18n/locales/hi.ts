@@ -817,10 +817,9 @@ export const hi: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'बैकग्राउंड अपारदर्शिता',
   // सेटिंग्स — टर्मिनल पैनल
   'settings.terminalPanel.font': 'फ़ॉन्ट',
-  'settings.terminalPanel.customStack': 'कस्टम स्टैक…',
-  'settings.terminalPanel.pickInstalledFont': 'कोई इंस्टॉल फ़ॉन्ट चुनें ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'फ़ॉन्ट स्टैक (उन्नत)',
-  'settings.terminalPanel.fontStackPlaceholder': 'जैसे Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'डिफ़ॉल्ट',
+  'settings.terminalPanel.monospace': 'मोनोस्पेस',
+  'settings.terminalPanel.otherFonts': 'अन्य फ़ॉन्ट',
   'settings.terminalPanel.fontSize': 'फ़ॉन्ट आकार',
   'settings.terminalPanel.colorSchemeSection': 'रंग योजना',
   'settings.terminalPanel.defaultScheme': 'डिफ़ॉल्ट योजना',

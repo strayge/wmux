@@ -807,10 +807,9 @@ export const it: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Opacità sfondo',
   // Impostazioni — Pannello Terminale
   'settings.terminalPanel.font': 'Carattere',
-  'settings.terminalPanel.customStack': 'Stack personalizzato…',
-  'settings.terminalPanel.pickInstalledFont': 'Scegli un carattere installato ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Stack di caratteri (avanzato)',
-  'settings.terminalPanel.fontStackPlaceholder': 'es. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Predefinito',
+  'settings.terminalPanel.monospace': 'A larghezza fissa',
+  'settings.terminalPanel.otherFonts': 'Altri caratteri',
   'settings.terminalPanel.fontSize': 'Dimensione carattere',
   'settings.terminalPanel.colorSchemeSection': 'Schema colori',
   'settings.terminalPanel.defaultScheme': 'Schema predefinito',

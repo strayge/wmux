@@ -816,10 +816,9 @@ export const ru: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Непрозрачность фона',
   // Настройки — панель терминала
   'settings.terminalPanel.font': 'Шрифт',
-  'settings.terminalPanel.customStack': 'Свой набор…',
-  'settings.terminalPanel.pickInstalledFont': 'Выберите установленный шрифт ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Набор шрифтов (дополнительно)',
-  'settings.terminalPanel.fontStackPlaceholder': 'например Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'По умолчанию',
+  'settings.terminalPanel.monospace': 'Моноширинные',
+  'settings.terminalPanel.otherFonts': 'Другие шрифты',
   'settings.terminalPanel.fontSize': 'Размер шрифта',
   'settings.terminalPanel.colorSchemeSection': 'Цветовая схема',
   'settings.terminalPanel.defaultScheme': 'Схема по умолчанию',

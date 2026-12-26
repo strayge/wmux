@@ -886,10 +886,9 @@ export const fr: Translation = {
   'settings.sidebarPanel.textScaleHint': "Agrandit les titres d'espaces de travail, les lignes d'état, les chemins et les lignes d'agent. La taille de police du terminal n'est pas modifiée.",
   // Paramètres — Panneau Terminal
   'settings.terminalPanel.font': 'Police',
-  'settings.terminalPanel.customStack': 'Pile personnalisée…',
-  'settings.terminalPanel.pickInstalledFont': 'Choisir une police installée ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Pile de polices (avancé)',
-  'settings.terminalPanel.fontStackPlaceholder': 'ex. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Par défaut',
+  'settings.terminalPanel.monospace': 'Chasse fixe',
+  'settings.terminalPanel.otherFonts': 'Autres polices',
   'settings.terminalPanel.fontSize': 'Taille de police',
   'settings.terminalPanel.colorSchemeSection': 'Palette de couleurs',
   'settings.terminalPanel.defaultScheme': 'Palette par défaut',

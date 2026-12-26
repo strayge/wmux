@@ -806,10 +806,9 @@ export const de: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Hintergrund-Deckkraft',
   // Einstellungen — Terminal-Panel
   'settings.terminalPanel.font': 'Schriftart',
-  'settings.terminalPanel.customStack': 'Benutzerdefinierter Stack…',
-  'settings.terminalPanel.pickInstalledFont': 'Installierte Schriftart wählen ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Schriftarten-Stack (erweitert)',
-  'settings.terminalPanel.fontStackPlaceholder': 'z. B. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Standard',
+  'settings.terminalPanel.monospace': 'Nichtproportionale Schriften',
+  'settings.terminalPanel.otherFonts': 'Andere Schriftarten',
   'settings.terminalPanel.fontSize': 'Schriftgröße',
   'settings.terminalPanel.colorSchemeSection': 'Farbschema',
   'settings.terminalPanel.defaultScheme': 'Standardschema',

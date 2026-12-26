@@ -816,10 +816,9 @@ export const uk: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Непрозорість тла',
   // Налаштування — панель термінала
   'settings.terminalPanel.font': 'Шрифт',
-  'settings.terminalPanel.customStack': 'Власний набір…',
-  'settings.terminalPanel.pickInstalledFont': 'Виберіть встановлений шрифт ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Набір шрифтів (додатково)',
-  'settings.terminalPanel.fontStackPlaceholder': 'напр. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'За замовчуванням',
+  'settings.terminalPanel.monospace': 'Моноширинні',
+  'settings.terminalPanel.otherFonts': 'Інші шрифти',
   'settings.terminalPanel.fontSize': 'Розмір шрифту',
   'settings.terminalPanel.colorSchemeSection': 'Колірна схема',
   'settings.terminalPanel.defaultScheme': 'Схема за замовчуванням',

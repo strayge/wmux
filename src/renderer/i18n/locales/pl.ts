@@ -816,10 +816,9 @@ export const pl: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Nieprzezroczystość tła',
   // Ustawienia — panel terminala
   'settings.terminalPanel.font': 'Czcionka',
-  'settings.terminalPanel.customStack': 'Własny stos…',
-  'settings.terminalPanel.pickInstalledFont': 'Wybierz zainstalowaną czcionkę ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Stos czcionek (zaawansowane)',
-  'settings.terminalPanel.fontStackPlaceholder': 'np. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Domyślna',
+  'settings.terminalPanel.monospace': 'O stałej szerokości',
+  'settings.terminalPanel.otherFonts': 'Inne czcionki',
   'settings.terminalPanel.fontSize': 'Rozmiar czcionki',
   'settings.terminalPanel.colorSchemeSection': 'Schemat kolorów',
   'settings.terminalPanel.defaultScheme': 'Schemat domyślny',

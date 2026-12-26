@@ -207,6 +207,11 @@
   transition: border-color 0.15s;
 }
 
+.settings-select--font {
+  max-width: 70%;
+  text-overflow: ellipsis;
+}
+
 .settings-select:focus {
   border-color: var(--ui-accent);
 }

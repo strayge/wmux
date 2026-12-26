@@ -975,10 +975,9 @@ export const ko: Translation = {
     '작업 공간 제목, 상태 줄, 경로, 에이전트 줄의 크기를 조절합니다. 터미널 글꼴 크기에는 영향이 없습니다.',
   // 설정 — 터미널 패널
   'settings.terminalPanel.font': '글꼴',
-  'settings.terminalPanel.customStack': '글꼴 목록 직접 입력…',
-  'settings.terminalPanel.pickInstalledFont': '설치된 글꼴 선택 ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': '글꼴 목록 (고급)',
-  'settings.terminalPanel.fontStackPlaceholder': '예: Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': '기본값',
+  'settings.terminalPanel.monospace': '고정폭 글꼴',
+  'settings.terminalPanel.otherFonts': '기타 글꼴',
   'settings.terminalPanel.fontSize': '글꼴 크기',
   'settings.terminalPanel.colorSchemeSection': '색 구성표',
   'settings.terminalPanel.importSection': '가져오기',

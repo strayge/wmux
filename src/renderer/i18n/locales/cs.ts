@@ -816,10 +816,9 @@ export const cs: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Průhlednost pozadí',
   // Nastavení — panel Terminál
   'settings.terminalPanel.font': 'Písmo',
-  'settings.terminalPanel.customStack': 'Vlastní sada…',
-  'settings.terminalPanel.pickInstalledFont': 'Vybrat nainstalované písmo ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Sada písem (pokročilé)',
-  'settings.terminalPanel.fontStackPlaceholder': 'např. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Výchozí',
+  'settings.terminalPanel.monospace': 'Neproporcionální písma',
+  'settings.terminalPanel.otherFonts': 'Ostatní písma',
   'settings.terminalPanel.fontSize': 'Velikost písma',
   'settings.terminalPanel.colorSchemeSection': 'Barevné schéma',
   'settings.terminalPanel.defaultScheme': 'Výchozí schéma',

@@ -973,10 +973,9 @@ export const en = {
   'settings.sidebarPanel.textScaleHint': 'Scales the workspace titles, status lines, paths and agent lines. The terminal font size is not affected.',
   // Settings — Terminal panel
   'settings.terminalPanel.font': 'Font',
-  'settings.terminalPanel.customStack': 'Custom stack…',
-  'settings.terminalPanel.pickInstalledFont': 'Pick an installed font ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Font stack (advanced)',
-  'settings.terminalPanel.fontStackPlaceholder': 'e.g. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Default',
+  'settings.terminalPanel.monospace': 'Monospace',
+  'settings.terminalPanel.otherFonts': 'Other fonts',
   'settings.terminalPanel.fontSize': 'Font size',
   'settings.terminalPanel.colorSchemeSection': 'Color scheme',
   // Settings — Terminal panel — importing another terminal's config

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../../store';
 import { useT } from '../../i18n';
-import { UserColorScheme } from '../../store/settings-slice';
+import { DEFAULT_TERMINAL_PREFS, type UserColorScheme } from '../../store/settings-slice';
 import { backdropCaps } from '../../utils/backdrop-caps';
 import { normalizeTouchPanGain, TOUCH_PAN_GAIN_MAX, TOUCH_PAN_GAIN_MIN } from '../../utils/wheel-forward';
 import { normalizeBellStyle } from '../../utils/terminal-bell';
@@ -12,13 +12,30 @@ import { terminalHistoryWarning, terminalHistoryWarningText } from '../../utils/
 
 /** First family of a CSS font stack, unquoted — used to match the picker. */
 function firstFamily(stack: string): string {
-  const first = (stack || '').split(',')[0].trim();
-  return first.replace(/^['"]/, '').replace(/['"]$/, '');
+  const first = stack?.trim().match(/^'(?:\\.|[^'\\])*'|^"(?:\\.|[^"\\])*"|^[^,]+/)?.[0] ?? '';
+  return first.trim().replace(/^['"]|['"]$/g, '').replace(/\\(.)/g, '$1');
 }
 
 /** Quote a family name for CSS if it needs it (spaces etc.). */
 function cssFamily(name: string): string {
-  return /^[A-Za-z][A-Za-z0-9-]*$/.test(name) ? name : `'${name}'`;
+  return /^[A-Za-z][A-Za-z0-9-]*$/.test(name) ? name : `'${name.replace(/['\\]/g, '\\$&')}'`;
+}
+
+/** Measure the face Chromium actually renders, including patched fonts without a Mono suffix. */
+function groupFonts(families: string[]) {
+  const mono: string[] = [];
+  const other: string[] = [];
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) return { mono, other: families };
+  for (const name of families) {
+    ctx.font = `32px ${cssFamily(name)}, sans-serif`;
+    const width = ctx.measureText('i').width;
+    // Nerd Font Propo can retain fixed-width ASCII but use proportional icons.
+    const fixed = width && width === ctx.measureText('W').width && width === ctx.measureText('0').width
+      && !/\bNerd Font Propo$/i.test(name);
+    (fixed ? mono : other).push(name);
+  }
+  return { mono, other };
 }
 
 /**
@@ -35,10 +52,10 @@ export default function TerminalSettings() {
   const setAppearancePrefs = useStore((s) => s.setAppearancePrefs);
   const [themes, setThemes] = useState<string[]>(['Monokai']);
   const [newSchemeName, setNewSchemeName] = useState('');
-  // Installed font families for the picker (issue #89) — enumerated by the
-  // main process from the Windows font registry, so users don't have to guess
-  // what to type into the free-text stack field.
-  const [systemFonts, setSystemFonts] = useState<string[]>([]);
+  const [{ mono, other }, setFonts] = useState(() => ({
+    mono: isWindows ? ['Consolas', 'Courier New'] : ['Menlo', 'Monaco'],
+    other: [] as string[],
+  }));
 
   // Load the list of bundled themes from the main process on mount so the
   // dropdown reflects actual files in resources/themes/ rather than a stub.
@@ -46,13 +63,15 @@ export default function TerminalSettings() {
     (window as any).wmux?.config?.getThemeList?.().then((list: string[]) => {
       if (Array.isArray(list) && list.length > 0) setThemes(list);
     });
-    (window as any).wmux?.system?.getFonts?.().then((list: string[]) => {
-      if (Array.isArray(list)) setSystemFonts(list);
-    }).catch(() => { /* picker simply stays hidden */ });
+    window.wmux?.system?.getFonts?.().then((list: string[]) => {
+      if (list.length) setFonts(groupFonts(list));
+    }).catch(() => { /* Keep the saved family and platform defaults available. */ });
   }, []);
 
-  const currentFamily = firstFamily(terminalPrefs.fontFamily);
-  const pickerValue = systemFonts.includes(currentFamily) ? currentFamily : '';
+  const defaultStack = DEFAULT_TERMINAL_PREFS.fontFamily;
+  const installed = (name: string) => mono.includes(name) || other.includes(name);
+  const defaultFamily = defaultStack.split(', ').find(installed) ?? 'monospace';
+  const pickerValue = terminalPrefs.fontFamily === defaultStack ? '' : firstFamily(terminalPrefs.fontFamily);
 
   const userSchemeNames = Object.keys(terminalPrefs.userColorSchemes || {});
   const allSchemes = Array.from(new Set([...themes, ...userSchemeNames])).sort((a, b) => a.localeCompare(b));
@@ -220,36 +239,30 @@ export default function TerminalSettings() {
     <div className="settings-section">
       <h3 className="settings-section-title">{t('settings.terminalPanel.font', 'Font')}</h3>
 
-      {systemFonts.length > 0 && (
-        <div className="settings-row">
-          <label className="settings-label">{t('settings.terminalPanel.font', 'Font')}</label>
-          <select
-            className="settings-select"
-            value={pickerValue}
-            onChange={(e) => {
-              const name = e.target.value;
-              if (name) setTerminalPrefs({ fontFamily: `${cssFamily(name)}, Consolas, monospace` });
-            }}
-          >
-            <option value="">{pickerValue
-              ? t('settings.terminalPanel.customStack', 'Custom stack…')
-              : t('settings.terminalPanel.pickInstalledFont', 'Pick an installed font ({count})…').replace('{count}', String(systemFonts.length))}</option>
-            {systemFonts.map((f) => (
-              <option key={f} value={f}>{f}</option>
-            ))}
-          </select>
-        </div>
-      )}
-
       <div className="settings-row">
-        <label className="settings-label">{t('settings.terminalPanel.fontStackAdvanced', 'Font stack (advanced)')}</label>
-        <input
-          type="text"
-          className="settings-input"
-          value={terminalPrefs.fontFamily}
-          onChange={(e) => setTerminalPrefs({ fontFamily: e.target.value })}
-          placeholder={t('settings.terminalPanel.fontStackPlaceholder', 'e.g. Consolas, Menlo, monospace')}
-        />
+        <label className="settings-label" htmlFor="terminal-font">{t('settings.terminalPanel.font', 'Font')}</label>
+        <select
+          id="terminal-font"
+          className="settings-select settings-select--font"
+          value={pickerValue}
+          onChange={(e) => {
+            const name = e.target.value;
+            setTerminalPrefs({ fontFamily: name ? `${cssFamily(name)}, monospace` : defaultStack });
+          }}
+        >
+          <option value="">{t('settings.terminalPanel.defaultFont', 'Default')} ({defaultFamily})</option>
+          {pickerValue && !installed(pickerValue) && <option>{pickerValue}</option>}
+          {mono.length > 0 && (
+            <optgroup label={t('settings.terminalPanel.monospace', 'Monospace')}>
+              {mono.map((name) => <option key={name}>{name}</option>)}
+            </optgroup>
+          )}
+          {other.length > 0 && (
+            <optgroup label={t('settings.terminalPanel.otherFonts', 'Other fonts')}>
+              {other.map((name) => <option key={name}>{name}</option>)}
+            </optgroup>
+          )}
+        </select>
       </div>
 
       {/* Live preview in the selected font, so a pick is verifiable at a glance */}
@@ -267,7 +280,7 @@ export default function TerminalSettings() {
             overflow: 'hidden',
           }}
         >
-          {currentFamily || 'monospace'} — 0O 1lI {'{}'} =&gt; -&gt; :: 42
+          {pickerValue || defaultFamily} — 0O 1lI {'{}'} =&gt; -&gt; :: 42
         </div>
       </div>
 

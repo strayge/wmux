@@ -817,10 +817,9 @@ export const ja: Translation = {
   'settings.sidebarPanel.backgroundOpacity': '背景の不透明度',
   // 設定 — ターミナルパネル
   'settings.terminalPanel.font': 'フォント',
-  'settings.terminalPanel.customStack': 'カスタムスタック…',
-  'settings.terminalPanel.pickInstalledFont': 'インストール済みフォントを選択 ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'フォントスタック (詳細)',
-  'settings.terminalPanel.fontStackPlaceholder': '例: Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'デフォルト',
+  'settings.terminalPanel.monospace': '等幅フォント',
+  'settings.terminalPanel.otherFonts': 'その他のフォント',
   'settings.terminalPanel.fontSize': 'フォントサイズ',
   'settings.terminalPanel.colorSchemeSection': 'カラースキーム',
   'settings.terminalPanel.defaultScheme': '既定のスキーム',

@@ -844,10 +844,9 @@ export const pt: Translation = {
   'settings.sidebarPanel.backgroundOpacity': 'Opacidade do plano de fundo',
   // Configurações — Painel Terminal
   'settings.terminalPanel.font': 'Fonte',
-  'settings.terminalPanel.customStack': 'Pilha personalizada…',
-  'settings.terminalPanel.pickInstalledFont': 'Escolher uma fonte instalada ({count})…',
-  'settings.terminalPanel.fontStackAdvanced': 'Pilha de fontes (avançado)',
-  'settings.terminalPanel.fontStackPlaceholder': 'ex. Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': 'Padrão',
+  'settings.terminalPanel.monospace': 'Monoespaçadas',
+  'settings.terminalPanel.otherFonts': 'Outras fontes',
   'settings.terminalPanel.fontSize': 'Tamanho da fonte',
   'settings.terminalPanel.colorSchemeSection': 'Esquema de cores',
   'settings.terminalPanel.defaultScheme': 'Esquema padrão',

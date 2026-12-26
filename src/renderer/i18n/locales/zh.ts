@@ -802,10 +802,9 @@ export const zh: Translation = {
   'settings.sidebarPanel.backgroundOpacity': '背景不透明度',
   // 设置 — 终端面板
   'settings.terminalPanel.font': '字体',
-  'settings.terminalPanel.customStack': '自定义字体栈…',
-  'settings.terminalPanel.pickInstalledFont': '选择已安装的字体（{count}）…',
-  'settings.terminalPanel.fontStackAdvanced': '字体栈（高级）',
-  'settings.terminalPanel.fontStackPlaceholder': '例如 Consolas, Menlo, monospace',
+  'settings.terminalPanel.defaultFont': '默认',
+  'settings.terminalPanel.monospace': '等宽字体',
+  'settings.terminalPanel.otherFonts': '其他字体',
   'settings.terminalPanel.fontSize': '字号',
   'settings.terminalPanel.colorSchemeSection': '配色方案',
   'settings.terminalPanel.defaultScheme': '默认方案',

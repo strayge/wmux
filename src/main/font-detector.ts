@@ -66,11 +66,19 @@ export function parseFontRegistryOutput(output: string): string[] {
   return [...families].sort((a, b) => a.localeCompare(b));
 }
 
-let cachedFonts: string[] | null = null;
+async function macFontFamilies(): Promise<string[]> {
+  // AppKit reports the family names CSS accepts, not localized face or file names.
+  const { stdout } = await execFileAsync('/usr/bin/osascript', [
+    '-l', 'JavaScript', '-e',
+    'ObjC.import("AppKit"); JSON.stringify(ObjC.deepUnwrap($.NSFontManager.sharedFontManager.availableFontFamilies))',
+  ], { timeout: 5000, maxBuffer: 4 * 1024 * 1024 });
+  const families: unknown = JSON.parse(stdout);
+  if (!Array.isArray(families)) return [];
+  return families.filter((f): f is string => typeof f === 'string' && !!f && !f.startsWith('.'))
+    .sort((a, b) => a.localeCompare(b));
+}
 
-/** Enumerate installed font families. Cached: the set only changes when the user installs fonts. */
-export async function listSystemFonts(): Promise<string[]> {
-  if (cachedFonts) return cachedFonts;
+async function windowsFontFamilies(): Promise<string[]> {
   const outputs = await Promise.all(
     FONT_REGISTRY_KEYS.map(async (key) => {
       try {
@@ -83,7 +91,15 @@ export async function listSystemFonts(): Promise<string[]> {
       }
     }),
   );
-  const fonts = parseFontRegistryOutput(outputs.join('\n'));
+  return parseFontRegistryOutput(outputs.join('\n'));
+}
+
+let cachedFonts: string[] | undefined;
+
+export async function listSystemFonts(): Promise<string[]> {
+  if (cachedFonts) return cachedFonts;
+  const fonts = process.platform === 'darwin' ? await macFontFamilies().catch(() => [])
+    : process.platform === 'win32' ? await windowsFontFamilies() : [];
   if (fonts.length > 0) cachedFonts = fonts;
   return fonts;
 }
