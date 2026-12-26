@@ -275,6 +275,7 @@ export const zh: Translation = {
   'pi.error.invalidSavedSession': '保存的 Native Pi 目标或会话文件无效',
   'pi.error.restoreFailed': 'Native Pi 恢复失败',
   'pi.error.didNotStart': 'Native Pi 未启动',
+  'pi.error.startupDialogTimeout': 'Native Pi 启动超时。某个扩展可能在 Pi 能读取回答之前就已等待回答。请检查 Pi 配置中是否有在启动时打开对话框的扩展，然后重试。',
   'pi.error.exited': 'Native Pi 已退出',
   'pi.error.notClosed': 'Native Pi 运行时尚未安全关闭',
   'pi.error.sessionMissing': 'Native Pi 会话文件缺失、为空或不是常规文件',

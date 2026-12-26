@@ -275,6 +275,7 @@ export const ja: Translation = {
   'pi.error.invalidSavedSession': '保存された Native Pi のターゲットまたはセッションファイルが無効です',
   'pi.error.restoreFailed': 'Native Pi の復元に失敗しました',
   'pi.error.didNotStart': 'Native Pi が起動しませんでした',
+  'pi.error.startupDialogTimeout': 'Native Pi の起動がタイムアウトしました。Pi が回答を読み取れるようになる前に、拡張機能が回答を待っている可能性があります。Pi の設定で起動時にダイアログを開く拡張機能を確認してから、再試行してください。',
   'pi.error.exited': 'Native Pi が終了しました',
   'pi.error.notClosed': 'Native Pi ランタイムは安全に終了されていません',
   'pi.error.sessionMissing': 'Native Pi セッションが存在しないか、空か、通常ファイルではありません',

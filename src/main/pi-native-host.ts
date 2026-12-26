@@ -468,7 +468,12 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms: number | null = this.deps.requestMs ?? 30000, beforeWrite?: () => void): Promise<unknown> {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
-      const timer = ms === null ? undefined : setTimeout(() => { r.pending.delete(id); reject(new Error(`Native Pi ${type} deadline`)); }, ms);
+      const timer = ms === null ? undefined : setTimeout(() => {
+        r.pending.delete(id);
+        // Pi can await a startup dialog before reading stdin. Even a submitted answer may still be unread.
+        const startupDialog = type === 'get_state' && !r.conversation && r.attention.size > 0;
+        reject(new Error(startupDialog ? 'Native Pi startup timed out after an extension dialog' : `Native Pi ${type} deadline`));
+      }, ms);
       r.pending.set(id, { resolve, reject, timer, command: type, history: type === 'get_messages' || type === 'get_entries' ? 'pi' : undefined });
       void this.write(r, { ...fields, type, id }, beforeWrite).catch(error => { const p = r.pending.get(id); if (p) { clearTimeout(timer); r.pending.delete(id); reject(error); } });
     });

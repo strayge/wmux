@@ -275,6 +275,7 @@ export const nl: Translation = {
   'pi.error.invalidSavedSession': 'Ongeldig opgeslagen Native Pi-doel of sessiebestand',
   'pi.error.restoreFailed': 'Herstel van Native Pi mislukt',
   'pi.error.didNotStart': 'Native Pi is niet gestart',
+  'pi.error.startupDialogTimeout': 'Time-out bij het starten van Native Pi. Een extensie wacht mogelijk op een antwoord voordat Pi het kan lezen. Controleer je Pi-configuratie op extensies die bij het starten dialoogvensters openen en probeer het opnieuw.',
   'pi.error.exited': 'Native Pi is afgesloten',
   'pi.error.notClosed': 'Native Pi-runtime is niet veilig afgesloten',
   'pi.error.sessionMissing': 'Native Pi-sessie ontbreekt, is leeg of is geen regulier bestand',

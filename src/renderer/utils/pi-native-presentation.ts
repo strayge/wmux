@@ -9,6 +9,7 @@ const piErrorKeys: Record<string, TranslationKey> = {
   'Invalid saved Native Pi target or session file': 'pi.error.invalidSavedSession',
   'Native Pi restore failed': 'pi.error.restoreFailed',
   'Native Pi did not start': 'pi.error.didNotStart',
+  'Native Pi startup timed out after an extension dialog': 'pi.error.startupDialogTimeout',
   'Native Pi exited': 'pi.error.exited',
   'Native Pi runtime is not safely closed': 'pi.error.notClosed',
   'Native Pi session missing, empty or not a regular file': 'pi.error.sessionMissing',

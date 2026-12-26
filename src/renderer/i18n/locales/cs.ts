@@ -275,6 +275,7 @@ export const cs: Translation = {
   'pi.error.invalidSavedSession': 'Neplatný uložený cíl Native Pi nebo soubor relace',
   'pi.error.restoreFailed': 'Obnovení Native Pi selhalo',
   'pi.error.didNotStart': 'Native Pi se nespustilo',
+  'pi.error.startupDialogTimeout': 'Vypršel časový limit spouštění Native Pi. Rozšíření možná čeká na odpověď dříve, než ji Pi dokáže přečíst. V konfiguraci Pi zkontrolujte rozšíření, která při spuštění otevírají dialogy, a zkuste to znovu.',
   'pi.error.exited': 'Native Pi se ukončilo',
   'pi.error.notClosed': 'Běhové prostředí Native Pi není bezpečně uzavřeno',
   'pi.error.sessionMissing': 'Relace Native Pi chybí, je prázdná nebo není běžným souborem',

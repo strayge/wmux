@@ -275,6 +275,7 @@ export const sv: Translation = {
   'pi.error.invalidSavedSession': 'Ogiltigt sparat Native Pi-mål eller ogiltig sessionsfil',
   'pi.error.restoreFailed': 'Återställning av Native Pi misslyckades',
   'pi.error.didNotStart': 'Native Pi startade inte',
+  'pi.error.startupDialogTimeout': 'Tidsgränsen för att starta Native Pi överskreds. Ett tillägg kanske väntar på ett svar innan Pi kan läsa det. Kontrollera om din Pi-konfiguration innehåller tillägg som öppnar dialoger vid start och försök sedan igen.',
   'pi.error.exited': 'Native Pi avslutades',
   'pi.error.notClosed': 'Native Pi-körmiljön är inte säkert avslutad',
   'pi.error.sessionMissing': 'Native Pi-sessionen saknas, är tom eller är inte en vanlig fil',

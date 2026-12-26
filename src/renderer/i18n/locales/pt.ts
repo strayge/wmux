@@ -275,6 +275,7 @@ export const pt: Translation = {
   'pi.error.invalidSavedSession': 'Destino salvo ou arquivo de sessão do Native Pi inválido',
   'pi.error.restoreFailed': 'Falha ao restaurar o Native Pi',
   'pi.error.didNotStart': 'O Native Pi não iniciou',
+  'pi.error.startupDialogTimeout': 'O tempo limite para iniciar o Native Pi foi atingido. Uma extensão pode estar aguardando uma resposta antes que o Pi consiga lê-la. Confira na configuração do Pi quais extensões abrem caixas de diálogo na inicialização e tente novamente.',
   'pi.error.exited': 'O Native Pi encerrou',
   'pi.error.notClosed': 'O ambiente de execução do Native Pi não está fechado com segurança',
   'pi.error.sessionMissing': 'A sessão do Native Pi está ausente, vazia ou não é um arquivo regular',

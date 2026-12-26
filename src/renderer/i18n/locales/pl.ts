@@ -275,6 +275,7 @@ export const pl: Translation = {
   'pi.error.invalidSavedSession': 'Nieprawidłowy zapisany cel Native Pi lub plik sesji',
   'pi.error.restoreFailed': 'Przywracanie Native Pi nie powiodło się',
   'pi.error.didNotStart': 'Native Pi nie uruchomiono',
+  'pi.error.startupDialogTimeout': 'Przekroczono czas uruchamiania Native Pi. Rozszerzenie może czekać na odpowiedź, zanim Pi będzie w stanie ją odczytać. Sprawdź w konfiguracji Pi rozszerzenia otwierające okna dialogowe przy uruchamianiu, a następnie spróbuj ponownie.',
   'pi.error.exited': 'Native Pi zakończyło działanie',
   'pi.error.notClosed': 'Środowisko Native Pi nie jest bezpiecznie zamknięte',
   'pi.error.sessionMissing': 'Brak sesji Native Pi, jest pusta lub nie jest zwykłym plikiem',

@@ -75,6 +75,7 @@ describe('Native Pi application-owned translations', () => {
     expect(document.body.textContent).toContain(localized('pi.noModels'));
     const t = makeT('test-pi');
     expect(piErrorText("Error: Error invoking remote method 'pi-native:start': Error: Native Pi exited", t)).toBe(localized('pi.error.exited'));
+    expect(piErrorText("Error invoking remote method 'pi-native:start': Error: Native Pi startup timed out after an extension dialog", t)).toBe(localized('pi.error.startupDialogTimeout'));
     expect(piErrorText('Error: Provider failure $& at /raw/path', t)).toBe('Error: Provider failure $& at /raw/path');
     expect(piErrorText('Native Pi exited: raw diagnostic', t)).toBe('Native Pi exited: raw diagnostic');
     expect(piErrorText(en['pi.error.launcherMissing'], t)).toBe(localized('pi.error.launcherMissing'));

@@ -275,6 +275,7 @@ export const hi: Translation = {
   'pi.error.invalidSavedSession': 'सहेजा गया Native Pi लक्ष्य या सत्र फ़ाइल अमान्य है',
   'pi.error.restoreFailed': 'Native Pi बहाल करना विफल रहा',
   'pi.error.didNotStart': 'Native Pi शुरू नहीं हुआ',
+  'pi.error.startupDialogTimeout': 'Native Pi शुरू होते समय समय-सीमा समाप्त हो गई। कोई एक्सटेंशन ऐसे जवाब की प्रतीक्षा कर रहा हो सकता है जिसे Pi अभी पढ़ नहीं सकता। Pi के कॉन्फ़िगरेशन में जाँचें कि कौन से एक्सटेंशन शुरू होते समय संवाद खोलते हैं, फिर कोशिश करें।',
   'pi.error.exited': 'Native Pi से बाहर निकला गया',
   'pi.error.notClosed': 'Native Pi रनटाइम सुरक्षित रूप से बंद नहीं हुआ है',
   'pi.error.sessionMissing': 'Native Pi सत्र गायब है, खाली है या सामान्य फ़ाइल नहीं है',

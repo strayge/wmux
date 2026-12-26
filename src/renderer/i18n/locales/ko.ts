@@ -279,6 +279,7 @@ export const ko: Translation = {
   'pi.error.invalidSavedSession': '저장된 Native Pi 대상 또는 세션 파일이 잘못되었습니다',
   'pi.error.restoreFailed': 'Native Pi 복원 실패',
   'pi.error.didNotStart': 'Native Pi가 시작되지 않았습니다',
+  'pi.error.startupDialogTimeout': 'Native Pi 시작 시간이 초과되었습니다. Pi가 답변을 읽을 수 있게 되기 전에 확장 기능이 답변을 기다리고 있을 수 있습니다. Pi 설정에서 시작 시 대화상자를 여는 확장 기능을 확인한 후 다시 시도하세요.',
   'pi.error.exited': 'Native Pi가 종료되었습니다',
   'pi.error.notClosed': 'Native Pi 런타임이 안전하게 종료되지 않았습니다',
   'pi.error.sessionMissing': 'Native Pi 세션이 없거나 비어 있거나 일반 파일이 아닙니다',

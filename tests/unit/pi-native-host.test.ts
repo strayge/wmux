@@ -1104,6 +1104,20 @@ describe('native Pi restore backend', () => {
 });
 
 describe('native Pi host lifetime', () => {
+  it.each(['open', 'answered', 'notification'] as const)('diagnoses only blocking dialogs on the first get_state timeout (%s)', async mode => {
+    vi.useFakeTimers();
+    const f = fixture(); f.manual();
+    const message = mode === 'notification' ? 'Native Pi get_state deadline' : 'Native Pi startup timed out after an extension dialog';
+    const failed = expect(f.host.start('s', owner, target, async () => {})).rejects.toThrow(message);
+    await vi.advanceTimersByTimeAsync(0);
+    f.record({ type: 'extension_ui_request', id: 'early', method: mode === 'notification' ? 'notify' : 'confirm', message: 'Private extension text' });
+    if (mode === 'answered') await f.host.dialog('s', owner, f.host.attach('s', owner).generation, 'early', { confirmed: true });
+    expect(f.sent.map(request => request.type)).toEqual(mode === 'answered' ? ['get_state', 'extension_ui_response'] : ['get_state']);
+    f.automatic();
+    await vi.advanceTimersByTimeAsync(201);
+    await failed;
+    expect(f.host.attach('s', owner).error).toBe(`Error: ${message}`);
+  });
   it.each(['select', 'confirm', 'input', 'editor'])('writes the exact %s response once and rejects stale generation/request', async method => {
     const f = fixture(); const initial = await f.host.start('surf-1', owner, target, async () => {});
     f.record({ type: 'extension_ui_request', id: 'q', method, options: ['selected'] });

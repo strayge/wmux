@@ -275,6 +275,7 @@ export const tr: Translation = {
   'pi.error.invalidSavedSession': 'Geçersiz kayıtlı Native Pi hedefi veya oturum dosyası',
   'pi.error.restoreFailed': 'Native Pi geri yüklenemedi',
   'pi.error.didNotStart': 'Native Pi başlatılamadı',
+  'pi.error.startupDialogTimeout': 'Native Pi başlatılırken zaman aşımına uğradı. Bir uzantı, Pi henüz okuyamadan bir yanıt bekliyor olabilir. Pi yapılandırmanızda başlangıçta iletişim kutusu açan uzantıları kontrol edip yeniden deneyin.',
   'pi.error.exited': 'Native Pi sonlandı',
   'pi.error.notClosed': 'Native Pi çalışma ortamı güvenli biçimde kapatılmadı',
   'pi.error.sessionMissing': 'Native Pi oturumu eksik, boş veya normal bir dosya değil',

@@ -278,6 +278,7 @@ export const zhTW: Translation = {
   'pi.error.invalidSavedSession': '儲存的 Native Pi 目標或工作階段檔案無效',
   'pi.error.restoreFailed': 'Native Pi 回復失敗',
   'pi.error.didNotStart': 'Native Pi 未啟動',
+  'pi.error.startupDialogTimeout': 'Native Pi 啟動逾時。某個擴充功能可能在 Pi 能讀取回答之前就已等待回答。請檢查 Pi 設定中是否有在啟動時開啟對話框的擴充功能，然後重試。',
   'pi.error.exited': 'Native Pi 已結束',
   'pi.error.notClosed': 'Native Pi 執行環境尚未安全關閉',
   'pi.error.sessionMissing': 'Native Pi 工作階段檔案遺失、為空或不是一般檔案',

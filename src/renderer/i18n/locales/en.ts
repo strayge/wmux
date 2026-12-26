@@ -280,6 +280,7 @@ export const en = {
   'pi.error.invalidSavedSession': 'Invalid saved Native Pi target or session file',
   'pi.error.restoreFailed': 'Native Pi restore failed',
   'pi.error.didNotStart': 'Native Pi did not start',
+  'pi.error.startupDialogTimeout': 'Native Pi timed out during startup. An extension may be waiting for an answer before Pi can read it. Check your Pi configuration for extensions that open dialogs at startup, then retry.',
   'pi.error.exited': 'Native Pi exited',
   'pi.error.notClosed': 'Native Pi runtime is not safely closed',
   'pi.error.sessionMissing': 'Native Pi session missing, empty or not a regular file',
