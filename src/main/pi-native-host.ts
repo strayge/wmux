@@ -7,7 +7,8 @@ import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScre
 export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
-import { isPiSubagentRecord } from '../shared/pi-native-subagents';
+import { PiChildren } from './pi-native-children';
+import { isPiSubagentRecord, type PiChildAction } from '../shared/pi-native-subagents';
 import { nativeModelKey } from '../shared/native-model-preferences';
 import { randomUUID } from 'crypto';
 import { sameNativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
@@ -29,6 +30,7 @@ type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown;
 class PiSessionIdentityError extends Error {}
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout>; history?: 'pi'; command: string }
 interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
+  children: PiChildren;
   pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
   initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean;
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
@@ -74,6 +76,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   protected clear(r: Runtime): void {
     for (const timer of r.dialogs.values()) clearTimeout(timer);
     r.dialogs.clear();
+    r.children.reset();
   }
   protected closed(r: Runtime): void { this.clear(r); this.emit(r, { type: 'runtime_closed' }); }
   protected async shutdown(r: Runtime): Promise<void> { await this.cancelDialogs(r); await this.request(r, 'abort', {}, 500); }
@@ -85,7 +88,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     fork?: { check(): void; action: symbol }): Promise<PiNativeSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
-    const r: Runtime = { controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), action: fork?.action, branching: !!fork, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+    const r: Runtime = { children: new PiChildren(), controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), action: fork?.action, branching: !!fork, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
     return this.launch(r, input, authorize, !!options.restart, () => {
       if (options.sessionFile !== undefined) {
         if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
@@ -100,6 +103,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       this.checkStarting(r);
       const invocation = await (fork ? this.deps.invocation(target, options.sessionFile, true) : this.deps.invocation(target, options.sessionFile));
       fork?.check();
+      invocation.env.WMUX_NATIVE_SUBAGENTS = r.children.nonce;
       return invocation;
     }, async () => {
       const target = r.target!;
@@ -214,7 +218,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       this.invalidateDetails(r);
       // The extension can announce a new conversation and post questions
       // before get_state confirms the session switch. Don't clear them twice.
-      if (!r.ask?.rebinding) r.ask?.staged.clear();
+      if (!r.ask?.rebinding) { r.ask?.staged.clear(); r.children.reset(); }
       this.emit(r, { type: 'conversation_reset', keepQuestions: r.ask?.rebinding });
       for (const dialog of dialogs) this.emit(r, dialog);
       if (old.file !== next.file) this.emit(r, { type: 'session_metadata', sessionFile: null });
@@ -400,6 +404,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         // Tree navigation can replace the active branch without changing the session file.
         const context = event.statusText;
         if (context === r.ask?.context) return;
+        r.children.reset();
         const rebinding = !!r.ask;
         if (rebinding) this.emit(r, { type: 'questions_reset' });
         r.ask = typeof context === 'string' && /^[a-f0-9-]{36}$/i.test(context)
@@ -407,6 +412,9 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         if (rebinding) this.refreshMetadata(r);
         return;
       }
+      if (event.type === 'extension_ui_request' && r.children.receive(event, r.ask?.context, row => {
+        if (!r.closed && !r.stopping) this.emit(r, { type: 'subagent_live', row });
+      })) return;
       if (event.toolName === 'wmux_ask' && typeof event.toolCallId === 'string') {
         const ask = r.ask, id = event.toolCallId;
         if (event.type === 'tool_execution_update') {
@@ -440,6 +448,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   protected rejectPending(r: Runtime, error: Error): void {
     for (const p of r.pending.values()) { clearTimeout(p.timer); p.reject(error); }
     r.pending.clear();
+    r.children.reset();
   }
   private write(r: Runtime, record: PiRecord, beforeWrite?: () => void): Promise<void> {
     const conversation = r.conversationVersion;
@@ -468,6 +477,30 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   private checkContext(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
     if (!context || this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
       || context.generation !== r.snapshot.generation || context.conversation !== (r.snapshot.projection.conversation ?? r.snapshot.generation)) throw new Error('Stale Pi conversation');
+  }
+  async inspectChild(id: string, owner: PiNativeOwner, context: NativeContext, token: string): Promise<string> {
+    const result = await this.childRequest(id, owner, context, token, 'inspect');
+    if (typeof result !== 'string') throw new Error('Invalid child transcript');
+    return result;
+  }
+  async childAction(id: string, owner: PiNativeOwner, context: NativeContext, token: string, op: PiChildAction, message?: string): Promise<boolean> {
+    if (!['stop', 'steer', 'resume'].includes(op) || (op === 'stop' ? message !== undefined : typeof message !== 'string' || !message.trim() || message.length > 16384)) throw new Error('Invalid Pi child action');
+    return await this.childRequest(id, owner, context, token, op, message) === true;
+  }
+  private async childRequest(id: string, owner: PiNativeOwner, context: NativeContext, token: string, op: PiChildAction | 'inspect', message?: string) {
+    const r = this.live(id, owner), ask = r.ask;
+    if (!ask) throw new Error('Missing Pi child channel');
+    const check = (requireAction = true) => {
+      this.checkContext(r, owner, context);
+      const row = r.snapshot.projection.subagents?.find(a => a.token === token);
+      if (r.ask !== ask || ask.rebinding || r.branching || typeof token !== 'string' || !row
+        || requireAction && !(op === 'inspect' ? row.inspect : row.actions?.includes(op))) throw new Error('Stale Pi child');
+    };
+    check();
+    const result = await r.children.request(ask.context, token, op, message, (event, claim) => this.write(r, event, () => { check(); claim(); }));
+    // An accepted stop or resume can retire its own capability before the reply arrives.
+    check(op === 'inspect');
+    return result;
   }
   async prompt(id: string, owner: PiNativeOwner, message: string, screenshots?: PiScreenshots, context?: NativeContext, onWrite?: () => void): Promise<PiPromptDisposition> {
     const r = this.live(id, owner);

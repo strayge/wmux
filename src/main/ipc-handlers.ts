@@ -449,6 +449,10 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, (e, id: string, generation: string, conversation: string, answers) =>
     piNativeHost.answerQuestions(id, nativeOwner(e, id), generation, conversation, answers));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_CHILD_ACTION, (e, id: string, context: NativeContext, token: string, op, message) =>
+    piNativeHost.childAction(id, nativeOwner(e, id, true), context, token, op, message));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_INSPECT_CHILD, (e, id: string, context: NativeContext, token: string) =>
+    piNativeHost.inspectChild(id, nativeOwner(e, id, true), context, token));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_MODELS, (e, id: string) => piNativeHost.models(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_SET_MODEL, (e, id: string, provider: string, model: string, context: NativeContext) => {
     if (!context?.generation || !context.conversation) throw new Error('Missing Pi model context');

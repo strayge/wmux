@@ -84,6 +84,7 @@ compareDirs('src/shell-integration', 'resources/shell-integration', 'shell-integ
 // does nothing is worse than no check, because it reads as coverage.
 if (existsSync(join(root, 'dist/cli'))) {
   compareDirs('dist/cli', 'resources/cli', 'cli', (f) => f.endsWith('.js'));
+  compareDirs('dist/shared', 'resources/pi-extension', 'Pi child results', f => f === 'pi-child-results.js');
 } else {
   console.warn('[verify-resources] dist/cli not built — skipping the CLI artifact check.');
   console.warn('[verify-resources] Run `npm run build:main` first to include it.');
@@ -95,6 +96,7 @@ if (problems.length) {
   console.error('\nRegenerate them:');
   console.error('  cp -r src/shell-integration/* resources/shell-integration/');
   console.error('  npm run build:main && cp dist/cli/wmux.js dist/cli/wmux-hook.js resources/cli/');
+  console.error('  cp dist/shared/pi-child-results.js resources/pi-extension/');
   process.exit(1);
 }
 

@@ -1,6 +1,7 @@
-/** Navigation uses only parent observations, never a child session or control handle. */
-import { useLayoutEffect, useMemo, useRef } from 'react';
-import type { PiSubagent } from '../../../shared/pi-native-subagents';
+/** Only the visible selection requests a snapshot; child text is never parsed as parent events. */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { PiNativeBridge } from '../../../shared/pi-native-state';
+import type { PiChildAction, PiSubagent } from '../../../shared/pi-native-subagents';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
 import { renderPiMarkdown } from './pi-markdown';
 import { makeT, useT, type Translator } from '../../i18n';
@@ -9,7 +10,75 @@ type State = NonNullable<PiPresentation['subagents']>;
 export function subagentStatus(agent: PiSubagent, t: Translator = makeT('en')): string {
   return t(`pi.subagents.status.${agent.status}`);
 }
-export function PiSubagentDetails({ agent, state, visible }: { agent?: PiSubagent; state: State; visible: boolean }) {
+type ChildView = { surface: string; generation?: string; bridge?: PiNativeBridge; visible: boolean };
+export function ChildActions({ agent, bridge, surface, generation, conversation }: {
+  agent: PiSubagent; bridge: PiNativeBridge; surface: string; generation: string; conversation: string;
+}) {
+  const t = useT();
+  const [message, setMessage] = useState('');
+  const [notice, setNotice] = useState<'pending' | 'rejected' | 'uncertain' | 'steered' | 'stopping' | 'resuming'>();
+  const pending = notice === 'pending';
+  const perform = async (op: PiChildAction) => {
+    if (pending || !agent.token || !agent.actions?.includes(op)) return;
+    setNotice('pending');
+    try {
+      const accepted = await bridge.childAction(surface, { generation, conversation }, agent.token, op, op === 'stop' ? undefined : message);
+      if (!accepted) { setNotice('rejected'); return; }
+      if (op !== 'stop') setMessage('');
+      setNotice(op === 'stop' ? 'stopping' : op === 'resume' ? 'resuming' : 'steered');
+    } catch { setNotice('uncertain'); }
+  };
+  if (!agent.actions?.length && !notice) return <div>{t('pi.readOnlyDetails')}</div>;
+  return <div className="pi-native__child-actions">
+    {(agent.actions?.includes('steer') || agent.actions?.includes('resume')) && <textarea rows={2} maxLength={16384} disabled={pending}
+      aria-label={t('pi.subagents.message')} placeholder={t('pi.subagents.message')} value={message} onChange={e => setMessage(e.target.value)} />}
+    {agent.actions?.map(op => <button key={op} disabled={pending || op !== 'stop' && !message.trim()} onClick={() => void perform(op)}>{t(`pi.subagents.${op}`)}</button>)}
+    {notice && <span role="status">{t(`pi.subagents.${notice}`)}</span>}
+  </div>;
+}
+function Transcript({ surface, generation, bridge, visible, conversation, token, status }: ChildView & { conversation: string; token: string; status: PiSubagent['status'] }) {
+  const t = useT();
+  const [text, setText] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const [limit, setLimit] = useState(8192);
+  const log = useRef<HTMLDivElement>(null);
+  const [follow, setFollow] = useState(true);
+  const previousHeight = useRef(0);
+  useEffect(() => {
+    if (!bridge || !generation || !visible) return;
+    let retired = false, timer: ReturnType<typeof setTimeout>, retries = 4;
+    const refresh = async () => {
+      try {
+        const snapshot = await bridge.inspectChild(surface, { generation, conversation }, token);
+        if (!retired) { setText(snapshot); setFailed(false); }
+      } catch {
+        if (retired) return;
+        setFailed(true);
+        // A previous selection may still own the channel, or the final turn may not be flushed.
+        if (retries-- > 0) { timer = setTimeout(refresh, 1500); return; }
+      }
+      if (!retired && (status === 'active' || status === 'accepted')) timer = setTimeout(refresh, 1500);
+    };
+    void refresh();
+    return () => { retired = true; clearTimeout(timer); };
+  }, [bridge, surface, generation, conversation, visible, token, status]);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el || !visible) return;
+    if (previousHeight.current) { el.scrollTop += el.scrollHeight - previousHeight.current; previousHeight.current = 0; }
+    else if (follow) el.scrollTop = el.scrollHeight;
+  }, [text, limit, follow, visible]);
+  return <section className="pi-native__transcript">
+    <h4>{t('pi.subagents.transcript')}</h4>
+    {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !text && <p>{t('pi.subagents.loading')}</p>}
+    {text && <>
+      {text.length > limit && <button onClick={() => { previousHeight.current = log.current?.scrollHeight ?? 0; setFollow(false); setLimit(n => n + 8192); }}>{t('pi.subagents.earlier')}</button>}
+      <div tabIndex={0} ref={log} onScroll={e => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24); }}>{text.slice(-limit)}</div>
+      {!follow && <button onClick={() => setFollow(true)}>{t('pi.jumpLatest')}</button>}
+    </>}
+  </section>;
+}
+export function PiSubagentDetails({ agent, state, visible, bridge, generation, surface }: ChildView & { agent?: PiSubagent; state: State }) {
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
   const promptHtml = useMemo(() => agent?.prompt ? renderPiMarkdown(agent.prompt, false) : '', [agent?.prompt]);
@@ -17,14 +86,16 @@ export function PiSubagentDetails({ agent, state, visible }: { agent?: PiSubagen
   useLayoutEffect(() => { if (body.current && visible) body.current.scrollTop = state.scroll.get(state.selected!) ?? 0; }, [state, state.selected, visible]);
   return <div ref={body} className="pi-native__log pi-native__child pi-native__markdown" tabIndex={0} aria-label={t('pi.subagents.detailsLabel')} onScroll={e => { if (visible) state.scroll.set(state.selected!, e.currentTarget.scrollTop); }}>
     <h3 tabIndex={0}>{t('pi.subagents.detailsTitle').replace('{name}', () => agent?.name ?? t('pi.subagents.fallbackName'))}</h3>
-    <p>{t('pi.subagents.readOnly')}</p>
+    {!agent?.token && <p>{t('pi.subagents.readOnly')}</p>}
     {!agent ? <p>{t('pi.subagents.unavailable')}</p> : <>
-      <p><strong>{subagentStatus(agent, t)}</strong>{agent.status === 'accepted' ? t('pi.subagents.liveUnavailable') : agent.status === 'unknown' ? t('pi.subagents.historical') : ''}</p>
+      <p><strong>{subagentStatus(agent, t)}</strong>{agent.status === 'accepted' && !agent.token ? t('pi.subagents.liveUnavailable') : agent.status === 'unknown' ? t('pi.subagents.historical') : ''}</p>
       {agent.description && <p>{agent.description}</p>}
       {agent.prompt && <><h4 tabIndex={0}>{t('pi.subagents.task')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: promptHtml }} /></>}
       {(agent.activity || agent.turnLimit) && <><h4 tabIndex={0}>{t('pi.subagents.progress')}</h4>{agent.activity && <p>{agent.activity}</p>}{agent.turnLimit && <p>{t('pi.subagents.turnLimit')}</p>}</>}
+      {agent.inspect && agent.token && generation && <Transcript key={agent.token} surface={surface} generation={generation} conversation={state.generation} bridge={bridge} visible={visible} token={agent.token} status={agent.status} />}
       {agent.error && <p role="status">{agent.error}</p>}
       {agent.result && <><h4 tabIndex={0}>{t('pi.subagents.result')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: resultHtml }} /></>}
+      {agent.truncated && <p>{t('pi.subagents.truncated')}</p>}
       {(agent.model || agent.tokens || agent.toolUses !== undefined || agent.durationMs !== undefined) && <><h4 tabIndex={0}>{t('pi.subagents.metadata')}</h4><p>{[agent.model, agent.tokens, agent.toolUses !== undefined && t('pi.subagents.toolUses').replace('{count}', String(agent.toolUses)), agent.durationMs !== undefined && t('pi.subagents.duration').replace('{ms}', String(agent.durationMs))].filter(v => v !== undefined && v !== false && v !== '').join(' · ')}</p></>}
     </>}
   </div>;

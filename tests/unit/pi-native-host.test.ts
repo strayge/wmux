@@ -56,6 +56,97 @@ function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences:
 afterEach(() => vi.useRealTimers());
 
 describe('native Pi JSONL and projection', () => {
+  it('prioritizes an exact stop over a slow inspection only after Pi has re-armed', async () => {
+    const f = fixture();
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:subagents:${invocation.env.WMUX_NATIVE_SUBAGENTS}`;
+    const context = crypto.randomUUID(), token = crypto.randomUUID(), current = { generation, conversation: generation };
+    const ui = (fields: object) => f.record({ type: 'extension_ui_request', id: crypto.randomUUID(), ...fields });
+    const frame = (fields: object) => ui({ method: 'setStatus', statusKey: key, statusText: JSON.stringify({ context, ...fields }) });
+    ui({ method: 'setStatus', statusKey: 'wmux:ask:context', statusText: context });
+    ui({ method: 'input', title: key, placeholder: context });
+    frame({ row: { token, provider: 'gotgenes', agentId: 'target', status: 'active', inspect: true, actions: ['stop'] } });
+    const first = deferred();
+    let readId: string;
+    f.onRequest(r => {
+      const op = JSON.parse(String(r.value));
+      if (op.op === 'inspect') { readId = op.id; first.resolve(); }
+      else { frame({ reply: readId, transcript: 'late' }); frame({ reply: op.id, accepted: true }); }
+    });
+    const read = expect(f.host.inspectChild('s', owner, current, token)).rejects.toThrow(/superseded/);
+    await first.promise;
+    const stop = () => f.host.childAction('s', owner, current, token, 'stop');
+    await expect(stop()).rejects.toThrow(/unavailable/);
+    ui({ method: 'input', title: key, placeholder: context });
+    await expect(stop()).resolves.toBe(true); await read;
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toHaveLength(2);
+    f.onRequest(() => {}); await f.host.stopAll();
+  });
+  it('sends only verified child actions and never retries a lost stop receipt', async () => {
+    const f = fixture();
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:subagents:${invocation.env.WMUX_NATIVE_SUBAGENTS}`;
+    const context = crypto.randomUUID(), token = crypto.randomUUID(), input = crypto.randomUUID();
+    const ui = (fields: object) => f.record({ type: 'extension_ui_request', id: crypto.randomUUID(), ...fields });
+    ui({ method: 'setStatus', statusKey: 'wmux:ask:context', statusText: context });
+    ui({ method: 'input', title: key, placeholder: context, id: input });
+    const row = (provider: string, status: string) => ui({ method: 'setStatus', statusKey: key, statusText: JSON.stringify({ context, row: { token, provider, agentId: 'target', status, actions: ['stop', 'resume'] } }) });
+    const current = { generation, conversation: generation };
+    const stop = () => f.host.childAction('s', owner, current, token, 'stop');
+    row('strayge', 'active'); await expect(stop()).rejects.toThrow();
+    row('gotgenes', 'accepted'); await expect(stop()).rejects.toThrow();
+    row('gotgenes', 'active');
+    await expect(f.host.childAction('s', owner, current, token, 'resume', 'again')).rejects.toThrow();
+    await expect(f.host.childAction('s', owner, current, 'target', 'stop')).rejects.toThrow();
+    vi.useFakeTimers();
+    const result = expect(stop()).rejects.toThrow(/deadline/);
+    await vi.advanceTimersByTimeAsync(5100); await result;
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toHaveLength(1);
+    expect(JSON.parse(String(f.sent.at(-1)?.value))).toMatchObject({ token, op: 'stop', context });
+    vi.useRealTimers(); await f.host.stopAll();
+  });
+  it('isolates private inspection from real dialogs and fences owner, attempt and rebind', async () => {
+    const f = fixture();
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:subagents:${invocation.env.WMUX_NATIVE_SUBAGENTS}`;
+    const context = crypto.randomUUID(), token = crypto.randomUUID(), input = crypto.randomUUID();
+    const ui = (fields: object) => f.record({ type: 'extension_ui_request', id: crypto.randomUUID(), ...fields });
+    const frame = (fields: object) => ui({ method: 'setStatus', statusKey: key, statusText: JSON.stringify({ context, ...fields }) });
+    const bind = (statusText: string) => ui({ method: 'setStatus', statusKey: 'wmux:ask:context', statusText });
+    bind(context);
+    ui({ method: 'input', title: 'Real question', id: 'real' });
+    ui({ method: 'input', title: key, placeholder: context, id: input });
+    const row = { provider: 'strayge', token, agentId: 'child', status: 'active', inspect: true, file: 'private' };
+    frame({ row, context: 'wrong' });
+    const projection = () => f.host.attach('s', owner).projection;
+    expect(projection().subagents).toBeUndefined();
+    frame({ row });
+    expect(projection().dialogs.map(d => d.id)).toEqual(['real']);
+    expect(JSON.stringify(projection())).not.toContain('private');
+    expect(JSON.stringify(projection())).not.toContain(key);
+    const current = { generation, conversation: generation };
+    await expect(f.host.inspectChild('s', { ...owner, webContentsId: 2 }, current, token)).rejects.toThrow();
+    await expect(f.host.inspectChild('s', owner, current, 'child')).rejects.toThrow();
+    expect(f.sent.some(r => r.type === 'extension_ui_response')).toBe(false);
+    f.onRequest(r => {
+      if (r.id !== input) return;
+      const op = JSON.parse(String(r.value));
+      expect(op).toMatchObject({ op: 'inspect', token, context });
+      ui({ method: 'input', title: key, placeholder: context });
+      frame({ reply: op.id, transcript: 'User: child' });
+    });
+    await expect(f.host.inspectChild('s', owner, current, token)).resolves.toBe('User: child');
+    const pending = f.host.inspectChild('s', owner, current, token);
+    bind(crypto.randomUUID());
+    await expect(pending).rejects.toThrow();
+    frame({ row });
+    expect(projection().subagents).toBeUndefined();
+    expect(f.sent.filter(r => r.type === 'extension_ui_response')).toHaveLength(1);
+    await f.host.stopAll();
+  });
   it('splits only LF, preserves split UTF-8 and Unicode separators, accepts CRLF', () => {
     const records: PiRecord[] = [];
     const parser = new PiJsonl(r => records.push(r));

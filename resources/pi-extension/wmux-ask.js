@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
+import { installSubagents } from './wmux-subagents.js';
 
 const HTML_LIMIT = 512 * 1024;
 const IMAGE_LIMIT = 1024 * 1024;
@@ -134,12 +135,14 @@ export default function wmuxAsk(pi) {
   // must never expose this tool, even if somebody explicitly loads this file.
   const surface = process.env.WMUX_NATIVE_PI;
   if (!surface || process.env.WMUX !== '1' || process.env.WMUX_SURFACE_ID !== surface) return;
+  const resetSubagents = installSubagents(pi);
   let context;
   let registered = false;
   const reset = (_event, ctx) => {
     if (ctx.mode !== 'rpc') return;
     context = randomUUID();
     ctx.ui.setStatus('wmux:ask:context', context);
+    resetSubagents?.(ctx, context);
   };
   pi.on('session_start', (event, ctx) => {
     if (ctx.mode !== 'rpc') return;

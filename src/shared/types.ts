@@ -799,6 +799,8 @@ export const IPC_CHANNELS = {
   PI_NATIVE_PROMPT: 'pi-native:prompt',
   PI_NATIVE_ANSWER_QUESTIONS: 'pi-native:answer-questions',
   PI_NATIVE_ABORT: 'pi-native:abort',
+  PI_NATIVE_CHILD_ACTION: 'pi-native:child-action',
+  PI_NATIVE_INSPECT_CHILD: 'pi-native:inspect-child',
   PI_NATIVE_MODELS: 'pi-native:models',
   PI_NATIVE_SET_MODEL: 'pi-native:set-model',
   PI_NATIVE_SET_THINKING: 'pi-native:set-thinking',

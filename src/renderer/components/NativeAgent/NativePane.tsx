@@ -16,7 +16,7 @@ import { useStore } from '../../store';
 import { isCurrentPiPresentation, piNoticeText, piPresentation } from '../../utils/pi-native-presentation';
 import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
 import PiImage from '../PiNative/PiImage';
-import PiSubagents, { PiSubagentDetails } from '../PiNative/PiSubagents';
+import PiSubagents, { ChildActions, PiSubagentDetails } from '../PiNative/PiSubagents';
 import PiPopup from '../PiNative/PiPopup';
 import PiDialogs from '../PiNative/PiDialogs';
 import PiQuestions from '../PiNative/PiQuestions';
@@ -507,8 +507,16 @@ function NativeContent(props: ContentProps) {
       .sort((a, b) => priority[a.status] - priority[b.status]);
   }, [snapshot?.projection.subagents, snapshot?.phase]);
   if (subagents?.selected) {
-    for (const agent of observedSubagents) if (!subagents.order.includes(agent.id)) subagents.order.push(agent.id);
+    const selected = subagents.selected;
+    const ids = new Set(observedSubagents.map(agent => agent.id));
+    if (selected.startsWith('child:') && !ids.has(selected)) {
+      subagents.selected = observedSubagents.find(a => a.token === selected.slice(6))?.id ?? selected;
+    }
+    // Preserve reading order, not retired aliases. Only a missing selection needs a Back row.
+    const retained = subagents.order.filter(id => ids.delete(id) || id === subagents.selected);
+    subagents.order = [...retained, ...ids];
   }
+  const selectedChild = childSelected ? observedSubagents.find(a => a.id === subagents?.selected) : undefined;
   const navigateChild = (selected?: string) => {
     if (!subagents) return;
     closePicker();
@@ -574,7 +582,7 @@ function NativeContent(props: ContentProps) {
       const text = provider === 'pi' || typeof notice !== 'string' ? piNoticeText(notice, t) : notice;
       return <div key={index} role="status" className="pi-native__notice">{childSelected ? t('pi.parentNotice').replace('{notice}', () => text) : text}</div>;
     })}
-    {childSelected && subagents && <PiSubagentDetails state={subagents} visible={visible} agent={observedSubagents.find(a => a.id === subagents.selected)} />}
+    {childSelected && subagents && <PiSubagentDetails surface={id} bridge={bridge} generation={piSnapshot?.phase === 'live' ? piSnapshot.generation : undefined} state={subagents} visible={visible} agent={selectedChild} />}
     <div hidden={childSelected} className="pi-native__log" ref={log} tabIndex={0} role="log" aria-label={t('pi.conversation')} onScroll={() => {
       const el = log.current;
       if (!el || !visible || childSelected || !el.clientHeight) return;
@@ -596,7 +604,9 @@ function NativeContent(props: ContentProps) {
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
       {requests > 0 && snapshot?.phase === 'live' && <div role="status">{t(provider === 'pi' ? 'pi.parentNeedsYou' : 'codex.parentNeedsYou').replace('{count}', String(requests))}</div>}
-      <div>{t('pi.readOnlyDetails')}</div>
+      {selectedChild?.token && selectedChild.provider === 'gotgenes' && bridge && piSnapshot?.phase === 'live' && subagents
+        ? <ChildActions key={selectedChild.token} surface={id} bridge={bridge} generation={piSnapshot.generation} conversation={subagents.generation} agent={selectedChild} />
+        : <div>{t('pi.readOnlyDetails')}</div>}
       <div role="status">{t('pi.parentStatus').replace('{status}', snapshot?.phase && snapshot.phase !== 'live' ? t(`pi.phase.${snapshot.phase}`) : busy ? t('pi.working') : t('pi.idle'))}</div>
     </div>}
     <div ref={tail} hidden={childSelected} inert={childSelected}>

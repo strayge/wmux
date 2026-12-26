@@ -146,6 +146,8 @@ contextBridge.exposeInMainWorld('wmux', {
     answerQuestions: (id, generation, conversation, answers) =>
       ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, id, generation, conversation, answers),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),
+    childAction: (id, context, token, op, message) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_CHILD_ACTION, id, context, token, op, message),
+    inspectChild: (id, context, token) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_INSPECT_CHILD, id, context, token),
     models: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_MODELS, id),
     setModel: (id, provider, model, context) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_MODEL, id, provider, model, context),
     setThinking: (id, level, context) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_SET_THINKING, id, level, context),

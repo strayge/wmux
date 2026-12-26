@@ -19,6 +19,30 @@ const finish = (status = 'background', id = 'call-1', extra = {}): PiRecord => (
 const notice = (id = 'agent-a', extra = {}): PiRecord => ({ type: 'message_end', message: { role: 'custom', customType: 'subagent-notification', content: 'Finished', details: { id, status: 'completed', resultPreview: 'Preview', ...extra } } });
 
 describe('read-only Native Pi subagent evidence', () => {
+  it('joins delayed tool correlation without mistaking a background receipt or old record for live status', () => {
+    const f = fixture(); f.feed(start());
+    const row = { id: 'child:one', agentId: 'agent-a', provider: 'strayge', token: 'one', inspect: true, status: 'active' };
+    f.feed({ type: 'subagent_live', row });
+    f.feed({ type: 'subagent_live', row: { ...row, toolCallId: 'call-1' } });
+    f.feed(finish()); f.feed(notice()); f.feed({ type: 'subagent_record', entry: record() });
+    expect(f.agents).toMatchObject([{ id: 'tool:call-1', token: 'one', status: 'active', prompt: args.prompt }]);
+    f.feed({ type: 'subagent_live', row: { ...row, toolCallId: 'call-1', status: 'completed', inspect: false } });
+    f.feed(start('call-2', { ...args, resume: 'agent-a' }));
+    f.feed({ type: 'subagent_live', row: { ...row, id: 'child:two', token: 'two', toolCallId: 'call-2' } });
+    f.feed({ type: 'subagent_record', entry: record('late') });
+    expect(f.agents.map(a => [a.token, a.status, a.inspect])).toEqual([['one', 'completed', false], ['two', 'active', true]]);
+    f.feed({ type: 'questions_reset' });
+    expect(f.agents).toEqual([]);
+  });
+  it('retains full results behind a bounded preview and never settles a newer attempt from it', () => {
+    const f = fixture(); f.feed(start());
+    const full = 'x'.repeat(30000) + 'ending';
+    const row = { id: 'child:token', token: 'token', toolCallId: 'call-1', agentId: 'agent-a', status: 'completed', result: full.slice(0, 16384), truncated: true, turnLimit: true };
+    f.feed({ type: 'subagent_live', row });
+    f.feed({ type: 'subagent_record', entry: record('done', 'agent-a', { result: full }) });
+    f.feed({ type: 'subagent_live', row: { ...row, inspect: false } });
+    expect(f.agents).toMatchObject([{ result: full, truncated: false, turnLimit: true }]);
+  });
   it('distinguishes launch acceptance and foreground activity from completion', () => {
     const f = fixture(); f.feed(start());
     f.feed({ type: 'tool_execution_update', toolCallId: 'call-1', partialResult: result('running', { activity: 'queued — waiting for a foreground slot' }) });
@@ -111,6 +135,35 @@ describe('read-only Native Pi subagent evidence', () => {
       { role: 'toolResult', toolCallId: 'call-1', toolName: 'Agent', ...result('background') },
     ] });
     expect(f.agents[0]).toMatchObject({ status: 'unknown', description: args.description, prompt: args.prompt });
+  });
+  it('recognizes lowercase provider spellings without widening parent completion records', () => {
+    const f = fixture();
+    const children = ['complete', 'killed', 'rejected', 'active'].map(id => ({ id, agent: 'fixture', name: id, status: id }));
+    f.feed({ type: 'initial_history', messages: [{ role: 'toolResult', toolCallId: 'batch', toolName: 'subagent', details: { children } }] });
+    expect(f.agents.map(a => a.status)).toEqual(['completed', 'stopped', 'failed', 'unknown']);
+    for (const { status } of children) expect(isPiSubagentRecord(record('entry', 'agent', { status }))).toBe(false);
+  });
+  it('restores lowercase child results without authority or conflating siblings from one invocation', () => {
+    const f = fixture();
+    const child = (id: string) => ({ id, agent: 'fixture', name: id, status: 'completed', summary: `result ${id}`, sessionFile: 'private', token: 'forged', actions: ['stop'] });
+    const history = { type: 'initial_history', messages: [
+      { role: 'toolResult', toolCallId: 'batch', toolName: 'subagent', details: { children: [child('a'), child('b')] } },
+      { role: 'toolResult', toolCallId: 'workflow', toolName: 'subagent', details: { mode: 'workflow', runId: 'workflow', results: [
+        { agent: 'fixture', runId: 'one', index: 0, exitCode: 0, finalOutput: 'done' },
+        { agent: 'fixture', runId: 'two', index: 0, exitCode: -2, detached: true, finalOutput: 'receipt' },
+      ] } },
+      { role: 'toolResult', toolCallId: 'run', toolName: 'subagent', ...result('completed', { subagentType: 'Explore' }) },
+    ] };
+    f.feed(history); f.feed(history);
+    expect(f.agents.map(a => [a.agentId, a.status, a.result])).toEqual([
+      ['a', 'completed', 'result a'], ['b', 'completed', 'result b'], ['one:0', 'completed', 'done'], ['two:0', 'unknown', undefined], ['agent-a', 'completed', 'Public output'],
+    ]);
+    expect(JSON.stringify(f.agents)).not.toMatch(/private|forged|"actions"|"token"/);
+    f.feed({ type: 'subagent_live', row: { id: 'child:live', provider: 'edxeth', agentId: 'b', token: 'live', toolCallId: 'batch', status: 'active' } });
+    f.feed(history);
+    expect(f.agents).toHaveLength(5);
+    expect(f.agents[0].token).toBeUndefined();
+    expect(f.agents[1]).toMatchObject({ agentId: 'b', token: 'live', status: 'active' });
   });
   it('retains explicit foreground final results but never extracts thinking blocks', () => {
     const f = fixture(); f.feed(start());

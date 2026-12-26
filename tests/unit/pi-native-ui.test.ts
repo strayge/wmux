@@ -29,6 +29,8 @@ function fake() {
     steer: vi.fn(async () => ({ written: true })), command: vi.fn(async () => {}), commands: vi.fn(async () => []), branch: vi.fn(),
     answerQuestions: vi.fn(async () => 'queued' as const),
     prompt: vi.fn(async () => 'queued' as const), abort: vi.fn(async () => {}), stop: vi.fn(async () => {}),
+    childAction: vi.fn(async () => true),
+    inspectChild: vi.fn(async () => 'User: child task'),
     setThinking: vi.fn(async () => {}),
     modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => [{ id: 'model', provider: 'provider' }]), setModel: vi.fn(async () => ({ id: 'model', provider: 'provider' })),
@@ -142,6 +144,63 @@ describe('native Pi surface', () => {
       await draft('retry'); await enter();
       await act(async () => vi.advanceTimersByTime(5000));
       expect(container.textContent).toContain('Keep this error');
+    } finally { vi.useRealTimers(); }
+  });
+  it('sends child-only controls to the exact attempt and preserves both drafts on rejection', async () => {
+    const initial = snapshot();
+    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'active', token: 'target', provider: 'gotgenes', actions: ['steer', 'stop'] }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    vi.mocked(rpc.bridge.childAction).mockResolvedValueOnce(false);
+    await mount(); await draft('parent');
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    expect(button('Stop child')).toBeUndefined();
+    await click('Open'); await draft('child'); await click('Steer child');
+    const ctx = { generation: 'g', conversation: 'g' };
+    expect(rpc.bridge.childAction).toHaveBeenCalledWith('surf-pi', ctx, 'target', 'steer', 'child');
+    expect(container.querySelector<HTMLTextAreaElement>('.pi-native__child-actions textarea')!.value).toBe('child');
+    await click('Stop child');
+    expect(rpc.bridge.childAction).toHaveBeenLastCalledWith('surf-pi', ctx, 'target', 'stop', undefined);
+    await click('Back'); expect(container.querySelector('textarea')!.value).toBe('parent');
+    expect(rpc.bridge.prompt).not.toHaveBeenCalled(); expect(rpc.bridge.abort).not.toHaveBeenCalled();
+  });
+  it('only reads the selected transcript, as inert text separate from the parent draft', async () => {
+    const initial = snapshot();
+    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'completed', token: 'attempt', inspect: true }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    vi.mocked(rpc.bridge.inspectChild).mockResolvedValue('Earlier message' + 'x'.repeat(8500) + '<img src="file:///secret">');
+    await mount(); await draft('parent');
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    expect(rpc.bridge.inspectChild).not.toHaveBeenCalled();
+    await click('Open');
+    expect(rpc.bridge.inspectChild).toHaveBeenCalledWith('surf-pi', { generation: 'g', conversation: 'g' }, 'attempt');
+    const log = container.querySelector('.pi-native__transcript')!;
+    expect(log.textContent).not.toContain('Earlier message'); expect(log.querySelector('img')).toBeNull();
+    await click('Load earlier'); expect(log.textContent).toContain('Earlier message');
+    await click('Back'); expect(container.querySelector('textarea')!.value).toBe('parent');
+    expect(rpc.bridge.prompt).not.toHaveBeenCalled();
+  });
+  it('follows a selected attempt through late correlation and retries a busy final read', async () => {
+    const initial = snapshot();
+    const row = { id: 'child:token', token: 'token', inspect: true, name: 'Worker', status: 'active' as const };
+    const sibling = { ...row, id: 'child:other', token: 'other', name: 'Sibling' };
+    initial.projection.subagents = [{ id: 'tool:call', toolCallId: 'call', status: 'accepted', name: 'Pending' }, row,
+      { id: 'tool:second', toolCallId: 'second', status: 'accepted' }, sibling];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    vi.mocked(rpc.bridge.inspectChild).mockResolvedValueOnce('live').mockRejectedValueOnce(new Error('busy')).mockResolvedValue('final');
+    await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
+    vi.useFakeTimers();
+    try {
+      await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+        { seq: 1, event: { type: 'subagent_live', row: { ...row, toolCallId: 'call', status: 'completed' } } },
+        { seq: 2, event: { type: 'subagent_live', row: { ...sibling, toolCallId: 'second' } } },
+      ] }));
+      await act(async () => vi.advanceTimersByTimeAsync(1600));
+      expect(container.querySelector('.pi-native__transcript')?.textContent).toContain('final');
+      expect(piPresentation('surf-pi').subagents?.selected).toBe('tool:call');
+      expect(piPresentation('surf-pi').subagents?.order).toEqual(['tool:call', 'tool:second']);
+      expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(2);
     } finally { vi.useRealTimers(); }
   });
   it('navigates read-only subagent observations without RPC controls and retains parent presentation', async () => {

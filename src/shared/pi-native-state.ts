@@ -1,6 +1,6 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
 import type { PiQuestion, PiQuestionAnswer } from './pi-questions';
-import { reducePiSubagents, type PiSubagent } from './pi-native-subagents';
+import { reducePiSubagents, type PiChildAction, type PiSubagent } from './pi-native-subagents';
 import type { NativeActions, NativeBatch, NativeBlock, NativeContext, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
 export type { NativeTarget as PiNativeTarget, NativeLaunchContext as PiNativeLaunchContext } from './native-agent';
 import type { NativeTarget as PiNativeTarget } from './native-agent';
@@ -25,6 +25,8 @@ export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiN
   prompt(id: string, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition>;
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
+  childAction(id: string, context: NativeContext, token: string, op: PiChildAction, message?: string): Promise<boolean>;
+  inspectChild(id: string, context: NativeContext, token: string): Promise<string>;
   models(id: string): Promise<PiModel[]>;
   setModel(id: string, provider: string, modelId: string, context: NativeContext): Promise<PiModel>;
   setThinking(id: string, level: PiThinkingLevel, context: NativeContext): Promise<void>;
@@ -49,12 +51,12 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
   if (event.type === 'conversation_reset') return event.keepQuestions
-    ? { ...emptyPiProjection(), conversation: state.conversation, questions: state.questions }
+    ? { ...emptyPiProjection(), conversation: state.conversation, questions: state.questions, subagents: state.subagents }
     : { ...emptyPiProjection(), conversation: entryId };
   // Only live host events can create questions. Transcript and restored tool results cannot.
   if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
   if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
-  if (event.type === 'questions_reset') return { ...state, questions: [], conversation: entryId };
+  if (event.type === 'questions_reset') return { ...state, questions: [], subagents: undefined, conversation: entryId };
   if (event.type === 'runtime_phase' && event.phase !== 'live' && state.questions?.length) state = { ...state, questions: [] };
   const subagents = reducePiSubagents(state.subagents, event, state.entries);
   if (subagents !== state.subagents) state = { ...state, subagents };
