@@ -215,7 +215,6 @@ export default function PiSubagents({ agents, state, visible, refresh, navigate 
   const failed = group.filter(a => a.status === 'failed').length;
   const progress = `${t('pi.subagents.title')} · ${completed}/${group.length} ${t('pi.subagents.status.completed').toLowerCase()}`
     + (failed ? ` · ${failed} ${t('pi.subagents.status.failed').toLowerCase()}` : '');
-  const summary = <>{progress} <span>{state.expanded ? '⌄' : '›'}</span></>;
   const [, tick] = useState(0);
   const now = Date.now();
   const current: PiSubagent[] = [], archived: PiSubagent[] = [];
@@ -261,6 +260,10 @@ export default function PiSubagents({ agents, state, visible, refresh, navigate 
       </button>}
       {state.showCompleted && archived.map(row)}
     </div>}
-    {state.selected ? <div className="pi-native__subagent-summary">{summary}</div> : <button className="pi-native__subagent-summary" aria-expanded={state.expanded} onClick={() => { state.expanded = !state.expanded; refresh(); }}>{summary}</button>}
+    <button type="button" className="pi-native__subagent-summary" aria-expanded={state.expanded} onClick={() => {
+      state.expanded = !state.expanded;
+      if (state.selected) navigate();
+      else refresh();
+    }}>{progress} <span>{state.expanded ? '⌄' : '›'}</span></button>
   </div>;
 }

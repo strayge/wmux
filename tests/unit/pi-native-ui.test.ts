@@ -494,7 +494,7 @@ describe('native Pi surface', () => {
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'replacement', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
     expect(piPresentation('surf-pi').subagents?.selected).toBeUndefined(); expect(container.querySelector('.pi-native__child')).toBeNull();
   });
-  it('prioritizes parent observations, freezes displayed order, appends newcomers and uses a static child summary', async () => {
+  it('preserves child navigation order until the summary returns to the parent and collapses the list', async () => {
     const initial = snapshot(); initial.projection.subagents = [
       { id: 'done', name: 'Done', status: 'completed' }, { id: 'unknown', name: 'Unknown', status: 'unknown' },
       { id: 'live', name: 'Live', status: 'active' }, { id: 'failed', name: 'Failed', status: 'failed' },
@@ -510,13 +510,19 @@ describe('native Pi surface', () => {
     expect(roster.lastElementChild?.className).toBe('pi-native__subagent-summary');
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Live"]')!.click());
     expect(piPresentation('surf-pi').subagents?.order).toEqual(['failed', 'live', 'unknown', 'accepted', 'done']);
-    expect(roster.querySelector('button.pi-native__subagent-summary')).toBeNull();
-    expect(roster.querySelector('.pi-native__subagent-summary')?.tagName).toBe('DIV');
+    const summary = roster.querySelector<HTMLButtonElement>('button.pi-native__subagent-summary')!;
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
     const updated = { ...initial, seq: 2, projection: { ...initial.projection, subagents: [{ id: 'new', name: 'New failure', status: 'failed' as const, finishedAt: Date.now() }, ...initial.projection.subagents.map(a => ({ ...a, status: 'completed' as const }))] } };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'agent_settled' } }] }));
     expect(names()).toEqual(['New failure', 'Failed', 'Live', 'Unknown', 'Accepted', 'Done']);
-    await click('Back'); expect(names()).toEqual(['New failure', 'Done', 'Unknown', 'Live', 'Failed', 'Accepted']);
+    await act(async () => summary.click());
+    expect(container.querySelector('.pi-native__child')).toBeNull();
+    expect(roster.querySelector('.pi-native__subagent-list')).toBeNull();
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => summary.click());
+    expect(names()).toEqual(['New failure', 'Done', 'Unknown', 'Live', 'Failed', 'Accepted']);
+    expect(roster.querySelector('.is-selected')).toBeNull();
   });
   it('preserves measured resized-editor tail height and bounds shrink by editor capacity plus captured chrome', async () => {
     const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'accepted', tokens: '1.2k token', model: 'Reported model', thinkingLevel: 'high', prompt: 'Task text', activity: 'Last observation', result: 'Final output' }];
