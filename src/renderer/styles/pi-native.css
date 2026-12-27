@@ -10,6 +10,7 @@
 /* An inline call shares its entry with prose until a separate tool result arrives. */
 .pi-native__entry,.pi-native__tool[data-tool] { margin-inline:calc(-1 * var(--log-gutter)); padding-inline:var(--log-gutter); }
 .pi-native__entry { margin-bottom:1em; line-height:1.2; overflow-wrap:anywhere; }
+[data-native-pi] article:has(> .pi-native__thinking:only-child) { margin-block:5px; }
 [data-native-pi] .pi-native__log > div > :last-child { margin-bottom:0; }
 .pi-native__entry--user { background:color-mix(in srgb,color-mix(in srgb,var(--ui-accent) 30%,#548caf) 16%,transparent); padding-block:9px; }
 .pi-answers { --answer-rail:#83c6fa; --answer-muted:#a5b7c8; color:#e8edf5; padding-block:3px; }
