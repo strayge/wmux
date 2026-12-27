@@ -80,6 +80,59 @@ describe('compact Native Pi questions', () => {
     expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
     expect(container.textContent).toContain('Answers queued for Pi.');
   });
+  describe('custom answer file drops', () => {
+    const field = () => find<HTMLTextAreaElement>('[data-custom-text]');
+    const paths = vi.fn<(file: File) => string>();
+    beforeEach(async () => {
+      paths.mockReset();
+      Object.assign(window.wmux, { shell: { getPathForFile: paths } });
+      current.projection.questions = [question('a', true)];
+      await render(); await click('[data-option-index="2"] input');
+    });
+    const drop = async (...values: string[]) => {
+      for (const value of values) paths.mockReturnValueOnce(value);
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: values.map(() => new File(['image'], 'photo.jpg')) } });
+      await act(async () => { field().dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+    };
+    it('inserts full paths at the pointer without replacing selected text or sending the draft', async () => {
+      await input('[data-custom-text]', 'Try this');
+      field().select();
+      Object.defineProperty(document, 'caretPositionFromPoint', { configurable: true, value: () => ({ offsetNode: field(), offset: 3 }) });
+      try { await drop('C:\\images\\a.jpg', 'C:\\my photos\\b.jpg'); }
+      finally { Reflect.deleteProperty(document, 'caretPositionFromPoint'); }
+      const expected = 'Try C:\\images\\a.jpg "C:\\my photos\\b.jpg" this';
+      expect(field().value).toBe(expected);
+      expect(field().selectionStart).toBe(expected.indexOf(' this'));
+      expect(document.activeElement).toBe(field());
+      expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
+      expect(bridge.answerQuestions).not.toHaveBeenCalled();
+      await act(async () => button('Send').click());
+      expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: [], customText: expected }]);
+    });
+    it('rejects missing and over-limit paths atomically and accepts an exact fit at the caret', async () => {
+      const original = 'a'.repeat(31996);
+      await input('[data-custom-text]', original); field().setSelectionRange(2, original.length);
+      await drop('abc', '');
+      expect(field().value).toBe(original); expect(field().selectionStart).toBe(2);
+      expect(find('[role="alert"]').textContent).toContain('No file path');
+      await drop('abcd');
+      expect(field().value).toBe(original); expect(field().selectionStart).toBe(2);
+      expect(find('[role="alert"]').textContent).toContain('32001 / 32000');
+      await drop('abc');
+      expect(field().value).toBe(original + ' abc'); expect(document.querySelector('[role="alert"]')).toBeNull();
+    });
+    it('does not resolve local paths for a hidden or pending answer', async () => {
+      await input('[data-custom-text]', 'ready');
+      await render(false); await drop('private');
+      await render();
+      vi.mocked(bridge.answerQuestions).mockReturnValueOnce(new Promise(() => {}));
+      await act(async () => button('Send').click());
+      await drop('private');
+      expect(paths).not.toHaveBeenCalled(); expect(field().value).toBe('ready');
+    });
+  });
   it('does not count notes or blank selected custom text as an answer', async () => {
     await render();
     await click('[aria-label="Note on First"]'); await input('[aria-label="Feedback on First"]', 'A note');

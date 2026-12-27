@@ -1,14 +1,17 @@
 /** Answer drafts are independent of the composer and are submitted only as one ready batch. */
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { PiQuestion, PiQuestionContent, PiQuestionAnswer } from '../../../shared/pi-questions';
 import { isCurrentPiPresentation, piNoticeText, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
+import { dropPoint, droppedParts } from '../NativeAgent/native-file-drop';
 import { renderPiMarkdown } from './pi-markdown';
 import { PiQuestionPreview } from './PiQuestionPreview';
 import PiQuestionPanel from './PiQuestionPanel';
 import PiImage from './PiImage';
 import '../../styles/pi-native-questions.css';
+
+const customLimit = 32_000;
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderPiMarkdown(text, true) }} />;
@@ -106,6 +109,32 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     draft.custom = q.multi ? !draft.custom : true;
     if (!q.multi) draft.selected = [];
     if (draft.custom) focus(q, '[data-custom-text]');
+    refresh();
+  };
+  const dropAnswer = (e: DragEvent<HTMLTextAreaElement>, q: PiQuestion) => {
+    if (!e.dataTransfer.files.length) return;
+    e.preventDefault();
+    const draft = state.drafts.get(q.id);
+    if (!contentVisible || q.id !== state.active || !draft?.custom || state.pending) return;
+    const el = e.currentTarget;
+    const paths = Array.from(e.dataTransfer.files, file => window.wmux.shell.getPathForFile(file));
+    if (paths.includes('')) {
+      draft.dropError = 'noPath';
+    } else {
+      const point = dropPoint(el, e);
+      const offset = point?.offsetNode === el ? point.offset : el.selectionEnd;
+      const insert = droppedParts(paths, draft.text, offset).join('');
+      const length = draft.text.length + insert.length;
+      if (length > customLimit) draft.dropError = length;
+      else {
+        draft.dropError = undefined;
+        draft.text = draft.text.slice(0, offset) + insert + draft.text.slice(offset);
+        focusAfter.current = () => {
+          el.focus({ preventScroll: true });
+          el.setSelectionRange(offset + insert.length, offset + insert.length);
+        };
+      }
+    }
     refresh();
   };
   const select = (q: PiQuestion, option: string) => {
@@ -234,7 +263,15 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
             })}</fieldset>
             <div className={`pi-questions__option pi-questions__custom ${draft.custom ? 'is-selected' : ''}`} data-option-index={q.options.length}>
               {!!q.options.length && <div className="pi-questions__bar"><label><input type={q.multi ? 'checkbox' : 'radio'} name={`${snapshot.surfaceId}-${q.id}`} disabled={state.pending || blocked} checked={draft.custom} onChange={() => custom(q)} />{q.multi ? t('pi.questions.addOwnAnswer') : t('pi.questions.ownAnswer')}</label></div>}
-              <textarea data-custom-text maxLength={32000} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')} rows={2} disabled={state.pending || blocked} placeholder={q.options.length ? t('pi.questions.anotherApproach') : t('pi.questions.yourAnswer')} value={draft.text} onChange={e => { draft.text = e.target.value; refresh(); }} />
+              <textarea data-custom-text maxLength={customLimit} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')} rows={2} disabled={state.pending || blocked}
+                placeholder={q.options.length ? t('pi.questions.anotherApproach') : t('pi.questions.yourAnswer')} value={draft.text}
+                onChange={e => { draft.dropError = undefined; draft.text = e.target.value; refresh(); }}
+                onDragOver={e => {
+                  if (!e.dataTransfer.types.includes('Files')) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = contentVisible && isActive && draft.custom && !state.pending ? 'copy' : 'none';
+                }} onDrop={e => dropAnswer(e, q)} />
+              {draft.custom && draft.dropError && <small role="alert">{draft.dropError === 'noPath' ? t('markdown.error.noPath') : `${t('pi.questions.customAnswer')}: ${draft.dropError} / ${customLimit}`}</small>}
             </div>
           </section>;
         })}</div>

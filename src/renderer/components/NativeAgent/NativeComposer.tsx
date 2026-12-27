@@ -4,6 +4,7 @@ import { useT } from '../../i18n';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
 import { ImageDialog } from '../PiNative/PiImage';
 import { useNativeCommands } from './NativeCommands';
+import { dropPoint, droppedParts } from './native-file-drop';
 
 type Screenshots = NonNullable<PiPresentation['screenshots']>;
 type Editor = HTMLTextAreaElement | HTMLDivElement;
@@ -228,9 +229,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : document.createRange();
     if (!el.contains(range.commonAncestorContainer)) { range.selectNodeContents(el); range.collapse(false); }
     // A file drop inserts at a point; unlike paste it must never erase a selection.
-    // Chromium maps the entire top padding to offset zero, even to the right of the text.
-    const point = drop && document.caretPositionFromPoint?.(drop.clientX,
-      Math.max(drop.clientY, el.getBoundingClientRect().top + (parseFloat(getComputedStyle(el).paddingTop) || 0) + 1));
+    const point = drop && dropPoint(el, drop);
     if (drop && el instanceof HTMLDivElement) {
       range.collapse(false);
       if (point && el.contains(point.offsetNode)) {
@@ -255,14 +254,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
       const offset = el instanceof HTMLTextAreaElement
         ? (drop ? (point?.offsetNode === el ? point.offset : el.selectionEnd) : el.selectionStart)
         : images.length === items.length ? 0 : caretOffset(el, range);
-      const parts = items.map((item, i) => {
-        if (typeof item !== 'string') return item;
-        // A root-level POSIX path would otherwise look like a slash command.
-        const path = /[\s"]|^\/[^/]+$/.test(item) ? `"${item.replaceAll('"', '\\"')}"` : item;
-        const left = i > 0 || /\S/.test(draft.charAt(offset - 1));
-        const right = i === items.length - 1 && /\S/.test(draft.charAt(offset));
-        return (left ? ' ' : '') + path + (right ? ' ' : '');
-      });
+      const parts = droppedParts(items, draft, offset);
       const last = parts.at(-1)!;
       if (el instanceof HTMLTextAreaElement) {
         let text = el.value.slice(0, offset);
