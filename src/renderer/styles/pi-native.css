@@ -12,6 +12,16 @@
 .pi-native__entry { margin-bottom:1em; line-height:1.2; overflow-wrap:anywhere; }
 [data-native-pi] .pi-native__log > div > :last-child { margin-bottom:0; }
 .pi-native__entry--user { background:color-mix(in srgb,color-mix(in srgb,var(--ui-accent) 30%,#548caf) 16%,transparent); padding-block:9px; }
+.pi-answers { --answer-rail:#83c6fa; --answer-muted:#a5b7c8; color:#e8edf5; padding-block:3px; }
+:root[data-ui-theme='light'] .pi-answers { --answer-rail:#175f99; --answer-muted:#526278; color:#202b3b; }
+.pi-answers > span { color:var(--ui-text-muted); font-size:.88em; }
+.pi-answers dl { margin:.75em 0 0; white-space:pre-wrap; }
+.pi-answers dl > div + div { margin-top:.85em; }
+.pi-answers dt { font-size:.95em; color:var(--answer-muted); }
+.pi-answers dd { margin:.38em 0 0; border-inline-start:2px solid var(--answer-rail); padding:1px 0; padding-inline-start:11px; }
+.pi-answers dd:empty { display:none; }
+.pi-answers dd > div + div { margin-top:4px; }
+.pi-answers dd > .pi-answers__note { font-size:.92em; color:var(--answer-muted); margin-top:.4em; }
 .pi-native__entry--custom { margin-inline:0; border-inline-start:3px solid var(--pi-rail); padding:8px 12px; background:rgba(var(--ui-overlay-rgb),.0464); }
 .pi-native__custom-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 10px; margin-bottom:5px; color:var(--pi-label); }
 .pi-native__custom-header span,.pi-native__peer-meta { color:var(--ui-text-muted); font-size:.92em; }

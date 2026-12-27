@@ -225,16 +225,40 @@ describe('compact Native Pi questions', () => {
     expect(piPresentation(current.surfaceId).questions!.height).toBeUndefined();
     expect(find('.pi-questions').hasAttribute('data-manual')).toBe(false);
   });
-  it('renders answer transcript summaries as escaped text rather than UUIDs, JSON or active Markdown', async () => {
-    const text = 'WMUX answers answer-123\n' + JSON.stringify({ answers: [{ question: '**Question** <img src=x>', selected: [{ id: 'one', label: '<script>choice</script>' }], optionNotes: [{ id: 'two', label: 'Second', note: '[not a link](https://example.com)' }] }] });
+  async function renderAnswers(answers: unknown[]) {
+    const text = 'WMUX answers answer-123\n' + JSON.stringify({ answers });
     current.projection.questions = [];
     current.projection.entries = [{ id: 'answer', complete: true, message: { role: 'user', content: text } }];
     bridge = { ...bridge, attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}) } as PiNativeBridge;
     await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
-    expect(find('[data-entry="answer"]').textContent).toContain('Answers\n\n**Question** <img src=x>\n<script>choice</script>\nNote on Second: [not a link](https://example.com)');
-    expect(find('[data-entry="answer"]').textContent).not.toContain('answer-123');
-    expect(find('[data-entry="answer"]').querySelector('script,img,a')).toBeNull();
+    return find('[data-entry="answer"]');
+  }
+  it('groups literal choices, custom text and notes under the corresponding question', async () => {
+    const entry = await renderAnswers([
+      { question: '**Question** <img src=x>', selected: [{ label: '<script>choice</script>' }, { label: 'Other' }], customText: 'Also\nthis',
+        optionNotes: [{ label: 'Second', note: '[not a link](https://example.com)' }] },
+      { question: 'Where?', customText: 'Here' },
+    ]);
+    expect(entry.textContent).toContain('Answers 2');
+    expect(Array.from(entry.querySelectorAll('dt'), el => el.textContent)).toEqual(['**Question** <img src=x>', 'Where?']);
+    const rails = entry.querySelectorAll('dd');
+    expect(Array.from(rails[0].children, el => el.textContent)).toEqual([
+      '<script>choice</script>', 'Other', 'Also\nthis', 'Note on Second: [not a link](https://example.com)',
+    ]);
+    expect(rails[1].textContent).toBe('Here');
+    expect(entry.textContent).not.toContain('answer-123');
+    expect(entry.querySelector('script,img,a')).toBeNull();
     expect(piAnswersText('WMUX answers malformed\n{bad')).toBeUndefined();
+  });
+  it('limits long answer batches as a whole and restores the remaining rails on expansion', async () => {
+    const entry = await renderAnswers([{ question: 'First?', customText: 'x'.repeat(2500) }, { question: 'Last?', customText: 'End' }]);
+    expect(entry.querySelectorAll('dt')).toHaveLength(1);
+    expect(find('.pi-answers dd').textContent).toHaveLength(2400 - 'Answers\n\nFirst?\n'.length);
+    await click('[data-entry="answer"] button[aria-expanded="false"]');
+    expect(entry.querySelectorAll('dd')).toHaveLength(2);
+    expect(entry.textContent).toContain('End');
+    await click('[data-entry="answer"] button[aria-expanded="true"]');
+    expect(entry.textContent).not.toContain('Last?');
   });
   it('handles arbitrary option IDs without treating object properties as notes', () => {
     const q = question(); q.options[0].id = '__proto__'; q.options[1].id = 'toString';

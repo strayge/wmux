@@ -116,21 +116,50 @@ function questionNotificationText(message: string, kind: string, t: Translator):
     ? t('pi.questions.error.queuedMessages') : message;
 }
 const answersHeader = /^WMUX answers [\w-]+\n/;
-export function piAnswersText(text: string, t: Translator = makeT('en')): string | undefined {
+const outputLimit = 2400;
+function parsePiAnswers(text: string, t: Translator, expanded = true) {
   if (!answersHeader.test(text)) return;
   try {
     const payload = JSON.parse(text.slice(text.indexOf('\n') + 1));
     if (!Array.isArray(payload?.answers) || !payload.answers.length) return;
-    const sections: string[] = [];
+    const title = t('pi.questions.answers');
+    const sections: { question: string; selected: string[]; notes: string[] }[] = [];
+    // Derive the visible fields and the plain-text preview from the same character offsets.
+    let plain = title;
+    const append = (separator: string, value: string) => {
+      plain += separator;
+      const start = plain.length;
+      plain += value;
+      return expanded ? value : value.slice(0, Math.max(0, outputLimit - start));
+    };
     for (const answer of payload.answers) {
       if (!answer || typeof answer.question !== 'string') return;
       const selected = (Array.isArray(answer.selected) ? answer.selected : []).flatMap((option: { label?: unknown } | null) => typeof option?.label === 'string' ? [option.label] : []);
       if (typeof answer.customText === 'string' && answer.customText.trim()) selected.push(answer.customText);
       const notes = (Array.isArray(answer.optionNotes) ? answer.optionNotes : []).flatMap((option: { label?: unknown; note?: unknown } | null) => typeof option?.label === 'string' && typeof option.note === 'string' ? [t('pi.questions.answerNote').replace(/\{(label|note)\}/g, (_match, field: string) => field === 'label' ? String(option.label) : String(option.note))] : []);
-      sections.push([answer.question, selected.join(' · '), ...notes].filter(Boolean).join('\n'));
+      const question = append('\n\n', answer.question);
+      const replies = selected.map((value: string, index: number) => append(index ? ' · ' : '\n', value)).filter(Boolean);
+      const comments = notes.map((note: string) => append('\n', note)).filter(Boolean);
+      if (question || replies.length || comments.length) sections.push({ question, selected: replies, notes: comments });
     }
-    return `${t('pi.questions.answers')}\n\n${sections.join('\n\n')}`;
+    return { title, sections, count: payload.answers.length, text: plain };
   } catch { return; }
+}
+export function piAnswersText(text: string, t: Translator = makeT('en')): string | undefined {
+  return parsePiAnswers(text, t)?.text;
+}
+
+function AnswerRail({ answers }: { answers: NonNullable<ReturnType<typeof parsePiAnswers>> }) {
+  return <div className="pi-answers">
+    <strong>{answers.title}</strong> <span>{answers.count}</span>
+    <dl>{answers.sections.map(({ question, selected, notes }, index) => <div key={index}>
+      <dt>{question}</dt>
+      <dd>
+        {selected.map((reply, i) => <div key={i}>{reply}</div>)}
+        {notes.map((note, i) => <div className="pi-answers__note" key={i}>{note}</div>)}
+      </dd>
+    </div>)}</dl>
+  </div>;
 }
 export function piImageSource(block: NativeBlock): string | undefined {
   return /^image\/(png|jpeg|gif|webp)$/.test(String(block.mimeType)) && typeof block.data === 'string'
@@ -164,17 +193,18 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const state = piPresentation(surfaceId);
   const [, refresh] = useState(0);
   const text = rawPiText(entry, t);
-  const answerText = useMemo(() => provider === 'pi' && entry.message.role === 'user' ? piAnswersText(text, t) : undefined, [provider, entry.message.role, text, t]);
+  const outputExpanded = state.expanded.has(`${entry.id}:output`);
+  const answers = useMemo(() => provider === 'pi' && entry.message.role === 'user'
+    ? parsePiAnswers(text, t, outputExpanded) : undefined, [provider, entry.message.role, text, t, outputExpanded]);
   const summary = provider === 'pi' ? summaryTitle(entry.message.role, t) : undefined;
   const custom = provider === 'pi' && entry.message.role === 'custom';
   const customType = typeof entry.message.customType === 'string' ? entry.message.customType.trim() : '';
   const peer = custom && customType === 'intercom_message' ? intercomPreview(text, entry.message.details) : undefined;
-  const displayedText = summary ? text.slice(summary.length + 2) : peer?.body ?? answerText ?? text;
+  const displayedText = summary ? text.slice(summary.length + 2) : peer?.body ?? answers?.text ?? text;
   const content = Array.isArray(entry.message.content) ? entry.message.content : [];
   const toggle = (id: string, open: boolean) => { if (open) state.expanded.add(id); else state.expanded.delete(id); };
-  const large = entry.message.role !== 'assistant' && displayedText.length > 2400;
+  const large = entry.message.role !== 'assistant' && displayedText.length > outputLimit;
   const expanded = state.expanded.has(entry.id);
-  const outputExpanded = state.expanded.has(`${entry.id}:output`);
   const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
   const assistantFailure = entry.message.role === 'assistant' &&
     (entry.message.stopReason === 'error' || entry.message.stopReason === 'aborted' || !!errorMessage);
@@ -189,11 +219,11 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const openMenu = (owner: HTMLElement, x: number, y: number) => {
     // Chromium omits the body of closed details from innerText.
     const hiddenSummary = summary && owner.querySelector('.pi-native__summary:not([open]) .pi-native__markdown')?.textContent?.trim();
-    const plain = hiddenSummary ? `${summary}\n\n${hiddenSummary}` : owner.innerText ?? owner.textContent ?? '';
+    const plain = hiddenSummary ? `${summary}\n\n${hiddenSummary}` : answers?.text ?? owner.innerText ?? owner.textContent ?? '';
     setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: plain });
   };
-  const literal = answerText !== undefined || provider === 'codex' && tool;
-  const output = large && !outputExpanded ? displayedText.slice(0, 2400) : displayedText;
+  const literal = provider === 'codex' && tool;
+  const output = large && !outputExpanded ? displayedText.slice(0, outputLimit) : displayedText;
   const toggleOutput = () => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); };
   const formatted = tool ? nativeToolOutput(entry, provider, expanded, { outputExpanded, toggleOutput, t }) : undefined;
   const read = tool && entry.message.toolName === 'read';
@@ -206,7 +236,8 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     {formatted ? formatted.body : <>
       {!read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
       {imageCount > 0 && <span className="pi-native__args">🖼 × {imageCount}</span>}
-      {text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
+      {answers ? <AnswerRail answers={answers} />
+        : text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
       {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
       {large && <button aria-expanded={outputExpanded} onClick={toggleOutput}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
     </>}
@@ -243,7 +274,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const prompt = entry.message.role === 'user';
   const style = prompt ? 'user' : custom ? 'custom' : summary ? 'summary' : 'plain';
   const tokens = entry.message.tokensBefore;
-  const canBranch = provider === 'codex' ? !!entry.branch : !answerText && (prompt || entry.message.role === 'assistant'
+  const canBranch = provider === 'codex' ? !!entry.branch : !answers && (prompt || entry.message.role === 'assistant'
     && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
   const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
   const preview = !expanded && !errorPreview && (formatted ? formatted.preview : tool && !toolImages.length && text && (
