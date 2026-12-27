@@ -32,7 +32,7 @@ beforeEach(() => {
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
     inspectChild: vi.fn(async () => []), childAction: vi.fn(async () => true),
     modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
-    models: vi.fn(async () => []), threads: vi.fn(async () => []), configure: vi.fn(async () => {}), switchThread: vi.fn(async () => {}),
+    models: vi.fn(async () => []), configure: vi.fn(async () => {}), switchThread: vi.fn(async () => {}),
     onEvents: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; },
   };
   const piSnapshot: PiNativeSnapshot = { surfaceId: 'surf-shared-pi', generation: 'pi-generation', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries: [{ id: 'pi-answer', complete: true, message: { role: 'assistant', content: 'Pi uses **shared** rows' } }] } };
@@ -165,6 +165,23 @@ describe('shared native conversation pane', () => {
     expect(log.querySelectorAll('[data-entry]')).toHaveLength(100);
     expect(log.querySelector('[data-entry="row-369"]')).not.toBeNull();
     expect(piPresentation(id).follow).toBe(true);
+
+    await act(async () => { log.scrollTop = 320; log.dispatchEvent(new Event('scroll')); });
+    await append(370, 500);
+    const bottom = () => act(async () => { log.scrollTop = log.scrollHeight - log.clientHeight; log.dispatchEvent(new Event('scroll')); });
+    await bottom();
+    expect(log.querySelector('[data-entry="row-365"]')?.getBoundingClientRect().top).toBe(0);
+    expect(log.querySelector('[data-entry="row-370"]')).not.toBeNull();
+    expect(log.querySelector('[data-entry="row-499"]')).toBeNull();
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(100);
+    await bottom();
+    expect(log.querySelector('[data-entry="row-460"]')?.getBoundingClientRect().top).toBe(0);
+    expect(log.querySelector('[data-entry="row-499"]')).not.toBeNull();
+    expect(piPresentation(id).follow).toBe(false);
+    await bottom();
+    expect(piPresentation(id).follow).toBe(true);
+    await append(500, 501);
+    expect(log.querySelector('[data-entry="row-500"]')).not.toBeNull();
   });
 
   it.each(['pi', 'codex'] as const)('uses the same inline image preview and full-size dialog for %s history', async provider => {
@@ -968,6 +985,26 @@ describe('shared native conversation pane', () => {
     expect(bridge.prompt).toHaveBeenCalledWith(id, 'generation', '/usr/bin/ls', undefined);
   });
 
+  it.each(['pi', 'codex'] as const)('only allows a separate Pi fork with a running %s child', async provider => {
+    const prompt = { id: 'prompt', complete: true, branch: 'prompt' as const, message: { role: 'user', content: 'try again' } };
+    const subagents = [{ id: 'worker', status: 'active' as const, background: true }];
+    if (provider === 'pi') {
+      const selected = { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const };
+      vi.mocked(pi.attach).mockResolvedValue({ surfaceId: selected.id, generation: 'g', seq: 0, phase: 'live', target: initial().target,
+        projection: { busy: false, dialogs: [], entries: [prompt], subagents } });
+      await act(async () => root.render(React.createElement(NativePane, { surface: selected })));
+    } else {
+      const snapshot = initial();
+      vi.mocked(bridge.attach).mockResolvedValue({ ...snapshot, projection: { ...snapshot.projection, entries: [prompt], subagents } });
+      await mount();
+    }
+    await act(async () => container.querySelector('[data-entry="prompt"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    const action = (name: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent === name)!;
+    expect(action('Fork in new pane').disabled).toBe(provider !== 'pi');
+    expect(action('Rewind to here…').disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Session actions"]')!.disabled).toBe(true);
+  });
+
   it('confirms a prompt rewind, keeping the restored draft unsent', async () => {
     const original = initial();
     original.projection.entries.unshift({ id: 'prompt', complete: true, branch: 'prompt', message: { role: 'user', content: 'try again' } });
@@ -1141,7 +1178,8 @@ describe('shared native conversation pane', () => {
     expect(bridge.inspectChild).not.toHaveBeenCalled();
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
-    expect(bridge.inspectChild).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'parent-turn' }, 'inspect-token');
+    const nativeContextForChild = { generation: 'generation', conversation: 'thread', turnId: 'parent-turn' };
+    expect(bridge.inspectChild).toHaveBeenCalledExactlyOnceWith(id, nativeContextForChild, 'inspect-token');
     expect(container.querySelector('.pi-native__child [data-entry="child-answer"] strong')?.textContent).toBe('Live child output');
     expect(container.querySelector('.pi-native__child [data-entry="child-answer"] [data-branch-menu]')).toBeNull();
     expect(container.querySelector('.pi-native__child-tail')?.textContent).not.toContain('Resume child');
@@ -1152,9 +1190,14 @@ describe('shared native conversation pane', () => {
       textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await act(async () => [...actions.querySelectorAll('button')].find(button => button.textContent === 'Steer child')!.click());
-    expect(bridge.childAction).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'parent-turn' }, 'action-token', 'steer', 'Child-only guidance');
+    expect(bridge.childAction).toHaveBeenCalledExactlyOnceWith(id, nativeContextForChild, 'action-token', 'steer', 'Child-only guidance');
     expect(bridge.prompt).not.toHaveBeenCalled();
     expect(pi.prompt).not.toHaveBeenCalled();
+    await act(async () => emit({ type: 'state', patch: { subagents: [{ ...child, actions: ['stop'], actionToken: undefined }] } }));
+    expect(container.querySelector('.pi-native__child-actions button')).toBeNull();
+    await act(async () => emit({ type: 'state', patch: { subagents: [{ ...child, actions: ['stop'], actionToken: 'fresh-token' }] } }));
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__child-actions button')!.click());
+    expect(bridge.childAction).toHaveBeenLastCalledWith(id, nativeContextForChild, 'fresh-token', 'stop', undefined);
     vi.mocked(bridge.inspectChild).mockResolvedValue([{ id: 'child-answer', complete: true, message: { role: 'assistant', content: 'Completed child output' } }]);
     await act(async () => emit({ type: 'state', patch: { subagents: [{ ...child, status: 'completed', actions: [], actionToken: undefined }] } }));
     expect(container.querySelector('.pi-native__child')?.textContent).toContain('Completed child output');

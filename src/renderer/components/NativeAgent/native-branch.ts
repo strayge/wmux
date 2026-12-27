@@ -10,6 +10,12 @@ import { refreshCodexMetadata } from '../CodexNative/open-codex';
 import { refreshPiMetadata } from '../PiNative/open-pi';
 import { nativeContext } from './native-steers';
 
+/** Presentation work must settle before replacing a conversation or branching a message. */
+export function nativeSessionIdle(p: PiPresentation): boolean {
+  return !(p.branching || p.startPending || p.commandPending || p.promptPending || p.steers?.items.length
+    || p.steers?.editing || p.subagents?.selected || p.questions?.pending || [...p.dialogs.values()].some(dialog => dialog.pending));
+}
+
 /** A chip can be restored only from a real image, never from a typed label alone. */
 export function restoreBranchDraft(p: PiPresentation, result: NativeBranchResult) {
   const draft = result.draft;
@@ -33,7 +39,7 @@ export async function branchNative(
   context: NativeContext, entryId: string, adjacent: boolean, onForkPane?: (pane: PaneId) => void,
 ) {
   const source = piPresentation(id);
-  if (source.branching || source.startPending || source.promptPending || source.commandPending || source.steers?.items.length) return;
+  if (!nativeSessionIdle(source)) return;
   let destination = id;
   if (adjacent) {
     const store = useStore.getState();

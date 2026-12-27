@@ -2,7 +2,7 @@
 import { realpath } from 'fs/promises';
 import { posix, win32 } from 'path';
 import { MAX_NATIVE_HISTORY_BYTES, type NativeTarget, type NativeHistoryItem } from '../shared/native-agent';
-import type { CodexModel, CodexProjection, CodexThread } from '../shared/codex-native-state';
+import type { CodexModel, CodexProjection } from '../shared/codex-native-state';
 import { codexBranchPlan, sameCodexHistory, type CodexBranchPlan } from './codex-native-branch';
 
 export type CodexCall = (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>;
@@ -226,12 +226,10 @@ export async function checkCodexRecent(call: CodexCall, target: NativeTarget, id
   return (source.updatedAt as number) * 1000;
 }
 
-export async function listCodexThreads(call: CodexCall, target: NativeTarget): Promise<CodexThread[]> {
-  return (await listCodexHistory(call, target, false, 50)).map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
-}
+export const CODEX_HISTORY_LIMIT = 500;
 
 /** A bounded recent-first metadata scan supports client-side search without reading transcripts. */
-export async function listCodexHistory(call: CodexCall, target: NativeTarget, allFolders = false, limit = 500): Promise<NativeHistoryItem[]> {
+export async function listCodexHistory(call: CodexCall, target: NativeTarget, allFolders = false): Promise<NativeHistoryItem[]> {
   const cwd = await folder(target, target.cwd);
   const result: NativeHistoryItem[] = [];
   const seen = new Set<string>();
@@ -255,7 +253,7 @@ export async function listCodexHistory(call: CodexCall, target: NativeTarget, al
       const updatedAt = thread.updatedAt * 1000;
       if (!Number.isFinite(updatedAt)) continue;
       result.push({ id: thread.id as string, title: (text(thread.name) && thread.name.trim()) || (text(thread.preview) && thread.preview.trim()) || 'Untitled thread', cwd: originalFolder, updatedAt });
-      if (result.length === limit) return result;
+      if (result.length === CODEX_HISTORY_LIMIT) return result;
     }
     if (++scannedPages === 10) return result;
   }

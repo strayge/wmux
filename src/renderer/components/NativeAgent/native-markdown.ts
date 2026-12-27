@@ -65,7 +65,7 @@ function projectLink(href: string, cwd: string) {
 }
 
 /** Highlight only bounded, completed prose, then apply the same security boundary to every path. */
-export function renderPiMarkdown(text: string, highlight = true, cwd?: string): string {
+export function renderNativeMarkdown(text: string, highlight = true, cwd?: string): string {
   const template = document.createElement('template');
   const parser = highlight && text.length <= 128_000 ? md : plain;
   template.innerHTML = sanitizeMarkdownHtml(parser.parse(text) as string);

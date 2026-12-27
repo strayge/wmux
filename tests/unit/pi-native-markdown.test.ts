@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import hljs from 'highlight.js/lib/core';
-import { renderPiMarkdown } from '../../src/renderer/components/PiNative/pi-markdown';
+import { renderNativeMarkdown } from '../../src/renderer/components/NativeAgent/native-markdown';
 import { renderMarkdown } from '../../src/renderer/components/Markdown/markdown-utils';
 
 function render(text: string, highlight = true) {
   const el = document.createElement('div');
-  el.innerHTML = renderPiMarkdown(text, highlight);
+  el.innerHTML = renderNativeMarkdown(text, highlight);
   return el;
 }
 const fence = (language: string, text: string) => `\`\`\`${language}\n${text}\n\`\`\``;
@@ -29,13 +29,13 @@ describe('native Pi Markdown', () => {
   it.each([true, false])('keeps in-project destinations inert until activated (highlight=%s)', highlight => {
     const el = document.createElement('div');
     const paths = ['C:/repo/src/a.ts:42', 'C:\\repo\\src\\a.ts', '/C:/repo/src/a.ts', 'file:///C:/repo/src/a.ts', './src/a.ts#L42'];
-    el.innerHTML = renderPiMarkdown(paths.map(path => `[file](${path})`).join(' ') + ' [doc](README.md:12:3) [web](https://example.com:9999)', highlight, 'C:\\repo');
+    el.innerHTML = renderNativeMarkdown(paths.map(path => `[file](${path})`).join(' ') + ' [doc](README.md:12:3) [web](https://example.com:9999)', highlight, 'C:\\repo');
     const links = [...el.querySelectorAll<HTMLAnchorElement>('a[data-native-path]')];
     expect(links.map(a => a.dataset.nativePath)).toEqual([...paths.map(() => 'src/a.ts'), 'README.md']);
     expect(links[0].title).toBe('C:\\repo\\src\\a.ts');
     expect(el.querySelectorAll('a[href]')).toHaveLength(1);
     expect(el.querySelector('a[href]')?.getAttribute('href')).toBe('https://example.com:9999');
-    el.innerHTML = renderPiMarkdown('[in](/work/a%20b.md:4) [outside](/workshop/name) [escape](%2e%2e/a) [UNC](//host/path) [remote](file://host/a) [bad](javascript:alert(1)) <a data-native-path="fake">bad</a>', highlight, '/work');
+    el.innerHTML = renderNativeMarkdown('[in](/work/a%20b.md:4) [outside](/workshop/name) [escape](%2e%2e/a) [UNC](//host/path) [remote](file://host/a) [bad](javascript:alert(1)) <a data-native-path="fake">bad</a>', highlight, '/work');
     expect(el.querySelectorAll('a[data-native-path],a[href]')).toHaveLength(1);
     expect(el.querySelector('a')?.title).toBe('/work/a b.md');
   });

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
-import NativePreviewDialog from '../NativeAgent/NativePreviewDialog';
+import NativePreviewDialog from './NativePreviewDialog';
 
 export function ImageDialog({ src, label, close }: { src: string | File; label: string; close: () => void }) {
   const t = useT();
@@ -33,7 +33,7 @@ export type ChildImageLoader = (id: string, signal: AbortSignal) => Promise<stri
 
 type ImageProps = { visible: boolean } & ({ src: string; imageId?: never; load?: never } | { src?: never; imageId: string; load: ChildImageLoader });
 
-export default function PiImage({ src, visible, imageId, load }: ImageProps) {
+export default function NativeImage({ src, visible, imageId, load }: ImageProps) {
   const t = useT();
   const [enlarged, setEnlarged] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);

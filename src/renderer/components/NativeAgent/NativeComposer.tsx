@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, ty
 import { MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES, type NativeCommand } from '../../../shared/native-agent';
 import { useT } from '../../i18n';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
-import { ImageDialog } from '../PiNative/PiImage';
+import { ImageDialog } from './NativeImage';
 import { useNativeCommands } from './NativeCommands';
 import { dropPoint, droppedParts } from './native-file-drop';
 

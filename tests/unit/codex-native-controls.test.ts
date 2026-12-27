@@ -61,7 +61,6 @@ beforeEach(() => {
       { id: 'model-a', name: 'Model A', efforts: ['low', 'high'], defaultEffort: 'low' },
       { id: 'model-b', name: 'Model B', efforts: ['medium', 'high'], defaultEffort: 'medium' },
     ]),
-    threads: vi.fn(async () => [{ id: 'parent', title: 'Current', updatedAt: 1000 }, { id: 'recent', title: 'Recent', updatedAt: 2000 }]),
   };
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
@@ -275,6 +274,18 @@ describe('Codex session controls', () => {
     await click('high');
     expect(bridge.configure).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'model-a', 'high');
   });
+  it('keeps only the latest catalog when switching pickers and restores the selected control focus', async () => {
+    const old = deferred<Awaited<ReturnType<CodexBridge['models']>>>(); vi.mocked(bridge.models).mockReturnValueOnce(old.promise);
+    await render(); await click('codex.selectModel');
+    expect(button('codex.sessionActions').disabled).toBe(true);
+    expect(find('[role="dialog"] [role="status"]').textContent).toBe('codex.loading');
+    await click('codex.selectEffort');
+    await act(async () => old.resolve([{ id: 'model-a', name: 'Stale', efforts: ['unsupported'] }]));
+    expect(Array.from(document.querySelectorAll('[role="option"]'), el => el.textContent)).toEqual(['high', 'low']);
+    await click('high');
+    expect(document.activeElement).toBe(button('codex.selectEffort'));
+    expect(bridge.configure).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'model-a', 'high');
+  });
   it('does not turn a click on the current model into an explicit effort choice', async () => {
     await render(); await click('codex.selectModel');
     await input('[type="search"]', 'Model A'); await click('Model A');
@@ -297,10 +308,10 @@ describe('Codex session controls', () => {
     await act(async () => old.resolve([{ id: 'stale', name: 'Stale', efforts: [] }]));
     expect(document.querySelector('[role="dialog"]')).toBeNull(); await click('codex.selectModel'); expect(document.body.textContent).not.toContain('Stale');
   });
-  it('delegates sessions to the shared menu slot without fetching a separate thread catalog', async () => {
+  it('delegates session actions without opening a picker and locks the menu during configuration', async () => {
     await render(); await click('codex.sessionActions');
     expect(sessionAction).toHaveBeenCalledOnce();
-    expect(bridge.threads).not.toHaveBeenCalled(); expect(bridge.switchThread).not.toHaveBeenCalled();
+    expect(bridge.models).not.toHaveBeenCalled(); expect(bridge.switchThread).not.toHaveBeenCalled();
     const pending = deferred<void>(); vi.mocked(bridge.configure).mockReturnValueOnce(pending.promise);
     await click('codex.selectEffort'); await click('high');
     expect(button('codex.sessionActions').disabled).toBe(true);

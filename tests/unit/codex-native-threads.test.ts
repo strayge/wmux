@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, rm, symlink } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { listCodexModels, listCodexThreads, listCodexHistory, checkCodexRecent, codexThreadFolder, openCodexThread, type CodexCall } from '../../src/main/codex-native-threads';
+import { listCodexModels, listCodexHistory, checkCodexRecent, codexThreadFolder, openCodexThread, type CodexCall } from '../../src/main/codex-native-threads';
 import type { NativeTarget } from '../../src/shared/native-agent';
 
 const ID = '01900000-0000-7000-8000-000000000001';
@@ -391,7 +391,7 @@ describe('Codex empty-tab history discovery and preflight', () => {
   });
 });
 
-describe('Codex resumable thread and model pickers', () => {
+describe('Codex recent history and model pickers', () => {
   it('lists recent same-folder main threads only, paginating and deduplicating by thread.id', async () => {
     const { call } = fixture({ 'thread/list': params => params.cursor ? page([thread(), thread({ id: FORK, name: 'Named fork', updatedAt: 120 })]) : page([
       thread(), thread({ id: FORK, cwd: '/other' }), thread({ id: FORK, ephemeral: true }),
@@ -399,8 +399,9 @@ describe('Codex resumable thread and model pickers', () => {
       thread({ id: FORK, status: { type: 'active', activeFlags: [] } }), thread({ id: FORK, status: { type: 'systemError' } }),
       thread({ id: FORK, canAcceptDirectInput: false }), thread({ id: FORK, updatedAt: NaN }),
     ], 'next') });
-    expect(await listCodexThreads(call, target)).toEqual([
-      { id: ID, title: 'A conversation', updatedAt: 123000 }, { id: FORK, title: 'Named fork', updatedAt: 120000 },
+    expect(await listCodexHistory(call, target, false)).toEqual([
+      { id: ID, title: 'A conversation', cwd: target.cwd, updatedAt: 123000 },
+      { id: FORK, title: 'Named fork', cwd: target.cwd, updatedAt: 120000 },
     ]);
     expect(call).toHaveBeenNthCalledWith(1, 'thread/list', { archived: false, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], limit: 100 });
     expect(call.mock.calls.every(([method]) => method === 'thread/list')).toBe(true);
@@ -411,20 +412,32 @@ describe('Codex resumable thread and model pickers', () => {
       'thread/list': () => page([thread({ status: { type: 'idle' } })]),
       'thread/turns/list': () => { throw new Error('not materialized'); },
     });
-    expect(await listCodexThreads(call, target)).toEqual([]);
+    expect(await listCodexHistory(call, target, false)).toEqual([]);
     expect(call.mock.calls).toHaveLength(2);
   });
 
   it('limits the recent scan rather than rejecting when other folders have more history', async () => {
     let scanned = 0;
     const { call } = fixture({ 'thread/list': () => page([thread({ cwd: '/elsewhere' })], `next-${++scanned}`) });
-    expect(await listCodexThreads(call, target)).toEqual([]);
+    expect(await listCodexHistory(call, target, false)).toEqual([]);
     expect(scanned).toBe(10);
   });
 
-  it('bounds the thread picker to 50 entries', async () => {
-    const { call } = fixture({ 'thread/list': () => page(Array.from({ length: 60 }, (_, i) => thread({ id: `01900000-0000-7000-8000-${String(i).padStart(12, '0')}` }))) });
-    expect(await listCodexThreads(call, target)).toHaveLength(50);
+  it.each([false, true])('preserves folder scope and deduplication across metadata pages (all folders: %s)', async allFolders => {
+    const { call } = fixture({ 'thread/list': params => params.cursor
+      ? page([thread({ id: FORK }), thread()])
+      : page([thread({ id: FORK, cwd: '/elsewhere' }), thread()], 'next') });
+    expect(await listCodexHistory(call, target, allFolders)).toEqual(allFolders ? [
+      { id: FORK, title: 'A conversation', cwd: '/elsewhere', updatedAt: 123000 },
+      { id: ID, title: 'A conversation', cwd: target.cwd, updatedAt: 123000 },
+    ] : [
+      { id: ID, title: 'A conversation', cwd: target.cwd, updatedAt: 123000 },
+      { id: FORK, title: 'A conversation', cwd: target.cwd, updatedAt: 123000 },
+    ]);
+    expect(call.mock.calls).toEqual([
+      ['thread/list', { archived: false, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], limit: 100 }],
+      ['thread/list', { archived: false, sortKey: 'updated_at', sortDirection: 'desc', modelProviders: [], limit: 100, cursor: 'next' }],
+    ]);
   });
 
   it('pages provider-configured visible models with sendable model identifiers and deduplicated efforts', async () => {

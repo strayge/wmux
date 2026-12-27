@@ -482,7 +482,6 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_CHILD_ACTION, (e, id, context, token, op, message) => codexNativeHost.childAction(id, nativeOwner(e, id, true), context, token, op, message));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_MODELS, (e, id, gen) => codexNativeHost.models(id, nativeOwner(e, id), gen));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_CONFIGURE, (e, id, gen, model, effort) => codexNativeHost.configure(id, nativeOwner(e, id, true), gen, model, effort));
-  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_THREADS, (e, id, gen) => codexNativeHost.threads(id, nativeOwner(e, id), gen));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_SWITCH, (e, id, gen, action, thread) => codexNativeHost.switchThread(id, nativeOwner(e, id, true), gen, action, thread, authorizeNative(e, id, 'codex')));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_STOP, (e, id) => codexNativeHost.stop(id, nativeOwner(e, id)));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_START, (e, id: string, target: PiNativeStart, options?: PiNativeStartOptions) =>

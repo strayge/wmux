@@ -5,7 +5,7 @@ import type { PiNativeBridge } from '../../../shared/pi-native-state';
 import type { SurfaceId } from '../../../shared/types';
 import { useT } from '../../i18n';
 import { piPresentation } from '../../utils/pi-native-presentation';
-import PiPopup from '../PiNative/PiPopup';
+import NativePopup from './NativePopup';
 import { changeNativeSession, nativeSessionFork, nativeSessionReady, type SessionSnapshot } from './native-session';
 import { nativeContext } from './native-steers';
 
@@ -39,10 +39,10 @@ export default function NativeSessionMenu(props: Props) {
         const owner = event.currentTarget, rect = owner.getBoundingClientRect();
         if (anchor) close(); else setAnchor({ owner, x: rect.right - 240, y: rect.top - 4 });
       }}>⋯</button>
-    {anchor && ready && <PiPopup anchor={anchor} above close={close} label={t('codex.sessionActions')}>
+    {anchor && ready && <NativePopup anchor={anchor} above close={close} label={t('codex.sessionActions')}>
       <button type="button" role="menuitem" onClick={() => act('new')}>{t('codex.newThread')}</button>
       <button type="button" role="menuitem" onClick={() => act('browse')}>{t('native.history.title')}</button>
       <button type="button" role="menuitem" disabled={!nativeSessionFork(snapshot)} onClick={() => act('fork')}>{t('codex.forkThread')}</button>
-    </PiPopup>}
+    </NativePopup>}
   </>;
 }

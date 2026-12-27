@@ -20,7 +20,7 @@ import { useStore } from '../../store';
 import { isCurrentPiPresentation, piNoticeText, piPresentation, positionLog, rememberLog } from '../../utils/pi-native-presentation';
 import { useBuiltinT, useT, type TranslationKey, type Translator } from '../../i18n';
 import PiControls from '../PiNative/PiControls';
-import PiSubagents, { ChildActions, PiSubagentDetails } from '../PiNative/PiSubagents';
+import NativeSubagents, { ChildActions, NativeSubagentDetails } from './NativeSubagents';
 import PiDialogs from '../PiNative/PiDialogs';
 import PiQuestions from '../PiNative/PiQuestions';
 import { quietQuestionArrival } from './NativeQuestions';
@@ -28,9 +28,9 @@ import { attachPi } from '../PiNative/attach-pi';
 import { piBridge, startNativePi } from '../PiNative/open-pi';
 import { attachCodex, startNativeCodex } from '../CodexNative/open-codex';
 import { CodexControls, CodexRequests } from '../CodexNative/CodexControls';
-import { CodexChildActions } from '../CodexNative/CodexSubagents';
 import '../../styles/pi-native.css';
 
+const transcriptPage = 100;
 const notificationKeys: Record<string, TranslationKey> = {
   info: 'pi.notification.info', warning: 'pi.notification.warning', error: 'pi.notification.error',
 };
@@ -42,9 +42,9 @@ function questionNotificationText(message: string, kind: string, t: Translator):
 
 export type PiPaneProps = { surface: SurfaceRef; visible?: boolean; bridge?: PiNativeBridge };
 type PaneProps = { surface: SurfaceRef; visible?: boolean; focused?: boolean; onForkPane?: (pane: PaneId) => void };
-type Connection = { provider: 'pi'; bridge: PiNativeBridge } | { provider: 'codex'; bridge: CodexBridge };
-type ContentProps = PaneProps & Connection;
-function connection(provider: NativeAgent): Connection {
+export type NativeConnection = { provider: 'pi'; bridge: PiNativeBridge } | { provider: 'codex'; bridge: CodexBridge };
+type ContentProps = PaneProps & NativeConnection;
+function connection(provider: NativeAgent): NativeConnection {
   switch (provider) {
     case 'pi': return { provider, bridge: piBridge() };
     case 'codex': return { provider, bridge: window.wmux.codexNative };
@@ -220,11 +220,10 @@ function NativeContent(props: ContentProps) {
   const entries = snapshot?.projection.entries ?? [];
   if (conversation && presentation.transcript?.conversation !== conversation) presentation.transcript = { conversation };
   const transcript = presentation.transcript;
-  const entryLimit = transcript?.limit ?? 100;
+  const entryLimit = transcript?.limit ?? transcriptPage;
   const recentStart = Math.max(0, entries.length - entryLimit);
-  let firstEntry = transcript?.first ? entries.findIndex(entry => entry.id === transcript.first) : -1;
-  if (presentation.follow) firstEntry = recentStart;
-  else if (firstEntry < 0) {
+  let firstEntry = !presentation.follow && transcript?.first ? entries.findIndex(entry => entry.id === transcript.first) : recentStart;
+  if (firstEntry < 0) {
     const last = transcript?.last ? entries.findIndex(entry => entry.id === transcript.last) : -1;
     firstEntry = last < 0 ? recentStart : Math.max(0, last + 1 - entryLimit);
   } else firstEntry = Math.min(firstEntry, recentStart);
@@ -236,8 +235,8 @@ function NativeContent(props: ContentProps) {
   const loadEarlier = () => {
     if (!transcript || !firstEntry || !log.current) return;
     rememberLog(log.current, presentation, false);
-    transcript.first = entries[Math.max(0, firstEntry - 100)].id;
-    transcript.limit = entryLimit + 100;
+    transcript.first = entries[Math.max(0, firstEntry - transcriptPage)].id;
+    transcript.limit = entryLimit + transcriptPage;
     setFollowing(false);
     refreshPresentation(n => n + 1);
   };
@@ -442,11 +441,13 @@ function NativeContent(props: ContentProps) {
   const requests = provider === 'pi' ? (projection?.dialogs.length ?? 0) + (projection?.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
   const branch = useCallback<BranchAction>((entryId, adjacent) => {
     const current = latestSnapshot.current;
-    if (!current?.target || current.phase !== 'live' || current.generation !== currentGeneration.current || !isCurrentPiPresentation(id, presentation)) return;
+    if (!current?.target || current.generation !== currentGeneration.current || !isCurrentPiPresentation(id, presentation)
+      || !nativeSessionReady(current, presentation, adjacent ? 'forkPane' : 'replace')) return;
     void branchNative(provider, props.bridge, id, current.target, nativeContext(current), entryId, adjacent, props.onForkPane)
       .catch(error => setNotice(String(error)));
   }, [provider, props.bridge, props.onForkPane, id, presentation]);
-  const branchReady = snapshot?.phase === 'live' && !busy && !requests && !presentation.promptPending && !presentation.commandPending && !presentation.branching && !steers?.items.length;
+  const sessionReady = nativeSessionReady(snapshot, presentation);
+  const canFork = sessionReady || nativeSessionReady(snapshot, presentation, 'forkPane');
   const lastMessage = snapshot?.projection.entries.findLast(e => e.message.role === 'user' || e.message.role === 'assistant');
   const observedSubagents = useMemo(() => {
     const priority = { failed: 0, active: 1, accepted: 2, unknown: 2, completed: 3, stopped: 3 };
@@ -464,8 +465,9 @@ function NativeContent(props: ContentProps) {
     subagents.order = [...retained, ...ids];
   }
   const selectedChild = childSelected ? observedSubagents.find(a => a.id === subagents?.selected) : undefined;
-  const childControls = selectedChild && projection?.subagents?.find(a => a.id === selectedChild.id);
-  const codexChildControls = selectedChild && codexSnapshot?.projection.subagents.find(a => a.id === selectedChild.id);
+  const childContext = childSelected && snapshot?.phase === 'live' && conversation
+    ? codexSnapshot ? nativeContext(codexSnapshot) : { generation: snapshot.generation, conversation }
+    : undefined;
   const navigateChild = (selected?: string) => {
     if (!subagents) return;
     if (selected && !subagents.selected) {
@@ -482,7 +484,6 @@ function NativeContent(props: ContentProps) {
   const failure = (presentation.startError || piSnapshot?.error)?.replace(/^(?:Error: )?(?:Error invoking remote method '(?:pi|codex)-native:start': )?(?:Error: )?/, '');
   const savedSession = surface[nativeSurfaceFields[provider].session];
   const historyKey = `${snapshot?.generation}:${conversation}`;
-  const sessionReady = nativeSessionReady(snapshot, presentation);
   const emptyHistory = !savedSession && !piSnapshot?.sessionFile && !codexSnapshot?.sessionId
     && !snapshot?.projection.entries.length && !projection?.hasCommandOutput;
   const showHistory = visible && !childSelected && sessionReady && !failure && (emptyHistory || historyConversation === historyKey);
@@ -538,13 +539,20 @@ function NativeContent(props: ContentProps) {
       const text = provider === 'pi' || typeof notice !== 'string' ? piNoticeText(notice, t) : notice;
       return <div key={index} role="status" className="pi-native__notice">{childSelected ? t('pi.parentNotice').replace('{notice}', () => text) : text}</div>;
     })}
-    {childSelected && subagents && <PiSubagentDetails key={childControls?.token ?? codexChildControls?.token ?? subagents.selected} surface={id} bridge={bridge ?? codexBridge} provider={provider}
-      generation={snapshot?.phase === 'live' ? snapshot.generation : undefined} context={codexSnapshot && nativeContext(codexSnapshot)} state={subagents} visible={visible} agent={selectedChild} />}
+    {childSelected && subagents && <NativeSubagentDetails key={selectedChild?.token ?? subagents.selected} surface={id} connection={props}
+      context={childContext} state={subagents} visible={visible} agent={selectedChild} />}
     <div hidden={childSelected} className="pi-native__log" ref={log} data-history={showHistory || undefined} tabIndex={0} role={showHistory ? undefined : 'log'} aria-label={t('pi.conversation')} onScroll={() => {
       const el = log.current;
       if (!el || !visible || childSelected || showHistory || !el.clientHeight) return;
-      rememberLog(el, presentation, entryEnd === entries.length);
+      const atEnd = rememberLog(el, presentation, entryEnd === entries.length);
       setFollowing(presentation.follow);
+      if (atEnd && transcript && entryEnd < entries.length) {
+        // Slide past rows already read, never past the first row still in view.
+        const offset = displayedEntries.findIndex(row => row.id === presentation.anchor?.id);
+        if (offset > 0) transcript.first = entries[firstEntry + Math.min(offset, transcriptPage)].id;
+        else transcript.limit = entryLimit + transcriptPage;
+        refreshPresentation(n => n + 1);
+      }
     }}><div ref={content}>
       {inlineNotices.get(undefined)}
       {showHistory && <NativeHistory key={historyKey} load={loadHistory} pending={selectionPending}
@@ -556,21 +564,20 @@ function NativeContent(props: ContentProps) {
         }} />}
       {!showHistory && firstEntry > 0 && <button type="button" className="pi-native__load-earlier" onClick={loadEarlier}>{t('pi.subagents.earlier')}</button>}
       {!showHistory && displayedEntries.map(entry => <Fragment key={entry.id}>
-        <Entry entry={entry} state={presentation} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
+        <Entry entry={entry} state={presentation} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider}
+          branch={canFork ? branch : undefined} forkOnly={!sessionReady} latestReply={canFork && entry === lastMessage && entry.message.role === 'assistant'} />
         {inlineNotices.get(entry.id)}
       </Fragment>)}</div></div>
     {!childSelected && !showHistory && !following && <div className="pi-native__latest-anchor">
       <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>
     </div>}
     <div className="pi-native__dock">
-    {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
+    {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <NativeSubagents agents={observedSubagents} state={subagents} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
       {requests > 0 && snapshot?.phase === 'live' && <div role="status">{t(`${provider}.parentNeedsYou`).replace('{count}', String(requests))}</div>}
-      {childControls?.token && childControls.provider === 'gotgenes' && bridge && piSnapshot?.phase === 'live' && subagents
-        ? <ChildActions key={childControls.token} surface={id} bridge={bridge} generation={piSnapshot.generation} conversation={subagents.generation} agent={childControls} />
-        : codexChildControls?.token && codexBridge && codexSnapshot?.phase === 'live'
-          ? <CodexChildActions key={codexChildControls.token} surface={id} bridge={codexBridge} context={nativeContext(codexSnapshot)} agent={codexChildControls} />
-          : <div>{t('pi.readOnlyDetails')}</div>}
+      {selectedChild?.token && childContext
+        ? <ChildActions key={selectedChild.token} surface={id} connection={props} context={childContext} agent={selectedChild} />
+        : <div>{t('pi.readOnlyDetails')}</div>}
       <div role="status">{t('pi.parentStatus').replace('{status}', snapshot?.phase && snapshot.phase !== 'live' ? t(`pi.phase.${snapshot.phase}`) : activity ?? t('pi.idle'))}</div>
     </div>}
     <div ref={tail} hidden={childSelected} inert={childSelected} data-thinking={projection?.thinkingLevel ?? codexSnapshot?.projection.effort}>

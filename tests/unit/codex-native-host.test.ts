@@ -1220,12 +1220,13 @@ describe('Codex exact conversations and launch ownership', () => {
     const { generation } = await f.start();
     const original = f.child;
     original.handlers.set('thread/list', () => ({ data: [thread(otherThread)], nextCursor: null }));
-    expect(await f.host.threads('s', owner, generation)).toHaveLength(1);
-    await f.host.start('other', owner, target, async () => {}, { sessionId: otherThread });
-    await expect(f.host.switchThread('s', owner, generation, 'resume', otherThread, async () => {})).rejects.toThrow(/writer/);
+    const context = { generation, conversation: threadId };
+    expect(await f.host.recent('s', owner, context, false)).toHaveLength(1);
+    await f.host.start('other', { windowId: 'win-other', webContentsId: 2 }, target, async () => {}, { sessionId: otherThread });
+    await expect(f.host.resumeRecent('s', owner, context, otherThread, async () => {})).rejects.toThrow(/writer/);
     expect(original.child.stdin.writableEnded).toBe(false);
     expect(f.snapshot()).toMatchObject({ generation, phase: 'live' });
-    expect(await f.host.threads('s', owner, generation)).toEqual([]);
+    expect(await f.host.recent('s', owner, context, false)).toEqual([]);
   });
 
   it('reserves an exact resume before authorization, hydrates it and never supplies cwd on resume', async () => {
@@ -1306,7 +1307,7 @@ describe('Codex exact conversations and launch ownership', () => {
     await expect(f.host.start('other', owner, target, async () => {}, { restart: true, sessionId: threadId })).resolves.toMatchObject({ sessionId: threadId });
   });
 
-  it('filters models/threads, sends selected model effort only on a new turn, and forks into a new generation', async () => {
+  it('filters models/history, sends selected model effort only on a new turn, and forks into a new generation', async () => {
     const f = fixture(); const { generation } = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
     f.child.handlers.set('model/list', () => ({ data: [model(), model({ model: 'hidden-model', hidden: true })], nextCursor: null }));
     const models = await f.host.models('s', owner, generation);
@@ -1320,8 +1321,9 @@ describe('Codex exact conversations and launch ownership', () => {
     await expect(f.host.switchThread('s', owner, generation, 'fork', undefined, async () => {})).rejects.toThrow(/busy/);
     f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
     f.child.handlers.set('thread/list', () => ({ data: [thread(otherThread), thread(forkId, { cwd: 'C:\\elsewhere' }), thread(forkId, { parentThreadId: threadId })], nextCursor: null }));
-    expect(await f.host.threads('s', owner, generation)).toEqual([{ id: otherThread, title: 'Fixture conversation', updatedAt: 2000 }]);
-    await expect(f.host.switchThread('s', owner, generation, 'resume', forkId, async () => {})).rejects.toThrow(/Invalid/);
+    const context = { generation, conversation: threadId };
+    expect(await f.host.recent('s', owner, context, false)).toEqual([{ id: otherThread, title: 'Fixture conversation', cwd: target.cwd.toLowerCase(), updatedAt: 2000 }]);
+    await expect(f.host.resumeRecent('s', owner, context, forkId, async () => {})).rejects.toThrow(/Invalid/);
     const oldChild = f.child;
     await f.host.switchThread('s', owner, generation, 'fork', threadId, async () => {});
     const replacement = f.snapshot();
@@ -1424,6 +1426,32 @@ describe('Codex empty-tab history', () => {
     expect(f.spawn).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    { action: 'resume', thread: otherThread }, { action: 'new', thread: threadId }, { action: 'fork', thread: otherThread },
+  ])('rejects obsolete or malformed switch calls before authorization: %j', async ({ action, thread }) => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    if (action === 'resume') await f.host.recent('s', owner, { generation: original.generation, conversation: threadId }, false);
+    const child = f.child, authorize = vi.fn(async () => {}), sent = child.sent.length;
+    await expect(f.host.switchThread('s', owner, original.generation, action as 'new' | 'fork', thread, authorize)).rejects.toThrow(/Invalid/);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(child.sent).toHaveLength(sent);
+    expect(child.child.stdin.writableEnded).toBe(false);
+    expect(f.snapshot()).toMatchObject({ generation: original.generation, sessionId: threadId, phase: 'live' });
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['new', 'fork'] as const)('rejects unauthorized and stale %s calls before authorization or shutdown', async action => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const authorize = vi.fn(async () => {});
+    await expect(f.host.switchThread('s', { ...owner, webContentsId: 99 }, original.generation, action, undefined, authorize)).rejects.toThrow(/owner/);
+    await expect(f.host.switchThread('s', owner, 'stale-generation', action, undefined, authorize)).rejects.toThrow(/Stale/);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(f.child.child.stdin.writableEnded).toBe(false);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['new', 'fork'] as const)('releases the %s switch guard after rejected authorization so the original generation can still prompt', async action => {
     const f = fixture();
     const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
@@ -1440,12 +1468,24 @@ describe('Codex empty-tab history', () => {
     const f = fixture();
     const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
     const child = f.child, gate = deferred();
-    await expect(f.host.switchThread('s', owner, original.generation, action, undefined, async () => { throw Error('Locked'); })).rejects.toThrow('Locked');
-    expect(child.child.stdin.writableEnded).toBe(false);
     const pending = f.host.switchThread('s', owner, original.generation, action, undefined, () => gate.promise);
     child.record({ method: 'turn/started', params: { threadId, turn: turn() } });
     gate.resolve(); await expect(pending).rejects.toThrow(/Stale|busy/);
     expect(child.child.stdin.writableEnded).toBe(false);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['new', 'fork'] as const)('rejects %s after a late turn settles during authorization', async action => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const child = f.child, gate = deferred();
+    const pending = f.host.switchThread('s', owner, original.generation, action, undefined, () => gate.promise);
+    child.record({ method: 'turn/started', params: { threadId, turn: turn(nextTurn) } });
+    child.record({ method: 'item/completed', params: { threadId, turnId: nextTurn, item: { type: 'agentMessage', id: 'late', text: 'Late reply' } } });
+    child.record({ method: 'turn/completed', params: { threadId, turn: turn(nextTurn, 'completed') } });
+    gate.resolve(); await expect(pending).rejects.toThrow(/Stale/);
+    expect(child.child.stdin.writableEnded).toBe(false);
+    expect(f.snapshot()).toMatchObject({ generation: original.generation, sessionId: threadId, phase: 'live' });
     expect(f.spawn).toHaveBeenCalledTimes(1);
   });
 

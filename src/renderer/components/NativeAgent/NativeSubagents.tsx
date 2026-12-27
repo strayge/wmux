@@ -1,22 +1,30 @@
 /** Only the visible selection requests a snapshot; child text is never parsed as parent events. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { PiChildTranscript, PiNativeBridge } from '../../../shared/pi-native-state';
-import type { NativeAgent, NativeContext } from '../../../shared/native-agent';
+import type { PiChildTranscript } from '../../../shared/pi-native-state';
+import type { CodexSubagent } from '../../../shared/codex-native-state';
+import type { NativeSubagent } from '../../../shared/native-subagents';
+import type { NativeContext } from '../../../shared/native-agent';
+import type { NativeConnection } from './NativePane';
 import type { PiChildAction, PiSubagent } from '../../../shared/pi-native-subagents';
 import { positionLog, rememberLog, type PiPresentation } from '../../utils/pi-native-presentation';
-import { Entry, rawPiText, useToolExecutions } from '../NativeAgent/NativeEntry';
-import { renderPiMarkdown } from './pi-markdown';
-import { makeT, useT, type Translator } from '../../i18n';
+import { Entry, rawPiText, useToolExecutions } from './NativeEntry';
+import { renderNativeMarkdown } from './native-markdown';
+import { useT, type Translator } from '../../i18n';
 
 type State = NonNullable<PiPresentation['subagents']>;
 const statusIcon = { active: '●', accepted: '○', completed: '✓', failed: '✕', stopped: '■', unknown: '?' };
-export function subagentStatus(agent: PiSubagent, t: Translator = makeT('en')): string {
+function subagentStatus(agent: NativeSubagent, t: Translator): string {
   return t(`pi.subagents.status.${agent.status}`);
 }
-type ChildView = { surface: string; generation?: string; context?: NativeContext; provider?: NativeAgent; bridge?: Pick<PiNativeBridge, 'inspectChild'>; visible: boolean };
-export function ChildActions({ agent, bridge, surface, generation, conversation }: {
-  agent: PiSubagent; bridge: Pick<PiNativeBridge, 'childAction'>; surface: string; generation: string; conversation: string;
+type ChildView = { surface: string; context?: NativeContext; connection: NativeConnection; visible: boolean };
+
+/** A Codex inspection token is never a substitute for its one-shot action token. */
+export function ChildActions({ agent, connection, surface, context }: {
+  agent: PiSubagent | CodexSubagent; connection: NativeConnection; surface: string; context: NativeContext;
 }) {
+  const token = connection.provider === 'codex' ? 'actionToken' in agent && agent.actionToken
+    : 'provider' in agent && agent.provider === 'gotgenes' && agent.token;
+  const actions = token ? agent.actions : undefined;
   const t = useT();
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState<'pending' | 'rejected' | 'uncertain' | 'steered' | 'stopping' | 'resuming'>();
@@ -27,45 +35,46 @@ export function ChildActions({ agent, bridge, surface, generation, conversation 
   }, [notice]);
   const pending = notice === 'pending';
   const perform = async (op: PiChildAction) => {
-    if (pending || !agent.token || !agent.actions?.includes(op)) return;
+    if (pending || !token || !actions?.some(action => action === op)) return;
     setNotice('pending');
     try {
-      const accepted = await bridge.childAction(surface, { generation, conversation }, agent.token, op, op === 'stop' ? undefined : message);
+      const accepted = op === 'resume'
+        ? connection.provider === 'pi' && await connection.bridge.childAction(surface, context, token, op, message)
+        : await connection.bridge.childAction(surface, context, token, op, op === 'stop' ? undefined : message);
       if (!accepted) { setNotice('rejected'); return; }
       if (op !== 'stop') setMessage('');
       setNotice(op === 'stop' ? 'stopping' : op === 'resume' ? 'resuming' : 'steered');
     } catch { setNotice('uncertain'); }
   };
-  if (!agent.actions?.length && !notice) return <div>{t('pi.readOnlyDetails')}</div>;
+  if (!actions?.length && !notice) return <div>{t('pi.readOnlyDetails')}</div>;
   return <div className="pi-native__child-actions">
-    {(agent.actions?.includes('steer') || agent.actions?.includes('resume')) && <textarea rows={2} maxLength={16384} disabled={pending}
+    {actions?.some(op => op !== 'stop') && <textarea rows={2} maxLength={16384} disabled={pending}
       aria-label={t('pi.subagents.message')} placeholder={t('pi.subagents.message')} value={message} onChange={e => setMessage(e.target.value)} />}
-    {agent.actions?.map(op => <button key={op} disabled={pending || op !== 'stop' && !message.trim()} onClick={() => void perform(op)}>{t(`pi.subagents.${op}`)}</button>)}
+    {actions?.map(op => <button key={op} disabled={pending || op !== 'stop' && !message.trim()} onClick={() => void perform(op)}>{t(`pi.subagents.${op}`)}</button>)}
     {notice && <span role="status">{t(`pi.subagents.${notice}`)}</span>}
   </div>;
 }
 
-function useChildTranscript({ bridge, generation, context, surface, visible }: ChildView, conversation: string, token?: string, status?: PiSubagent['status']) {
+function useChildTranscript({ connection: { bridge }, context, surface, visible }: ChildView, token?: string, status?: NativeSubagent['status']) {
   const [snapshot, setSnapshot] = useState<PiChildTranscript>();
   const [failed, setFailed] = useState(false);
   // Images and refreshes share one private input. Skip queued reads when their row leaves the viewport.
   const tail = useRef(Promise.resolve());
   const inspect = useCallback((signal: AbortSignal, imageId?: string) => {
     const next = tail.current.then(() => {
-      if (signal.aborted || !bridge || !generation || !token) throw new Error('Child unavailable');
-      const current = context ?? { generation, conversation };
-      return imageId ? bridge.inspectChild(surface, current, token, imageId) : bridge.inspectChild(surface, current, token);
+      if (signal.aborted || !context || !token) throw new Error('Child unavailable');
+      return imageId ? bridge.inspectChild(surface, context, token, imageId) : bridge.inspectChild(surface, context, token);
     });
     tail.current = next.then(() => {}, () => {});
     return next;
-  }, [bridge, surface, generation, conversation, context?.generation, context?.conversation, context?.turnId, token]);
+  }, [bridge, surface, context?.generation, context?.conversation, context?.turnId, token]);
   const loadImage = useCallback(async (id: string, signal: AbortSignal) => {
     const url = await inspect(signal, id);
     if (typeof url !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(url)) throw new Error('Child image unavailable');
     return url;
   }, [inspect]);
   useEffect(() => {
-    if (!bridge || !generation || !visible || !token) return;
+    if (!visible || !token) return;
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>, retries = 4;
@@ -86,17 +95,17 @@ function useChildTranscript({ bridge, generation, context, surface, visible }: C
     };
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [bridge, generation, visible, token, status, inspect]);
+  }, [visible, token, status, inspect]);
   return { snapshot, failed, loadImage };
 }
 
-export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state: State }) {
-  const { agent, state, visible, generation } = props;
+export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | CodexSubagent; state: State }) {
+  const { agent, state, visible, context } = props;
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const token = agent?.inspect && generation ? agent.token : undefined;
-  const { snapshot, failed, loadImage } = useChildTranscript(props, state.generation, token, agent?.status);
+  const token = agent?.inspect && context ? agent.token : undefined;
+  const { snapshot, failed, loadImage } = useChildTranscript(props, token, agent?.status);
   const entries = token && Array.isArray(snapshot) ? snapshot : undefined;
   const executions = useToolExecutions(entries);
   // The token survives late correlation with the parent's tool call, unlike the row ID.
@@ -131,10 +140,10 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
   }, [view, visible, token, snapshot, view.limit]);
   const prompt = agent?.prompt, result = agent?.result;
   const promptHtml = useMemo(() => prompt && !entries?.some(e => e.message.role === 'user' && rawPiText(e, t) === prompt)
-    ? renderPiMarkdown(prompt, false) : '', [prompt, entries, t]);
+    ? renderNativeMarkdown(prompt, false) : '', [prompt, entries, t]);
   const last = entries?.at(-1);
   const resultHtml = useMemo(() => result && !(last?.message.role === 'assistant' && rawPiText(last, t) === result)
-    ? renderPiMarkdown(result, true) : '', [result, last, t]);
+    ? renderNativeMarkdown(result, true) : '', [result, last, t]);
   const scrolled = (el: HTMLDivElement) => {
     if (!visible) return;
     if (!token) { view.top = el.scrollTop; return; }
@@ -147,7 +156,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
   };
   const metadata = agent && [
     agent.model,
-    agent.thinkingLevel && `${t('pi.thinking')}: ${t(`pi.thinking.${agent.thinkingLevel}`)}`,
+    'thinkingLevel' in agent && agent.thinkingLevel && `${t('pi.thinking')}: ${t(`pi.thinking.${agent.thinkingLevel}`)}`,
     agent.tokens,
     agent.toolUses !== undefined && t('pi.subagents.toolUses').replace('{count}', String(agent.toolUses)),
     agent.durationMs !== undefined && t('pi.subagents.duration').replace('{ms}', String(agent.durationMs)),
@@ -169,7 +178,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
       {token && <section className="pi-native__transcript">
         <h4>{t('pi.subagents.transcript')}</h4>
         {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !snapshot && <p>{t('pi.subagents.loading')}</p>}
-        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider={props.provider ?? 'pi'} readOnly loadImage={props.provider === 'codex' ? undefined : loadImage} />)}
+        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider={props.connection.provider} readOnly loadImage={props.connection.provider === 'codex' ? undefined : loadImage} />)}
         {typeof snapshot === 'string' && <>
           {snapshot.length > view.limit && <button onClick={() => {
             previousHeight.current = body.current?.scrollHeight ?? 0;
@@ -193,7 +202,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
     </div>}
   </>;
 }
-function elapsed(agent: PiSubagent, now: number) {
+function elapsed(agent: NativeSubagent, now: number) {
   const running = agent.status === 'active' || agent.status === 'accepted';
   const end = running ? now : agent.finishedAt;
   const measured = agent.startedAt !== undefined && end !== undefined ? end - agent.startedAt : undefined;
@@ -203,13 +212,13 @@ function elapsed(agent: PiSubagent, now: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export default function PiSubagents({ agents, state, visible, refresh, navigate }: {
-  agents: PiSubagent[]; state: State; visible: boolean; refresh: () => void; navigate: (id?: string) => void;
+export default function NativeSubagents({ agents, state, visible, refresh, navigate }: {
+  agents: NativeSubagent[]; state: State; visible: boolean; refresh: () => void; navigate: (id?: string) => void;
 }) {
   const t = useT();
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = state.listTop; }, [state, state.expanded]);
-  const ordered: PiSubagent[] = state.selected ? state.order.map(id => agents.find(a => a.id === id) ?? { id, name: t('pi.subagents.fallbackName'), status: 'unknown' }) : agents;
+  const ordered: NativeSubagent[] = state.selected ? state.order.map(id => agents.find(a => a.id === id) ?? { id, name: t('pi.subagents.fallbackName'), status: 'unknown' }) : agents;
   const latest = agents.reduce((max, a) => Math.max(max, a.group ?? 0), 0);
   const group = agents.filter(a => (a.group ?? 0) === latest);
   const completed = group.filter(a => a.status === 'completed').length;
@@ -218,7 +227,7 @@ export default function PiSubagents({ agents, state, visible, refresh, navigate 
     + (failed ? ` · ${failed} ${t('pi.subagents.status.failed').toLowerCase()}` : '');
   const [, tick] = useState(0);
   const now = Date.now();
-  const current: PiSubagent[] = [], archived: PiSubagent[] = [];
+  const current: NativeSubagent[] = [], archived: NativeSubagent[] = [];
   // Keep the way back to the parent visible while reading a child, even after it finishes.
   let hideIn = state.selected ? Infinity : 0;
   let delay = Infinity;
@@ -239,7 +248,7 @@ export default function PiSubagents({ agents, state, visible, refresh, navigate 
     return () => clearTimeout(timer);
   }, [visible, delay, now]);
   if (hideIn === 0) return null;
-  const row = (agent: PiSubagent) => {
+  const row = (agent: NativeSubagent) => {
     const selected = state.selected === agent.id;
     const name = agent.name ?? t('pi.subagents.fallbackName');
     const status = subagentStatus(agent, t);

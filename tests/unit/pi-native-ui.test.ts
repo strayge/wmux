@@ -7,7 +7,7 @@ import CommandPalette from '../../src/renderer/components/CommandPalette/Command
 import { useKeyboardShortcuts } from '../../src/renderer/hooks/useKeyboardShortcuts';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import PiPopup from '../../src/renderer/components/PiNative/PiPopup';
+import NativePopup from '../../src/renderer/components/NativeAgent/NativePopup';
 import PiNativePane, { piImageSource, rawPiText } from '../../src/renderer/components/PiNative/PiNativePane';
 import { attachPi } from '../../src/renderer/components/PiNative/attach-pi';
 import { openNativePi, pinPiTarget, startNativePi } from '../../src/renderer/components/PiNative/open-pi';
@@ -1214,6 +1214,21 @@ describe('native Pi surface', () => {
     await click('Models');
     await chooseModel();
     expect(rpc.bridge.setModel).toHaveBeenCalledWith('surf-pi', 'provider', 'model', expect.objectContaining({ generation: 'g', conversation: 'g' }));
+    expect(document.activeElement).toBe(button('Select model'));
+  });
+  it('keeps a late catalog from replacing the picker of a new Pi conversation', async () => {
+    let resolve!: (models: Awaited<ReturnType<PiNativeBridge['models']>>) => void;
+    vi.mocked(rpc.bridge.models).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    await mount(); await click('Models');
+    expect(button('Select model').disabled).toBe(true);
+    expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe('Loading…');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
+    expect(document.querySelector('.native-models')).toBeNull();
+    await click('Models');
+    await act(async () => resolve([{ id: 'stale-model', provider: 'stale-provider' }]));
+    expect(document.querySelector('.native-models')?.textContent).not.toContain('stale-provider');
+    await chooseModel();
+    expect(rpc.bridge.setModel).toHaveBeenCalledWith('surf-pi', 'provider', 'model', expect.objectContaining({ generation: 'g', conversation: 'g:1' }));
   });
   it('retains model-action errors across unrelated streamed output', async () => {
     await mount(); await click('Models');
@@ -1556,6 +1571,7 @@ describe('native Pi surface', () => {
     expect(Array.from(document.querySelectorAll('[role="option"]')).map(el => el.textContent)).toEqual(['max', 'high', 'off']);
     let resolve!: () => void; vi.mocked(rpc.bridge.setThinking).mockImplementationOnce(() => new Promise(r => { resolve = r; }));
     await act(async () => button('max').click()); expect(rpc.bridge.setThinking).toHaveBeenCalledWith('surf-pi', 'max', expect.objectContaining({ generation: 'g', conversation: 'g' }));
+    expect(document.activeElement).toBe(control());
     expect(control().disabled).toBe(true); expect(container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.disabled).toBe(true);
     await act(async () => resolve()); expect(control().textContent).toContain('high');
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'thinking_level_changed', level: 'off' } }] }));
@@ -1608,7 +1624,7 @@ describe('native Pi surface', () => {
     });
     const owner = document.createElement('button'); document.body.append(owner);
     try {
-      await act(async () => root.render(React.createElement(PiPopup, { anchor: { owner, x: 500, y: 600 }, above: true, close: vi.fn(), label: 'Geometry', children: React.createElement('input', { defaultValue: 'abcdef' }) })));
+      await act(async () => root.render(React.createElement(NativePopup, { anchor: { owner, x: 500, y: 600 }, above: true, close: vi.fn(), label: 'Geometry', children: React.createElement('input', { defaultValue: 'abcdef' }) })));
       const popup = document.querySelector<HTMLElement>('.pi-native__popup')!; const input = popup.querySelector('input')!;
       expect(popup.style.top).toBe('520px'); expect(document.activeElement).toBe(input);
       input.setSelectionRange(2, 4); const focus = vi.spyOn(input, 'focus');

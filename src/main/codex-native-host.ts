@@ -1,14 +1,14 @@
 /** Codex app-server stdio; native actions verified against the installed 0.166.0 v2 protocol. */
 import { randomUUID } from 'node:crypto';
 import { sameNativeTarget, type NativeStart, type NativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult, type NativeHistoryItem } from '../shared/native-agent';
-import { blocksCodexTurn, reduceCodexEvent, type CodexAnswer, type CodexChildAction, type CodexEvent, type CodexModel, type CodexProjection, type CodexSnapshot, type CodexStartOptions, type CodexThread } from '../shared/codex-native-state';
+import { blocksCodexTurn, reduceCodexEvent, type CodexAnswer, type CodexChildAction, type CodexEvent, type CodexModel, type CodexProjection, type CodexSnapshot, type CodexStartOptions } from '../shared/codex-native-state';
 import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
 import { forceNative, parseNativeLinuxRoot, spawnNative, type NativeInvocation } from './native-launch';
 import { resolveNativeTarget } from './native-target';
 import { bindCodexSurface, codexInvocation } from './codex-native-launch';
 import { CodexItems } from './codex-native-items';
 import { codexRequest } from './codex-native-requests';
-import { isCodexThreadId, listCodexModels, listCodexThreads, listCodexHistory, checkCodexRecent, codexThreadFolder, openCodexThread, openCodexBranch, readCodexBranch, type CodexCall } from './codex-native-threads';
+import { CODEX_HISTORY_LIMIT, isCodexThreadId, listCodexModels, listCodexHistory, checkCodexRecent, codexThreadFolder, openCodexThread, openCodexBranch, readCodexBranch, type CodexCall } from './codex-native-threads';
 import type { CodexBranchPlan } from './codex-native-branch';
 import { codexCompact, listCodexSkills } from './codex-native-commands';
 import { nativeModelKey } from '../shared/native-model-preferences';
@@ -31,7 +31,7 @@ interface Runtime extends NativeRuntime<CodexSnapshot, CodexEvent> {
   pending: Map<string, Pending>; incoming: Map<RequestId, Incoming>;
   children: Map<string, Child>; childActionsSupported?: boolean; completed?: string; switchingTo?: string;
   sending?: boolean; switching?: boolean; interrupting?: string; declared?: string; reportedAt?: number;
-  models?: CodexModel[]; threads?: CodexThread[]; selection?: { model: string; effort?: string };
+  models?: CodexModel[]; selection?: { model: string; effort?: string };
   heldThreads: Set<string>; launchGuard?: () => void;
   recent?: { items: NativeHistoryItem[]; target: NativeTarget; entries: CodexProjection['entries']; completed?: string };
 }
@@ -585,7 +585,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       clearTimeout(r.timer); r.timer = undefined; r.batch = []; r.batchBytes = 0;
       this.clear(r);
       r.snapshot = { ...r.snapshot, generation: randomUUID(), seq: 0, projection: empty() };
-      r.completed = undefined; r.threads = undefined; r.recent = undefined; r.selection = selection;
+      r.completed = undefined; r.recent = undefined; r.selection = selection;
       this.emit(r, { type: 'state', patch: { ...opened.settings, ...r.selection, threadId: opened.threadId } });
       r.items.history(opened.turns);
       this.emit(r, { type: 'session_metadata', sessionId: opened.persisted ? opened.threadId : null });
@@ -680,7 +680,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
         cwd: originalFolder, updatedAt: listed?.updatedAt ?? other.reportedAt ?? 0, openSurfaceId: other.snapshot.surfaceId });
     }
     check();
-    listing.items = [...items.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 500);
+    listing.items = [...items.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, CODEX_HISTORY_LIMIT);
     return structuredClone(listing.items);
   }
   async resumeRecent(id: string, owner: NativeOwner, context: NativeContext, session: string, authorize: () => Promise<void>, destination = id): Promise<void> {
@@ -733,16 +733,11 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
     } finally { r.switchingTo = undefined; r.switching = false; }
   }
-  async threads(id: string, owner: NativeOwner, generation: string): Promise<CodexThread[]> {
-    const r = this.live(id, owner, generation);
-    const recent = await listCodexThreads(r.call, r.target!);
-    return r.threads = recent.filter(thread => this.writerKey(r, r.target!, thread.id));
-  }
-  async switchThread(id: string, owner: NativeOwner, generation: string, action: 'new' | 'resume' | 'fork', thread: string | undefined, authorize: () => Promise<void>): Promise<void> {
+  async switchThread(id: string, owner: NativeOwner, generation: string, action: 'new' | 'fork', thread: string | undefined, authorize: () => Promise<void>): Promise<void> {
     const r = this.live(id, owner, generation);
     this.idle(r);
     const source = r.snapshot.sessionId;
-    if (!(action === 'new' && thread === undefined || action === 'resume' && thread && r.threads?.some(t => t.id === thread)
+    if (!(action === 'new' && thread === undefined
       || action === 'fork' && source && source === this.conversation(r) && (thread === undefined || thread === source))) throw new Error('Invalid Codex thread selection');
     if (r.snapshot.projection.entries.length && !source) throw new Error('Codex source conversation is not persisted');
     const target = structuredClone(r.target!), entries = r.snapshot.projection.entries, completed = r.completed;
@@ -751,8 +746,6 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       this.checkContext(r, owner, context, target); this.idle(r);
       if (r.snapshot.projection.entries !== entries || r.completed !== completed) throw new Error('Stale Codex conversation');
     };
-    // Reserve the destination before releasing the source, including races after opening the picker.
-    if (action === 'resume') r.switchingTo = this.reserve(r, r.target!, thread!);
     const origin = action === 'fork' ? { fork: source!, selection: this.sourceSelection(r) } : {};
     r.switching = true;
     try {
@@ -761,7 +754,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       await this.stop(id, owner, false);
       if (r.destructive || this.records.get(id) !== r || this.quitting || !sameNativeTarget(r.target, target)
         || r.snapshot.generation !== generation) throw new Error('Codex tab closed');
-      await this.startWith(id, owner, target, authorize, { restart: true, ...(action === 'resume' ? { sessionId: thread } : {}) }, origin);
-    } finally { r.switchingTo = undefined; r.switching = false; }
+      await this.startWith(id, owner, target, authorize, { restart: true }, origin);
+    } finally { r.switching = false; }
   }
 }

@@ -1,24 +1,25 @@
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
-import { nativeSurfaceFields, sameNativeTarget, type NativeAgent } from '../../../shared/native-agent';
+import { nativeSurfaceFields, sameNativeTarget, type NativeAgent, type NativeTarget } from '../../../shared/native-agent';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
-import type { SurfaceId } from '../../../shared/types';
+import type { SurfaceId, WorkspaceId } from '../../../shared/types';
 import { useStore } from '../../store';
 import { findSurfaceOwner } from '../../store/split-utils';
 import { isCurrentPiPresentation, piPresentation, type PiPresentation } from '../../utils/pi-native-presentation';
-import { branchNative } from './native-branch';
+import { branchNative, nativeSessionIdle } from './native-branch';
 import { nativeContext } from './native-steers';
 
 export type SessionSnapshot = PiNativeSnapshot | CodexSnapshot;
 
-/** A session transition never consumes a composer draft, queued steer or unfinished answer. */
-export function nativeSessionReady(snapshot: SessionSnapshot | undefined, p: PiPresentation): snapshot is SessionSnapshot {
-  if (!snapshot || snapshot.phase !== 'live' || p.branching || p.startPending || p.commandPending
-    || p.promptPending || p.steers?.items.length || p.steers?.editing || p.subagents?.selected || p.questions?.pending
-    || [...p.dialogs.values()].some(dialog => dialog.pending)) return false;
+/** Draft policy is action-specific; unfinished answers and queued work block every transition. */
+export function nativeSessionReady(snapshot: SessionSnapshot | undefined, p: PiPresentation, action: 'replace' | 'forkPane' = 'replace'): snapshot is SessionSnapshot {
+  if (!snapshot || snapshot.phase !== 'live' || !nativeSessionIdle(p)) return false;
   const projection = snapshot.projection;
-  return !('busy' in projection ? projection.busy || projection.dialogs.length || projection.questions?.length || projection.queuedMessages?.length
-    : projection.turnId || projection.requests.length)
-    && !projection.subagents?.some(child => child.status === 'accepted' || child.status === 'active');
+  if ('busy' in projection) {
+    if (projection.busy || projection.dialogs.length || projection.questions?.length || projection.queuedMessages?.length) return false;
+    // Only Pi can fork into a separate pane without disturbing the source's running children.
+    if (action === 'forkPane') return true;
+  } else if (projection.turnId || projection.requests.length) return false;
+  return !projection.subagents?.some(child => child.status === 'accepted' || child.status === 'active');
 }
 
 /** Refusing, rather than silently discarding or moving a draft, keeps replacement explicitly in-place. */
@@ -37,6 +38,53 @@ export function nativeSessionFork(snapshot: SessionSnapshot): string | undefined
     && !(Array.isArray(entry.message.content) && entry.message.content.some(block => block.type === 'toolCall')) ? entry.id : undefined;
 }
 
+export function nativeSessionHandle(snapshot: SessionSnapshot): string | null | undefined {
+  return 'sessionFile' in snapshot ? snapshot.sessionFile : 'sessionId' in snapshot ? snapshot.sessionId : undefined;
+}
+
+/** Hold metadata until the action confirms its own session identity in the original workspace. */
+export async function transitionNativeSession(
+  provider: NativeAgent, bridge: PiNativeBridge | CodexBridge, id: SurfaceId, workspaceId: WorkspaceId,
+  run: () => Promise<void>, expected: { previousConversation: string; target: NativeTarget } | { session: string; previousSession?: string },
+): Promise<void> {
+  const p = piPresentation(id), resume = 'session' in expected;
+  p.startPending = p.branching = true;
+  p.startOwner = workspaceId;
+  p.metadataToken = (p.metadataToken ?? 0) + 1;
+  p.promptNotice = '';
+  p.onPromptSettled?.();
+  try {
+    await run();
+    const next = await bridge.attach(id);
+    const store = useStore.getState(), found = findSurfaceOwner(store.workspaces, id);
+    if (!isCurrentPiPresentation(id, p) || !found || found.workspaceId !== workspaceId || found.surface.type !== provider) return;
+    if (!next || next.surfaceId !== id || next.phase !== 'live' || !next.target
+      || (resume ? nativeSessionHandle(next) !== expected.session
+        : !sameNativeTarget(next.target, expected.target) || nativeContext(next).conversation === expected.previousConversation)) {
+      throw Error(resume ? 'Conversation changed' : 'Conversation did not change');
+    }
+    const fields = nativeSurfaceFields[provider], session = nativeSessionHandle(next);
+    p.requestTarget = next.target;
+    p.startMode = resume || session ? 'restore' : 'new';
+    if (!resume) p.startError = '';
+    p.follow = true;
+    store.updateSurface(found.workspaceId, found.paneId, id, {
+      ...(resume ? { cwd: next.target.cwd } : {}),
+      [fields.session]: session ?? undefined, [fields.target]: next.target,
+    });
+  } catch (error) {
+    if (resume) {
+      // Retry without a pinned handle would silently create a new conversation instead.
+      p.startMode = expected.previousSession ? 'restore' : 'history';
+      p.promptNotice = { key: 'native.history.unavailable' };
+    } else if (isCurrentPiPresentation(id, p)) p.promptNotice = String(error);
+  } finally {
+    p.startPending = p.branching = false;
+    p.startRevision = (p.startRevision ?? 0) + 1;
+    p.onPromptSettled?.();
+  }
+}
+
 /** Existing provider APIs retain their own authorization, persistence and wire semantics. */
 export async function changeNativeSession(
   provider: NativeAgent, bridge: PiNativeBridge | CodexBridge, id: SurfaceId, snapshot: SessionSnapshot, action: 'new' | 'fork',
@@ -51,33 +99,8 @@ export async function changeNativeSession(
     await branchNative(provider, bridge, id, snapshot.target, context, fork!, false);
     return;
   }
-  p.startPending = p.branching = true;
-  p.startOwner = owner.workspaceId;
-  p.metadataToken = (p.metadataToken ?? 0) + 1;
-  p.promptNotice = '';
-  p.onPromptSettled?.();
-  try {
-    if (provider === 'pi') await bridge.command(id, context, '/new');
-    else await (bridge as CodexBridge).switchThread(id, snapshot.generation, action, action === 'fork' ? fork : undefined);
-    const next = await bridge.attach(id);
-    const store = useStore.getState(), found = findSurfaceOwner(store.workspaces, id);
-    if (!isCurrentPiPresentation(id, p) || !found || found.workspaceId !== owner.workspaceId || found.surface.type !== provider) return;
-    if (!next || next.surfaceId !== id || next.phase !== 'live' || !sameNativeTarget(next.target, snapshot.target)
-      || nativeContext(next).conversation === context.conversation) throw Error('Conversation did not change');
-    const fields = nativeSurfaceFields[provider];
-    const session = 'sessionFile' in next ? next.sessionFile : 'sessionId' in next ? next.sessionId : undefined;
-    p.requestTarget = next.target;
-    p.startMode = session ? 'restore' : 'new';
-    p.startError = ''; p.follow = true;
-    store.updateSurface(found.workspaceId, found.paneId, id, {
-      [fields.session]: session ?? undefined,
-      [fields.target]: next.target,
-    });
-  } catch (error) {
-    if (isCurrentPiPresentation(id, p)) p.promptNotice = String(error);
-  } finally {
-    p.startPending = p.branching = false;
-    p.startRevision = (p.startRevision ?? 0) + 1;
-    p.onPromptSettled?.();
-  }
+  await transitionNativeSession(provider, bridge, id, owner.workspaceId,
+    () => provider === 'pi' ? bridge.command(id, context, '/new')
+      : (bridge as CodexBridge).switchThread(id, snapshot.generation, action, action === 'fork' ? fork : undefined),
+    { previousConversation: context.conversation, target: snapshot.target });
 }

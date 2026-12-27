@@ -10,11 +10,13 @@ import NativeSessionMenu from '../../src/renderer/components/NativeAgent/NativeS
 import { changeNativeSession, nativeSessionFork, nativeSessionReady, type SessionSnapshot } from '../../src/renderer/components/NativeAgent/native-session';
 import { resumeNative } from '../../src/renderer/components/NativeAgent/resume-native';
 import { branchNative } from '../../src/renderer/components/NativeAgent/native-branch';
-import { nativeContext } from '../../src/renderer/components/NativeAgent/native-steers';
+import { NativeSteers, nativeContext } from '../../src/renderer/components/NativeAgent/native-steers';
 import { useStore } from '../../src/renderer/store';
 import { disposePiPresentation, piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 
-vi.mock('../../src/renderer/components/NativeAgent/native-branch', () => ({ branchNative: vi.fn(async () => {}) }));
+vi.mock('../../src/renderer/components/NativeAgent/native-branch', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/renderer/components/NativeAgent/native-branch')>(), branchNative: vi.fn(async () => {}),
+}));
 const id = 'surf-session' as SurfaceId, workspaceId = 'ws-session' as WorkspaceId, paneId = 'pane-session' as PaneId;
 const target = { host: 'darwin' as const, cwd: '/original' };
 const item: NativeHistoryItem = { id: 'saved-other', title: 'Saved work', cwd: '/other', updatedAt: 12 };
@@ -37,7 +39,9 @@ function fixture(provider: NativeAgent) {
   };
   const bridge = {
     attach: vi.fn(async () => snapshot),
-    resumeRecent: vi.fn(async (_id: string, _context: unknown, session: string) => { replace(session, item.cwd); }),
+    resumeRecent: vi.fn(async (_id: string, _context: unknown, session: string, destination = id) => {
+      replace(session, item.cwd); snapshot = { ...snapshot, surfaceId: destination };
+    }),
     command: vi.fn(async () => { replace(null); }),
     switchThread: vi.fn(async (_id: string, _generation: string, action: string) => { replace(action === 'fork' ? 'forked' : null); }),
     start: vi.fn(), stop: vi.fn(),
@@ -98,13 +102,32 @@ describe.each(['pi', 'codex'] as const)('%s session parity', provider => {
 
   it('replaces an occupied idle conversation in the same surface and pins only the confirmed session and folder', async () => {
     const f = fixture(provider), original = f.current();
+    piPresentation(id).startError = 'Previous startup notice';
     await resumeNative(provider, f.bridge, id, nativeContext(original), item);
     expect(f.mocks.resumeRecent).toHaveBeenCalledExactlyOnceWith(id, nativeContext(original), item.id, id);
     const tree = useStore.getState().workspaces[0].splitTree;
     expect(tree).toMatchObject({ surfaces: [{ id, [f.fields.session]: item.id, [f.fields.target]: { ...target, cwd: item.cwd }, cwd: item.cwd }] });
     if (tree.type === 'leaf') expect(tree.surfaces).toHaveLength(1);
     expect(f.mocks.start).not.toHaveBeenCalled();
-    expect(piPresentation(id)).toMatchObject({ startMode: 'restore', startPending: false, branching: false });
+    expect(piPresentation(id)).toMatchObject({ startMode: 'restore', startPending: false, branching: false, startError: 'Previous startup notice' });
+  });
+
+  it('resumes into a sibling tab without consuming a draft in an empty tab', async () => {
+    const f = fixture(provider), p = piPresentation(id);
+    delete f.surface[f.fields.session]; f.replace(null);
+    p.draft = 'keep this draft';
+    p.screenshots = [{ file: new File(['image'], 'screenshot.png'), offset: 0 }];
+    const screenshots = p.screenshots;
+    await resumeNative(provider, f.bridge, id, nativeContext(f.current()), item);
+    const tree = useStore.getState().workspaces[0].splitTree;
+    expect(tree.type).toBe('leaf');
+    if (tree.type !== 'leaf') throw Error('Expected sibling tabs');
+    const destination = tree.surfaces.find(surface => surface.id !== id)!;
+    expect(tree.surfaces).toHaveLength(2);
+    expect(destination).toMatchObject({ type: provider, cwd: item.cwd, [f.fields.session]: item.id, [f.fields.target]: { ...target, cwd: item.cwd } });
+    expect(p.draft).toBe('keep this draft'); expect(p.screenshots).toBe(screenshots);
+    expect(p.startPending).toBeUndefined();
+    disposePiPresentation(destination.id);
   });
 
   it('keeps the original handle and folder when resume fails and does not retry or create a fresh conversation', async () => {
@@ -130,10 +153,12 @@ describe.each(['pi', 'codex'] as const)('%s session parity', provider => {
 
   it('uses the existing explicit New API and releases the previous saved handle only after confirmation', async () => {
     const f = fixture(provider), original = f.current();
+    f.surface.cwd = '/surface-folder'; piPresentation(id).startError = 'Previous startup notice';
     await changeNativeSession(provider, f.bridge, id, original, 'new');
     if (provider === 'pi') expect(f.mocks.command).toHaveBeenCalledExactlyOnceWith(id, nativeContext(original), '/new');
     else expect(f.mocks.switchThread).toHaveBeenCalledExactlyOnceWith(id, original.generation, 'new', undefined);
-    expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [{ id, [f.fields.session]: undefined }] });
+    expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [{ id, cwd: '/surface-folder', [f.fields.session]: undefined, [f.fields.target]: target }] });
+    expect(piPresentation(id).startError).toBe('');
     expect(f.mocks.start).not.toHaveBeenCalled();
   });
 
@@ -145,16 +170,73 @@ describe.each(['pi', 'codex'] as const)('%s session parity', provider => {
     expect(f.mocks.resumeRecent).not.toHaveBeenCalled();
   });
 
-  it('fences transitions during pending input, answer delivery, branch, launch and child activity', async () => {
+  it('shares transition eligibility without treating unsent drafts as pending work', async () => {
     const f = fixture(provider), p = piPresentation(id), current = f.current();
+    p.draft = 'unsent';
+    expect(nativeSessionReady(current, p)).toBe(true);
     for (const key of ['promptPending', 'branching', 'startPending'] as const) {
       p[key] = true; expect(nativeSessionReady(current, p)).toBe(false); p[key] = false;
     }
+    p.commandPending = { name: 'compact', generation: current.generation, draftEdited: false };
+    expect(nativeSessionReady(current, p)).toBe(false); p.commandPending = undefined;
     p.dialogs.set('answer', { value: 'keep', pending: true }); expect(nativeSessionReady(current, p)).toBe(false); p.dialogs.clear();
-    current.projection.subagents = [{ id: 'child', status: 'active' }];
-    expect(nativeSessionReady(current, p)).toBe(false);
+    p.steers = new NativeSteers(id, p);
+    const queued = { id: 1, draft: 'queued', due: 0 };
+    p.steers.items.push(queued); expect(nativeSessionReady(current, p)).toBe(false); p.steers.items.length = 0;
+    p.steers.editing = { item: queued, saved: { draft: 'unsent' } };
+    expect(nativeSessionReady(current, p)).toBe(false); p.steers.editing = undefined;
+    if ('busy' in current.projection) {
+      current.projection.queuedMessages = ['queued by Pi'];
+      expect(nativeSessionReady(current, p)).toBe(false); current.projection.queuedMessages = [];
+    }
+    for (const status of ['accepted', 'active'] as const) {
+      current.projection.subagents = [{ id: 'child', status }];
+      expect(nativeSessionReady(current, p)).toBe(false);
+    }
     await changeNativeSession(provider, f.bridge, id, current, 'new');
+    await resumeNative(provider, f.bridge, id, nativeContext(current), item);
     expect(f.mocks.command).not.toHaveBeenCalled(); expect(f.mocks.switchThread).not.toHaveBeenCalled();
+    expect(f.mocks.resumeRecent).not.toHaveBeenCalled();
+  });
+
+  it('holds metadata and blocks duplicate actions until a transition settles', async () => {
+    const f = fixture(provider), p = piPresentation(id), gate = deferred<void>();
+    const settle = async () => { await gate.promise; f.replace(null); };
+    if (provider === 'pi') f.mocks.command.mockImplementationOnce(settle);
+    else f.mocks.switchThread.mockImplementationOnce(settle);
+    p.metadataToken = 7;
+    const change = changeNativeSession(provider, f.bridge, id, f.current(), 'new');
+    expect(p).toMatchObject({ startPending: true, branching: true, startOwner: workspaceId, metadataToken: 8 });
+    expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [f.surface] });
+    await changeNativeSession(provider, f.bridge, id, f.current(), 'new');
+    await resumeNative(provider, f.bridge, id, nativeContext(f.current()), item);
+    gate.resolve(); await change;
+    expect(f.mocks.command.mock.calls.length + f.mocks.switchThread.mock.calls.length).toBe(1);
+    expect(f.mocks.resumeRecent).not.toHaveBeenCalled();
+    expect(p).toMatchObject({ startPending: false, branching: false, startRevision: 1, startMode: 'new' });
+  });
+
+  it('reports confirmation failures before notifying the settled presentation', async () => {
+    const f = fixture(provider), p = piPresentation(id), notices: unknown[] = [];
+    p.onPromptSettled = () => notices.push(p.promptNotice);
+    if (provider === 'pi') f.mocks.command.mockImplementationOnce(async () => {});
+    else f.mocks.switchThread.mockImplementationOnce(async () => {});
+    await changeNativeSession(provider, f.bridge, id, f.current(), 'new');
+    expect(p.promptNotice).toBe('Error: Conversation did not change');
+    expect(notices.at(-1)).toBe(p.promptNotice);
+    expect(p).toMatchObject({ startPending: false, branching: false });
+    expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [f.surface] });
+  });
+
+  it('does not pin a confirmed session into a replaced presentation', async () => {
+    const f = fixture(provider), gate = deferred<SessionSnapshot>();
+    f.mocks.attach.mockReturnValueOnce(gate.promise);
+    const change = changeNativeSession(provider, f.bridge, id, f.current(), 'new');
+    disposePiPresentation(id);
+    const replacement = piPresentation(id);
+    gate.resolve(f.current()); await change;
+    expect(replacement.startMode).toBeUndefined();
+    expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [f.surface] });
   });
 });
 

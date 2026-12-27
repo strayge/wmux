@@ -71,12 +71,14 @@ export interface LogPresentation {
 export function rememberLog(el: HTMLElement, state: LogPresentation, allowFollow = true) {
   state.top = el.scrollTop;
   // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
-  state.follow = allowFollow && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  state.follow = allowFollow && atEnd;
   if (!state.follow) {
     const top = el.getBoundingClientRect().top;
     const row = Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(node => node.getBoundingClientRect().bottom > top);
     state.anchor = row ? { id: row.dataset.entry!, offset: row.getBoundingClientRect().top - top } : undefined;
   }
+  return atEnd;
 }
 
 export function positionLog(el: HTMLElement, state: LogPresentation) {

@@ -4,10 +4,10 @@ import { useT } from '../../i18n';
 import { openInNewBrowserTab, openInWmuxBrowser } from '../../utils/open-in-browser';
 import { isHttpUrl } from '../../utils/open-link';
 import { codeErrorKey } from '../Explorer/explorer-errors';
-import { ImageDialog } from '../PiNative/PiImage';
+import { ImageDialog } from './NativeImage';
 import NativePreviewDialog from './NativePreviewDialog';
-import PiPopup from '../PiNative/PiPopup';
-import { renderPiMarkdown } from '../PiNative/pi-markdown';
+import NativePopup from './NativePopup';
+import { renderNativeMarkdown } from './native-markdown';
 
 type Link = { owner: HTMLElement; address: string; path?: string };
 type Preview = { title: string; result: Exclude<NativeFileLinkResult, { kind: 'revealed' }> };
@@ -35,7 +35,7 @@ function linkAt(target: EventTarget): Link | undefined {
 
 function FilePreview({ preview: { title, result }, close }: { preview: Preview; close: () => void }) {
   const t = useT();
-  const html = useMemo(() => result.kind === 'markdown' && result.content.length <= 128_000 ? renderPiMarkdown(result.content) : undefined, [result]);
+  const html = useMemo(() => result.kind === 'markdown' && result.content.length <= 128_000 ? renderNativeMarkdown(result.content) : undefined, [result]);
   if (result.kind === 'image') return <ImageDialog src={result.src} label={title} close={close} />;
   return <NativePreviewDialog kind="file" label={title} close={close}>
     <div>{result.kind === 'error' ? <p role="alert">{t(codeErrorKey(result.code))}</p>
@@ -98,7 +98,7 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
     },
   };
   const overlays = <>
-    {menu && <PiPopup anchor={menu} close={closeMenu} label={menu.address}>
+    {menu && <NativePopup anchor={menu} close={closeMenu} label={menu.address}>
       <div className="pi-native__link-target" dir="ltr">{menu.address}</div>
       {menu.path === '' ? null : menu.path ? <>
         <button role="menuitem" onClick={() => { closeMenu(); void file(menu, 'open'); }}>{t('pi.subagents.open')}</button>
@@ -108,7 +108,7 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
         <button role="menuitem" onClick={() => { closeMenu(); window.wmux.system.openExternal(menu.address); }}>{t('browser.menu.openLinkExternal')}</button>
       </>}
       <button role="menuitem" onClick={() => { closeMenu(); void navigator.clipboard.writeText(menu.address).catch(() => {}); menu.owner.focus({ preventScroll: true }); }}>{t(menu.path === '' ? 'explorer.copyPath' : menu.path ? 'markdown.copyPath' : 'browser.menu.copyLink')}</button>
-    </PiPopup>}
+    </NativePopup>}
     {preview && <FilePreview key={preview.title} preview={preview} close={() => setPreview(undefined)} />}
   </>;
   return { handlers, overlays };

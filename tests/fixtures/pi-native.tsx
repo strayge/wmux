@@ -125,7 +125,7 @@ const markdownSample = [
 Object.assign(window, { piFixture: { bridge, emit, snapshots, calls, listeners,
   subagents: (id = 'surf-left') => {
     const observations: PiSubagent[] = [
-      { id: 'explore', name: 'Explore', description: 'Trace Markdown entry points', prompt: 'Find the renderer entry points and report the ownership boundaries.', status: 'active', activity: 'Reading pi-markdown.ts', model: 'gpt-5.6-luna', toolUses: 7 },
+      { id: 'explore', name: 'Explore', description: 'Trace Markdown entry points', prompt: 'Find the renderer entry points and report the ownership boundaries.', status: 'active', activity: 'Reading native-markdown.ts', model: 'gpt-5.6-luna', toolUses: 7 },
       { id: 'review', name: 'Review', description: 'Check sanitization and scrolling', status: 'active', activity: 'Waiting in foreground queue' },
       { id: 'security', name: 'Security', description: 'Check untrusted Markdown boundaries', status: 'accepted', background: true },
       { id: 'perf', name: 'Performance', description: 'Measure large-message rendering', status: 'completed', result: '### Findings\nRendering stays bounded.\n\n' + 'Observed output. '.repeat(400), tokens: '4.2k tokens', durationMs: 58000 },

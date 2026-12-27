@@ -1,10 +1,11 @@
 /** Codex-only, transient controls. Main remains authoritative for requests and CLI configuration. */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { blocksCodexTurn } from '../../../shared/codex-native-state';
 import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot } from '../../../shared/codex-native-state';
 import { useBuiltinT, type TranslationKey } from '../../i18n';
-import PiPopup from '../PiNative/PiPopup';
+import NativePopup from '../NativeAgent/NativePopup';
+import { NativePickerButton, useNativePicker } from '../NativeAgent/NativePicker';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
 import NativeQuestions, { NativeDialogActions, QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
@@ -146,7 +147,7 @@ export function CodexRequests(props: RequestProps) {
   </div>;
 }
 
-type Picker = { kind: 'model' | 'effort'; x: number; y: number; owner: HTMLElement; model?: string; effort?: string };
+type Selection = { model?: string; effort?: string };
 type SessionControlsProps = CodexControlProps & { stopSlot: HTMLElement | null; noticeSlot?: HTMLElement | null; sessionMenu?: (pending: boolean) => import('react').ReactNode };
 function Controls(props: SessionControlsProps) {
   const { snapshot, bridge, visible } = props;
@@ -155,21 +156,18 @@ function Controls(props: SessionControlsProps) {
   const latest = useRef(props); latest.current = props;
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const [picker, setPicker] = useState<Picker>();
-  const [models, setModels] = useState<CodexModel[]>([]);
-  const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
   const locked = useRef(false);
-  const loadId = useRef(0);
   const canChange = visible && snapshot.phase === 'live' && !p.turnId && !p.requests.length;
-  const close = useCallback(() => { loadId.current++; setPicker(undefined); setLoading(false); }, []);
-  useEffect(() => { close(); }, [visible, p.model, p.effort, canChange, close]);
   const current = () => mounted.current && latest.current.bridge === bridge && scope(latest.current.snapshot) === scope(snapshot);
   const mutable = () => {
     const now = latest.current;
     return current() && now.visible && now.snapshot.phase === 'live' && !now.snapshot.projection.turnId && !now.snapshot.projection.requests.length;
   };
+  const controls = useNativePicker<CodexModel, Selection>(current, error => setFailure(errorText(error)));
+  const { picker, models, loading, close } = controls;
+  useEffect(() => { close(); }, [visible, p.model, p.effort, canChange, close]);
   const mutate = async (action: () => Promise<void>, abort = false) => {
     if (locked.current || (abort ? !current() || !latest.current.visible || latest.current.snapshot.phase !== 'live' || latest.current.snapshot.projection.turnId !== p.turnId : !mutable())) return;
     locked.current = true; setPending(true); setFailure(''); close();
@@ -177,23 +175,17 @@ function Controls(props: SessionControlsProps) {
     catch (error) { if (current()) setFailure(errorText(error)); }
     finally { if (current()) { locked.current = false; setPending(false); } }
   };
-  const open = async (kind: Picker['kind'], owner: HTMLElement) => {
+  const open = (kind: 'model' | 'effort', owner: HTMLElement) => {
     if (!mutable() || locked.current) return;
-    const rect = owner.getBoundingClientRect();
-    const next = { kind, owner, x: rect.right - (kind === 'model' ? 360 : 240), y: rect.top - 4, model: p.model, effort: p.effort };
-    setPicker(next); setModels([]); setFailure(''); setLoading(true);
-    const request = ++loadId.current;
-    try {
+    setFailure('');
+    void controls.open(kind, owner, { model: p.model, effort: p.effort }, async () => {
       const available = await bridge.models(snapshot.surfaceId, snapshot.generation);
-      if (current() && request === loadId.current && mutable()) setModels(available);
-    } catch (error) { if (current() && request === loadId.current) setFailure(errorText(error)); }
-    finally { if (current() && request === loadId.current) setLoading(false); }
+      return mutable() ? available : undefined;
+    });
   };
   const select = (action: () => Promise<void>) => {
-    if (!picker || picker.model !== latest.current.snapshot.projection.model || picker.effort !== latest.current.snapshot.projection.effort) { close(); return; }
-    const owner = picker.owner;
-    void mutate(action);
-    if (owner.isConnected && visible) owner.focus({ preventScroll: true });
+    if (!picker || picker.context.model !== latest.current.snapshot.projection.model || picker.context.effort !== latest.current.snapshot.projection.effort) { close(); return; }
+    controls.select(() => { void mutate(action); });
   };
   const status = snapshot.phase !== 'live' ? t(`codex.phase.${snapshot.phase}`) : undefined;
   const currentModel = models.find(model => model.id === p.model);
@@ -215,8 +207,8 @@ function Controls(props: SessionControlsProps) {
   return <div className="codex-native__controls" hidden={!visible} inert={!visible}>
     <NativeFooter target={snapshot.target} live={snapshot.phase === 'live'} statuses={statuses}
       tokens={usage?.tokens} contextWindow={usage?.contextWindow}>
-      <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')}</button>
-      <button type="button" className="pi-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ? effortText(p.effort, t) : t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ? effortText(p.effort, t) : t('codex.effort')}</button>
+      <NativePickerButton kind="model" active={picker?.kind} open={open} aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} disabled={!canChange || pending}>{p.model ?? t('codex.model')}</NativePickerButton>
+      <NativePickerButton kind="effort" active={picker?.kind} open={open} aria-label={t('codex.selectEffort')} title={p.effort ? effortText(p.effort, t) : t('codex.effort')} disabled={!canChange || pending || !p.model}>{p.effort ? effortText(p.effort, t) : t('codex.effort')}</NativePickerButton>
       {props.sessionMenu?.(pending || loading || !!props.blockSwitch)}
     </NativeFooter>
     {visible && snapshot.phase === 'live' && p.turnId && <NativeStop slot={props.stopSlot} label={t('codex.stop')} disabled={pending} onClick={() => {
@@ -224,7 +216,7 @@ function Controls(props: SessionControlsProps) {
     }} />}
     {!!p.plan?.length && <details className="codex-native__plan"><summary>{t('codex.plan').replace('{count}', String(p.plan.length))}</summary><ol>{p.plan.map((step, index) => <li key={index}><span>{step.step}</span><small>{step.status === 'inProgress' ? t('codex.plan.in_progress') : step.status === 'completed' ? t('codex.plan.completed') : t('codex.plan.pending')}</small></li>)}</ol></details>}
     {props.noticeSlot ? createPortal(feedback, props.noticeSlot) : feedback}
-    {picker && visible && canChange && <PiPopup anchor={picker} above close={close} role={picker.kind === 'effort' ? 'listbox' : 'dialog'} label={t(picker.kind === 'model' ? 'codex.selectModel' : 'codex.selectEffort')}>
+    {picker && visible && canChange && <NativePopup anchor={picker} above close={close} role={picker.kind === 'effort' ? 'listbox' : 'dialog'} label={t(picker.kind === 'model' ? 'codex.selectModel' : 'codex.selectEffort')}>
       {picker.kind === 'model' ? <NativeModelPicker agent="codex" bridge={bridge} t={t} models={models} loading={loading || pending}
         current={model => model.id === p.model} select={(model, remembered) => {
           if (model.id === p.model) { close(); return; }
@@ -232,7 +224,7 @@ function Controls(props: SessionControlsProps) {
           select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, model.id, effort ?? model.defaultEffort));
         }} /> : <NativeEffortOptions t={t} levels={currentModel?.efforts} active={p.effort} loading={loading} pending={pending}
         select={effort => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))} />}
-    </PiPopup>}
+    </NativePopup>}
   </div>;
 }
 

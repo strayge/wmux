@@ -2,7 +2,6 @@ import type { NativeActions, NativeBatch, NativeEntry, NativeContext, NativePhas
 import type { NativeSubagent } from './native-subagents';
 
 export interface CodexModel { id: string; name: string; efforts: string[]; defaultEffort?: string }
-export interface CodexThread { id: string; title: string; updatedAt: number }
 export interface CodexQuestion { id: string; header: string; question: string; options: { label: string; description: string }[]; other: boolean; secret: boolean }
 export type CodexRequest = { token: string; threadId: string; turnId: string } & (
   | { kind: 'command' | 'file' | 'permissions' | 'mcp'; detail: string; summary?: string; reason?: string; canAllow: boolean }
@@ -48,8 +47,7 @@ export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatc
   childAction(id: string, context: NativeContext, token: string, op: CodexChildAction, message?: string): Promise<boolean>;
   models(id: string, generation: string): Promise<CodexModel[]>;
   configure(id: string, generation: string, model: string, effort?: string): Promise<void>;
-  threads(id: string, generation: string): Promise<CodexThread[]>;
-  switchThread(id: string, generation: string, action: 'new' | 'resume' | 'fork', threadId?: string): Promise<void>;
+  switchThread(id: string, generation: string, action: 'new' | 'fork', threadId?: string): Promise<void>;
 }
 
 export function reduceCodexEvent(snapshot: CodexSnapshot, event: CodexEvent): CodexSnapshot {

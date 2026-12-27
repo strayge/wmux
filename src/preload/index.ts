@@ -133,7 +133,6 @@ contextBridge.exposeInMainWorld('wmux', {
     childAction: (id, context, token, op, message) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_CHILD_ACTION, id, context, token, op, message),
     models: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_MODELS, id, generation),
     configure: (id, generation, model, effort) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_CONFIGURE, id, generation, model, effort),
-    threads: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_THREADS, id, generation),
     switchThread: (id, generation, action, thread) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_SWITCH, id, generation, action, thread),
     stop: id => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_STOP, id),
     onEvents: callback => {

@@ -6,13 +6,13 @@ import { isCurrentPiPresentation, piNoticeText, piPresentation, piQuestionAnswer
 import { useT } from '../../i18n';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
 import NativeQuestions, { QuestionOption, quietQuestionArrival } from '../NativeAgent/NativeQuestions';
-import { renderPiMarkdown } from './pi-markdown';
+import { renderNativeMarkdown } from '../NativeAgent/native-markdown';
 import { PiQuestionPreview } from './PiQuestionPreview';
 import PiQuestionPanel from './PiQuestionPanel';
-import PiImage from './PiImage';
+import NativeImage from '../NativeAgent/NativeImage';
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderPiMarkdown(text, true) }} />;
+  return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderNativeMarkdown(text, true) }} />;
 });
 
 /** Shrinking the tray on mousedown can move the click target or hide a field mid-drag. */
@@ -110,7 +110,7 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     }
   };
   const content = (q: PiQuestion, item: PiQuestionContent, title: string, activeContent: boolean, optionId?: string) => <>
-    {item.image && <div className="pi-questions__image"><PiImage src={item.image} visible={activeContent} /></div>}
+    {item.image && <div className="pi-questions__image"><NativeImage src={item.image} visible={activeContent} /></div>}
     {item.preview?.display === 'inline' && <div className="pi-questions__embed"><PiQuestionPreview html={item.preview.html} title={title} visible={activeContent} onEscape={() => {
       const index = q.options.findIndex(o => o.id === optionId);
       forms.current.get(q.id)?.querySelector<HTMLElement>(index < 0 ? '[data-question-preview]' : `[data-option-index="${index}"] input`)?.focus({ preventScroll: true });

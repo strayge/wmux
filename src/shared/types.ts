@@ -795,7 +795,6 @@ export const IPC_CHANNELS = {
   CODEX_NATIVE_CHILD_ACTION: 'codex-native:child-action',
   CODEX_NATIVE_MODELS: 'codex-native:models',
   CODEX_NATIVE_CONFIGURE: 'codex-native:configure',
-  CODEX_NATIVE_THREADS: 'codex-native:threads',
   CODEX_NATIVE_SWITCH: 'codex-native:switch',
   CODEX_NATIVE_STOP: 'codex-native:stop',
   CODEX_NATIVE_EVENTS: 'codex-native:events',

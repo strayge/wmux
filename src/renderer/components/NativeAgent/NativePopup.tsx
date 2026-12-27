@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '../../store';
 import { sidebarTextScale } from '../../store/settings-slice';
-export default function PiPopup({ anchor, above = false, close, children, role = 'menu', label }: { anchor: { x: number; y: number; owner: HTMLElement }; above?: boolean; close: () => void; children: ReactNode; role?: string; label: string }) {
+export default function NativePopup({ anchor, above = false, close, children, role = 'menu', label }: { anchor: { x: number; y: number; owner: HTMLElement }; above?: boolean; close: () => void; children: ReactNode; role?: string; label: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const contextMenu = role === 'menu';
   const fontFamily = useStore(s => contextMenu ? 'var(--ui-font)' : s.terminalPrefs.fontFamily);

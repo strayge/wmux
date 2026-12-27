@@ -2,9 +2,9 @@ import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent, type 
 import type { NativeAgent, NativeBlock, NativeEntry } from '../../../shared/native-agent';
 import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
 import type { LogPresentation } from '../../utils/pi-native-presentation';
-import PiImage, { type ChildImageLoader } from '../PiNative/PiImage';
-import PiPopup from '../PiNative/PiPopup';
-import { renderPiMarkdown } from '../PiNative/pi-markdown';
+import NativeImage, { type ChildImageLoader } from './NativeImage';
+import NativePopup from './NativePopup';
+import { renderNativeMarkdown } from './native-markdown';
 import { answersHeader } from './native-input-history';
 import { nativeToolOutput } from './NativeToolOutput';
 
@@ -123,7 +123,7 @@ export function piImageSource(block: NativeBlock): string | undefined {
     ? `data:${block.mimeType};base64,${block.data}` : undefined;
 }
 const Text = memo(function Text({ text, complete, highlight, cwd }: { text: string; complete: boolean; highlight: boolean; cwd?: string }) {
-  const html = useMemo(() => renderPiMarkdown(text, complete && highlight, cwd), [text, complete, highlight, cwd]);
+  const html = useMemo(() => renderNativeMarkdown(text, complete && highlight, cwd), [text, complete, highlight, cwd]);
   return <div className="pi-native__markdown" data-streaming={!complete || undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 });
 const toolGlyph = { pending: '◌', success: '✓', error: '✕', interrupted: '◼', unknown: '?' };
@@ -151,9 +151,9 @@ export function useToolExecutions(entries?: NativeEntry[]) {
   return useMemo(() => new Set<string>(JSON.parse(ids)), [ids]);
 }
 
-export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, latestReply, readOnly, loadImage }: {
+export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, forkOnly, latestReply, readOnly, loadImage }: {
   entry: NativeEntry; state: LogPresentation; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
-  branch?: BranchAction; latestReply?: boolean; readOnly?: boolean; loadImage?: ChildImageLoader;
+  branch?: BranchAction; forkOnly?: boolean; latestReply?: boolean; readOnly?: boolean; loadImage?: ChildImageLoader;
 }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number; owner: HTMLElement; selection: string; text: string; confirm?: boolean }>();
@@ -231,8 +231,8 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       if (block.type === 'image') {
         const src = piImageSource(block);
         const image = loadImage && typeof block.imageId === 'string'
-          ? <PiImage key={block.imageId} imageId={block.imageId} load={loadImage} visible={visible} />
-          : src ? <PiImage key={key} src={src} visible={visible} /> : <span key={key}>{t('pi.unsupportedImage')}</span>;
+          ? <NativeImage key={block.imageId} imageId={block.imageId} load={loadImage} visible={visible} />
+          : src ? <NativeImage key={key} src={src} visible={visible} /> : <span key={key}>{t('pi.unsupportedImage')}</span>;
         if (!tool) return image;
         toolImages.push(image);
       }
@@ -251,6 +251,7 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const tokens = entry.message.tokensBefore;
   const canBranch = provider === 'codex' ? !!entry.branch : provider === 'pi' && !answers && (prompt || entry.message.role === 'assistant'
     && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
+  const canRewind = branch && canBranch && !forkOnly && !latestReply;
   const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
   const preview = !expanded && !errorPreview && (formatted ? formatted.preview : tool && !toolImages.length && text && (
     <pre className="pi-native__tool-tail">{read ? text.slice(0, 480).split('\n', 3).join('\n') : text.slice(-480).trimEnd().split('\n').slice(-3).join('\n')}</pre>
@@ -283,19 +284,19 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     </details>}
     {preview}
     {toolImages}
-    {menu && visible && <PiPopup anchor={menu} close={closeMenu} role={menu.confirm ? 'alertdialog' : 'menu'} label={t('pi.messageActions')}>
+    {menu && visible && <NativePopup anchor={menu} close={closeMenu} role={menu.confirm ? 'alertdialog' : 'menu'} label={t('pi.messageActions')}>
       {menu.confirm ? <>
         <p>{t(prompt ? 'native.rewindPrompt' : 'native.rewindReply')} {t('native.rewindKept')}</p>
         <button onClick={closeMenu}>{t('pi.dialog.cancel')}</button>
-        <button disabled={!branch || !canBranch || latestReply} onClick={() => choose(false)}>{t('native.rewindConfirm')}</button>
+        <button disabled={!canRewind} onClick={() => choose(false)}>{t('native.rewindConfirm')}</button>
       </> : <>
         {[...(menu.selection ? [[t('pi.copySelection'), menu.selection]] : []), [t('pi.copyMarkdown'), text], [t('pi.copyText'), menu.text]].map(([label, value]) => <button key={label} role="menuitem" onClick={() => { void navigator.clipboard.writeText(value).catch(() => {}); closeMenu(); menu.owner.focus({ preventScroll: true }); }}>{label}</button>)}
         {!readOnly && entry.complete && (prompt || entry.message.role === 'assistant') && <>
           <hr />
           <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => choose(true)}>{t('native.fork')}</button>
-          {!latestReply && <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => setMenu({ ...menu, confirm: true })}>{t('native.rewind')}</button>}
+          {!latestReply && <button role="menuitem" disabled={!canRewind} title={!canBranch ? t('native.branchBoundary') : !canRewind ? t('native.branchUnavailable') : undefined} onClick={() => setMenu({ ...menu, confirm: true })}>{t('native.rewind')}</button>}
         </>}
       </>}
-    </PiPopup>}
+    </NativePopup>}
   </article>;
 });
