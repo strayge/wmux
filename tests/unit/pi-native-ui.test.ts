@@ -212,18 +212,12 @@ describe('native Pi surface', () => {
     await act(async () => container.querySelector('[aria-label="Edit answer"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true })));
     expect(rpc.bridge.dialog).toHaveBeenCalledWith('surf-pi', 'g', 'edit', { value: 'answer' });
   });
-  it('expires acceptance notices but retains submission errors', async () => {
-    vi.useFakeTimers();
-    try {
-      await mount(); await draft('hello'); await enter();
-      expect(container.textContent).toContain('Accepted: queued');
-      await act(async () => vi.advanceTimersByTime(3501));
-      expect(container.textContent).not.toContain('Accepted: queued');
-      vi.mocked(rpc.bridge.prompt).mockRejectedValueOnce(Error('Keep this error'));
-      await draft('retry'); await enter();
-      await act(async () => vi.advanceTimersByTime(5000));
-      expect(container.textContent).toContain('Keep this error');
-    } finally { vi.useRealTimers(); }
+  it.each(['queued', 'started', 'handled'] as const)('clears the draft without announcing a %s prompt', async disposition => {
+    vi.mocked(rpc.bridge.prompt).mockResolvedValueOnce(disposition);
+    await mount(); await draft('hello'); await enter();
+    expect(rpc.bridge.prompt).toHaveBeenCalledExactlyOnceWith('surf-pi', 'hello');
+    expect(container.querySelector('textarea')?.value).toBe('');
+    expect(container.querySelector('.pi-native__notice')).toBeNull();
   });
   it('sends child-only controls to the exact attempt and preserves both drafts on rejection', async () => {
     const initial = snapshot();
@@ -942,8 +936,7 @@ describe('native Pi surface', () => {
         return { written: true, started: false };
       });
       await act(async () => vi.advanceTimersByTimeAsync(180_000));
-      expect(queued()?.textContent).toContain('Accepted: queued');
-      expect(queued()?.textContent).toContain(text);
+      expect(queued()?.textContent).toBe(text);
       expect(queued()?.querySelector('button')).toBeNull();
       expect(log.textContent).not.toContain(text);
       await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
@@ -983,11 +976,12 @@ describe('native Pi surface', () => {
   });
   it('handles prompt acceptance/rejection without losing draft, aborts not stops, selects models', async () => {
     await mount(); await draft('steer'); await click('Send');
-    expect(rpc.bridge.prompt).toHaveBeenCalledWith('surf-pi', 'steer'); expect(container.textContent).toContain('Accepted: queued');
+    expect(rpc.bridge.prompt).toHaveBeenCalledWith('surf-pi', 'steer');
     expect(container.querySelector('textarea')?.value).toBe('');
     vi.mocked(rpc.bridge.prompt).mockRejectedValueOnce(Error('rejected')); await draft('keep'); await click('Send');
     expect(container.querySelector('textarea')?.value).toBe('keep'); expect(container.textContent).toContain('rejected');
-    vi.mocked(rpc.bridge.prompt).mockResolvedValueOnce('handled'); await click('Send'); expect(container.textContent).toContain('Accepted: handled');
+    vi.mocked(rpc.bridge.prompt).mockResolvedValueOnce('handled'); await click('Send');
+    expect(container.querySelector('textarea')?.value).toBe(''); expect(container.textContent).not.toContain('rejected');
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'agent_start' } }] }));
     await click('Stop'); expect(rpc.bridge.abort).toHaveBeenCalledWith('surf-pi'); expect(rpc.bridge.stop).not.toHaveBeenCalled();
     await click('Models');
@@ -1127,7 +1121,7 @@ describe('native Pi surface', () => {
     await draft('new draft');
     await act(async () => resolve('started'));
     expect(container.querySelector('textarea')?.value).toBe('new draft');
-    expect(container.textContent).toContain('Accepted: started');
+    expect(piPresentation('surf-pi').promptPending).toBe(false);
   });
   it('keeps unused recreated surfaces inactive and uses an explicit start', async () => {
     useStore.getState().updateSplitTree(ws, { type: 'leaf', paneId: pane, activeSurfaceIndex: 0, surfaces: [surface()] });
@@ -1183,7 +1177,8 @@ describe('native Pi surface', () => {
     if (outcome === 'edited') await draft('new edit');
     await act(async () => { if (outcome === 'rejection') reject(Error('provider rejected')); else resolve('started'); });
     expect(container.querySelector('textarea')?.value).toBe(outcome === 'success' ? '' : outcome === 'edited' ? 'new edit' : 'pending draft');
-    expect(container.textContent).toContain(outcome === 'rejection' ? 'provider rejected' : 'Accepted: started');
+    if (outcome === 'rejection') expect(container.textContent).toContain('provider rejected');
+    else expect(container.querySelector('.pi-native__notice')).toBeNull();
     expect(piPresentation('surf-pi').promptPending).toBe(false);
     if (outcome !== 'success') expect(piPresentation('surf-pi').draft).not.toBe('');
   });

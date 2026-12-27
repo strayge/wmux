@@ -6,7 +6,7 @@ import PiNativePane, { piAnswersText, rawPiText } from '../../src/renderer/compo
 import { applyUserLocales, makeT, type TranslationKey } from '../../src/renderer/i18n/core';
 import { en } from '../../src/renderer/i18n/locales/en';
 import { useStore } from '../../src/renderer/store';
-import { disposePiPresentation, piErrorText } from '../../src/renderer/utils/pi-native-presentation';
+import { disposePiPresentation, piErrorText, piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
 import type { SurfaceId } from '../../src/shared/types';
 
@@ -116,18 +116,39 @@ describe('Native Pi application-owned translations', () => {
     expect(snapshot.projection.notifications).toEqual(raw);
   });
 
-  it('expires translated acceptance notices across a language switch, never error text that resembles acceptance', async () => {
+  it('labels the Pi queue for screen readers without adding visible status text', async () => {
+    snapshot.projection.queuedMessages = ['Check the tests'];
+    await mount();
+    const queue = find('.native-steers[role="status"]');
+    expect(queue.getAttribute('aria-label')).toBe(localized('pi.queuedMessages'));
+    expect(queue.textContent).toBe('Check the tests');
+  });
+
+  it('explains retained images after extension handling, then expires the translated notice', async () => {
+    vi.useFakeTimers();
+    snapshot.projection.busy = false;
+    const file = new File(['image'], 'image.png', { type: 'image/png' });
+    const state = piPresentation(id);
+    state.draft = 'Keep the original prompt';
+    state.screenshots = [{ file, offset: 0 }];
+    vi.mocked(bridge.prompt).mockResolvedValueOnce('handled');
+    await mount();
+    await press(find('.pi-native__composer [role="textbox"]'), 'Enter');
+    expect(bridge.prompt).toHaveBeenCalledOnce();
+    expect(state.draft).toBe('Keep the original prompt');
+    expect(state.screenshots?.[0].file).toBe(file);
+    expect(container.textContent).toContain(localized('pi.imagesHandled'));
+    await act(async () => useStore.setState({ language: 'en' }));
+    expect(container.textContent).toContain(en['pi.imagesHandled']);
+    await act(async () => vi.advanceTimersByTime(3501));
+    expect(container.textContent).not.toContain(en['pi.imagesHandled']);
+  });
+
+  it('keeps provider errors visible even if they look like acceptance notices', async () => {
     vi.useFakeTimers();
     snapshot.projection.busy = false;
     await mount();
     const editor = find<HTMLTextAreaElement>('.pi-native__composer textarea');
-    await input(editor, 'Keep the original prompt'); await press(editor, 'Enter');
-    expect(bridge.prompt).toHaveBeenCalledWith(id, 'Keep the original prompt');
-    expect(container.textContent).toContain(localized('pi.accepted.queued'));
-    await act(async () => useStore.setState({ language: 'en' }));
-    expect(container.textContent).toContain('Accepted: queued');
-    await act(async () => vi.advanceTimersByTime(3501));
-    expect(container.textContent).not.toContain('Accepted: queued');
     vi.mocked(bridge.prompt).mockRejectedValueOnce(Error('Accepted: provider diagnostic $&'));
     await input(editor, 'Try again'); await press(editor, 'Enter');
     await act(async () => vi.advanceTimersByTime(5000));

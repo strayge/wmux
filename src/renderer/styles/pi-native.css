@@ -141,7 +141,7 @@
 .native-steers__items { max-height:110px; overflow:auto; }
 .native-steers__row { display:flex; align-items:center; gap:5px; min-height:26px; border-top:1px solid rgba(var(--ui-overlay-rgb),.12); }
 .native-steers__row > span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; user-select:text; }
-.native-steers__row small,.native-steers__row[data-held] { color:var(--ui-text-muted); }
+.native-steers--queued,.native-steers__row small,.native-steers__row[data-held] { color:var(--ui-text-muted); }
 .native-steers__row button { padding:1px 5px; }
 .native-steers__row:first-child > span { color:var(--ui-accent); }
 .native-steers__items .native-steers__row > span { color:inherit; }

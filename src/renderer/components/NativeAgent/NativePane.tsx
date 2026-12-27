@@ -350,8 +350,10 @@ function NativeContent(props: ContentProps) {
         const disposition = images ? await props.bridge.prompt(id, sent, { images, generation: snapshot.generation, conversation: conversation! })
           : await props.bridge.prompt(id, sent);
         if (!acceptsReply()) return;
-        presentation.promptNotice = { key: `pi.accepted.${disposition}` };
-        if (images && disposition === 'handled') return;
+        if (images && disposition === 'handled') {
+          if (!presentation.promptNotice) presentation.promptNotice = { key: 'pi.imagesHandled' };
+          return;
+        }
       } else if (props.provider === 'codex') {
         const observed = codexSnapshot!;
         const latest = latestSnapshot.current as CodexSnapshot | undefined;
@@ -547,8 +549,7 @@ function NativeContent(props: ContentProps) {
     {presentation.commandPending && <div role="status" className="pi-native__notice">{t('native.commandRunning').replace('{name}', () => '/' + presentation.commandPending!.name)}</div>}
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
-    {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers" role="status">
-      <div className="native-steers__row"><span>Pi · {t('pi.accepted.queued')}</span></div>
+    {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers native-steers--queued" role="status" aria-label={t('pi.queuedMessages')}>
       <div className="native-steers__items">{projection.queuedMessages.map((text, index) => {
         const preview = answersHeader.test(text) ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧';
         return <div className="native-steers__row" key={index}><span title={preview}>{preview}</span></div>;
