@@ -16,7 +16,7 @@ import * as browser from '../../src/renderer/utils/open-in-browser';
 import { piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import { killSurfacePty } from '../../src/renderer/store/pty-teardown';
 import { isEditableTarget } from '../../src/renderer/hooks/shortcut-target';
-import type { PiNativeBatch, PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
+import type { PiNativeBatch, PiNativeBridge, PiNativeSnapshot, PiRecord } from '../../src/shared/pi-native-state';
 import type { PaneId, SurfaceId, WorkspaceId, SurfaceRef } from '../../src/shared/types';
 
 const ws = 'ws-test' as WorkspaceId;
@@ -61,6 +61,9 @@ const button = (text: string) => Array.from(document.querySelectorAll<HTMLButton
 const enter = async () => act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
 const click = async (text: string) => {
   if (text === 'Send') { await enter(); return; }
+  if (text === 'Back') return act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-row.is-selected')!.click());
+  if (text === 'Open') return act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-row')!.click());
+  if (text === 'Completed') return act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-completed')!.click());
   if (text === 'Models') { await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.click()); return; }
   if (text === 'Copy Markdown') await act(async () => container.querySelector('[data-entry]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
   await act(async () => button(text).click());
@@ -247,6 +250,40 @@ describe('native Pi surface', () => {
     await click('Back'); expect(container.querySelector('textarea')!.value).toBe('parent');
     expect(rpc.bridge.prompt).not.toHaveBeenCalled(); expect(rpc.bridge.abort).not.toHaveBeenCalled();
   });
+  it('times accepted launches, reveals completed rows below their disclosure and counts only the latest group', async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const emit = async (seq: number, event: PiRecord) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq, event: { ...event, observedAt: Date.now(), toolName: 'Agent' } },
+    ] }));
+    await mount();
+    await emit(1, { type: 'tool_execution_start', toolCallId: 'a', args: { model: 'test-model', description: 'First task' } });
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    const rows = () => container.querySelectorAll<HTMLButtonElement>('.pi-native__subagent-row');
+    const summary = () => container.querySelector('.pi-native__subagent-summary')!.textContent;
+    await act(async () => vi.advanceTimersByTime(2000));
+    expect(rows()[0].textContent).toContain('test-model');
+    expect(rows()[0].textContent).toContain('0:02');
+    await emit(2, { type: 'tool_execution_end', toolCallId: 'a', result: { details: { status: 'completed', durationMs: 2000 } } });
+    expect(summary()).toContain('1/1 completed');
+    expect(summary()).not.toContain('failed');
+    await act(async () => vi.advanceTimersByTime(4999));
+    expect(rows()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(rows()).toHaveLength(0);
+    await emit(3, { type: 'tool_execution_start', toolCallId: 'b' });
+    await emit(4, { type: 'tool_execution_start', toolCallId: 'c' });
+    await emit(5, { type: 'tool_execution_end', toolCallId: 'b', isError: true });
+    expect(summary()).toContain('0/2 completed · 1 failed');
+    await click('Completed');
+    expect(container.querySelector('.pi-native__subagent-completed + .pi-native__subagent-row')?.textContent).toContain('First task');
+    await act(async () => rows()[1].click());
+    await emit(6, { type: 'tool_execution_end', toolCallId: 'c', result: { details: { status: 'completed' } } });
+    await act(async () => vi.advanceTimersByTime(6000));
+    expect(container.querySelector('.pi-native__subagent-row.is-selected')).not.toBeNull();
+    await click('Back');
+    expect(summary()).toContain('1/2 completed · 1 failed');
+  });
   it('only reads the selected transcript, as inert text separate from the parent draft', async () => {
     const initial = snapshot();
     initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'completed', token: 'attempt', inspect: true }];
@@ -255,7 +292,7 @@ describe('native Pi surface', () => {
     await mount(); await draft('parent');
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
     expect(rpc.bridge.inspectChild).not.toHaveBeenCalled();
-    await click('Open');
+    await click('Completed'); await click('Open');
     expect(rpc.bridge.inspectChild).toHaveBeenCalledWith('surf-pi', { generation: 'g', conversation: 'g' }, 'attempt');
     const log = container.querySelector('.pi-native__transcript')!;
     expect(log.textContent).not.toContain('Earlier message'); expect(log.querySelector('img')).toBeNull();
@@ -294,6 +331,8 @@ describe('native Pi surface', () => {
     await mount(); await draft('parent draft');
     const state = piPresentation('surf-pi'); state.follow = false; state.top = 123; state.anchor = { id: 'm', offset: 7 }; state.expanded.add('m');
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(1);
+    await click('Completed');
     expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(7);
     const nativePiCss = readFileSync('src/renderer/styles/pi-native.css', 'utf8');
     expect(nativePiCss).toMatch(/subagent-summary[^}]*height:24px/);
@@ -346,6 +385,7 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
     const names = () => Array.from(container.querySelectorAll('.pi-native__subagent-name')).map(el => el.textContent);
+    await click('Completed');
     expect(names()).toEqual(['Failed', 'Live', 'Unknown', 'Accepted', 'Done']);
     const roster = container.querySelector('.pi-native__subagents')!;
     expect(roster.firstElementChild?.className).toBe('pi-native__subagent-list');
@@ -357,7 +397,7 @@ describe('native Pi surface', () => {
     const updated = { ...initial, seq: 2, projection: { ...initial.projection, subagents: [{ id: 'new', name: 'New failure', status: 'failed' as const }, ...initial.projection.subagents.map(a => ({ ...a, status: 'completed' as const }))] } };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'agent_settled' } }] }));
-    expect(names()).toEqual(['Failed', 'Live', 'Unknown', 'Accepted', 'Done', 'New failure']);
+    expect(names()).toEqual(['New failure', 'Failed', 'Live', 'Unknown', 'Accepted', 'Done']);
     await click('Back'); expect(names()).toEqual(['New failure', 'Done', 'Unknown', 'Live', 'Failed', 'Accepted']);
   });
   it('preserves measured resized-editor tail height and bounds shrink by editor capacity plus captured chrome', async () => {
@@ -394,7 +434,7 @@ describe('native Pi surface', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Research"]')!.click());
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'runtime_phase', phase: 'failed', error: 'Parent disconnected' } }] }));
     expect(container.querySelector('.pi-native__child')?.textContent).toContain('Unknown · Live status unavailable');
-    expect(container.querySelector('.pi-native__subagent-summary')?.textContent).toContain('0 active');
+    expect(container.querySelector('.pi-native__subagent-summary')?.textContent).toContain('0/1 completed');
     expect(container.textContent).toContain('Parent disconnected'); expect(container.textContent).toContain('Parent: failed');
     expect(button('Retry')).toBeUndefined(); expect(rpc.bridge.start).not.toHaveBeenCalled();
     await click('Back'); expect(button('Retry')).toBeTruthy(); expect(rpc.bridge.start).not.toHaveBeenCalled();
@@ -651,15 +691,90 @@ describe('native Pi surface', () => {
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 3, event: { type: 'conversation_reset' } }] }));
     expect(history()).not.toBeNull();
   });
+  it('recalls resumed prompts and local commands in order without autocomplete or generated answers', async () => {
+    const initial = snapshot();
+    initial.projection.entries.push(
+      { id: 'old', complete: true, message: { role: 'user', content: [{ type: 'text', text: 'first\nsecond' }] } },
+      { id: 'hidden', complete: true, message: { role: 'user', display: false, content: 'hidden' } },
+      { id: 'answers', complete: true, message: { role: 'user', content: 'WMUX answers abc\n{"answers":[]}' } },
+    );
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    vi.mocked(rpc.bridge.commands).mockResolvedValue([{ name: 'compact', description: 'Compact', source: 'builtin' }]);
+    await mount(); await draft('/compact'); await enter();
+    await draft('latest'); await enter();
+    const el = container.querySelector('textarea')!;
+    await act(async () => el.focus());
+    const arrow = async (key: string) => {
+      await act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+      return el.value;
+    };
+    await draft('/copy '); await enter();
+    expect(await arrow('ArrowUp')).toBe('/copy ');
+    expect(await arrow('ArrowUp')).toBe('latest');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'message_end', message: { role: 'user', content: 'latest' } } },
+    ] }));
+    expect(await arrow('ArrowUp')).toBe('/compact');
+    expect(container.querySelector('.native-commands')).toBeNull();
+    expect(await arrow('ArrowUp')).toBe('first\nsecond');
+    expect(await arrow('ArrowUp')).toBe('first\nsecond');
+    expect(await arrow('ArrowDown')).toBe('/compact');
+    expect(await arrow('ArrowDown')).toBe('latest');
+    expect(await arrow('ArrowDown')).toBe('/copy ');
+    expect(await arrow('ArrowDown')).toBe('');
+    expect(await arrow('ArrowUp')).toBe('/copy ');
+    expect(await arrow('ArrowUp')).toBe('latest');
+    expect(await arrow('ArrowUp')).toBe('/compact');
+    expect(rpc.bridge.command).toHaveBeenCalledOnce();
+    expect(rpc.bridge.prompt).toHaveBeenCalledOnce();
+    await enter();
+    expect(rpc.bridge.command).toHaveBeenCalledTimes(2);
+    expect(await arrow('ArrowUp')).toBe('/compact');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'conversation_reset' } }] }));
+    expect(await arrow('ArrowUp')).toBe('');
+  });
+  it('keeps command recall across extension reload but not a branch switch', async () => {
+    await mount(); await draft('/session'); await enter();
+    const reset = (seq: number, reload: boolean) => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq, event: { type: 'questions_reset', reload } },
+    ] });
+    vi.mocked(rpc.bridge.command).mockImplementationOnce(async () => { reset(1, true); });
+    await draft('/reload'); await enter();
+    const el = container.querySelector('textarea')!;
+    for (const command of ['/reload', '/session']) {
+      await act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+      expect(el.value).toBe(command);
+    }
+    await act(async () => reset(2, false));
+    expect(el.value).toBe('');
+    expect(piPresentation('surf-pi').inputHistory).toBeUndefined();
+  });
+  it('recalls the original skill invocation rather than generated user instructions', async () => {
+    const initial = snapshot();
+    const skill = (name: string) => `<skill name="${name}" location="/skills/test.md">\nInstructions\n</skill>\n\nargs`;
+    initial.projection.entries.push({ id: 'old', complete: true, message: { role: 'user', content: skill('previous') } });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    await mount(); await draft('/skill:review args'); await enter();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'message_end', message: { role: 'user', content: skill('review') } } },
+    ] }));
+    const el = container.querySelector('textarea')!;
+    for (const name of ['review', 'previous']) {
+      await act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })));
+      expect(el.value).toBe(`/skill:${name} args`);
+    }
+  });
   it('clears a running command immediately and restores its draft and height on failure', async () => {
     let reject!: (error: Error) => void;
     vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
     const p = piPresentation('surf-pi');
+    await mount(); await draft('previous'); await enter();
     p.editorHeight = 120;
-    await mount(); await draft('/compact keep decisions'); await enter();
+    await draft('/compact keep decisions'); await enter();
     expect(container.textContent).toContain('Running /compact…');
     expect(container.querySelector('textarea')?.value).toBe('');
     expect(p.editorHeight).toBeUndefined();
+    for (const key of ['ArrowUp', 'ArrowDown']) await act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
     await act(async () => reject(Error('Compaction failed')));
     expect(container.textContent).toContain('Compaction failed');
     expect(container.querySelector('textarea')?.value).toBe('/compact keep decisions');

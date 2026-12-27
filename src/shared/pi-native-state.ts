@@ -12,7 +12,7 @@ export type PiEntry = NativeEntry;
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { hasCommandOutput?: boolean; queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { hasCommandOutput?: boolean; queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; inputEpoch?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
@@ -51,8 +51,8 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
   if (event.type === 'conversation_reset') return event.keepQuestions
-    ? { ...emptyPiProjection(), conversation: state.conversation, questions: state.questions, subagents: state.subagents, queuedMessages: state.queuedMessages }
-    : { ...emptyPiProjection(), conversation: entryId };
+    ? { ...emptyPiProjection(), inputEpoch: entryId, conversation: state.conversation, questions: state.questions, subagents: state.subagents, queuedMessages: state.queuedMessages }
+    : { ...emptyPiProjection(), inputEpoch: entryId, conversation: entryId };
   if (event.type === 'queue_update') {
     // Pi publishes complete queues, not deltas. Equal text can represent separate sends.
     const previews = (items: unknown) => {
@@ -67,7 +67,9 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   // Only live host events can create questions. Transcript and restored tool results cannot.
   if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
   if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
-  if (event.type === 'questions_reset') return { ...state, questions: [], subagents: undefined, queuedMessages: undefined, conversation: entryId };
+  // Reload rotates the extension context, but unlike a branch switch it keeps typed history.
+  if (event.type === 'questions_reset') return { ...state, questions: [], subagents: undefined, queuedMessages: undefined,
+    conversation: entryId, inputEpoch: event.reload ? state.inputEpoch : entryId };
   if (event.type === 'runtime_phase' && event.phase !== 'live' && state.questions?.length) state = { ...state, questions: [] };
   const subagents = reducePiSubagents(state.subagents, event, state.entries);
   if (subagents !== state.subagents) state = { ...state, subagents };

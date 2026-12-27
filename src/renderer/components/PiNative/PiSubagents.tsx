@@ -105,17 +105,70 @@ export function PiSubagentDetails({ agent, state, visible, bridge, generation, s
     </>}
   </div>;
 }
-export default function PiSubagents({ agents, state, refresh, navigate }: { agents: PiSubagent[]; state: State; refresh: () => void; navigate: (id?: string) => void }) {
+function elapsed(agent: PiSubagent, now: number) {
+  const running = agent.status === 'active' || agent.status === 'accepted';
+  const end = running ? now : agent.finishedAt;
+  const measured = agent.startedAt !== undefined && end !== undefined ? end - agent.startedAt : undefined;
+  const ms = running ? measured : agent.durationMs ?? measured;
+  if (ms === undefined) return;
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+export default function PiSubagents({ agents, state, provider, visible, refresh, navigate }: {
+  agents: PiSubagent[]; state: State; provider: 'pi' | 'codex'; visible: boolean; refresh: () => void; navigate: (id?: string) => void;
+}) {
   const t = useT();
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (list.current) list.current.scrollTop = state.listTop; }, [state, state.expanded]);
-  const ordered = state.selected ? state.order.map(id => agents.find(a => a.id === id) ?? { id, name: t('pi.subagents.fallbackName'), status: 'unknown' as const }) : agents;
-  const summary = <>{t('pi.subagents.summary').replace('{count}', String(agents.length)).replace('{active}', String(agents.filter(a => a.status === 'active').length)).replace('{failed}', String(agents.filter(a => a.status === 'failed').length))} <span>{state.expanded ? '⌄' : '›'}</span></>;
+  const ordered: PiSubagent[] = state.selected ? state.order.map(id => agents.find(a => a.id === id) ?? { id, name: t('pi.subagents.fallbackName'), status: 'unknown' }) : agents;
+  const latest = agents.reduce((max, a) => Math.max(max, a.group ?? 0), 0);
+  const group = agents.filter(a => (a.group ?? 0) === latest);
+  const completed = group.filter(a => a.status === 'completed').length;
+  const failed = group.filter(a => a.status === 'failed').length;
+  const progress = provider === 'pi'
+    ? `${t('pi.subagents.title')} · ${completed}/${group.length} ${t('pi.subagents.status.completed').toLowerCase()}`
+      + (failed ? ` · ${failed} ${t('pi.subagents.status.failed').toLowerCase()}` : '')
+    : t('pi.subagents.summary').replace('{count}', String(agents.length))
+      .replace('{active}', String(agents.filter(a => a.status === 'active').length)).replace('{failed}', String(failed));
+  const summary = <>{progress} <span>{state.expanded ? '⌄' : '›'}</span></>;
+  const [, tick] = useState(0);
+  const now = Date.now();
+  const current: PiSubagent[] = [], archived: PiSubagent[] = [];
+  let delay = Infinity;
+  for (const agent of ordered) {
+    const remaining = (agent.finishedAt ?? 0) + 5000 - now;
+    if (provider === 'pi' && agent.status === 'completed' && remaining <= 0 && (state.selected !== agent.id || state.showCompleted)) archived.push(agent);
+    else current.push(agent);
+    if (agent.status === 'completed' && remaining > 0) delay = Math.min(delay, remaining);
+    if (agent.startedAt !== undefined && (agent.status === 'active' || agent.status === 'accepted')) delay = Math.min(delay, 1000);
+  }
+  useEffect(() => {
+    if (!visible || !state.expanded || !Number.isFinite(delay)) return;
+    const timer = setTimeout(() => tick(n => n + 1), delay);
+    return () => clearTimeout(timer);
+  }, [visible, state.expanded, delay, now]);
+  const row = (agent: PiSubagent) => {
+    const selected = state.selected === agent.id;
+    const name = agent.name ?? t('pi.subagents.fallbackName');
+    return <button key={agent.id} className={`pi-native__subagent-row${selected ? ' is-selected' : ''}`} aria-pressed={selected}
+      aria-label={t(selected ? 'pi.subagents.backFrom' : 'pi.subagents.openAgent').replace('{name}', () => name)}
+      onClick={() => navigate(selected ? undefined : agent.id)}>
+      <span className={`pi-native__subagent-dot is-${agent.status}`} aria-hidden="true">●</span>
+      <span className="pi-native__subagent-name" title={agent.description ?? agent.prompt}>{name}{agent.description ? ` · ${agent.description}` : ''}</span>
+      {agent.model && <span className="pi-native__subagent-model" title={agent.model}>{agent.model}</span>}
+      <span className="pi-native__subagent-time">{elapsed(agent, now)}</span>
+      <span className="pi-native__subagent-status">{subagentStatus(agent, t)}</span>
+    </button>;
+  };
   return <div className="pi-native__subagents">
     {state.expanded && <div ref={list} className="pi-native__subagent-list" aria-label={t('pi.subagents.title')} onScroll={e => { state.listTop = e.currentTarget.scrollTop; }}>
-      {ordered.map(agent => <div key={agent.id} className={`pi-native__subagent-row${state.selected === agent.id ? ' is-selected' : ''}`}>
-        <span className={`pi-native__subagent-dot is-${agent.status}`} aria-hidden="true">●</span><span className="pi-native__subagent-name" title={agent.description ?? agent.prompt}>{agent.name ?? t('pi.subagents.fallbackName')}{agent.description ? ` · ${agent.description}` : ''}</span><span className="pi-native__subagent-status">{subagentStatus(agent, t)}</span><button aria-label={t(state.selected === agent.id ? 'pi.subagents.backFrom' : 'pi.subagents.openAgent').replace('{name}', () => agent.name ?? t('pi.subagents.fallbackName'))} onClick={() => navigate(state.selected === agent.id ? undefined : agent.id)}>{state.selected === agent.id ? t('pi.subagents.back') : t('pi.subagents.open')}</button>
-      </div>)}
+      {current.map(row)}
+      {archived.length > 0 && <button className="pi-native__subagent-completed" aria-expanded={!!state.showCompleted}
+        onClick={() => { state.showCompleted = !state.showCompleted; refresh(); }}>
+        {state.showCompleted ? '⌄' : '›'} {t('pi.subagents.status.completed')} ({archived.length})
+      </button>}
+      {state.showCompleted && archived.map(row)}
     </div>}
     {state.selected ? <div className="pi-native__subagent-summary">{summary}</div> : <button className="pi-native__subagent-summary" aria-expanded={state.expanded} onClick={() => { state.expanded = !state.expanded; refresh(); }}>{summary}</button>}
   </div>;

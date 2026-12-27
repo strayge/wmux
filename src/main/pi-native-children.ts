@@ -18,7 +18,8 @@ function readRow(value: unknown): PiSubagent | undefined {
     const field = row[key];
     if (typeof field === 'string' && field.length <= (key === 'toolCallId' ? 256 : 16384)) clean[key] = field;
   }
-  for (const key of ['toolUses', 'durationMs'] as const) {
+  if (typeof row.model === 'string' && row.model.length <= 256) clean.model = row.model;
+  for (const key of ['toolUses', 'durationMs', 'startedAt'] as const) {
     const field = row[key];
     if (typeof field === 'number' && Number.isSafeInteger(field) && field >= 0) clean[key] = field;
   }

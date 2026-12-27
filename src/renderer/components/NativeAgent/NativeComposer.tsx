@@ -100,10 +100,10 @@ function copyText(event: ClipboardEvent<HTMLDivElement>) {
   if (event.type === 'copy') event.clipboardData.setData('text/plain', prose(range.cloneContents()));
 }
 
-export default function NativeComposer({ presentation, editor, label, active, refresh, send, commands, commandContext }: {
+export default function NativeComposer({ presentation, editor, label, active, refresh, send, history, commands, commandContext }: {
   presentation: PiPresentation; editor: RefObject<Editor | null>; label: string;
   active: boolean; refresh: () => void; send: () => void;
-  commands?: () => Promise<NativeCommand[]>; commandContext?: string;
+  history?: () => string[]; commands?: () => Promise<NativeCommand[]>; commandContext?: string;
 }) {
   const t = useT();
   const composing = useRef(false);
@@ -119,11 +119,22 @@ export default function NativeComposer({ presentation, editor, label, active, re
   }, [editor]);
   const [preview, setPreview] = useState<File>();
   const { draft, screenshots } = presentation;
+  const changed = () => {
+    // Browsing back to empty isn't an edit, but a follow-up may have been queued or erased.
+    presentation.recall = undefined;
+    if (presentation.commandPending) presentation.commandPending.draftEdited = true;
+    refresh();
+  };
+  const browsing = presentation.recall;
+  const recall = browsing && !screenshots && draft === browsing.items[browsing.index] ? browsing : undefined;
+  useLayoutEffect(() => {
+    if (!recall && presentation.recall === browsing) presentation.recall = undefined;
+  }, [presentation, recall, browsing]);
   const [commandFocus, setCommandFocus] = useState(false);
   const [commandCaret, setCommandCaret] = useState(false);
   const commandMenu = useNativeCommands({
     draft, commands, context: commandContext,
-    enabled: active && commandFocus && commandCaret && !screenshots?.length,
+    enabled: active && commandFocus && commandCaret && !screenshots?.length && !recall,
     insert: text => {
       presentation.draft = text;
       const el = editor.current;
@@ -136,7 +147,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
         el.focus();
         getSelection()?.collapse(el, el.childNodes.length);
       }
-      refresh();
+      changed();
     },
   });
   const previewIndex = screenshots?.findIndex(s => s.file === preview) ?? -1;
@@ -200,7 +211,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
     presentation.screenshots = next.length || composing.current ? next : undefined;
     // Chromium joins editable blocks by copying the later line as text, losing its files.
     rendered.current = !composing.current && el.querySelector('div') ? undefined : presentation.screenshots;
-    refresh();
+    changed();
   };
 
   const attach = (el: Editor, incoming: File[], drop?: React.DragEvent<Editor>) => {
@@ -263,6 +274,8 @@ export default function NativeComposer({ presentation, editor, label, active, re
         presentation.draft = text + el.value.slice(drop ? offset : el.selectionEnd);
         presentation.screenshots = inserted.length ? inserted : undefined;
         focusAfter.current = typeof last === 'string' ? text.length : last;
+        changed();
+        return;
       } else {
         const fragment = document.createDocumentFragment();
         fragment.append(...parts.map(part => typeof part === 'string' ? part : chip(part)));
@@ -313,6 +326,19 @@ export default function NativeComposer({ presentation, editor, label, active, re
     },
     onKeyDown: (e: React.KeyboardEvent<Editor>) => {
       if (e.target !== e.currentTarget || composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (active && history && !screenshots && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+          && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && commandCaretAtEnd(e.currentTarget)
+          && (recall || !draft && e.key === 'ArrowUp')) {
+        // Freeze the sequence while browsing so a newly arrived turn cannot move the cursor.
+        const items = recall?.items ?? history().slice();
+        if (!items.length) return;
+        e.preventDefault(); e.stopPropagation();
+        const index = Math.max(0, (recall?.index ?? items.length) + (e.key === 'ArrowUp' ? -1 : 1));
+        presentation.recall = index < items.length ? { items, index } : undefined;
+        presentation.draft = items[index] ?? '';
+        refresh();
+        return;
+      }
       if (commands && !screenshots?.length && commandCaretAtEnd(e.currentTarget) && commandMenu.onKeyDown(e)) return;
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
         e.preventDefault(); send();
@@ -320,7 +346,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
     },
   };
   if (!screenshots) return <><textarea {...common} ref={setEditor} value={draft}
-    onChange={e => { presentation.draft = e.target.value; refresh(); }} />{commandMenu.popup}</>;
+    onChange={e => { presentation.draft = e.target.value; changed(); }} />{commandMenu.popup}</>;
   return <>
     <div {...common} ref={setEditor} role="textbox" aria-multiline="true" contentEditable="plaintext-only"
       onInput={e => readEditor(e.currentTarget)} onCopy={copyText} onCut={copyText}

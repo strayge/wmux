@@ -63,6 +63,9 @@ export interface PiQuestionsPresentation {
 }
 export interface PiPresentation {
   draft: string;
+  inputEpoch?: string;
+  inputHistory?: string[];
+  recall?: { items: string[]; index: number };
   steers?: import('../components/NativeAgent/native-steers').NativeSteers;
   branching?: boolean;
   branchDraft?: import('../../shared/native-agent').NativeBranchResult & { keptImages?: PiPresentation['screenshots'] };
@@ -73,6 +76,7 @@ export interface PiPresentation {
     generation: string;
     selected?: string;
     expanded: boolean;
+    showCompleted?: boolean;
     order: string[];
     listTop: number;
     scroll: Map<string, number>;

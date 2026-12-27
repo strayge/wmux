@@ -182,9 +182,10 @@ async function fixture(listeners = 1) {
   const record = { id, status: 'completed', rootSessionId: session, outputFile: file, abortController: new AbortController() };
   vi.stubGlobal(Symbol.for('pi-subagents:manager'), { getRecord: (key: string) => key === id ? record : undefined });
   const bus = new EventEmitter(), hooks = new EventEmitter(), events: string[] = [], statuses: Json[] = [];
-  for (let i = 0; i < listeners; i++) bus.on('subagents:rpc:ping', ({ requestId }) => {
+  const register = () => bus.on('subagents:rpc:ping', ({ requestId }) => {
     bus.emit(`subagents:rpc:ping:reply:${requestId}`, { success: true, data: { version: 2 } });
   });
+  for (let i = 0; i < listeners; i++) register();
   const api = {
     getAllTools: () => [{ name: 'Agent', sourceInfo: { path: entry } }],
     on: hooks.on.bind(hooks),
@@ -216,7 +217,8 @@ async function fixture(listeners = 1) {
       return reply;
     }, { interval: 5 });
   };
-  return { ctx, file, folder, line, inspect, record, statuses, events, observe, armed: () => !!answer };
+  return { ctx, file, folder, line, inspect, record, statuses, events, observe, armed: () => !!answer,
+    register, ready: () => bus.emit('subagents:ready', {}) };
 }
 
 it('does not turn a Nico detach or interruption into a terminal result from the exit code', async () => {
@@ -267,6 +269,16 @@ it('polls Gotgenes only for activity and retention, rechecking ownership before 
     expect(rows.at(-1)?.actions).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   } finally { controller.abort(); vi.useRealTimers(); }
+});
+
+it('recovers a silent startup probe when the provider registers after an async session hook', async () => {
+  const f = await fixture(0);
+  expect(f.armed()).toBe(false);
+  expect(f.statuses).toEqual([]);
+  f.register(); f.ready(); f.ready();
+  await vi.waitFor(() => expect(f.armed()).toBe(true));
+  expect(f.events).toEqual(['subagents:rpc:ping', 'subagents:rpc:ping']);
+  expect(f.statuses[0].row.inspect).toBe(true);
 });
 
 it('never broadcasts a mutation, even when a private input asks for one or multiple providers answer', async () => {

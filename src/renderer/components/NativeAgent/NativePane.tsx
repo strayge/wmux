@@ -5,7 +5,7 @@ import type { PiSubagent } from '../../../shared/pi-native-subagents';
 import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import { isNativeAgent, type NativeAgent, type NativeBlock, type NativeContext, type NativeEntry } from '../../../shared/native-agent';
 import NativeComposer, { promptText } from './NativeComposer';
-import { NativeSteers, nativeContext, slashName } from './native-steers';
+import { NativeSteers, answersHeader, nativeContext, slashName } from './native-steers';
 import NativeSteerList from './NativeSteerList';
 import NativeModelPicker from './NativeModelPicker';
 import { NativeHistory } from './NativeHistory';
@@ -115,7 +115,22 @@ function questionNotificationText(message: string, kind: string, t: Translator):
   return kind === 'warning' && message === 'Pi still has queued messages. If you stopped Pi, send a message to resume before switching branches.'
     ? t('pi.questions.error.queuedMessages') : message;
 }
-const answersHeader = /^WMUX answers [\w-]+\n/;
+
+/** Seed from the pre-send transcript once. Later echoes may contain expanded templates instead of the typed command. */
+function resumedInputs(entries: NativeEntry[]) {
+  const items: string[] = [];
+  for (const { message } of entries) {
+    if (message.role !== 'user' || message.display === false) continue;
+    const { content } = message;
+    const text = typeof content === 'string' ? content : Array.isArray(content) ? content.flatMap(block =>
+      block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n') : '';
+    if (!text.trim() || answersHeader.test(text)) continue;
+    const skill = /^<skill name="([\w.:-]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]*))?$/.exec(text);
+    items.push(skill ? `/skill:${skill[1]}${skill[2] ? ' ' + skill[2] : ''}` : text);
+  }
+  return items;
+}
+
 const outputLimit = 2400;
 function parsePiAnswers(text: string, t: Translator, expanded = true) {
   if (!answersHeader.test(text)) return;
@@ -418,6 +433,13 @@ function NativeContent(props: ContentProps) {
   currentGeneration.current = snapshot?.generation;
   const conversation = codexSnapshot ? JSON.stringify([codexSnapshot.generation, codexSnapshot.projection.threadId ?? null])
     : piSnapshot?.projection.conversation ?? snapshot?.generation;
+  const inputEpoch = piSnapshot ? piSnapshot.projection.inputEpoch ?? piSnapshot.generation : conversation;
+  if (inputEpoch && presentation.inputEpoch !== inputEpoch) {
+    if (presentation.recall && presentation.draft === presentation.recall.items[presentation.recall.index]) presentation.draft = '';
+    presentation.inputEpoch = inputEpoch;
+    presentation.recall = undefined;
+    presentation.inputHistory = undefined;
+  }
   if (conversation && presentation.subagents?.generation !== conversation) {
     if (presentation.subagents) {
       presentation.expanded.clear();
@@ -549,17 +571,17 @@ function NativeContent(props: ContentProps) {
     return [...local, ...list.filter(c => !local.some(item => item.name === c.name))];
   };
   const changingSession = provider === 'pi' && (presentation.commandPending?.name === 'new' || presentation.commandPending?.name === 'reload');
-  const refreshDraft = () => {
-    // A follow-up may already have been queued or erased when the command fails.
-    if (presentation.commandPending && (presentation.draft || presentation.screenshots?.length)) presentation.commandPending.draftEdited = true;
-    refresh();
-  };
+  const history = () => presentation.inputHistory ?? resumedInputs(snapshot?.projection.entries ?? []);
   const send = async () => {
     if (presentation.branching || changingSession) return;
     if (steers?.editing) { steers.finishEdit(true); return; }
     const { draft, screenshots = [] } = presentation;
     const files = screenshots.map(s => s.file);
     if (childSelected || presentation.promptPending || (!draft.trim() && !files.length) || snapshot?.phase !== 'live') return;
+    const remember = () => {
+      if (presentation.inputEpoch !== inputEpoch || !draft.trim() || answersHeader.test(draft)) return;
+      (presentation.inputHistory ??= history()).push(draft);
+    };
     const command = slashName(draft);
     if (command) {
       if (files.length || steers?.items.length) {
@@ -583,7 +605,9 @@ function NativeContent(props: ContentProps) {
           if (!reply) throw Error('No assistant message to copy');
           await navigator.clipboard.writeText(rawPiText(reply, t));
         } else await props.bridge.command(id, nativeContext(snapshot), draft);
-        if (presentation.commandPending === pending && !pending.draftEdited) {
+        if (presentation.commandPending !== pending) return;
+        remember();
+        if (!pending.draftEdited) {
           presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
             ? '' : { key: 'native.commandDone' };
         }
@@ -606,6 +630,7 @@ function NativeContent(props: ContentProps) {
           || nativeContext(current).conversation !== nativeContext(snapshot).conversation) {
         presentation.promptNotice = { key: 'codex.turnChanged' }; refresh(); return;
       }
+      presentation.inputHistory ??= history();
       steers.add(); return;
     }
     presentation.promptPending = true;
@@ -643,6 +668,7 @@ function NativeContent(props: ContentProps) {
         if (!sameConversation() || current?.generation !== observed.generation || current.projection.threadId !== observed.projection.threadId) return;
         presentation.promptNotice = { key: 'codex.accepted' };
       }
+      remember();
       const remaining = presentation.screenshots?.filter(s => !files.includes(s.file));
       // A screenshot pasted while a text-only prompt is in flight outlives that text.
       if (presentation.draft === draft) {
@@ -816,7 +842,7 @@ function NativeContent(props: ContentProps) {
       {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} />}
     </div>
     <div className="pi-native__dock">
-    {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
+    {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} provider={provider} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
       {requests > 0 && snapshot?.phase === 'live' && <div role="status">{t(provider === 'pi' ? 'pi.parentNeedsYou' : 'codex.parentNeedsYou').replace('{count}', String(requests))}</div>}
       {selectedChild?.token && selectedChild.provider === 'gotgenes' && bridge && piSnapshot?.phase === 'live' && subagents
@@ -844,8 +870,9 @@ function NativeContent(props: ContentProps) {
         if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') resetEditor(); else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }
       }}>↕</button>
     <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
+      history={steers?.editing || presentation.branching ? undefined : history}
       commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
-      active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refreshDraft} send={send} />
+      active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
     {provider === 'pi' && <><div className="pi-native__controls">

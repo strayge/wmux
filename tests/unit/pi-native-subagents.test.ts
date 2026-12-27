@@ -19,6 +19,14 @@ const finish = (status = 'background', id = 'call-1', extra = {}): PiRecord => (
 const notice = (id = 'agent-a', extra = {}): PiRecord => ({ type: 'message_end', message: { role: 'custom', customType: 'subagent-notification', content: 'Finished', details: { id, status: 'completed', resultPreview: 'Preview', ...extra } } });
 
 describe('read-only Native Pi subagent evidence', () => {
+  it('keeps elapsed time anchored to submission when a queued worker starts later', () => {
+    const f = fixture();
+    f.feed({ ...start(), observedAt: 1000 });
+    const row = { id: 'child:one', agentId: 'agent-a', token: 'one', toolCallId: 'call-1', model: 'worker-model' };
+    f.feed({ type: 'subagent_live', row: { ...row, status: 'active', startedAt: 4000 }, observedAt: 4001 });
+    f.feed({ ...finish(), observedAt: 4002 });
+    expect(f.agents).toMatchObject([{ startedAt: 1000, model: 'worker-model', status: 'active' }]);
+  });
   it('joins delayed tool correlation without mistaking a background receipt or old record for live status', () => {
     const f = fixture(); f.feed(start());
     const row = { id: 'child:one', agentId: 'agent-a', provider: 'strayge', token: 'one', inspect: true, status: 'active' };

@@ -173,6 +173,7 @@ export function installSubagents(pi) {
       const relative = !queued && !attempt.noTranscript && record?.rootSessionId === session && record.outputFile && outputPath(ctx, id);
       attempt.file = relative && record.outputFile === path.join(tmpdir(), relative) ? record.outputFile : undefined;
       const row = { ...attempt.row, name: text(source.type, 160), description: text(source.description, 2048), status: agentStatus(source.status) ?? 'unknown',
+        model: text(source.invocation?.modelName ?? source.invocation?.modelId, 256), startedAt: queued ? undefined : count(source.startedAt),
         toolUses: count(source.toolUses), durationMs: count(source.durationMs ?? source.completedAt - source.startedAt),
         turnLimit: source.status === 'steered', truncated: source.result?.length > 16384,
         result: text(source.result, 16384), error: text(source.error, 2048), inspect: !!attempt.file && !attempt.invalid };
@@ -253,17 +254,21 @@ export function installSubagents(pi) {
         publish({ reply, transcript });
       } catch { publish({ reply, error: 'Child transcript unavailable' }); }
     }
-    // Probe after every session_start handler has had a chance to register. A duplicate
-    // responder rules out even file inspection; one response does not authorize control.
+    // Pi awaits session_start handlers in order. A slow earlier extension can leave
+    // the provider unregistered at the first ping. Only a silent probe may retry
+    // on readiness; keep its reply channel so a late duplicate still disables access.
     const requestId = randomUUID(), replies = [];
+    let sent = false, ready = false;
     subscriptions.push(pi.events.on(`subagents:rpc:ping:reply:${requestId}`, reply => {
       replies.push(reply);
       if (replies.length > 1) dispose();
     }));
-    probe = setTimeout(() => {
+    function ping() {
       if (!current()) return;
+      sent = true;
       pi.events.emit('subagents:rpc:ping', { requestId });
       probe = setTimeout(() => {
+        if (!replies.length && !ready) return;
         const data = replies[0]?.data;
         if (!current() || replies.length !== 1 || !replies[0]?.success || data?.version !== 2
           || (provider === 'tintinweb') !== (Array.isArray(data.features) && data.features.includes('list'))) { dispose(); return; }
@@ -282,6 +287,15 @@ export function installSubagents(pi) {
           pi.events.emit('subagents:rpc:list', { requestId });
         }
       }, 75);
-    }, 0);
+    }
+    subscriptions.push(pi.events.on('subagents:ready', () => {
+      if (ready || !current()) return;
+      ready = true;
+      if (sent && !replies.length) {
+        clearTimeout(probe);
+        ping();
+      }
+    }));
+    probe = setTimeout(ping, 0);
   };
 }

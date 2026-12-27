@@ -662,6 +662,27 @@ describe('shared native conversation pane', () => {
     });
   });
 
+  it('recalls Codex prompt text only from empty input and leaves edits and modified arrows alone', async () => {
+    const resumed = initial();
+    resumed.projection.entries.unshift({ id: 'old', complete: true, message: { role: 'user', content: 'old prompt' } });
+    vi.mocked(bridge.attach).mockResolvedValue(resumed);
+    await mount();
+    const el = container.querySelector('textarea')!;
+    const up = async (extra: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true, ...extra });
+      await act(async () => el.dispatchEvent(event));
+      return event.defaultPrevented;
+    };
+    expect(await up({ shiftKey: true })).toBe(false);
+    expect(await up({ isComposing: true })).toBe(false);
+    expect(await up()).toBe(true);
+    expect(el.value).toBe('old prompt');
+    await draft('old prompt\nwith edits');
+    expect(await up()).toBe(false);
+    expect(el.value).toBe('old prompt\nwith edits');
+    expect(bridge.prompt).not.toHaveBeenCalled();
+  });
+
   it('dispatches native commands without passing slash text to a model or losing rejected drafts', async () => {
     await mount(); await draft('/compact'); await act(async () => { enter(); });
     expect(bridge.command).toHaveBeenCalledWith(id, { generation: 'generation', conversation: 'thread', turnId: undefined }, '/compact');
@@ -839,7 +860,7 @@ describe('shared native conversation pane', () => {
     vi.mocked(bridge.attach).mockResolvedValue(snapshot);
     await mount();
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
-    await act(async () => Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(button => button.textContent === 'Open')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
     expect(container.querySelector('[data-child-view="true"]')).not.toBeNull();
     expect(container.querySelector('.pi-native__child')?.textContent).toContain('A child task');
     expect(container.querySelector('.pi-native__child-tail')?.textContent).toContain('1');

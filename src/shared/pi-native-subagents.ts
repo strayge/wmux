@@ -28,6 +28,9 @@ export interface PiSubagent {
   tokens?: string;
   toolUses?: number;
   durationMs?: number;
+  startedAt?: number;
+  finishedAt?: number;
+  group?: number;
   /** Completion entry identity prevents replay from settling a later resumed run. */
   completionId?: string;
   resumed?: boolean;
@@ -53,6 +56,8 @@ function live(agents: PiSubagent[], row: PiSubagent): PiSubagent[] {
   // The provider can announce the child before its tool returns the correlation ID.
   const next = call && previous ? agents.filter(a => a !== previous) : agents;
   const merged = { ...previous, ...old, ...row, id: old?.id ?? row.id };
+  // Queue time counts from submission, even when the provider later reports a worker start.
+  merged.startedAt = old?.startedAt ?? merged.startedAt;
   if (row.truncated && old?.result && old.result.length > (row.result?.length ?? 0)) {
     merged.result = old.result; merged.truncated = false;
   }
@@ -78,7 +83,7 @@ function tool(agents: PiSubagent[], event: PiRecord, args: Record<string, unknow
   const next: PiSubagent = {
     id: 'tool:' + callId, toolCallId: callId,
     name: text(args.name) ?? text(args.subagent_type),
-    description: text(args.description), prompt: text(args.prompt), status: historical ? 'unknown' : 'accepted',
+    description: text(args.description), prompt: text(args.prompt), model: text(args.model), status: historical ? 'unknown' : 'accepted',
     ...old, ...orphan, ...detailsFields(details), agentId,
     resumed: old?.resumed || typeof args.resume === 'string',
   };
@@ -98,6 +103,7 @@ function tool(agents: PiSubagent[], event: PiRecord, args: Record<string, unknow
   }
   if (old?.token) {
     next.status = old.status;
+    next.model = old.model ?? next.model;
     if (old.truncated && observed && terminal(observed) && next.result && next.result.length > (old.result?.length ?? 0)) next.truncated = false;
     else next.result = old.result ?? next.result;
     next.agentId = old.agentId;
@@ -240,5 +246,16 @@ export function reducePiSubagents(current: PiSubagent[] | undefined, event: PiRe
   } else if (event.type === 'runtime_closed' || event.type === 'runtime_phase' && ['failed', 'stopped', 'stopping'].includes(String(event.phase))) {
     if (agents.some(a => a.status === 'active' || a.status === 'accepted')) next = agents.map(a => terminal(a.status) ? a : { ...a, status: 'unknown' });
   }
-  return next === agents ? current : next;
+  if (next === agents) return current;
+  const now = number(event.observedAt);
+  if (now === undefined || event.type === 'initial_history') return next;
+  // Overlapping launches form one group. Terminal updates retain their original group.
+  const running = agents.find(a => a.status === 'active' || a.status === 'accepted');
+  const group = running?.group ?? agents.reduce((max, a) => Math.max(max, a.group ?? 0), 0) + 1;
+  const unchanged = new Set(agents);
+  return next.map(agent => {
+    if (unchanged.has(agent)) return agent;
+    return { ...agent, group: agent.group ?? group, startedAt: agent.startedAt ?? now,
+      finishedAt: terminal(agent.status) ? agent.finishedAt ?? now : undefined };
+  });
 }

@@ -185,7 +185,7 @@ describe('Native Pi application-owned translations', () => {
     await click(`[aria-label="${localized('pi.image.viewFullSize')}"]`);
     expect(find('dialog').getAttribute('aria-label')).toBe(localized('pi.image.fullSize'));
     await click(`[aria-label="${localized('pi.image.close')}"]`);
-    await click('button.pi-native__subagent-summary'); await click('.pi-native__subagent-row button');
+    await click('button.pi-native__subagent-summary'); await click('button.pi-native__subagent-row');
     expect(find('.pi-native__child h3').textContent).toBe('[L] Provider child $& · details / results');
     expect(find('.pi-native__child').textContent).toContain(localized('pi.subagents.liveUnavailable'));
     expect(find('.pi-native__child').textContent).toContain('Provider task');
@@ -199,7 +199,7 @@ describe('Native Pi application-owned translations', () => {
       { id: 'provider', name: 'Agent', status: 'unknown' },
     ];
     const raw = structuredClone(snapshot.projection.subagents);
-    await mount(); await click('button.pi-native__subagent-summary');
+    await mount(); await click('button.pi-native__subagent-summary'); await click('button.pi-native__subagent-completed');
     expect(Array.from(container.querySelectorAll('.pi-native__subagent-name'), el => el.textContent).sort()).toEqual(['Agent', localized('pi.subagents.fallbackName')]);
     await click('[aria-label="[L] Open [L] Subagent"]');
     expect(find('.pi-native__child h3').textContent).toBe('[L] [L] Subagent · details / results');

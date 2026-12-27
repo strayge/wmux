@@ -368,6 +368,12 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     // unverified RPC branch, including metadata discovered by background refreshes.
     if (event.type === 'session_metadata' && r.branching) { r.stagedSession = event.sessionFile as string | null; return; }
     if (/^(message_|tool_execution_|agent_start|auto_retry_start|compaction_start|thinking_level_changed|queue_update)/.test(event.type)) r.historyVersion = (r.historyVersion ?? 0) + 1;
+    // Attach and replay must agree on when an observed child started or settled.
+    const message = event.type === 'message_end' ? event.message as PiRecord : undefined;
+    if (event.toolName === 'Agent' || event.type === 'subagent_live' || event.type === 'subagent_record'
+      || message?.toolName === 'Agent' || message?.customType === 'subagent-notification') {
+      event = { ...event, observedAt: Date.now() };
+    }
     const seq = ++r.snapshot.seq;
     if (event.type === 'session_metadata') r.snapshot.sessionFile = event.sessionFile as string | null;
     const previous = r.snapshot.projection;
@@ -495,7 +501,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         if (context === r.ask?.context) return;
         r.children.reset();
         const rebinding = !!r.ask;
-        if (rebinding) this.emit(r, { type: 'questions_reset' });
+        if (rebinding) this.emit(r, { type: 'questions_reset', reload: r.commandFailure?.name === reloadCommand });
         r.ask = typeof context === 'string' && /^[a-f0-9-]{36}$/i.test(context)
           ? { context, staged: new Map(), seen: new Set(), rebinding } : undefined;
         if (rebinding) this.refreshMetadata(r);

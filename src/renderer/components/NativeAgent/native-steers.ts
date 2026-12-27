@@ -9,6 +9,7 @@ type Steer = Draft & { id: number; due: number; uncertain?: boolean };
 type Connection = { bridge: NativeActions };
 type Snapshot = PiNativeSnapshot | CodexSnapshot;
 const grace = 5000;
+export const answersHeader = /^WMUX answers [\w-]+\n/;
 
 export function nativeContext(snapshot: Snapshot): NativeContext {
   const p = snapshot.projection;
@@ -146,6 +147,7 @@ export class NativeSteers {
       if (!result.started) this.starting = false;
       written = result.written && !result.rejected;
       if (result.error || !written) throw Error(result.error ?? 'Steer not sent');
+      if (!this.stale && item.draft.trim() && !answersHeader.test(item.draft)) this.p.inputHistory?.push(item.draft);
       this.items.shift();
     } catch (error) {
       this.starting = false;

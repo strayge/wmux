@@ -113,13 +113,23 @@ describe('shared native slash autocomplete', () => {
     expect(presentation.draft).toBe('/skill:review '); expect(send).not.toHaveBeenCalled(); expect(popup()).toBeNull();
   });
 
+  it('ranks exact and prefix commands before word and fuzzy matches without changing the inserted name', async () => {
+    commands.mockResolvedValue(['invalid', 'intercom-id', 'identify', 'id', 'skill:idle', 'model'].map(name => ({ name, source: 'extension', description: '' })));
+    await render(); await focus(); await input('/ID');
+    expect(rows().map(row => row.querySelector('strong')?.textContent)).toEqual(['/id', '/identify', '/skill:idle', '/intercom-id', '/invalid']);
+    await input('/icid');
+    expect(rows()).toHaveLength(1);
+    await key('Tab'); expect(presentation.draft).toBe('/intercom-id ');
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('dismisses until the draft changes and leaves all dismissed keys to their existing handlers', async () => {
     await render(); await focus(); await input('/m');
     expect((await key('Escape')).defaultPrevented).toBe(true); expect(popup()).toBeNull();
     await render(); expect(commands).toHaveBeenCalledOnce();
     for (const value of ['Escape', 'Tab', 'ArrowDown', 'ArrowUp']) expect((await key(value)).defaultPrevented).toBe(false);
     await key('Enter'); expect(send).toHaveBeenCalledOnce(); expect(presentation.draft).toBe('/m');
-    await input('/mo'); expect(rows()).toHaveLength(1); expect(commands).toHaveBeenCalledTimes(2);
+    await input('/mod'); expect(rows()).toHaveLength(1); expect(commands).toHaveBeenCalledTimes(2);
     await input('/m'); expect(rows()).toHaveLength(2);
   });
 

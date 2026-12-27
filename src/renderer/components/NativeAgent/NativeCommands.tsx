@@ -1,7 +1,23 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { NativeCommand } from '../../../shared/native-agent';
 import { useT } from '../../i18n';
 import './native-commands.css';
+
+/** Prefer a complete name, then prefixes, word starts and substrings over scattered letters. */
+function commandRank(name: string, query: string): number {
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  if (name.startsWith('skill:') && name.slice(6).startsWith(query)) return 2;
+  const start = name.indexOf(query);
+  if (start >= 0) return /[-_.:]/.test(name[start - 1]) ? 3 : 4;
+  let next = 0;
+  for (const letter of query) {
+    const index = name.indexOf(letter, next);
+    if (index < 0) return Infinity;
+    next = index + 1;
+  }
+  return 5 + next;
+}
 
 /** A catalog belongs to one opening and conversation, never to an outstanding provider request. */
 export function useNativeCommands({ draft, enabled, commands, context, insert }: {
@@ -36,8 +52,12 @@ export function useNativeCommands({ draft, enabled, commands, context, insert }:
   }, [open, context]);
 
   const query = draft.slice(1).toLowerCase();
-  const items = open && catalog && catalog.context === context
-    ? catalog.items.filter(command => command.name.toLowerCase().startsWith(query)) : [];
+  const items = useMemo(() => {
+    if (!open || !catalog || catalog.context !== context) return [];
+    if (!query) return catalog.items;
+    return catalog.items.map(item => ({ item, rank: commandRank(item.name.toLowerCase(), query) }))
+      .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank).map(match => match.item);
+  }, [open, catalog, context, query]);
   const selected = selection?.draft === draft && selection.context === context
     ? Math.min(selection.index, items.length - 1) : 0;
   const visible = items.length > 0;
