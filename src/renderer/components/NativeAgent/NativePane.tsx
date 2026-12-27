@@ -681,7 +681,8 @@ function NativeContent(props: ContentProps) {
       const el = log.current;
       if (!el || !visible || childSelected || showHistory || !el.clientHeight) return;
       presentation.top = el.scrollTop;
-      presentation.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
+      presentation.follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
       if (!presentation.follow) {
         const top = el.getBoundingClientRect().top;
         const row = Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(node => node.getBoundingClientRect().bottom > top);
@@ -700,11 +701,13 @@ function NativeContent(props: ContentProps) {
         <Entry entry={entry} surfaceId={id} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
         {inlineNotices.get(entry.id)}
       </Fragment>)}</div></div>
+    {!childSelected && !showHistory && !following && <div className="pi-native__latest-anchor">
+      <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>
+    </div>}
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
       {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} />}
       {!!alerts.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(alerts.length))}</summary>{alerts.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {questionNotificationText(n.message, n.kind, t)}</div>)}</details>}
     </div>
-    {!childSelected && !showHistory && !following && <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>}
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>

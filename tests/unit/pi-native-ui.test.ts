@@ -717,6 +717,21 @@ describe('native Pi surface', () => {
     expect(container.textContent).toContain('file.ts');
     expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
   });
+  it('does not pull a near-bottom scroll back to the end when new output arrives', async () => {
+    await mount();
+    const el = container.querySelector<HTMLElement>('.pi-native__log')!;
+    Object.defineProperties(el, { clientHeight: { value: 300 }, scrollHeight: { value: 2000 } });
+    const scroll = (top: number) => act(async () => { el.scrollTop = top; el.dispatchEvent(new Event('scroll')); });
+    await scroll(1690);
+    expect(piPresentation('surf-pi').follow).toBe(false);
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'message_start', message: { role: 'assistant', content: 'More output' } } },
+    ] }));
+    expect(el.scrollTop).toBe(1690);
+    await scroll(1699.5);
+    expect(piPresentation('surf-pi').follow).toBe(true);
+    expect(button('Jump to latest')).toBeUndefined();
+  });
   it('unfollows on upward scroll, ignores hidden measurements and jumps to latest', async () => {
     await mount();
     const el = container.querySelector('.pi-native__log') as HTMLElement;

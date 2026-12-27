@@ -94,7 +94,9 @@
 .pi-native__dialog input,.pi-native__dialog select,.pi-native__dialog textarea { display:block; box-sizing:border-box; width:100%; margin:4px 0; }
 .pi-native__dialog textarea { min-height:70px; resize:vertical; }
 .pi-native__dialog-actions { display:flex; gap:5px; }
-.pi-native__latest { align-self:center; }
+/* Toggling the button must not resize the scrollbar track under a drag. */
+.pi-native__latest-anchor { position:relative; flex:none; height:0; }
+.pi-native__latest { position:absolute; bottom:8px; left:50%; transform:translateX(-50%); z-index:1; white-space:nowrap; }
 .pi-native__link-target { user-select:text; overflow-wrap:anywhere; color:var(--ui-text-muted); padding:4px 8px; border-bottom:1px solid rgba(var(--ui-overlay-rgb),.14); }
 .pi-native__file { margin:auto; width:min(92vw,100ch); max-height:85vh; padding:0 16px 16px; background:var(--ui-bg-1); color:inherit; border:1px solid var(--ui-text-muted); user-select:text; }
 .pi-native__file::backdrop { background:rgb(0 0 0 / .6); }
