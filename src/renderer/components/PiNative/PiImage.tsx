@@ -1,6 +1,7 @@
 /** A native dialog provides focus containment and Escape without a custom modal framework. */
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
+import { IconClose } from '../SplitPane/icons';
 
 export function ImageDialog({ src, label, close }: { src: string | File; label: string; close: () => void }) {
   const t = useT();
@@ -27,7 +28,7 @@ export function ImageDialog({ src, label, close }: { src: string | File; label: 
   return <dialog ref={dialog} className="pi-native__image-dialog" aria-label={label}
     onClick={e => { if (e.target === e.currentTarget) close(); }}
     onCancel={e => { e.preventDefault(); close(); }} onClose={e => { if (!e.currentTarget.open) close(); }}>
-    <button type="button" className="pi-native__image-close" autoFocus aria-label={t('pi.image.close')} onClick={close}>×</button>
+    <button type="button" className="pi-native__image-close" autoFocus aria-label={t('pi.image.close')} onClick={close}><IconClose /></button>
     <div className="pi-native__image-scroll">
       <button type="button" className="pi-native__image-zoom" aria-label={t('pi.image.viewFullSize')} aria-pressed={zoomed} disabled={!zoomed && !canZoom} onClick={() => setZoomed(!zoomed)}>
         <img ref={image} alt={label} />

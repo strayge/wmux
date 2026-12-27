@@ -180,7 +180,7 @@
 .pi-native__entry > .pi-native__image-preview img { max-height:55vh; }
 .pi-native__image-dialog { --fit-w:calc(100vw - 32px); --fit-h:calc(100vh - 32px); margin:auto; max-width:var(--fit-w); max-height:var(--fit-h); padding:0; overflow:visible; border:0; background:var(--ui-bg-1); }
 .pi-native__image-dialog::backdrop { background:rgb(0 0 0 / .72); }
-.pi-native .pi-native__image-close { position:absolute; z-index:1; top:6px; right:6px; width:28px; height:28px; padding:0; border:1px solid #fff5; border-radius:50%; font:20px/1 system-ui; color:white; background:#000b; }
+.pi-native .pi-native__image-close { position:absolute; z-index:1; top:6px; right:6px; display:grid; place-items:center; width:28px; height:28px; padding:0; border:1px solid #fff5; border-radius:50%; color:white; background:#000b; }
 .pi-native .pi-native__image-close:hover { background:#000e; }
 .pi-native__image-scroll { overflow:auto; max-width:var(--fit-w); max-height:var(--fit-h); }
 .pi-native__image-zoom img { max-width:var(--fit-w); max-height:var(--fit-h); }
