@@ -132,6 +132,8 @@ export const it: Translation = {
   'pi.readOnlyDetails': 'Dettagli / risultati in sola lettura. Usa Indietro nella riga selezionata per tornare all’agente principale.',
   'pi.parentStatus': 'Agente principale: {status}',
   'pi.working': 'In elaborazione',
+  'pi.compacting': 'Compattazione',
+  'pi.autoCompacting': 'Compattazione automatica',
   'pi.idle': 'Inattivo',
   'pi.phase.starting': 'avvio in corso',
   'pi.phase.stopping': 'arresto in corso',

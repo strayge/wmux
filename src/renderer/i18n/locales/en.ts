@@ -137,6 +137,8 @@ export const en = {
   'pi.readOnlyDetails': 'Read-only details / results. Use Back in the selected row to return to the parent.',
   'pi.parentStatus': 'Parent: {status}',
   'pi.working': 'Working',
+  'pi.compacting': 'Compacting',
+  'pi.autoCompacting': 'Auto-compacting',
   'pi.idle': 'Idle',
   'pi.phase.starting': 'starting',
   'pi.phase.stopping': 'stopping',

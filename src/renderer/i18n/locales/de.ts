@@ -132,6 +132,8 @@ export const de: Translation = {
   'pi.readOnlyDetails': 'Details / Ergebnisse sind schreibgeschützt. „Zurück“ in der ausgewählten Zeile führt zum übergeordneten Agenten.',
   'pi.parentStatus': 'Übergeordneter Agent: {status}',
   'pi.working': 'In Arbeit',
+  'pi.compacting': 'Komprimierung',
+  'pi.autoCompacting': 'Automatische Komprimierung',
   'pi.idle': 'Inaktiv',
   'pi.phase.starting': 'wird gestartet',
   'pi.phase.stopping': 'wird beendet',

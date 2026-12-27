@@ -977,6 +977,22 @@ describe('native Pi surface', () => {
       expect(el.value).toBe(`/skill:${name} args`);
     }
   });
+  it('shows automatic compaction on the divider until Pi resumes work or settles', async () => {
+    await mount();
+    const activity = () => container.querySelector('.pi-native__divider .pi-native__busy')?.textContent;
+    let seq = 0;
+    const emit = (type: string, reason?: string) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: ++seq, event: { type, reason } }] }));
+    await emit('agent_start');
+    await emit('compaction_start', 'overflow');
+    expect(activity()).toBe('Auto-compacting');
+    expect(button('Stop')).toBeDefined();
+    await emit('compaction_end', 'overflow');
+    expect(activity()).toBe('Working');
+    await emit('compaction_start', 'threshold');
+    expect(activity()).toBe('Auto-compacting');
+    await emit('agent_settled');
+    expect(activity()).toBeUndefined();
+  });
   it('clears a running command immediately and restores its draft and height on failure', async () => {
     let reject!: (error: Error) => void;
     vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
@@ -984,11 +1000,13 @@ describe('native Pi surface', () => {
     await mount(); await draft('previous'); await enter();
     p.editorHeight = 120;
     await draft('/compact keep decisions'); await enter();
-    expect(container.textContent).toContain('Running /compact…');
+    expect(container.querySelector('.pi-native__divider .pi-native__busy')?.textContent).toBe('Compacting');
+    expect(container.textContent).not.toContain('Running /compact');
     expect(container.querySelector('textarea')?.value).toBe('');
     expect(p.editorHeight).toBeUndefined();
     for (const key of ['ArrowUp', 'ArrowDown']) await act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
     await act(async () => reject(Error('Compaction failed')));
+    expect(container.querySelector('.pi-native__busy')).toBeNull();
     expect(container.textContent).toContain('Compaction failed');
     expect(container.querySelector('textarea')?.value).toBe('/compact keep decisions');
     expect(p.editorHeight).toBe(120);
@@ -1192,6 +1210,7 @@ describe('native Pi surface', () => {
       await mount();
       const emit = (seq: number, type: string) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq, event: { type, reason: 'manual' } }] }));
       await emit(1, 'compaction_start');
+      expect(container.querySelector('.pi-native__busy')?.textContent).toBe('Compacting');
       await draft('next step'); await enter();
       await act(async () => vi.advanceTimersByTimeAsync(5100));
       expect(rpc.bridge.steer).not.toHaveBeenCalled();

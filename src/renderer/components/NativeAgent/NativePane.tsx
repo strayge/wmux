@@ -328,7 +328,7 @@ function NativeContent(props: ContentProps) {
       if (presentation.commandPending !== pending) return;
       remember(draft);
       if (!pending.draftEdited) {
-        presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
+        presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new' || command === 'compact')
           ? '' : { key: 'native.commandDone' };
       }
     } catch (error) {
@@ -437,7 +437,11 @@ function NativeContent(props: ContentProps) {
   const busy = projection?.busy || !!codexSnapshot?.projection.turnId;
   const builtin = useBuiltinT();
   const waiting = !!projection?.dialogs.length || !!codexSnapshot?.projection.requests.some(blocksCodexTurn);
-  const activity = waiting ? builtin('codex.waiting') : presentation.promptPending ? t('pi.submitting') : busy ? t('pi.working') : undefined;
+  const compactPending = provider === 'pi' && presentation.commandPending?.name === 'compact';
+  const activity = waiting ? builtin('codex.waiting')
+    : projection?.compaction === 'auto' ? t('pi.autoCompacting')
+    : projection?.compaction === 'manual' || compactPending ? t('pi.compacting')
+    : presentation.promptPending ? t('pi.submitting') : busy ? t('pi.working') : undefined;
   const requests = provider === 'pi' ? (projection?.dialogs.length ?? 0) + (projection?.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
   const branch = useCallback<BranchAction>((entryId, adjacent) => {
     const current = latestSnapshot.current;
@@ -581,7 +585,7 @@ function NativeContent(props: ContentProps) {
       <div role="status">{t('pi.parentStatus').replace('{status}', snapshot?.phase && snapshot.phase !== 'live' ? t(`pi.phase.${snapshot.phase}`) : activity ?? t('pi.idle'))}</div>
     </div>}
     <div ref={tail} hidden={childSelected} inert={childSelected} data-thinking={projection?.thinkingLevel ?? codexSnapshot?.projection.effort}>
-    {presentation.commandPending && <div role="status" className="pi-native__notice">{t('native.commandRunning').replace('{name}', () => '/' + presentation.commandPending!.name)}</div>}
+    {presentation.commandPending && !compactPending && <div role="status" className="pi-native__notice">{t('native.commandRunning').replace('{name}', () => '/' + presentation.commandPending!.name)}</div>}
     {piSnapshot && bridge && <div key={String(piSnapshot.projection.dialogs[0]?.id)} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
       <PiDialogs snapshot={piSnapshot} bridge={bridge} visible={visible && !childSelected && !questionPanelFull} />
     </div>}

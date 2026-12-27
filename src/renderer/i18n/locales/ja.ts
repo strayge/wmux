@@ -132,6 +132,8 @@ export const ja: Translation = {
   'pi.readOnlyDetails': '読み取り専用の詳細 / 結果です。選択した行の「戻る」で親に戻ります。',
   'pi.parentStatus': '親: {status}',
   'pi.working': '作業中',
+  'pi.compacting': '圧縮中',
+  'pi.autoCompacting': '自動圧縮中',
   'pi.idle': '待機中',
   'pi.phase.starting': '起動中',
   'pi.phase.stopping': '停止処理中',

@@ -136,6 +136,8 @@ export const ko: Translation = {
   'pi.readOnlyDetails': '읽기 전용 상세 정보 / 결과입니다. 선택한 행에서 뒤로를 사용하여 상위 에이전트로 돌아가세요.',
   'pi.parentStatus': '상위 에이전트: {status}',
   'pi.working': '작업 중',
+  'pi.compacting': '압축 중',
+  'pi.autoCompacting': '자동 압축 중',
   'pi.idle': '대기 중',
   'pi.phase.starting': '시작 중',
   'pi.phase.stopping': '중지 중',

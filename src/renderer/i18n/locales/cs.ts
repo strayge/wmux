@@ -132,6 +132,8 @@ export const cs: Translation = {
   'pi.readOnlyDetails': 'Podrobnosti / výsledky pouze ke čtení. Pomocí Zpět ve vybraném řádku se vrátíte k nadřazenému agentovi.',
   'pi.parentStatus': 'Nadřazený agent: {status}',
   'pi.working': 'Pracuje',
+  'pi.compacting': 'Zhušťování',
+  'pi.autoCompacting': 'Automatické zhušťování',
   'pi.idle': 'Nečinný',
   'pi.phase.starting': 'spouštění',
   'pi.phase.stopping': 'zastavování',

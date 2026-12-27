@@ -132,6 +132,8 @@ export const fr: Translation = {
   'pi.readOnlyDetails': 'Détails / résultats en lecture seule. Utilisez Retour dans la ligne sélectionnée pour revenir au parent.',
   'pi.parentStatus': 'Parent : {status}',
   'pi.working': 'En cours',
+  'pi.compacting': 'Compactage',
+  'pi.autoCompacting': 'Compactage automatique',
   'pi.idle': 'Inactif',
   'pi.phase.starting': 'démarrage',
   'pi.phase.stopping': 'arrêt en cours',

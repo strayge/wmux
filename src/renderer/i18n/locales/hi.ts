@@ -132,6 +132,8 @@ export const hi: Translation = {
   'pi.readOnlyDetails': 'केवल-पढ़ने योग्य विवरण / परिणाम। मूल एजेंट पर लौटने के लिए चुनी गई पंक्ति में वापस का उपयोग करें।',
   'pi.parentStatus': 'मूल एजेंट: {status}',
   'pi.working': 'काम कर रहा है',
+  'pi.compacting': 'संक्षेपण जारी है',
+  'pi.autoCompacting': 'स्वचालित संक्षेपण जारी है',
   'pi.idle': 'निष्क्रिय',
   'pi.phase.starting': 'शुरू हो रहा है',
   'pi.phase.stopping': 'रुक रहा है',

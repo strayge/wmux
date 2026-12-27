@@ -132,6 +132,8 @@ export const zh: Translation = {
   'pi.readOnlyDetails': '只读详情 / 结果。使用所选行中的“返回”回到父代理。',
   'pi.parentStatus': '父代理：{status}',
   'pi.working': '工作中',
+  'pi.compacting': '正在压缩',
+  'pi.autoCompacting': '正在自动压缩',
   'pi.idle': '空闲',
   'pi.phase.starting': '正在启动',
   'pi.phase.stopping': '正在停止',

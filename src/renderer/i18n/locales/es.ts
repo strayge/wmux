@@ -132,6 +132,8 @@ export const es: Translation = {
   'pi.readOnlyDetails': 'Detalles / resultados de solo lectura. Usa Volver en la fila seleccionada para regresar al agente principal.',
   'pi.parentStatus': 'Agente principal: {status}',
   'pi.working': 'Trabajando',
+  'pi.compacting': 'Compactando',
+  'pi.autoCompacting': 'Compactación automática',
   'pi.idle': 'Inactivo',
   'pi.phase.starting': 'iniciando',
   'pi.phase.stopping': 'deteniendo',

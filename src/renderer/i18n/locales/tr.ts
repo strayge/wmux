@@ -132,6 +132,8 @@ export const tr: Translation = {
   'pi.readOnlyDetails': 'Salt okunur ayrıntılar / sonuçlar. Üst aracıya dönmek için seçili satırdaki Geri\'yi kullan.',
   'pi.parentStatus': 'Üst aracı: {status}',
   'pi.working': 'Çalışıyor',
+  'pi.compacting': 'Sıkıştırılıyor',
+  'pi.autoCompacting': 'Otomatik sıkıştırılıyor',
   'pi.idle': 'Boşta',
   'pi.phase.starting': 'başlatılıyor',
   'pi.phase.stopping': 'durduruluyor',

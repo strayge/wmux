@@ -132,6 +132,8 @@ export const pl: Translation = {
   'pi.readOnlyDetails': 'Szczegóły / wyniki tylko do odczytu. Użyj Wstecz w wybranym wierszu, aby wrócić do agenta nadrzędnego.',
   'pi.parentStatus': 'Agent nadrzędny: {status}',
   'pi.working': 'Pracuje',
+  'pi.compacting': 'Kompaktowanie',
+  'pi.autoCompacting': 'Automatyczne kompaktowanie',
   'pi.idle': 'Bezczynny',
   'pi.phase.starting': 'uruchamianie',
   'pi.phase.stopping': 'zatrzymywanie',

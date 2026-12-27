@@ -132,6 +132,8 @@ export const ru: Translation = {
   'pi.readOnlyDetails': 'Сведения / результаты только для чтения. Нажмите «Назад» в выбранной строке для возврата к родительскому агенту.',
   'pi.parentStatus': 'Родительский агент: {status}',
   'pi.working': 'В работе',
+  'pi.compacting': 'Сжатие контекста',
+  'pi.autoCompacting': 'Автосжатие контекста',
   'pi.idle': 'Простой',
   'pi.phase.starting': 'запуск',
   'pi.phase.stopping': 'остановка',

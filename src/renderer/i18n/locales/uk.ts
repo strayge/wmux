@@ -132,6 +132,8 @@ export const uk: Translation = {
   'pi.readOnlyDetails': 'Відомості / результати лише для читання. Натисніть «Назад» у вибраному рядку, щоб повернутися до батьківського агента.',
   'pi.parentStatus': 'Батьківський агент: {status}',
   'pi.working': 'У роботі',
+  'pi.compacting': 'Стиснення контексту',
+  'pi.autoCompacting': 'Автостиснення контексту',
   'pi.idle': 'Очікування',
   'pi.phase.starting': 'запуск',
   'pi.phase.stopping': 'зупинка',

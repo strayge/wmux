@@ -132,6 +132,8 @@ export const nl: Translation = {
   'pi.readOnlyDetails': 'Alleen-lezen details / resultaten. Gebruik Terug in de geselecteerde rij om naar de bovenliggende agent terug te keren.',
   'pi.parentStatus': 'Bovenliggende agent: {status}',
   'pi.working': 'Bezig',
+  'pi.compacting': 'Comprimeren',
+  'pi.autoCompacting': 'Automatisch comprimeren',
   'pi.idle': 'Inactief',
   'pi.phase.starting': 'starten',
   'pi.phase.stopping': 'stoppen',

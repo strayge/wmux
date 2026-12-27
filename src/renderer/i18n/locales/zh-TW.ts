@@ -135,6 +135,8 @@ export const zhTW: Translation = {
   'pi.readOnlyDetails': '唯讀詳細資訊 / 結果。使用所選列中的「返回」回到父 agent。',
   'pi.parentStatus': '父 agent：{status}',
   'pi.working': '工作中',
+  'pi.compacting': '正在壓縮',
+  'pi.autoCompacting': '正在自動壓縮',
   'pi.idle': '閒置',
   'pi.phase.starting': '正在啟動',
   'pi.phase.stopping': '正在停止',

@@ -132,6 +132,8 @@ export const sv: Translation = {
   'pi.readOnlyDetails': 'Skrivskyddade detaljer / resultat. Använd Tillbaka på den valda raden för att återgå till överordnad.',
   'pi.parentStatus': 'Överordnad: {status}',
   'pi.working': 'Arbetar',
+  'pi.compacting': 'Komprimerar',
+  'pi.autoCompacting': 'Komprimerar automatiskt',
   'pi.idle': 'Inaktiv',
   'pi.phase.starting': 'startar',
   'pi.phase.stopping': 'stoppar',
