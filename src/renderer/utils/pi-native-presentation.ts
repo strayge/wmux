@@ -109,10 +109,10 @@ export function piQuestionPresentation(presentation: PiPresentation, generation:
     state = { generation, conversation, drafts: new Map(), unseen: new Set(), visited: new Set(), collapsed: quiet, pages: new Map() };
     presentation.questions = state;
   }
-  const initial = !state.drafts.size;
-  if (initial && questions.length) state.collapsed = quiet;
   const ids = new Set(questions.map(q => q.id));
   for (const id of state.drafts.keys()) if (!ids.has(id)) { state.drafts.delete(id); state.unseen.delete(id); state.visited.delete(id); }
+  const initial = !state.drafts.size;
+  if (initial && questions.length) state.collapsed = quiet;
   for (const [key, page] of state.pages) if (!ids.has(page.questionId)) state.pages.delete(key);
   if (state.panel && !state.pages.has(state.panel.key)) state.panel = undefined;
   for (const q of questions) {

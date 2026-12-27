@@ -170,8 +170,28 @@ describe('compact Native Pi questions', () => {
     await click('[data-option-index="1"] input');
     expect(piQuestionAnswer(question(), piPresentation(current.surfaceId).questions!.drafts.get('a')!)).toEqual({ requestId: 'a', selected: ['two'], optionNotes: [{ id: 'one', note: 'A note' }] });
   });
+  it.each(['empty', 'whitespace', 'unfocused', 'attachment'])('checks the actual composer draft on arrival: %s', async mode => {
+    current.projection.questions = []; await render();
+    const editor = find<HTMLTextAreaElement>('[aria-label="Message Pi"]');
+    const state = piPresentation(current.surfaceId);
+    state.draft = editor.value = mode === 'whitespace' ? '  \n' : mode === 'unfocused' ? 'draft' : '';
+    if (mode === 'attachment') state.screenshots = [{ file: new File(['image'], 'shot.png'), offset: 0 }];
+    if (mode !== 'unfocused') editor.focus();
+    const before = document.activeElement;
+    current.projection.questions = [question()]; await render();
+    expect(find('.pi-questions__expanded').hidden).toBe(mode === 'attachment');
+    expect(document.activeElement).toBe(before);
+  });
+  it('rechecks quiet arrival when a new batch replaces a folded one in a single render', async () => {
+    await render(); await click('[data-fold]');
+    current.projection.questions = [question(), question('b')]; await render();
+    expect(find('.pi-questions__expanded').hidden).toBe(true);
+    current.projection.questions = [question('new')]; await render();
+    expect(find('.pi-questions__expanded').hidden).toBe(false);
+  });
   it('arrives quietly in a focused editor and collapses to the next unanswered question', async () => {
     current.projection.questions = []; await render();
+    piPresentation(current.surfaceId).draft = 'Keep my draft';
     find('[aria-label="Message Pi"]').focus();
     current = { ...current, projection: { ...current.projection, questions: [question(), question('b')] } }; await render();
     expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
@@ -293,6 +313,23 @@ describe('compact Native Pi questions', () => {
     await act(async () => vi.advanceTimersByTime(5000));
     expect(container.textContent).toContain('Uncertain transport — no automatic retry.');
     await render(); expect(bridge.answerQuestions).toHaveBeenCalledTimes(1);
+  });
+  it.each([true, false])('restores the transcript during manual expansion before the next scroll event (following: %s)', async following => {
+    current.projection.entries = [{ id: 'm', complete: true, message: { role: 'assistant', content: 'Latest reply' } }];
+    bridge = { ...bridge, attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}) } as PiNativeBridge;
+    await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
+    await click('[data-fold]');
+    const log = find('.pi-native__log');
+    let top = following ? 600 : 450;
+    Object.defineProperties(log, {
+      clientHeight: { get: () => find('.pi-questions__expanded').hidden ? 400 : 200 },
+      scrollHeight: { value: 1000 },
+      scrollTop: { get: () => top, set: value => { top = Math.min(value, 1000 - log.clientHeight); } },
+    });
+    const scroll = () => act(async () => log.dispatchEvent(new Event('scroll')));
+    await scroll(); await click('.pi-questions__collapsed'); await scroll();
+    expect(log.scrollTop).toBe(following ? 800 : 450);
+    expect(piPresentation(current.surfaceId).follow).toBe(following);
   });
   it('resizes a real tray height and resets manual sizing', async () => {
     await render(); const grip = find('[aria-label="Resize questions upward"]');

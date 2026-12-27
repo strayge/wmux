@@ -15,15 +15,16 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderPiMarkdown(text, true) }} />;
 });
 
-export default function PiQuestions({ snapshot, bridge, pane, visible, covered, panelFull = false }: {
+export default function PiQuestions({ snapshot, bridge, pane, visible, covered, positionLog, panelFull = false }: {
   snapshot: PiNativeSnapshot; bridge: PiNativeBridge; pane: RefObject<HTMLElement | null>; visible: boolean;
-  covered: (full: boolean) => void; panelFull?: boolean;
+  covered: (full: boolean) => void; positionLog?: () => void; panelFull?: boolean;
 }) {
   const t = useT();
   const presentation = piPresentation(snapshot.surfaceId);
   const questions = snapshot.projection.questions ?? [];
-  const state = piQuestionPresentation(presentation, snapshot.generation, snapshot.projection.conversation ?? snapshot.generation, questions,
-    !!pane.current?.querySelector('.pi-native__composer')?.contains(document.activeElement));
+  const quiet = visible && !!(presentation.draft.trim() || presentation.screenshots?.length)
+    && pane.current?.querySelector('.pi-native__composer :is(textarea,[role="textbox"])') === document.activeElement;
+  const state = piQuestionPresentation(presentation, snapshot.generation, snapshot.projection.conversation ?? snapshot.generation, questions, quiet);
   const [, update] = useState(0);
   const refresh = () => update(n => n + 1);
   useEffect(() => {
@@ -96,6 +97,11 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     const dock = el.closest('.pi-native__dock'); if (dock) observer?.observe(dock);
     return () => observer?.disconnect();
   }, [pane, questions.length, shown, state.collapsed]);
+  // Chromium can dispatch a scroll from the intermediate tray height before
+  // ResizeObserver runs. Restore the log before it looks like a user scroll.
+  useLayoutEffect(() => {
+    if (contentVisible && active) positionLog?.();
+  }, [contentVisible, active?.id, size, state.height]);
   const resize = (height: number) => { state.height = Math.min(size.max, Math.max(Math.min(180, size.max), height)); refresh(); };
   const startResize = (e: PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return;
