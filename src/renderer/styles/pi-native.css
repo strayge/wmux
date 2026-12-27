@@ -223,7 +223,7 @@
 .pi-native__image-zoom[aria-pressed=true] img { max-width:none; max-height:none; }
 .pi-native [hidden] { display:none !important; }
 .pi-native__subagents { margin-bottom:6px; flex:none; }
-.pi-native .pi-native__subagent-summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; width:100%; height:24px; padding:0 2px; border:0; border-bottom:1px solid rgba(var(--ui-overlay-rgb),.15); border-radius:0; background:transparent; font-size:11px; }
+.pi-native .pi-native__subagent-summary { box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; width:100%; height:24px; padding:0 2px; border:0; border-radius:0; background:transparent; font-size:11px; }
 .pi-native__subagent-list { max-height:66px; overflow:auto; overflow-anchor:none; scrollbar-width:thin; }
 .pi-native .pi-native__subagent-row,.pi-native .pi-native__subagent-completed { display:flex; align-items:center; gap:7px; box-sizing:border-box; width:100%; height:22px; min-height:22px; padding:0 4px; border:0; border-radius:0; border-bottom:1px solid rgba(var(--ui-overlay-rgb),.04); text-align:left; font-size:11px; background:var(--ui-bg-1); }
 .pi-native .pi-native__subagent-completed { color:var(--ui-text-muted); }
