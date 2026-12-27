@@ -196,7 +196,7 @@ describe('Native Pi application-owned translations', () => {
   it('localizes missing subagent names and structured turn limits, not matching provider literals', async () => {
     snapshot.projection.subagents = [
       { id: 'unnamed', status: 'completed', turnLimit: true, activity: 'Wrapped up at turn limit' },
-      { id: 'provider', name: 'Agent', status: 'unknown' },
+      { id: 'provider', name: 'Agent', status: 'active' },
     ];
     const raw = structuredClone(snapshot.projection.subagents);
     await mount(); await click('button.pi-native__subagent-summary'); await click('button.pi-native__subagent-completed');

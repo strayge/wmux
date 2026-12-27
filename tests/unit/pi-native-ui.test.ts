@@ -270,7 +270,7 @@ describe('native Pi surface', () => {
     await act(async () => vi.advanceTimersByTime(4999));
     expect(rows()).toHaveLength(1);
     await act(async () => vi.advanceTimersByTime(1));
-    expect(rows()).toHaveLength(0);
+    expect(container.querySelector('.pi-native__subagents')).toBeNull();
     await emit(3, { type: 'tool_execution_start', toolCallId: 'b' });
     await emit(4, { type: 'tool_execution_start', toolCallId: 'c' });
     await emit(5, { type: 'tool_execution_end', toolCallId: 'b', isError: true });
@@ -281,18 +281,40 @@ describe('native Pi surface', () => {
     await emit(6, { type: 'tool_execution_end', toolCallId: 'c', result: { details: { status: 'completed' } } });
     await act(async () => vi.advanceTimersByTime(6000));
     expect(container.querySelector('.pi-native__subagent-row.is-selected')).not.toBeNull();
-    await click('Back');
     expect(summary()).toContain('1/2 completed · 1 failed');
+    await click('Back');
+    expect(container.querySelector('.pi-native__subagents')).toBeNull();
+  });
+  it('hides a collapsed panel five seconds after the last child stops, even with failures', async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const initial = snapshot();
+    initial.projection.subagents = [
+      { id: 'a', status: 'failed', finishedAt: Date.now() },
+      { id: 'b', status: 'active', token: 'worker' },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    await mount();
+    const panel = () => container.querySelector('.pi-native__subagents');
+    await act(async () => vi.advanceTimersByTime(6000));
+    expect(panel()).not.toBeNull();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'subagent_live', observedAt: Date.now(), row: { id: 'b', token: 'worker', status: 'stopped' } } },
+    ] }));
+    await act(async () => vi.advanceTimersByTime(4999));
+    expect(panel()).not.toBeNull();
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(panel()).toBeNull();
   });
   it('only reads the selected transcript, as inert text separate from the parent draft', async () => {
     const initial = snapshot();
-    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'completed', token: 'attempt', inspect: true }];
+    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'completed', finishedAt: Date.now(), token: 'attempt', inspect: true }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     vi.mocked(rpc.bridge.inspectChild).mockResolvedValue('Earlier message' + 'x'.repeat(8500) + '<img src="file:///secret">');
     await mount(); await draft('parent');
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
     expect(rpc.bridge.inspectChild).not.toHaveBeenCalled();
-    await click('Completed'); await click('Open');
+    await click('Open');
     expect(rpc.bridge.inspectChild).toHaveBeenCalledWith('surf-pi', { generation: 'g', conversation: 'g' }, 'attempt');
     const log = container.querySelector('.pi-native__transcript')!;
     expect(log.textContent).not.toContain('Earlier message'); expect(log.querySelector('img')).toBeNull();
@@ -364,7 +386,7 @@ describe('native Pi surface', () => {
     const back = container.querySelector<HTMLButtonElement>('[aria-label="Back from Research"]')!; back.focus();
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' } }] }));
     expect(document.activeElement).toBe(back); expect(container.textContent).toContain('Parent needs you · 1 questions — use Back');
-    const updated = { ...initial, seq: 3, projection: { ...initial.projection, dialogs: [{ type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' }], subagents: [{ id: 'b', name: 'Review', status: 'unknown' as const }, { id: 'a', name: 'Research', status: 'completed' as const, result: '**Finished**' }] } };
+    const updated = { ...initial, seq: 3, projection: { ...initial.projection, dialogs: [{ type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' }], subagents: [{ id: 'b', name: 'Review', status: 'unknown' as const }, { id: 'a', name: 'Research', status: 'completed' as const, finishedAt: Date.now(), result: '**Finished**' }] } };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 3, event: { type: 'agent_settled' } }] }));
     expect(container.querySelector('.pi-native__child')?.textContent).toContain('Finished');
@@ -394,7 +416,7 @@ describe('native Pi surface', () => {
     expect(piPresentation('surf-pi').subagents?.order).toEqual(['failed', 'live', 'unknown', 'accepted', 'done']);
     expect(roster.querySelector('button.pi-native__subagent-summary')).toBeNull();
     expect(roster.querySelector('.pi-native__subagent-summary')?.tagName).toBe('DIV');
-    const updated = { ...initial, seq: 2, projection: { ...initial.projection, subagents: [{ id: 'new', name: 'New failure', status: 'failed' as const }, ...initial.projection.subagents.map(a => ({ ...a, status: 'completed' as const }))] } };
+    const updated = { ...initial, seq: 2, projection: { ...initial.projection, subagents: [{ id: 'new', name: 'New failure', status: 'failed' as const, finishedAt: Date.now() }, ...initial.projection.subagents.map(a => ({ ...a, status: 'completed' as const }))] } };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'agent_settled' } }] }));
     expect(names()).toEqual(['New failure', 'Failed', 'Live', 'Unknown', 'Accepted', 'Done']);

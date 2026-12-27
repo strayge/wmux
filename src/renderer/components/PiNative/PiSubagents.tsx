@@ -135,19 +135,26 @@ export default function PiSubagents({ agents, state, provider, visible, refresh,
   const [, tick] = useState(0);
   const now = Date.now();
   const current: PiSubagent[] = [], archived: PiSubagent[] = [];
+  // Keep the way back to the parent visible while reading a child, even after it finishes.
+  let hideIn = provider === 'pi' && !state.selected ? 0 : Infinity;
   let delay = Infinity;
   for (const agent of ordered) {
-    const remaining = (agent.finishedAt ?? 0) + 5000 - now;
+    const running = agent.status === 'active' || agent.status === 'accepted';
+    const remaining = agent.finishedAt === undefined ? 0 : agent.finishedAt + 5000 - now;
+    hideIn = running ? Infinity : Math.max(hideIn, remaining);
+    if (!state.expanded) continue;
     if (provider === 'pi' && agent.status === 'completed' && remaining <= 0 && (state.selected !== agent.id || state.showCompleted)) archived.push(agent);
     else current.push(agent);
     if (agent.status === 'completed' && remaining > 0) delay = Math.min(delay, remaining);
-    if (agent.startedAt !== undefined && (agent.status === 'active' || agent.status === 'accepted')) delay = Math.min(delay, 1000);
+    if (agent.startedAt !== undefined && running) delay = Math.min(delay, 1000);
   }
+  delay = Math.min(delay, hideIn);
   useEffect(() => {
-    if (!visible || !state.expanded || !Number.isFinite(delay)) return;
+    if (!visible || !delay || !Number.isFinite(delay)) return;
     const timer = setTimeout(() => tick(n => n + 1), delay);
     return () => clearTimeout(timer);
-  }, [visible, state.expanded, delay, now]);
+  }, [visible, delay, now]);
+  if (hideIn === 0) return null;
   const row = (agent: PiSubagent) => {
     const selected = state.selected === agent.id;
     const name = agent.name ?? t('pi.subagents.fallbackName');
