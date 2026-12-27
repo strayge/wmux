@@ -250,7 +250,7 @@ export abstract class NativeHost<S extends NativeSnapshot<{ conversation?: strin
     if (!r.timer) r.timer = setTimeout(() => this.flush(r), 16);
     if (r.batch.length >= 128) this.flush(r);
   }
-  private flush(r: R): void {
+  protected flush(r: R): void {
     clearTimeout(r.timer); r.timer = undefined;
     if (this.records.get(r.snapshot.surfaceId) !== r || !r.batch.length) return;
     const events = r.batch; r.batch = [];

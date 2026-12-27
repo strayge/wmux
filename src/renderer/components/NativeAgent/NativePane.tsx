@@ -655,7 +655,7 @@ function NativeContent(props: ContentProps) {
   const failure = (presentation.startError || piSnapshot?.error)?.replace(/^(?:Error: )?(?:Error invoking remote method '(?:pi|codex)-native:start': )?(?:Error: )?/, '');
   const savedSession = provider === 'pi' ? surface.piSessionFile : surface.codexSessionId;
   const showHistory = visible && !childSelected && branchReady && !presentation.startPending && !failure && !savedSession
-    && !piSnapshot?.sessionFile && !codexSnapshot?.sessionId && !snapshot.projection.entries.length
+    && !piSnapshot?.sessionFile && !codexSnapshot?.sessionId && !snapshot.projection.entries.length && !projection?.hasCommandOutput
     && !observedSubagents.some(child => child.status === 'accepted' || child.status === 'active');
   const loadHistory = useCallback((allFolders: boolean) => {
     const current = latestSnapshot.current;

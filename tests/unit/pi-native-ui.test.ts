@@ -591,6 +591,28 @@ describe('native Pi surface', () => {
     expect(rpc.bridge.command).not.toHaveBeenCalled(); expect(rpc.bridge.prompt).not.toHaveBeenCalled();
     expect(container.querySelector('textarea')!.value).toBe('');
   });
+  it('dismisses Resume for command output but not startup notices, and restores it in a new conversation', async () => {
+    const initial = snapshot(); initial.projection.entries = [];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    rpc.bridge.recent = vi.fn(async () => []);
+    await mount();
+    const history = () => container.querySelector('.native-history');
+    const notify = { type: 'extension_ui_request', method: 'notify', notifyType: 'info' };
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { ...notify, message: 'Updates available' } },
+    ] }));
+    expect(history()).not.toBeNull();
+    vi.mocked(rpc.bridge.command).mockImplementationOnce(async () => {
+      rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+        { seq: 2, event: { ...notify, message: 'Intercom contact target: test', commandOutput: true } },
+      ] });
+    });
+    await draft('/intercom-id'); await enter();
+    expect(container.querySelector('[role="log"]')?.textContent).toContain('Intercom contact target: test');
+    expect(history()).toBeNull();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 3, event: { type: 'conversation_reset' } }] }));
+    expect(history()).not.toBeNull();
+  });
   it.each(['handled', 'rejected'])('keeps the reply to a Pi command that changes branches before it is %s', async result => {
     let finish!: () => void;
     vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((resolve, reject) => {

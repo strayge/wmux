@@ -81,6 +81,23 @@ describe('Pi native explicit commands', () => {
     expect(f.runtimes[0].sent.some(q => q.type === 'prompt')).toBe(false);
     await f.host.stopAll();
   });
+  it('publishes extension command output before returning, without treating startup notices as commands', async () => {
+    const f = fixture([]); await f.start();
+    const projection = () => f.host.attach('s', owner).projection;
+    const notify = { type: 'extension_ui_request', method: 'notify', notifyType: 'info' };
+    f.runtimes[0].record({ ...notify, message: 'Updates available' });
+    expect(projection().hasCommandOutput).toBeFalsy();
+    f.intercept((r, q) => {
+      if (q.type === 'prompt') r.record({ ...notify, message: 'Intercom contact target: test' });
+      return false;
+    });
+    await f.host.command('s', owner, f.context(), '/hello');
+    expect(f.publish.mock.calls.flatMap(([, batch]) => batch.events)).toContainEqual(expect.objectContaining({
+      event: expect.objectContaining({ message: 'Intercom contact target: test', commandOutput: true }),
+    }));
+    expect(projection()).toMatchObject({ entries: [], hasCommandOutput: true });
+    await f.host.stopAll();
+  });
   it('shows only the current session ID and absolute path without changing Pi history', async () => {
     const f = fixture(); await f.start();
     const r = f.runtimes[0];
@@ -88,6 +105,7 @@ describe('Pi native explicit commands', () => {
     const p = f.host.attach('s', owner).projection;
     expect(p.notifications).toMatchObject([{ kind: 'info', after: p.entries.at(-1)!.id, message: `conversation-1\n${r.state.sessionFile}` }]);
     expect(p.entries).toHaveLength(4);
+    expect(p.hasCommandOutput).toBe(true);
     expect(r.sent.some(q => q.type === 'prompt')).toBe(false);
     await f.host.stopAll();
   });
@@ -145,7 +163,12 @@ describe('Pi native explicit commands', () => {
   it('reloads in place and never sends an unavailable helper to the model', async () => {
     const f = fixture(); await f.start();
     const before = f.host.attach('s', owner);
+    f.intercept((r, q) => {
+      if (q.type === 'prompt') r.record({ type: 'extension_ui_request', method: 'notify', message: 'Updates available' });
+      return false;
+    });
     await f.host.command('s', owner, f.context(), '/reload');
+    expect(f.host.attach('s', owner).projection.hasCommandOutput).toBeFalsy();
     expect(f.host.attach('s', owner)).toMatchObject({ generation: before.generation, sessionFile: before.sessionFile, projection: { entries: before.projection.entries } });
     f.intercept((r, q) => {
       if (q.type !== 'get_commands') return false;

@@ -374,6 +374,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     r.snapshot.projection = reducePiEvent(previous, event, `${r.snapshot.generation}:${seq}`);
     this.declare(r, event);
     this.queue(r, seq, event);
+    // Publish the first command output before its reply can reopen the empty-pane picker.
+    if (!previous.hasCommandOutput && r.snapshot.projection.hasCommandOutput) this.flush(r);
     this.notify(r, event, previous);
   }
   private resetNotifications(r: Runtime): void {
@@ -521,6 +523,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
             this.emit(r, { type: 'question_posted', question });
           }
         }
+      }
+      // Pi awaits extension command handlers before replying, but startup hooks also use notify.
+      if (event.type === 'extension_ui_request' && event.method === 'notify') {
+        event = { ...event, commandOutput: !!r.commandFailure && r.commandFailure.name !== reloadCommand };
       }
       this.emit(r, event);
       if (event.type === 'thinking_level_changed') void this.refreshDetails(r);
@@ -759,7 +765,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         const state = await this.request(r, 'get_state') as SessionState;
         check();
         const session = this.currentSession(r, state);
-        this.emit(r, { type: 'extension_ui_request', method: 'notify', notifyType: 'info', message: [session.id, session.file].filter(Boolean).join('\n') });
+        this.emit(r, { type: 'extension_ui_request', method: 'notify', notifyType: 'info', commandOutput: true, message: [session.id, session.file].filter(Boolean).join('\n') });
         return;
       }
       if (name === 'new' || name === 'reload') {
