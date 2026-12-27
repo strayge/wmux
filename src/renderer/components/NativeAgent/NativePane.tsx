@@ -538,7 +538,7 @@ function NativeContent(props: ContentProps) {
     {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers native-steers--queued" role="status" aria-label={t('pi.queuedMessages')}>
       <div className="native-steers__items">{projection.queuedMessages.map((text, index) => {
         const preview = answersHeader.test(text) ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧';
-        return <div className="native-steers__row" key={index}><span title={preview}>{preview}</span></div>;
+        return <div className="native-steers__row" key={index}><span>{preview}</span></div>;
       })}</div>
     </div>}
     {!!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}

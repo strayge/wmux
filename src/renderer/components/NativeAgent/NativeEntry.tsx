@@ -271,8 +271,8 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       <summary onClick={keepSelection}>
         <span className="pi-native__glyph">{backgroundLaunch ? '↳' : toolGlyph[outcome]}</span>
         <strong>{backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong>
-        <span className="pi-native__keyarg" title={argText.slice(0, 2400)}>{argText}</span><span className="pi-native__chevron">›</span>
-        {errorPreview && <span className="pi-native__error-preview" title={errorPreview}>{errorPreview.slice(0, 200)}</span>}
+        <span className="pi-native__keyarg">{argText}</span><span className="pi-native__chevron">›</span>
+        {errorPreview && <span className="pi-native__error-preview">{errorPreview.slice(0, 200)}</span>}
       </summary>
       {body}
     </details> : body}

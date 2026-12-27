@@ -247,7 +247,7 @@ export default function PiSubagents({ agents, state, visible, refresh, navigate 
       aria-label={t(selected ? 'pi.subagents.backFrom' : 'pi.subagents.openAgent').replace('{name}', () => name)}
       aria-description={status} title={status} onClick={() => navigate(selected ? undefined : agent.id)}>
       <span className={`pi-native__subagent-icon is-${agent.status}`} aria-hidden="true">{statusIcon[agent.status]}</span>
-      <span className="pi-native__subagent-name" title={agent.description ?? agent.prompt}>{name}{agent.description ? ` · ${agent.description}` : ''}</span>
+      <span className="pi-native__subagent-name">{name}{agent.description ? ` · ${agent.description}` : ''}</span>
       {agent.model && <span className="pi-native__subagent-model" title={agent.model}>{agent.model}</span>}
       <span className="pi-native__subagent-time">{elapsed(agent, now)}</span>
     </button>;

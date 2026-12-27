@@ -268,6 +268,7 @@ describe('native Pi surface', () => {
     expect(summary()).toContain('1/1 completed');
     expect(rows()[0].querySelector('.pi-native__subagent-icon.is-completed')?.textContent).toBe('✓');
     expect(rows()[0].title).toBe('Completed');
+    expect(rows()[0].querySelector('.pi-native__subagent-name[title]')).toBeNull();
     expect(rows()[0].textContent).not.toContain('Completed');
     expect(summary()).not.toContain('failed');
     await act(async () => vi.advanceTimersByTime(4999));
@@ -1016,6 +1017,7 @@ describe('native Pi surface', () => {
     expect(summary()).toBeUndefined();
     expect(container.querySelector('.native-steers__items')?.getAttribute('aria-label')).toBe('2 pending');
     const preview = container.querySelector<HTMLElement>('.native-steers__items .native-steers__row:last-child > span')!;
+    expect(preview.hasAttribute('title')).toBe(false);
     await act(async () => preview.click());
     expect(container.querySelector('textarea')?.value).toBe('unfinished');
     await act(async () => preview.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
@@ -1156,7 +1158,8 @@ describe('native Pi surface', () => {
       { seq: 1, event: { type: 'queue_update', steering: [answer, `WMUX answers context\n${'x'.repeat(5000)}`], followUp: [] } },
     ] }));
     const previews = Array.from(container.querySelectorAll<HTMLElement>('.native-steers__items span'));
-    expect(previews.map(el => el.title)).toEqual(['Answers\n\nWhere?\nHere', 'Answers']);
+    expect(previews.map(el => el.textContent)).toEqual(['Answers\n\nWhere?\nHere', 'Answers']);
+    expect(previews.some(el => el.hasAttribute('title'))).toBe(false);
     expect(container.textContent).not.toContain('WMUX answers');
   });
   it('waits out manual compaction and never treats a confirmed rejection as a lost reply', async () => {
@@ -1567,6 +1570,7 @@ describe('native Pi surface', () => {
     const initial = snapshot(); initial.projection.entries.push({ id: 'tool:error', complete: true, message: { role: 'toolResult', toolCallId: 'error', toolName: 'bash', isError: true, args: { command: 'check' }, content: '\nExpected a saved pane to resume.\nFull diagnostic output.' } });
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
     const tool = container.querySelector<HTMLDetailsElement>('[data-entry="tool:error"] details')!;
+    expect(tool.querySelector('summary [title]')).toBeNull();
     expect(tool.open).toBe(false); expect(tool.querySelector('summary')?.textContent).toContain('Expected a saved pane to resume.'); expect(tool.querySelector('summary')?.textContent).not.toContain('Full diagnostic');
     await act(async () => { tool.open = true; tool.dispatchEvent(new Event('toggle')); });
     expect(tool.textContent).toContain('Full diagnostic output.');

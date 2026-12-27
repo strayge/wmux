@@ -29,7 +29,7 @@ export default function NativeSteerList({ queue, focus }: { queue: NativeSteers;
         ? () => { queue.edit(item); focus(); } : undefined;
       const seconds = Math.max(0, Math.ceil((item.due - performance.now()) / 1000));
       return <div className="native-steers__row" key={item.id} data-held={index >= count || undefined}>
-        <span title={item.draft} onDoubleClick={startEdit}>{item.draft}{!!item.screenshots?.length && ` ▧ ×${item.screenshots.length}`}</span>
+        <span onDoubleClick={startEdit}>{item.draft}{!!item.screenshots?.length && ` ▧ ×${item.screenshots.length}`}</span>
         {item === sending ? <small>{t('pi.submitting')}</small> : <>
           {!byTurn && !paused && index < count && seconds > 0 && <small>{seconds}s</small>}
           {startEdit && <button type="button" className="native-steers__action" title={edit} aria-label={edit} onClick={startEdit}>
