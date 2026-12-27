@@ -19,6 +19,13 @@ for (const [name, grammar] of Object.entries({ typescript, javascript, json, bas
 const plain = new Marked({ gfm: true, breaks: true });
 const md = new Marked({ gfm: true, breaks: true });
 for (const parser of [plain, md]) parser.use(taskListExtension, {
+  renderer: {
+    paragraph({ raw, tokens }) {
+      // A single newline belongs to the paragraph; a blank line is a separate space token.
+      if (!raw.endsWith('\n')) return false;
+      return `<p data-single-break>${this.parser.parseInline(tokens)}</p>\n`;
+    },
+  },
   walkTokens(token) {
     if (token.type !== 'link') return;
     // Encode drive colons before DOMPurify (which correctly rejects unknown protocols).
@@ -84,6 +91,11 @@ export function renderPiMarkdown(text: string, highlight = true, cwd?: string): 
     el.removeAttribute('download');
     el.removeAttribute('ping');
     el.removeAttribute('target');
+  });
+  template.content.querySelectorAll('ol').forEach(list => {
+    // Outside markers need room for the widest number, the period and a space.
+    const last = list.start + list.childElementCount - 1;
+    list.dataset.markerWidth = String(Math.max(String(list.start).length, String(last).length) + 2);
   });
   template.content.querySelectorAll('table').forEach(table => {
     const wrapper = document.createElement('div');

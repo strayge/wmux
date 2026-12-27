@@ -58,10 +58,18 @@
 .pi-native__markdown li { margin:0; }
 .pi-native__markdown li > :is(ul,ol),.pi-native__markdown li > p:only-child { margin:0; }
 .pi-native__markdown li::marker { color:var(--pi-md-marker); }
+[data-native-pi] .pi-native__markdown ul { padding-inline-start:2ch; }
+[data-native-pi] .pi-native__markdown li > ul { padding-inline-start:4ch; }
+[data-native-pi] .pi-native__markdown ol { padding-inline-start:attr(data-marker-width ch, 4ch); }
+[data-native-pi] .pi-native__markdown p:has(+ :is(ul,ol)) { margin-bottom:0; }
+[data-native-pi] .pi-native__markdown p + :is(ul,ol) { margin-top:1lh; }
+[data-native-pi] .pi-native__markdown p[data-single-break] + :is(ul,ol) { margin-top:0; }
+[data-native-pi] .pi-native__markdown :is(ul,ol):has(> li > p) > li + li { margin-top:1lh; }
 .pi-native__markdown li:has(> .markdown-pane__task),.pi-native__markdown li:has(> p > .markdown-pane__task) { list-style-type:none; }
 .pi-native__markdown .markdown-pane__task { display:inline-block; width:1.2em; color:var(--pi-md-muted); }
 .pi-native__markdown .markdown-pane__task--done { color:var(--pi-md-inline); }
 .pi-native__markdown blockquote { margin:.7em 0; padding:0 0 0 .8em; border-left:2px solid var(--pi-md-quote); color:var(--pi-md-muted); }
+[data-native-pi] .pi-native__markdown blockquote { font-style:italic; }
 .pi-native__markdown blockquote blockquote { margin:.65em 0 .1em; border-color:var(--pi-md-line); }
 .pi-native .pi-native__markdown a:not([href],[data-native-path]) { color:inherit; text-decoration:none; }
 .pi-native .pi-native__markdown a:is([href],[data-native-path]) { cursor:pointer; color:var(--pi-md-link); text-decoration:underline solid color-mix(in srgb,var(--pi-md-link) 45%,transparent); text-underline-offset:3px; text-decoration-thickness:1px; overflow-wrap:anywhere; }
@@ -81,6 +89,7 @@
 .pi-native__markdown pre [class*='hljs-'] { font-weight:400; }
 .pi-native__markdown .pi-native__table-scroll { overflow:auto; max-width:100%; margin:.7em 0; }
 .pi-native__markdown table { border-collapse:collapse; min-width:100%; font-size:.92em; }
+[data-native-pi] .pi-native__markdown table { font-size:inherit; }
 .pi-native__markdown td,.pi-native__markdown th { padding:.25em .6em; vertical-align:top; border-bottom:1px solid var(--pi-md-line); text-align:left; }
 .pi-native__markdown :is(td,th)[align='center'] { text-align:center; }
 .pi-native__markdown :is(td,th)[align='right'] { text-align:right; }

@@ -102,6 +102,18 @@ describe('native Pi Markdown', () => {
     expect(el.querySelectorAll('a[href]')).toHaveLength(1);
     expect(el.querySelector('a:not([href])')?.hasAttribute('title')).toBe(false);
   });
+  it.each([true, false])('distinguishes a direct list continuation from blank lines (highlight=%s)', highlight => {
+    const tight = render('**Check** these:\n- Hands\n- Skirt', highlight);
+    expect(tight.querySelector('p[data-single-break]:has(+ ul) strong')?.textContent).toBe('Check');
+    expect(tight.querySelector('li > p')).toBeNull();
+    const loose = render('Check these:\n\n- Hands\n\n- Skirt', highlight);
+    expect(loose.querySelector('p[data-single-break] + ul')).toBeNull();
+    expect(loose.querySelectorAll('li > p')).toHaveLength(2);
+  });
+  it('reserves the widest ordered marker including its period and trailing space', () => {
+    const el = render('9. Open\n10. Save\n\nNext:\n\n99. Compare\n100. Finish');
+    expect([...el.querySelectorAll('ol')].map(list => list.dataset.markerWidth)).toEqual(['4', '5']);
+  });
   it('preserves nested continuation structure, task glyphs and local accessible table scrolling', () => {
     const el = render('- parent\n  continuation\n  - child\n- [x] done\n- [ ] pending\n\n| key | value |\n| --- | --- |\n| a | b |');
     expect(el.querySelector('li > ul > li')?.textContent).toBe('child');
