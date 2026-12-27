@@ -589,6 +589,7 @@ function NativeContent(props: ContentProps) {
     inlineNotices.set(n.after, rows);
   }
   const busy = projection?.busy || !!codexSnapshot?.projection.turnId;
+  const activity = presentation.promptPending ? t('pi.submitting') : busy ? t(provider === 'pi' ? 'pi.working' : 'codex.workingSteer') : undefined;
   const requests = provider === 'pi' ? (projection?.dialogs.length ?? 0) + (projection?.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
   const branch = useCallback<BranchAction>((entryId, adjacent) => {
     const current = latestSnapshot.current;
@@ -731,9 +732,9 @@ function NativeContent(props: ContentProps) {
         : <div>{t('pi.readOnlyDetails')}</div>}
       <div role="status">{t('pi.parentStatus').replace('{status}', snapshot?.phase && snapshot.phase !== 'live' ? t(`pi.phase.${snapshot.phase}`) : busy ? t('pi.working') : t('pi.idle'))}</div>
     </div>}
-    <div ref={tail} hidden={childSelected} inert={childSelected}>
+    <div ref={tail} hidden={childSelected} inert={childSelected} data-thinking={projection?.thinkingLevel}>
     {presentation.commandPending && <div role="status" className="pi-native__notice">{t('native.commandRunning').replace('{name}', () => '/' + presentation.commandPending!.name)}</div>}
-    {(busy || presentation.promptPending) && <div className="pi-native__busy">{presentation.promptPending ? t('pi.submitting') : t(provider === 'pi' ? 'pi.working' : 'codex.workingSteer')}</div>}
+    {provider === 'codex' && activity && <div className="pi-native__busy">{activity}</div>}
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
     {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers" role="status">
@@ -745,6 +746,7 @@ function NativeContent(props: ContentProps) {
     </div>}
     {!!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
     <div className="pi-native__composer" inert={presentation.branching} style={{ height: editorHeight }}>
+      {provider === 'pi' && activity && <div className="pi-native__busy" role="status"><span aria-hidden="true" />{activity}</div>}
       <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={resetEditor} />
       <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={minEditor} aria-valuemax={maxEditor()} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={resetEditor} onKeyDown={e => {
         if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') resetEditor(); else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }

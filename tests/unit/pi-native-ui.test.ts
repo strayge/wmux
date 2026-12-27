@@ -632,6 +632,7 @@ describe('native Pi surface', () => {
         { seq: 1, event: { type: 'agent_start' } },
         { seq: 2, event: { type: 'tool_execution_start', toolCallId: 'long', toolName: 'bash', args: { command: 'render' } } },
       ] }));
+      expect(container.querySelector('.pi-native__composer .pi-native__busy')?.textContent).toBe('Working');
       await draft(text); await enter();
       expect(queued()?.querySelector('button')).toBeTruthy();
       vi.mocked(rpc.bridge.steer).mockImplementationOnce(async () => {

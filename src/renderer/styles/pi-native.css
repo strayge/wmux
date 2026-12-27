@@ -10,6 +10,7 @@
 /* An inline call shares its entry with prose until a separate tool result arrives. */
 .pi-native__entry,.pi-native__tool[data-tool] { margin-inline:calc(-1 * var(--log-gutter)); padding-inline:var(--log-gutter); }
 .pi-native__entry { margin-bottom:1em; line-height:1.2; overflow-wrap:anywhere; }
+[data-native-pi] .pi-native__log > div > :last-child { margin-bottom:0; }
 .pi-native__entry--user { background:color-mix(in srgb,color-mix(in srgb,var(--ui-accent) 30%,#548caf) 16%,transparent); padding-block:9px; }
 .pi-native__entry[data-menu-open] { outline:1px solid var(--ui-accent); outline-offset:-1px; box-shadow:inset 0 0 0 100vmax color-mix(in srgb,var(--ui-accent) 10%,transparent); }
 .pi-native pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:5px 0; }
@@ -115,7 +116,27 @@
 .native-steers__row:first-child > span { color:var(--ui-accent); }
 .native-steers__items .native-steers__row > span { color:inherit; }
 .pi-native__dock { flex-shrink:0; min-width:0; padding:0 13px 10px; }
-.pi-native__busy { color:var(--ui-text-primary); padding:4px 0 10px; }
+[data-native-codex] .pi-native__busy { color:var(--ui-text-primary); padding:4px 0 10px; }
+/* Terminal Pi embeds activity in the thinking-level border, not a separate row. */
+[data-native-pi] { --pi-level:var(--ui-accent); }
+[data-native-pi] [data-thinking="off"] { --pi-level:#6c767b; }
+[data-native-pi] [data-thinking="minimal"] { --pi-level:#68808d; }
+[data-native-pi] [data-thinking="low"] { --pi-level:#5489a4; }
+[data-native-pi] [data-thinking="medium"] { --pi-level:#6185cc; }
+[data-native-pi] [data-thinking="high"] { --pi-level:#9776e5; }
+[data-native-pi] [data-thinking="xhigh"] { --pi-level:#de54c1; }
+[data-native-pi] [data-thinking="max"] { --pi-level:#fe5462; }
+[data-native-pi] .pi-native__composer { margin-top:.6em; border-color:var(--pi-level); }
+[data-native-pi] .pi-native__controls { border-color:var(--pi-level); }
+[data-native-pi] .pi-native__composer .pi-native__grip { color:var(--pi-level); }
+.pi-native__composer .pi-native__busy { position:absolute; top:-.5px; left:2ch; transform:translateY(-50%); max-width:calc(100% - 2ch - 32px); padding:0 1ch; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.2; pointer-events:none; background:var(--pi-fill); color:var(--pi-level); }
+:root[data-ui-theme='light'] .pi-native__composer .pi-native__busy { color:color-mix(in srgb,var(--pi-level) 70%,black); }
+.pi-native__busy > span { display:inline-block; vertical-align:top; margin-right:1ch; height:1.2em; overflow:hidden; }
+.pi-native__busy > span::before { display:block; white-space:pre; content:'⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏'; }
+@media (prefers-reduced-motion:no-preference) {
+  .pi-native__busy > span::before { animation:pi-spin .8s steps(10) infinite; }
+}
+@keyframes pi-spin { to { transform:translateY(-100%); } }
 .native-screenshot { --chip:var(--ui-accent); display:inline-flex; vertical-align:middle; margin:1px 3px; white-space:nowrap; border-radius:6px; overflow:hidden; background:color-mix(in srgb,var(--chip) 13%,var(--ui-bg-1)); border:1px solid color-mix(in srgb,var(--chip) 45%,transparent); color:color-mix(in srgb,var(--chip) 65%,var(--ui-text-primary)); }
 .native-screenshot[data-index="1"] { --chip:#e69651; }
 .native-screenshot[data-index="2"] { --chip:#4ab693; }
