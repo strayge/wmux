@@ -481,6 +481,27 @@ describe('native Pi surface', () => {
     expect(container.textContent).toContain('consumption is not acknowledged');
     focus.remove(); killSurfacePty(surface('surf-other'));
   });
+  it.each(['input', 'editor'])('inserts quoted paths into Pi %s dialogs only before submission', async method => {
+    const initial = snapshot();
+    initial.projection.dialogs = [{ type: 'extension_ui_request', id: 'q', method }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    const getPathForFile = vi.fn(() => 'C:\\my files\\sample.jpg');
+    Object.assign(window.wmux, { shell: { getPathForFile } });
+    await mount();
+    const field = container.querySelector<HTMLInputElement | HTMLTextAreaElement>('.pi-native__dialog :is(input,textarea)')!;
+    const drop = async () => {
+      const event = new Event('drop', { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'dataTransfer', { value: { files: [new File([], 'sample.jpg')] } });
+      await act(async () => { field.dispatchEvent(event); });
+      expect(event.defaultPrevented).toBe(true);
+    };
+    await drop();
+    expect(field.value).toBe('"C:\\my files\\sample.jpg"');
+    expect(rpc.bridge.dialog).not.toHaveBeenCalled();
+    await click('Submit');
+    expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'q', { value: field.value });
+    await drop(); expect(getPathForFile).toHaveBeenCalledOnce();
+  });
   it('Stop aborts a question outside a run; local notices neither answer nor overwrite the composer', async () => {
     const initial = snapshot(); initial.projection.busy = false; initial.projection.dialogs = [{ type: 'extension_ui_request', id: 'q', method: 'input' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); await draft('human draft');

@@ -80,7 +80,7 @@ describe('compact Native Pi questions', () => {
     expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
     expect(container.textContent).toContain('Answers queued for Pi.');
   });
-  describe('custom answer file drops', () => {
+  describe('answer and note file drops', () => {
     const field = () => find<HTMLTextAreaElement>('[data-custom-text]');
     const paths = vi.fn<(file: File) => string>();
     beforeEach(async () => {
@@ -89,13 +89,39 @@ describe('compact Native Pi questions', () => {
       current.projection.questions = [question('a', true)];
       await render(); await click('[data-option-index="2"] input');
     });
-    const drop = async (...values: string[]) => {
+    const dropOn = async (target: HTMLTextAreaElement, ...values: string[]) => {
       for (const value of values) paths.mockReturnValueOnce(value);
       const event = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: values.map(() => new File(['image'], 'photo.jpg')) } });
-      await act(async () => { field().dispatchEvent(event); });
+      await act(async () => { target.dispatchEvent(event); });
       expect(event.defaultPrevented).toBe(true);
     };
+    const drop = (...values: string[]) => dropOn(field(), ...values);
+    it('edits only the open note without selecting its option or changing the custom answer', async () => {
+      await input('[data-custom-text]', 'My answer');
+      const note = find<HTMLTextAreaElement>('[aria-label="Feedback on Second"]');
+      await dropOn(note, '/unused');
+      expect(paths).not.toHaveBeenCalled(); paths.mockReset();
+      await click('[aria-label="Note on Second"]');
+      await input('[aria-label="Feedback on Second"]', 'Compare');
+      await dropOn(note, '/tmp/example photo.png');
+      expect(note.value).toBe('Compare "/tmp/example photo.png"');
+      expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
+      expect(bridge.answerQuestions).not.toHaveBeenCalled();
+      await act(async () => button('Send').click());
+      expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: [], customText: 'My answer',
+        optionNotes: [{ id: 'two', note: 'Compare "/tmp/example photo.png"' }] }]);
+    });
+    it('keeps the note limit and error separate from the custom field', async () => {
+      await click('[aria-label="Note on First"]');
+      const note = find<HTMLTextAreaElement>('[aria-label="Feedback on First"]');
+      const original = 'x'.repeat(15996);
+      await input('[aria-label="Feedback on First"]', original);
+      await dropOn(note, 'abcd');
+      expect(note.value).toBe(original); expect(find('.pi-questions__note [role="alert"]').textContent).toContain('16001 / 16000');
+      await dropOn(note, 'abc');
+      expect(note.value).toBe(original + ' abc'); expect(document.querySelector('[role="alert"]')).toBeNull();
+    });
     it('inserts full paths at the pointer without replacing selected text or sending the draft', async () => {
       await input('[data-custom-text]', 'Try this');
       field().select();

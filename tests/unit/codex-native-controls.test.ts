@@ -91,6 +91,36 @@ describe('Codex request controls', () => {
     await click('codex.sendAnswers');
     expect(bridge.respond).toHaveBeenCalledWith('surf-codex', 'generation-1', 'questions-1', { answers: [{ id: 'choice', value: 'Alternative' }, { id: 'secret', value: 'password' }] });
   });
+  it('drops paths into free text and Other only, never secrets or submitted requests', async () => {
+    const request = questions();
+    if (request.kind !== 'questions') throw Error('Expected questions');
+    request.questions.push({ id: 'free', header: 'Notes', question: 'More?', options: [], other: false, secret: false });
+    current.projection.requests = [request];
+    const getPathForFile = vi.fn().mockReturnValueOnce('/tmp/bad\nname').mockReturnValueOnce('/tmp/a.png').mockReturnValueOnce('/tmp/b.png');
+    vi.stubGlobal('wmux', { shell: { getPathForFile } });
+    try {
+      await render();
+      await act(async () => document.querySelectorAll<HTMLInputElement>('.codex-native__choice input')[2].click());
+      const [other, free] = container.querySelectorAll<HTMLInputElement>('input[type="text"]');
+      const secret = find<HTMLInputElement>('input[type="password"]');
+      const drop = async (el: HTMLInputElement) => {
+        const event = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'dataTransfer', { value: { files: [new File([], 'photo.png')] } });
+        await act(async () => { el.dispatchEvent(event); });
+        expect(event.defaultPrevented).toBe(true);
+      };
+      await drop(secret); expect(getPathForFile).not.toHaveBeenCalled(); expect(secret.value).toBe('');
+      await drop(other); expect(other.value).toBe(''); expect(find('[role="alert"]').textContent).toBe('explorer.error.invalid_path');
+      await input('[type="text"]', 'Compare'); expect(container.querySelector('[role="alert"]')).toBeNull();
+      await drop(other); await drop(free);
+      expect(bridge.respond).not.toHaveBeenCalled();
+      await input('[type="password"]', 'secret'); await click('codex.sendAnswers');
+      expect(bridge.respond).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'questions-1', { answers: [
+        { id: 'choice', value: 'Compare /tmp/a.png' }, { id: 'secret', value: 'secret' }, { id: 'free', value: '/tmp/b.png' },
+      ] });
+      await drop(find('[type="text"]')); expect(getPathForFile).toHaveBeenCalledTimes(3);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('shows full literal details and child identity, with separate explicit allow and decline actions', async () => {
     const request = approval(); current.projection.requests = [request]; await render();
     expect(find('.codex-native__request').textContent).toContain(request.kind === 'command' ? request.detail : '');

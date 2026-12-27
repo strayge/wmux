@@ -3,8 +3,9 @@ import { useEffect, useState } from 'react';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import { isCurrentPiPresentation, piNoticeText, piPresentation } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
+import NativeAnswerField from '../NativeAgent/NativeAnswerField';
 
-export default function PiDialogs({ snapshot, bridge }: { snapshot: PiNativeSnapshot; bridge: PiNativeBridge }) {
+export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiNativeSnapshot; bridge: PiNativeBridge; visible: boolean }) {
   const t = useT();
   const state = piPresentation(snapshot.surfaceId);
   const [, refresh] = useState(0);
@@ -48,8 +49,10 @@ export default function PiDialogs({ snapshot, bridge }: { snapshot: PiNativeSnap
           {d.method === 'select' && <select aria-label={t('pi.dialog.chooseOption')} value={edit.value} onChange={e => { edit.value = e.target.value; refresh(n => n + 1); }}>
             {(Array.isArray(d.options) ? d.options : []).map((option, i) => <option key={i} value={String(option)}>{String(option)}</option>)}
           </select>}
-          {d.method === 'input' && <input aria-label={t('pi.dialog.answer')} placeholder={String(d.placeholder ?? '')} value={edit.value} onChange={e => { edit.value = e.target.value; refresh(n => n + 1); }} />}
-          {d.method === 'editor' && <textarea aria-label={t('pi.dialog.editAnswer')} title={t('pi.dialog.submitHint')} value={edit.value} onChange={e => { edit.value = e.target.value; refresh(n => n + 1); }} />}
+          {(d.method === 'input' || d.method === 'editor') && <NativeAnswerField t={t} multiline={d.method === 'editor'}
+            aria-label={t(d.method === 'editor' ? 'pi.dialog.editAnswer' : 'pi.dialog.answer')}
+            title={d.method === 'editor' ? t('pi.dialog.submitHint') : undefined} placeholder={d.method === 'input' ? String(d.placeholder ?? '') : undefined}
+            value={edit.value} canDrop={() => visible && !edit.pending} onValue={text => { edit.value = text; refresh(n => n + 1); }} />}
           <div className="pi-native__dialog-actions">
             {d.method === 'confirm' ? <><button onClick={() => void answer({ confirmed: true })}>{t('pi.dialog.yes')}</button><button onClick={() => void answer({ confirmed: false })}>{t('pi.dialog.no')}</button></> : <button onClick={() => void answer({ value: edit.value })}>{t('pi.dialog.submit')}</button>}
             <button onClick={() => void answer({ cancelled: true })}>{t('pi.dialog.cancel')}</button>

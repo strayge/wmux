@@ -1,17 +1,15 @@
 /** Answer drafts are independent of the composer and are submitted only as one ready batch. */
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { PiQuestion, PiQuestionContent, PiQuestionAnswer } from '../../../shared/pi-questions';
 import { isCurrentPiPresentation, piNoticeText, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
-import { dropPoint, droppedParts } from '../NativeAgent/native-file-drop';
+import NativeAnswerField from '../NativeAgent/NativeAnswerField';
 import { renderPiMarkdown } from './pi-markdown';
 import { PiQuestionPreview } from './PiQuestionPreview';
 import PiQuestionPanel from './PiQuestionPanel';
 import PiImage from './PiImage';
 import '../../styles/pi-native-questions.css';
-
-const customLimit = 32_000;
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderPiMarkdown(text, true) }} />;
@@ -109,32 +107,6 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     draft.custom = q.multi ? !draft.custom : true;
     if (!q.multi) draft.selected = [];
     if (draft.custom) focus(q, '[data-custom-text]');
-    refresh();
-  };
-  const dropAnswer = (e: DragEvent<HTMLTextAreaElement>, q: PiQuestion) => {
-    if (!e.dataTransfer.files.length) return;
-    e.preventDefault();
-    const draft = state.drafts.get(q.id);
-    if (!contentVisible || q.id !== state.active || !draft?.custom || state.pending) return;
-    const el = e.currentTarget;
-    const paths = Array.from(e.dataTransfer.files, file => window.wmux.shell.getPathForFile(file));
-    if (paths.includes('')) {
-      draft.dropError = 'noPath';
-    } else {
-      const point = dropPoint(el, e);
-      const offset = point?.offsetNode === el ? point.offset : el.selectionEnd;
-      const insert = droppedParts(paths, draft.text, offset).join('');
-      const length = draft.text.length + insert.length;
-      if (length > customLimit) draft.dropError = length;
-      else {
-        draft.dropError = undefined;
-        draft.text = draft.text.slice(0, offset) + insert + draft.text.slice(offset);
-        focusAfter.current = () => {
-          el.focus({ preventScroll: true });
-          el.setSelectionRange(offset + insert.length, offset + insert.length);
-        };
-      }
-    }
     refresh();
   };
   const select = (q: PiQuestion, option: string) => {
@@ -239,6 +211,7 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
           if (!state.visited.has(q.id)) return null;
           const draft = state.drafts.get(q.id)!;
           const isActive = q.id === state.active;
+          const canDrop = () => contentVisible && q.id === state.active && !state.pending;
           const visual = q.options.some(o => o.image || o.preview?.display === 'inline');
           return <section key={q.id} ref={el => { if (el) forms.current.set(q.id, el); else forms.current.delete(q.id); }} hidden={!isActive} aria-label={q.label} className="pi-questions__question">
             <div className="pi-questions__prompt" role="heading" aria-level={3}><Markdown text={q.prompt} /></div>
@@ -254,7 +227,12 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
                   {(option.image || option.preview?.display === 'inline') && <button className="pi-questions__view" aria-pressed={draft.viewed === option.id} onClick={() => { draft.viewed = option.id; refresh(); }}>{draft.viewed === option.id ? t('pi.questions.viewing') : t('pi.questions.view')}</button>}
                   {option.preview && <button className="pi-questions__open" aria-label={t('pi.questions.openInPanel').replace('{label}', () => option.label)} aria-pressed={state.panel?.key === JSON.stringify([q.id, option.id])} onClick={e => openPanel(q, option, option.label, e.currentTarget, option.id)}>{t('pi.questions.open')}</button>}
                 </div>
-                <label className="pi-questions__note" hidden={!draft.openNotes.has(option.id)}>{t('pi.questions.noteLabel').replace('{label}', () => option.label)} <small>{t('pi.questions.noteHint')}</small><textarea aria-label={t('pi.questions.feedbackOn').replace('{label}', () => option.label)} maxLength={16000} rows={2} placeholder={t('pi.questions.feedbackPlaceholder')} value={draft.notes[option.id] ?? ''} onChange={e => { draft.notes[option.id] = e.target.value; refresh(); }} /></label>
+                <label className="pi-questions__note" hidden={!draft.openNotes.has(option.id)}>
+                  {t('pi.questions.noteLabel').replace('{label}', () => option.label)} <small>{t('pi.questions.noteHint')}</small>
+                  <NativeAnswerField t={t} multiline aria-label={t('pi.questions.feedbackOn').replace('{label}', () => option.label)} maxLength={16000}
+                    placeholder={t('pi.questions.feedbackPlaceholder')} value={draft.notes[option.id] ?? ''} canDrop={() => canDrop() && draft.openNotes.has(option.id)}
+                    onValue={text => { draft.notes[option.id] = text; refresh(); }} />
+                </label>
                 {(option.image || option.preview?.display === 'inline') && <div className="pi-questions__demo" hidden={!viewing} data-viewing={draft.viewed === option.id || undefined}>
                   <div className="pi-questions__preview-caption">{t('pi.questions.previewLabel').replace('{label}', () => option.label)}{option.preview && <button aria-label={t('pi.questions.openPreview').replace('{label}', () => option.label)} onClick={e => openPanel(q, option, option.label, e.currentTarget, option.id)}>{t('pi.questions.open')}</button>}</div>
                   {content(q, option, option.label, contentVisible && isActive && viewing, option.id)}
@@ -263,15 +241,9 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
             })}</fieldset>
             <div className={`pi-questions__option pi-questions__custom ${draft.custom ? 'is-selected' : ''}`} data-option-index={q.options.length}>
               {!!q.options.length && <div className="pi-questions__bar"><label><input type={q.multi ? 'checkbox' : 'radio'} name={`${snapshot.surfaceId}-${q.id}`} disabled={state.pending || blocked} checked={draft.custom} onChange={() => custom(q)} />{q.multi ? t('pi.questions.addOwnAnswer') : t('pi.questions.ownAnswer')}</label></div>}
-              <textarea data-custom-text maxLength={customLimit} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')} rows={2} disabled={state.pending || blocked}
+              <NativeAnswerField t={t} multiline data-custom-text maxLength={32000} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')} disabled={state.pending || blocked}
                 placeholder={q.options.length ? t('pi.questions.anotherApproach') : t('pi.questions.yourAnswer')} value={draft.text}
-                onChange={e => { draft.dropError = undefined; draft.text = e.target.value; refresh(); }}
-                onDragOver={e => {
-                  if (!e.dataTransfer.types.includes('Files')) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = contentVisible && isActive && draft.custom && !state.pending ? 'copy' : 'none';
-                }} onDrop={e => dropAnswer(e, q)} />
-              {draft.custom && draft.dropError && <small role="alert">{draft.dropError === 'noPath' ? t('markdown.error.noPath') : `${t('pi.questions.customAnswer')}: ${draft.dropError} / ${customLimit}`}</small>}
+                canDrop={() => canDrop() && draft.custom} onValue={text => { draft.text = text; refresh(); }} />
             </div>
           </section>;
         })}</div>

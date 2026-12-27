@@ -532,7 +532,7 @@ function NativeContent(props: ContentProps) {
       <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>
     </div>}
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
-      {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} />}
+      {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} visible={visible && !childSelected && !questionPanelFull} />}
     </div>
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}

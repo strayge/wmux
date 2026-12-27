@@ -42,7 +42,6 @@ export interface PiQuestionDraft {
   selected: string[];
   custom: boolean;
   text: string;
-  dropError?: 'noPath' | number;
   notes: Record<string, string>;
   openNotes: Set<string>;
   viewed?: string;

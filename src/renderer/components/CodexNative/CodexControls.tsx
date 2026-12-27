@@ -5,6 +5,7 @@ import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest,
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
+import NativeAnswerField from '../NativeAgent/NativeAnswerField';
 import NativeFooter, { numeric } from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
@@ -17,7 +18,7 @@ const requestTitles: Record<CodexRequest['kind'], TranslationKey> = {
   mcp: 'pi.toolCall', command: 'codex.request.command', file: 'codex.request.file', permissions: 'codex.request.permissions', questions: 'codex.request.questions',
 };
 
-function Question({ question, value, select, disabled }: { question: CodexQuestion; value?: { option?: number; text?: string }; select: (value: { option?: number; text?: string }) => void; disabled: boolean }) {
+function Question({ question, value, select, disabled, canDrop }: { canDrop: () => boolean; question: CodexQuestion; value?: { option?: number; text?: string }; select: (value: { option?: number; text?: string }) => void; disabled: boolean }) {
   const t = useBuiltinT();
   const name = useId();
   const custom = !question.options.length || value?.option === -1;
@@ -32,8 +33,8 @@ function Question({ question, value, select, disabled }: { question: CodexQuesti
       <input type="radio" name={name} checked={value?.option === -1} onChange={() => select({ option: -1 })} />
       <span>{t('codex.otherAnswer')}</span>
     </label>}
-    {custom && <input type={question.secret ? 'password' : 'text'} aria-label={question.secret ? t('codex.secretAnswer') : t('codex.answer')}
-      value={value?.text ?? ''} autoComplete="off" spellCheck={!question.secret} onChange={event => select({ option: -1, text: event.target.value })}
+    {custom && <NativeAnswerField t={t} type={question.secret ? 'password' : 'text'} aria-label={question.secret ? t('codex.secretAnswer') : t('codex.answer')}
+      value={value?.text ?? ''} autoComplete="off" spellCheck={!question.secret} canDrop={canDrop} onValue={text => select({ option: -1, text })}
       onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} />}
   </fieldset>;
 }
@@ -78,7 +79,7 @@ function RequestCard({ snapshot, bridge, request, current }: CodexControlProps &
       {request.kind !== 'questions' && request.summary && <pre>{request.detail}</pre>}
     </details>
     {request.kind === 'questions' ? request.questions.map(question => <Question key={question.id} question={question} value={values[question.id]} disabled={disabled}
-      select={value => setValues(old => ({ ...old, [question.id]: value }))} />) : <>
+      canDrop={() => !disabled && !sending.current && current()} select={value => setValues(old => ({ ...old, [question.id]: value }))} />) : <>
       {request.reason && <div><strong>{t('codex.requestReason')}</strong><pre>{request.reason}</pre></div>}
       <pre>{request.summary ?? request.detail}</pre>
       {!request.canAllow && <p>{t('codex.allowUnavailable')}</p>}
