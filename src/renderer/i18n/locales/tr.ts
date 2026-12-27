@@ -193,6 +193,7 @@ export const tr: Translation = {
   'native.branchUnavailable': 'Konuşma boşta olana ve bekleyen mesaj kalmayana kadar bekleyin.',
   'native.branchBoundary': 'Yalnızca bir turun başlangıcı veya son yanıtı kullanılabilir.',
   'native.branchBusy': 'Konuşma hazırlanıyor…',
+  'native.sessionDraft': 'Oturumu değiştirmeden önce taslağınızı gönderin veya silin.',
   'native.history.title': 'Konuşmayı sürdür',
   'native.history.search': 'Konuşmalarda ara',
   'native.history.current': 'Geçerli klasör',

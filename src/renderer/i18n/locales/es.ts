@@ -193,6 +193,7 @@ export const es: Translation = {
   'native.branchUnavailable': 'Espera a que la conversación esté inactiva y no queden mensajes pendientes.',
   'native.branchBoundary': 'Solo puedes elegir el inicio de un turno o su respuesta final.',
   'native.branchBusy': 'Preparando la conversación…',
+  'native.sessionDraft': 'Envía o borra el borrador antes de cambiar de sesión.',
   'native.history.title': 'Reanudar conversación',
   'native.history.search': 'Buscar conversaciones',
   'native.history.current': 'Carpeta actual',

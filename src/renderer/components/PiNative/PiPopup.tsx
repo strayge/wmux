@@ -18,7 +18,8 @@ export default function PiPopup({ anchor, above = false, close, children, role =
     position();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(position);
     observer?.observe(el);
-    (el.querySelector<HTMLInputElement>('input') ?? el.querySelector<HTMLElement>('[aria-selected="true"]:not(:disabled),button:not(:disabled)'))?.focus({ preventScroll: true });
+    (el.querySelector<HTMLInputElement>('input') ?? el.querySelector<HTMLElement>('[aria-selected="true"]:not(:disabled)')
+      ?? el.querySelector<HTMLElement>('button:not(:disabled)') ?? el.querySelector<HTMLElement>('[tabindex="-1"]'))?.focus({ preventScroll: true });
     const dismiss = (e: Event) => { if (!el.contains(e.target as Node)) close(); };
     const scroll = (e: Event) => {
       if (e.target === e.currentTarget || e.target instanceof Element && e.target.contains(anchor.owner)) close();

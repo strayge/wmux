@@ -376,7 +376,8 @@ export const piNativeHost = new PiNativeHost({ ...nativeServices, ...modelSettin
   terminalSessions: () => terminalSessions('pi'),
   publish: publishNative(IPC_CHANNELS.PI_NATIVE_EVENTS), notify: publishNative(IPC_CHANNELS.HOOK_EVENT) });
 export const codexNativeHost = new CodexNativeHost({ ...nativeServices, ...modelSettings.codex, ...codexProcessDeps,
-  terminalSessions: () => terminalSessions('codex'), publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS) });
+  terminalSessions: () => terminalSessions('codex'), publish: publishNative(IPC_CHANNELS.CODEX_NATIVE_EVENTS),
+  notify: publishNative(IPC_CHANNELS.HOOK_EVENT) });
 export const nativeHosts = [piNativeHost, codexNativeHost];
 
 export function reapOrphanedNativePi(): void {
@@ -477,6 +478,8 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_PROMPT, (e, id, gen, text, turn, images) => codexNativeHost.prompt(id, nativeOwner(e, id, true), gen, text, turn, images));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_ABORT, (e, id, gen, turn) => codexNativeHost.abort(id, nativeOwner(e, id), gen, turn));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_RESPOND, (e, id, gen, token, answer) => codexNativeHost.respond(id, nativeOwner(e, id, true), gen, token, answer));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_INSPECT_CHILD, (e, id, context, token) => codexNativeHost.inspectChild(id, nativeOwner(e, id, true), context, token));
+  ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_CHILD_ACTION, (e, id, context, token, op, message) => codexNativeHost.childAction(id, nativeOwner(e, id, true), context, token, op, message));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_MODELS, (e, id, gen) => codexNativeHost.models(id, nativeOwner(e, id), gen));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_CONFIGURE, (e, id, gen, model, effort) => codexNativeHost.configure(id, nativeOwner(e, id, true), gen, model, effort));
   ipcMain.handle(IPC_CHANNELS.CODEX_NATIVE_THREADS, (e, id, gen) => codexNativeHost.threads(id, nativeOwner(e, id), gen));

@@ -8,7 +8,7 @@ function fixture() {
     surfaceId: 'test', generation: 'generation', seq: 0, phase: 'live',
     projection: { entries: [], subagents: [], requests: [] },
   };
-  const items = new CodexItems(event => { events.push(event); snapshot = reduceCodexEvent(snapshot, event); });
+  const items = new CodexItems(event => { events.push(event); snapshot = reduceCodexEvent(snapshot, event); }, 400, true);
   const notify = (method: string, params: Record<string, unknown> = {}) => items.notify(method, { threadId: 'main', turnId: 'turn-1', ...params });
   return {
     items, events, notify,
@@ -207,7 +207,7 @@ describe('Codex 0.180.0 item display projection', () => {
     expect(f.entry('codex:turn-diff:turn-1').message.content).toBe('+latest');
   });
 
-  it('projects recognized tool text without arbitrary arguments, metadata, media or secret answers', () => {
+  it('projects recognized tool text without arbitrary arguments, metadata, inaccessible media or secret answers', () => {
     const f = fixture();
     f.start('mcpToolCall', 'mcp', { tool: 'read', server: 'files', status: 'inProgress', arguments: { token: 'SECRET' } });
     f.notify('item/mcpToolCall/progress', { itemId: 'mcp', message: 'Reading…' });
@@ -220,8 +220,8 @@ describe('Codex 0.180.0 item display projection', () => {
     f.finish('dynamicToolCall', 'questions', { tool: 'request_user_input', contentItems: [{ type: 'inputText', text: 'SECRET' }] });
     f.finish('mcpToolCall', 'ask', { tool: 'AskUserQuestion', result: { content: [{ type: 'text', text: 'SECRET' }] } });
     f.notify('item/mcpToolCall/progress', { itemId: 'ask', message: 'SECRET' });
-    expect(f.entry('mcp').message.content).toBe('Read result');
-    expect(f.entry('dynamic').message.content).toBe('Dynamic result');
+    expect(f.entry('mcp').message.content).toEqual([{ type: 'text', text: 'Read result' }, { type: 'image' }]);
+    expect(f.entry('dynamic').message.content).toEqual([{ type: 'text', text: 'Dynamic result' }, { type: 'image' }]);
     expect(f.entry('function').message.content).toBe('Function result');
     expect(f.state.entries.map(entry => entry.id)).not.toContain('questions');
     expect(JSON.stringify(f.events)).not.toContain('SECRET');
@@ -242,6 +242,8 @@ describe('Codex 0.180.0 item display projection', () => {
     ])]);
     expect(f.entry('compact').message.role).toBe('compactionSummary');
     expect(f.entry('search').message.content).toBe('Public query');
+    expect(f.entry('image').message.content).toEqual([{ type: 'image' }]);
+    expect(f.entry('generated').message.content).toContainEqual({ type: 'image' });
     expect(f.entry('image').message.args).toEqual({ path: '/work/picture.png' });
     expect(f.entry('generated').message.args).toEqual({ savedPath: '/work/generated.png' });
     expect(f.entry('review').message.content).toBe('Review changes');
@@ -373,7 +375,8 @@ describe('Codex 0.180.0 item display projection', () => {
     f.finish('agentMessage', 'message-0', { text: 'Replay' });
     f.notify('item/agentMessage/delta', { itemId: 'message-0', delta: 'Replay' });
     expect(f.events).toHaveLength(count);
-    expect(f.events.some(event => event.type === 'history')).toBe(true);
+    expect(f.events.some(event => event.type === 'entry' && event.removed?.includes('message-0'))).toBe(true);
+    expect(f.events.some(event => event.type === 'history')).toBe(false);
     f.items.history([turn('past', Array.from({ length: 450 }, (_, index) => ({ type: 'agentMessage', id: `past-${index}`, text: `${index}` })))]);
     expect(f.state.entries).toHaveLength(400);
     expect(f.state.entries[0].id).toBe('past-50');

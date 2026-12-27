@@ -180,11 +180,13 @@ describe('Native Pi recent conversations', () => {
   const item = { id: 'C:\\Users\\test\\.pi\\agent\\sessions\\--C--other--\\saved.jsonl', sessionId: 'original', title: 'Saved', cwd: 'C:\\other', updatedAt: 123 };
   const idle = { sessionId: 'new', isStreaming: false, isCompacting: false, pendingMessageCount: 0, messageCount: 0 };
   const authorize = async () => {};
-  async function emptyTab() {
+  const originalFile = 'C:\\Users\\test\\.pi\\agent\\sessions\\--C-work--\\original.jsonl';
+  async function emptyTab(occupied = false) {
     const terminalSessions = vi.fn((): string[] => []);
     const f = fixture(undefined, { terminalSessions });
-    f.rpcData.set('get_state', idle);
-    const { generation } = await f.host.start('s', owner, target, authorize);
+    f.rpcData.set('get_state', occupied ? { ...idle, sessionId: 'original-source', sessionFile: originalFile, messageCount: 2 } : idle);
+    if (occupied) f.rpcData.set('get_messages', { messages: [{ role: 'user', content: 'Keep my work' }, { role: 'assistant', content: 'Saved reply' }] });
+    const { generation } = await f.host.start('s', owner, target, authorize, occupied ? { sessionFile: originalFile } : undefined);
     const context = { generation, conversation: generation };
     vi.mocked(listPiHistory).mockResolvedValue([item]);
     vi.mocked(validatePiHistory).mockReset().mockResolvedValue(undefined);
@@ -209,6 +211,44 @@ describe('Native Pi recent conversations', () => {
       expect(await f.load()).toMatchObject([{ openSurfaceId: destination }]);
       await expect(f.resume()).rejects.toThrow(/selection/);
     }
+    await f.host.stopAll();
+  });
+  it('resumes in an occupied idle surface, retaining the old persisted conversation without a second writer', async () => {
+    const f = await emptyTab(true), next = fixture();
+    expect(await f.load()).toMatchObject([{ id: item.id, cwd: item.cwd }]);
+    next.rpcData.set('get_state', { ...idle, sessionId: item.sessionId, sessionFile: item.id, messageCount: 1 });
+    next.rpcData.set('get_messages', { messages: [{ role: 'user', content: 'Resumed conversation' }] });
+    f.spawn.mockReturnValue(next.child);
+    await f.resume();
+    expect(f.child.stdin.writableEnded).toBe(true);
+    expect(f.host.attach('s', owner)).toMatchObject({ phase: 'live', sessionFile: item.id, target: { cwd: item.cwd } });
+    expect(f.sessionExists).toHaveBeenCalledWith(target, originalFile);
+    expect(next.sent.some(request => request.type === 'prompt' || request.type === 'new_session')).toBe(false);
+    const old = fixture(); old.rpcData.set('get_state', { ...idle, sessionId: 'original-source', sessionFile: originalFile, messageCount: 2 });
+    f.spawn.mockReturnValue(old.child);
+    await expect(f.host.start('reopen-original', owner, target, authorize, { sessionFile: originalFile })).resolves.toMatchObject({ sessionFile: originalFile });
+    await f.host.stopAll();
+  });
+  it('keeps an occupied source intact on failed authorization or missing source persistence', async () => {
+    const f = await emptyTab(true); await f.load();
+    await expect(f.host.resumeRecent('s', owner, f.context, item.id, async () => { throw Error('Locked'); })).rejects.toThrow('Locked');
+    expect(f.child.stdin.writableEnded).toBe(false);
+    f.sessionExists.mockResolvedValue(false);
+    await expect(f.resume()).rejects.toThrow(/persisted/);
+    expect(f.host.attach('s', owner)).toMatchObject({ phase: 'live', sessionFile: originalFile, generation: f.context.generation });
+    expect(f.sent.some(request => request.type === 'abort')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('rejects late history changes and new dialogs before stopping an occupied source', async () => {
+    const f = await emptyTab(true), gate = deferred(); await f.load();
+    const pending = f.host.resumeRecent('s', owner, f.context, item.id, () => gate.promise);
+    f.record({ type: 'message_end', message: { role: 'assistant', content: 'Late message' } });
+    gate.resolve(); await expect(pending).rejects.toThrow(/Stale/);
+    await f.load();
+    f.record({ type: 'extension_ui_request', method: 'input', id: 'human', title: 'Keep answer here' });
+    await expect(f.resume()).rejects.toThrow(/idle/);
+    expect(f.child.stdin.writableEnded).toBe(false);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
     await f.host.stopAll();
   });
   it.skipIf(process.platform === 'win32')('excludes a macOS terminal writer by real path both during listing and after selection', async () => {
@@ -494,6 +534,43 @@ describe('native Pi JSONL and projection', () => {
     expect(state.busy).toBe(true);
     feed({ type: 'agent_settled' }); expect(state.busy).toBe(false);
     expect(reducePiEvent(state, { type: 'future_event' }, 'new')).toBe(state);
+  });
+});
+
+describe('Native Pi parent image history', () => {
+  it('flushes large display events separately instead of accumulating an image-heavy batch', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    await vi.advanceTimersByTimeAsync(16);
+    f.publish.mockClear();
+    const byteLength = Buffer.byteLength;
+    const size = vi.spyOn(Buffer, 'byteLength').mockImplementation((value, encoding) =>
+      typeof value === 'string' && value.startsWith('{"type":"message_end"') ? 20 * 1024 * 1024 : byteLength(value, encoding));
+    try {
+      for (let i = 0; i < 4; i++) f.record({ type: 'message_end', message: { role: 'user', content: String(i) } });
+      await vi.advanceTimersByTimeAsync(16);
+      expect(f.publish.mock.calls).toHaveLength(4);
+      expect(f.publish.mock.calls.every(([, batch]) => batch.events.length === 1)).toBe(true);
+    } finally { size.mockRestore(); await f.host.stopAll(); }
+  });
+
+  it('validates restored and live inline images before snapshots or event publication', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const image = { type: 'image', mimeType: 'image/png', data };
+    const unavailable = { type: 'image', mimeType: 'image/png', data: 'PRIVATE', url: 'https://PRIVATE', path: '/PRIVATE' };
+    f.rpcData.set('get_messages', { messages: [{ role: 'user', content: [image, unavailable] }] });
+    await f.host.start('s', owner, target, async () => {});
+    expect(f.host.attach('s', owner).projection.entries[0].message.content).toEqual([image, { type: 'image' }]);
+    f.record({ type: 'tool_execution_update', toolCallId: 'tool', partialResult: { content: [image, unavailable] } });
+    f.record({ type: 'tool_execution_end', toolCallId: 'tool', result: { content: [image, unavailable] } });
+    expect(f.host.attach('s', owner).projection.entries.at(-1)?.message.content).toEqual([image, { type: 'image' }]);
+    await vi.advanceTimersByTimeAsync(16);
+    expect(JSON.stringify(f.publish.mock.calls)).not.toContain('PRIVATE');
+    expect(JSON.stringify(f.publish.mock.calls)).toContain(data);
+    await f.host.stopAll();
   });
 });
 

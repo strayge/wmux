@@ -196,6 +196,7 @@ export const zhTW: Translation = {
   'native.branchUnavailable': '請等待對話閒置，且沒有待傳送訊息。',
   'native.branchBoundary': '只能使用回合的起點或最終回覆。',
   'native.branchBusy': '正在準備對話…',
+  'native.sessionDraft': '切換工作階段前，請先傳送或清除草稿。',
   'native.history.title': '恢復對話',
   'native.history.search': '搜尋對話',
   'native.history.current': '目前資料夾',

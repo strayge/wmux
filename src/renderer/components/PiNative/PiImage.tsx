@@ -39,7 +39,9 @@ export default function PiImage({ src, visible, imageId, load }: ImageProps) {
   const opener = useRef<HTMLButtonElement>(null);
   const [near, setNear] = useState(false);
   const [loaded, setLoaded] = useState<string>();
+  const [invalid, setInvalid] = useState(false);
   const [retry, setRetry] = useState(0);
+  useEffect(() => { setInvalid(false); }, [src, imageId, loaded]);
   useLayoutEffect(() => { if (!visible) setEnlarged(false); }, [visible]);
   useLayoutEffect(() => {
     if (!load || !visible) return;
@@ -62,14 +64,15 @@ export default function PiImage({ src, visible, imageId, load }: ImageProps) {
     }, () => { if (!controller.signal.aborted) setLoaded(''); });
     return () => controller.abort();
   }, [imageId, load, wanted, retry]);
-  const url = src ?? loaded;
-  const failed = loaded === '';
+  const url = invalid ? undefined : src ?? loaded;
+  const failed = loaded === '' || invalid && !!load;
+  const unavailable = invalid && !load;
   return <>
     <button ref={opener} type="button" className="pi-native__image-preview" aria-haspopup="dialog" data-deferred={!!load || undefined}
-      aria-label={t(failed ? 'pi.retry' : 'pi.image.viewFullSize')} disabled={!url && !failed}
+      aria-label={t(unavailable ? 'pi.unsupportedImage' : failed ? 'pi.retry' : 'pi.image.viewFullSize')} disabled={!url && !failed}
       onClick={() => { if (url) setEnlarged(true); else { setLoaded(undefined); setRetry(n => n + 1); } }}>
-      {url ? <img src={url} loading="lazy" alt={t('pi.image.output')} onLoad={load ? () => { if (opener.current) opener.current.style.height = ''; } : undefined} />
-        : t(failed ? 'pi.retry' : 'pi.loading')}
+      {url ? <img src={url} loading="lazy" alt={t('pi.image.output')} onError={() => { setInvalid(true); setEnlarged(false); }} onLoad={load ? () => { if (opener.current) opener.current.style.height = ''; } : undefined} />
+        : t(unavailable ? 'pi.unsupportedImage' : failed ? 'pi.retry' : 'pi.loading')}
     </button>
     {url && enlarged && visible && <ImageDialog src={url} label={t('pi.image.fullSize')} close={() => {
       setEnlarged(false);

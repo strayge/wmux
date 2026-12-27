@@ -1,6 +1,7 @@
 /** Only the visible selection requests a snapshot; child text is never parsed as parent events. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PiChildTranscript, PiNativeBridge } from '../../../shared/pi-native-state';
+import type { NativeAgent, NativeContext } from '../../../shared/native-agent';
 import type { PiChildAction, PiSubagent } from '../../../shared/pi-native-subagents';
 import { positionLog, rememberLog, type PiPresentation } from '../../utils/pi-native-presentation';
 import { Entry, rawPiText, useToolExecutions } from '../NativeAgent/NativeEntry';
@@ -12,9 +13,9 @@ const statusIcon = { active: '●', accepted: '○', completed: '✓', failed: '
 export function subagentStatus(agent: PiSubagent, t: Translator = makeT('en')): string {
   return t(`pi.subagents.status.${agent.status}`);
 }
-type ChildView = { surface: string; generation?: string; bridge?: PiNativeBridge; visible: boolean };
+type ChildView = { surface: string; generation?: string; context?: NativeContext; provider?: NativeAgent; bridge?: Pick<PiNativeBridge, 'inspectChild'>; visible: boolean };
 export function ChildActions({ agent, bridge, surface, generation, conversation }: {
-  agent: PiSubagent; bridge: PiNativeBridge; surface: string; generation: string; conversation: string;
+  agent: PiSubagent; bridge: Pick<PiNativeBridge, 'childAction'>; surface: string; generation: string; conversation: string;
 }) {
   const t = useT();
   const [message, setMessage] = useState('');
@@ -44,7 +45,7 @@ export function ChildActions({ agent, bridge, surface, generation, conversation 
   </div>;
 }
 
-function useChildTranscript({ bridge, generation, surface, visible }: ChildView, conversation: string, token?: string, status?: PiSubagent['status']) {
+function useChildTranscript({ bridge, generation, context, surface, visible }: ChildView, conversation: string, token?: string, status?: PiSubagent['status']) {
   const [snapshot, setSnapshot] = useState<PiChildTranscript>();
   const [failed, setFailed] = useState(false);
   // Images and refreshes share one private input. Skip queued reads when their row leaves the viewport.
@@ -52,12 +53,12 @@ function useChildTranscript({ bridge, generation, surface, visible }: ChildView,
   const inspect = useCallback((signal: AbortSignal, imageId?: string) => {
     const next = tail.current.then(() => {
       if (signal.aborted || !bridge || !generation || !token) throw new Error('Child unavailable');
-      const context = { generation, conversation };
-      return imageId ? bridge.inspectChild(surface, context, token, imageId) : bridge.inspectChild(surface, context, token);
+      const current = context ?? { generation, conversation };
+      return imageId ? bridge.inspectChild(surface, current, token, imageId) : bridge.inspectChild(surface, current, token);
     });
     tail.current = next.then(() => {}, () => {});
     return next;
-  }, [bridge, surface, generation, conversation, token]);
+  }, [bridge, surface, generation, conversation, context?.generation, context?.conversation, context?.turnId, token]);
   const loadImage = useCallback(async (id: string, signal: AbortSignal) => {
     const url = await inspect(signal, id);
     if (typeof url !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(url)) throw new Error('Child image unavailable');
@@ -168,7 +169,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
       {token && <section className="pi-native__transcript">
         <h4>{t('pi.subagents.transcript')}</h4>
         {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !snapshot && <p>{t('pi.subagents.loading')}</p>}
-        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider="pi" readOnly loadImage={loadImage} />)}
+        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider={props.provider ?? 'pi'} readOnly loadImage={props.provider === 'codex' ? undefined : loadImage} />)}
         {typeof snapshot === 'string' && <>
           {snapshot.length > view.limit && <button onClick={() => {
             previousHeight.current = body.current?.scrollHeight ?? 0;

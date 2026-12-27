@@ -9,6 +9,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useStore } from './store';
 import type { NotificationSlice } from './store/notification-slice';
 import { fireNotification } from './utils/notifications';
+import { classifyNativeNotification } from '../shared/native-agent';
 import { getStoredWorkspaceLabel, useWorkspaceLabels } from './components/SplitPane/use-osc-title';
 import { PaneId, SurfaceId, SurfaceRef, WorkspaceId, WorkspaceInfo, SplitNode, type SessionSaveRequest } from '../shared/types';
 import { cwdReportPatch } from '../shared/paths';
@@ -1146,15 +1147,16 @@ export default function App() {
   useEffect(() => {
     if (!window.wmux?.hook?.onEvent) return;
     const unsub = window.wmux.hook.onEvent((event: any) => {
-      if (event?.event === 'PiInput' || event?.event === 'PiFinished') {
+      const nativeNotice = classifyNativeNotification(event?.event);
+      if (nativeNotice) {
         const ws = workspaceForSurface(event.surfaceId);
         if (!ws) return;
-        const input = event.event === 'PiInput';
+        const { input, provider } = nativeNotice;
         const prefs = useStore.getState().notificationPrefs;
         if (!(input ? prefs.agentInputNotify : prefs.agentStopNotify)) return;
         const text = input ? t('app.agentNeedsInput', 'An agent needs your input')
           : t('app.agentFinishedIn', 'Agent finished in {workspace}').replace('{workspace}', () => getStoredWorkspaceLabel(ws));
-        fireNotification(event.surfaceId, ws.id, text, addNotification, 'Pi');
+        fireNotification(event.surfaceId, ws.id, text, addNotification, provider);
         return;
       }
       // Agent lifecycle (issue #53): Notification = agent needs input/permission,

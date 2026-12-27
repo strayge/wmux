@@ -8,6 +8,11 @@ export function quietQuestionArrival(pane: HTMLElement | null, draft: string, at
   return !!(draft.trim() || attachments) && pane?.querySelector(editor) === document.activeElement;
 }
 
+/** Replacing a request can put the next decision directly under a double click. */
+export function NativeDialogActions({ children }: { children: ReactNode }) {
+  return <div className="pi-native__dialog-actions" onClickCapture={e => { if (e.detail > 1) e.stopPropagation(); }}>{children}</div>;
+}
+
 export interface QuestionView { active?: string; collapsed: boolean; height?: number }
 interface Tab { id: string; label: string; prompt: string; answered: boolean }
 
@@ -75,7 +80,10 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(parent); observer?.observe(el); observer?.observe(dock);
-    if (slot) observer?.observe(slot);
+    if (slot) {
+      observer?.observe(slot);
+      if (el.parentElement) observer?.observe(el.parentElement);
+    }
     const log = parent.querySelector('.pi-native__log'); if (log) observer?.observe(log);
     return () => observer?.disconnect();
   }, [shown, view.collapsed]);

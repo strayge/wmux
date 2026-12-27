@@ -193,6 +193,7 @@ export const cs: Translation = {
   'native.branchUnavailable': 'Počkejte, až bude konverzace nečinná a nebudou žádné čekající zprávy.',
   'native.branchBoundary': 'Lze vybrat jen začátek tahu nebo jeho závěrečnou odpověď.',
   'native.branchBusy': 'Příprava konverzace…',
+  'native.sessionDraft': 'Před změnou relace odešlete nebo vymažte rozepsanou zprávu.',
   'native.history.title': 'Obnovit konverzaci',
   'native.history.search': 'Vyhledat konverzace',
   'native.history.current': 'Aktuální složka',

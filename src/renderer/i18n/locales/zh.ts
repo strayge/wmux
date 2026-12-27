@@ -193,6 +193,7 @@ export const zh: Translation = {
   'native.branchUnavailable': '请等待对话空闲，且没有待发送消息。',
   'native.branchBoundary': '只能使用轮次的起点或最终回复。',
   'native.branchBusy': '正在准备对话…',
+  'native.sessionDraft': '切换会话前，请先发送或清除草稿。',
   'native.history.title': '恢复对话',
   'native.history.search': '搜索对话',
   'native.history.current': '当前文件夹',

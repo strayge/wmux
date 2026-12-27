@@ -193,6 +193,7 @@ export const hi: Translation = {
   'native.branchUnavailable': 'बातचीत निष्क्रिय होने और कोई संदेश लंबित न रहने तक प्रतीक्षा करें।',
   'native.branchBoundary': 'केवल टर्न की शुरुआत या अंतिम जवाब का उपयोग किया जा सकता है।',
   'native.branchBusy': 'बातचीत तैयार हो रही है…',
+  'native.sessionDraft': 'सत्र बदलने से पहले अपना ड्राफ़्ट भेजें या मिटाएँ।',
   'native.history.title': 'बातचीत फिर से शुरू करें',
   'native.history.search': 'बातचीत खोजें',
   'native.history.current': 'वर्तमान फ़ोल्डर',

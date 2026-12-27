@@ -181,7 +181,8 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const inlineText = blocks.some(({ block }) => typeof block === 'string');
   const tool = entry.message.role === 'toolResult';
   const outcome = toolState(entry);
-  const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number' ? entry.message.imageCount : 0;
+  const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number'
+    ? Math.max(0, entry.message.imageCount - content.filter(block => block?.type === 'image').length) : 0;
   const hasBody = tool || imageCount || text.trim() || assistantFailure || blocks.some(({ block }) => typeof block !== 'string');
   if (entry.message.role === 'system' || entry.message.display === false || !hasBody) return null;
   const openMenu = (owner: HTMLElement, x: number, y: number) => {
@@ -203,7 +204,7 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     </pre>}
     {formatted ? formatted.body : <>
       {!read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
-      {imageCount > 0 && <span className="pi-native__args">🖼 × {imageCount}</span>}
+      {imageCount > 0 && <span className="pi-native__args">{t('pi.unsupportedImage')} × {imageCount}</span>}
       {answers ? <AnswerRail answers={answers} />
         : text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
       {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}

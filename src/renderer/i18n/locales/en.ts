@@ -198,6 +198,7 @@ export const en = {
   'native.branchUnavailable': 'Wait for an idle conversation with no pending messages.',
   'native.branchBoundary': 'Only the start or final reply of a turn can be used.',
   'native.branchBusy': 'Preparing conversation…',
+  'native.sessionDraft': 'Send or clear your draft before changing sessions.',
   'native.history.title': 'Resume conversation',
   'native.history.search': 'Search conversations',
   'native.history.current': 'Current folder',

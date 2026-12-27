@@ -197,6 +197,7 @@ export const ko: Translation = {
   'native.branchUnavailable': '대기 중인 메시지가 없고 대화가 대기 상태가 될 때까지 기다리세요.',
   'native.branchBoundary': '턴의 시작 지점이나 마지막 답변만 사용할 수 있습니다.',
   'native.branchBusy': '대화 준비 중…',
+  'native.sessionDraft': '세션을 전환하기 전에 초안을 보내거나 지우세요.',
   'native.history.title': '대화 재개',
   'native.history.search': '대화 검색',
   'native.history.current': '현재 폴더',

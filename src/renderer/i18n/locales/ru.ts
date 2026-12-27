@@ -193,6 +193,7 @@ export const ru: Translation = {
   'native.branchUnavailable': 'Дождитесь, пока переписка будет в простое и не останется ожидающих сообщений.',
   'native.branchBoundary': 'Можно выбрать только начало хода или его итоговый ответ.',
   'native.branchBusy': 'Подготовка переписки…',
+  'native.sessionDraft': 'Перед сменой сеанса отправьте или удалите черновик.',
   'native.history.title': 'Возобновить разговор',
   'native.history.search': 'Поиск разговоров',
   'native.history.current': 'Текущая папка',

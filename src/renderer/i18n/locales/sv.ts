@@ -193,6 +193,7 @@ export const sv: Translation = {
   'native.branchUnavailable': 'Vänta tills konversationen är inaktiv och inga meddelanden väntar.',
   'native.branchBoundary': 'Endast början eller det sista svaret i en tur kan användas.',
   'native.branchBusy': 'Förbereder konversation…',
+  'native.sessionDraft': 'Skicka eller rensa utkastet innan du byter session.',
   'native.history.title': 'Återuppta konversation',
   'native.history.search': 'Sök konversationer',
   'native.history.current': 'Aktuell mapp',

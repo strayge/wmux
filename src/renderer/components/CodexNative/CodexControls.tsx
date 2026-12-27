@@ -1,13 +1,14 @@
 /** Codex-only, transient controls. Main remains authoritative for requests and CLI configuration. */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { blocksCodexTurn } from '../../../shared/codex-native-state';
-import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot, CodexThread } from '../../../shared/codex-native-state';
+import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot } from '../../../shared/codex-native-state';
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
-import NativeQuestions, { QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
-import NativeFooter, { NativeStop, numeric } from '../NativeAgent/NativeFooter';
+import NativeQuestions, { NativeDialogActions, QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
+import NativeFooter, { NativeEffortOptions, NativeStop, effortText, numeric } from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
@@ -30,9 +31,11 @@ function Question({ question, active, single, value, select, disabled, canDrop }
   const name = useId();
   const custom = !question.options.length || value?.option === -1;
   const other = useRef<HTMLDivElement>(null);
+  const focusOther = useRef(false);
   useLayoutEffect(() => {
-    if (custom && question.options.length) other.current?.querySelector<HTMLElement>('[data-custom-text]')?.focus();
-  }, [custom, question.options.length]);
+    if (custom && focusOther.current) other.current?.querySelector<HTMLElement>('[data-custom-text]')?.focus();
+    focusOther.current = false;
+  }, [custom]);
   return <section className="pi-questions__question" aria-label={question.header} hidden={!active}>
     {single && <strong>{question.header}</strong>}
     <div className="pi-questions__prompt" role="heading" aria-level={3}>{question.question}</div>
@@ -42,7 +45,7 @@ function Question({ question, active, single, value, select, disabled, canDrop }
     </fieldset>
     {(question.other || !question.options.length) && <div ref={other} className={`pi-questions__option pi-questions__custom${custom ? ' is-selected' : ''}`} data-option-index={question.options.length}>
       {!!question.options.length && <div className="pi-questions__bar"><label>
-        <input type="radio" name={name} disabled={disabled} checked={custom} onChange={() => select({ option: -1 })} />{t('codex.otherAnswer')}
+        <input type="radio" name={name} disabled={disabled} checked={custom} onChange={() => { focusOther.current = true; select({ option: -1 }); }} />{t('codex.otherAnswer')}
       </label></div>}
       {custom && <NativeAnswerField t={t} data-custom-text disabled={disabled} type={question.secret ? 'password' : 'text'} aria-label={question.secret ? t('codex.secretAnswer') : t('codex.answer')}
         value={value?.text ?? ''} autoComplete="off" spellCheck={!question.secret} canDrop={canDrop} onValue={text => select({ option: -1, text })}
@@ -51,7 +54,7 @@ function Question({ question, active, single, value, select, disabled, canDrop }
   </section>;
 }
 
-function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }: RequestProps & { request: CodexRequest; current: () => boolean }) {
+function RequestCard({ snapshot, bridge, request, current, quiet, positionLog, suspended }: RequestProps & { request: CodexRequest; current: () => boolean; suspended: boolean }) {
   const t = useBuiltinT();
   const [values, setValues] = useState<Record<string, Choice>>({});
   const [view, setView] = useState<QuestionView>(() => ({ active: request.kind === 'questions' ? request.questions[0]?.id : undefined, collapsed: !!quiet }));
@@ -60,6 +63,8 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }:
   const mounted = useRef(true);
   const sending = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  // Preserve only this mounted request's local state, never a hidden password field or drop target.
+  if (suspended) return null;
   const disabled = snapshot.phase !== 'live' || state === 'pending' || state === 'sent';
   const answers = request.kind === 'questions' ? request.questions.map(question => {
     const value = values[question.id];
@@ -81,8 +86,7 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }:
   };
   const child = request.threadId !== snapshot.projection.threadId;
   const asking = request.kind === 'questions';
-  return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} data-question-slot={asking || undefined}
-    aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
+  return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
     {!asking && <strong>{request.kind === 'mcp' ? 'MCP · ' : ''}{t(requestTitles[request.kind])}</strong>}
     {child && <span className="codex-native__source">{t('codex.requestChild')} · {request.threadId}</span>}
     <details className="codex-native__identity">
@@ -103,10 +107,10 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }:
       {request.reason && <div><strong>{t('codex.requestReason')}</strong><pre>{request.reason}</pre></div>}
       <pre>{request.summary ?? request.detail}</pre>
       {!request.canAllow && <p>{t('codex.allowUnavailable')}</p>}
-      <div className="pi-native__dialog-actions codex-native__request-actions">
+      <NativeDialogActions>
         <button type="button" disabled={disabled} onClick={() => void respond({ decision: 'decline' })}>{t('codex.decline')}</button>
         <button type="button" disabled={disabled || !request.canAllow} onClick={() => void respond({ decision: 'allow' })}>{t(request.kind === 'permissions' ? 'codex.allowTurn' : 'codex.allow')}</button>
-      </div>
+      </NativeDialogActions>
     </>}
     {state === 'pending' && <p role="status">{t('codex.responsePending')}</p>}
     {state === 'sent' && <p role="status">{t('codex.responseSent')}</p>}
@@ -117,29 +121,33 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }:
 export function CodexRequests(props: RequestProps) {
   const t = useBuiltinT();
   const latest = useRef(props); latest.current = props;
-  // Hiding/unmounting discards answers, including secrets; never write them to a store or session.
-  if (!props.visible || !props.snapshot.projection.requests.length) return null;
-  // Main publishes outstanding requests in arrival order and removes answered or withdrawn
-  // requests. Mount only the head so queued questions have no draft, focus or drop target.
+  // Main owns arrival order and removal. A blocking request can interrupt the oldest
+  // optional question; keep its keyed draft until main withdraws it or the pane hides.
   const { requests } = props.snapshot.projection;
-  const question = requests.find(request => request.kind === 'questions');
-  const approvals = requests.filter(request => request.kind !== 'questions');
+  const head = requests[0];
+  const active = requests.find(blocksCodexTurn) ?? head;
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Never inherit a previous approval's scroll offset and skip the next request's identity.
+    if (slot.current) slot.current.scrollTop = 0;
+  }, [active?.token]);
+  if (!props.visible || !active) return null;
   const card = (request: CodexRequest) => {
     const key = requestKey(props.snapshot, request);
-    return <RequestCard {...props} request={request} key={key} current={() => {
+    return <RequestCard {...props} request={request} key={key} suspended={request !== active} current={() => {
       const now = latest.current;
       return now.visible && now.bridge === props.bridge && now.snapshot.phase === 'live'
         && now.snapshot.projection.requests.some(candidate => requestKey(now.snapshot, candidate) === key);
     }} />;
   };
-  return <div className="codex-native__requests" aria-label={t('codex.requests').replace('{count}', String(requests.length))}>
-    {question && card(question)}
-    {!!approvals.length && <div className="codex-native__approvals">{approvals.map(card)}</div>}
+  return <div className="codex-native__requests" ref={slot} data-question-slot={active.kind === 'questions' || undefined} aria-label={t('codex.requests').replace('{count}', String(requests.length))}>
+    {head !== active && card(head)}
+    {card(active)}
   </div>;
 }
 
-type Picker = { kind: 'model' | 'effort' | 'threads'; x: number; y: number; owner: HTMLElement; model?: string; effort?: string };
-type SessionControlsProps = CodexControlProps & { stopSlot: HTMLElement | null };
+type Picker = { kind: 'model' | 'effort'; x: number; y: number; owner: HTMLElement; model?: string; effort?: string };
+type SessionControlsProps = CodexControlProps & { stopSlot: HTMLElement | null; noticeSlot?: HTMLElement | null; sessionMenu?: (pending: boolean) => import('react').ReactNode };
 function Controls(props: SessionControlsProps) {
   const { snapshot, bridge, visible } = props;
   const p = snapshot.projection;
@@ -149,8 +157,6 @@ function Controls(props: SessionControlsProps) {
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [picker, setPicker] = useState<Picker>();
   const [models, setModels] = useState<CodexModel[]>([]);
-  const [threads, setThreads] = useState<CodexThread[]>([]);
-  const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(false);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState('');
@@ -175,16 +181,11 @@ function Controls(props: SessionControlsProps) {
     if (!mutable() || locked.current) return;
     const rect = owner.getBoundingClientRect();
     const next = { kind, owner, x: rect.right - (kind === 'model' ? 360 : 240), y: rect.top - 4, model: p.model, effort: p.effort };
-    setPicker(next); setFilter(''); setModels([]); setThreads([]); setFailure(''); setLoading(true);
+    setPicker(next); setModels([]); setFailure(''); setLoading(true);
     const request = ++loadId.current;
     try {
-      if (kind === 'threads') {
-        const available = await bridge.threads(snapshot.surfaceId, snapshot.generation);
-        if (current() && request === loadId.current && mutable()) setThreads(available);
-      } else {
-        const available = await bridge.models(snapshot.surfaceId, snapshot.generation);
-        if (current() && request === loadId.current && mutable()) setModels(available);
-      }
+      const available = await bridge.models(snapshot.surfaceId, snapshot.generation);
+      if (current() && request === loadId.current && mutable()) setModels(available);
     } catch (error) { if (current() && request === loadId.current) setFailure(errorText(error)); }
     finally { if (current() && request === loadId.current) setLoading(false); }
   };
@@ -194,12 +195,14 @@ function Controls(props: SessionControlsProps) {
     void mutate(action);
     if (owner.isConnected && visible) owner.focus({ preventScroll: true });
   };
-  const status = snapshot.phase !== 'live' ? t(`codex.phase.${snapshot.phase}`) : p.requests.some(blocksCodexTurn) ? t('codex.waiting') : undefined;
-  const threadOptions = threads.filter(thread => `${thread.title} ${thread.id}`.toLowerCase().includes(filter.trim().toLowerCase()));
+  const status = snapshot.phase !== 'live' ? t(`codex.phase.${snapshot.phase}`) : undefined;
   const currentModel = models.find(model => model.id === p.model);
   const usage = p.usage;
-  const percent = usage && numeric(usage.tokens) && numeric(usage.contextWindow) && usage.contextWindow > 0 ? usage.tokens / usage.contextWindow * 100 : undefined;
-  const contextLabel = percent !== undefined && usage ? t('codex.contextUsage').replace('{used}', usage.tokens.toLocaleString()).replace('{total}', usage.contextWindow!.toLocaleString()).replace('{percent}', percent.toFixed(1)) : usage && numeric(usage.tokens) ? t('codex.tokens').replace('{count}', usage.tokens.toLocaleString()) : '';
+  const feedback = <>
+    {p.notice && <div className="pi-native__notice" role="status">{p.notice}</div>}
+    {snapshot.error && <div className="pi-native__notice" role="alert">{snapshot.error}</div>}
+    {failure && <div className="pi-native__notice" role="alert">{t('codex.actionFailed').replace('{error}', failure)}</div>}
+  </>;
   const statuses = <>
     {status && <span>{status}</span>}
     {pending && <span>{t('codex.actionPending')}</span>}
@@ -211,38 +214,24 @@ function Controls(props: SessionControlsProps) {
   </>;
   return <div className="codex-native__controls" hidden={!visible} inert={!visible}>
     <NativeFooter target={snapshot.target} live={snapshot.phase === 'live'} statuses={statuses}
-      tokens={usage?.tokens} percent={percent} contextLabel={contextLabel || undefined}>
+      tokens={usage?.tokens} contextWindow={usage?.contextWindow}>
       <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')}</button>
-      <button type="button" className="pi-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')}</button>
-      <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending || props.blockSwitch} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
+      <button type="button" className="pi-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ? effortText(p.effort, t) : t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ? effortText(p.effort, t) : t('codex.effort')}</button>
+      {props.sessionMenu?.(pending || loading || !!props.blockSwitch)}
     </NativeFooter>
     {visible && snapshot.phase === 'live' && p.turnId && <NativeStop slot={props.stopSlot} label={t('codex.stop')} disabled={pending} onClick={() => {
       props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true);
     }} />}
     {!!p.plan?.length && <details className="codex-native__plan"><summary>{t('codex.plan').replace('{count}', String(p.plan.length))}</summary><ol>{p.plan.map((step, index) => <li key={index}><span>{step.step}</span><small>{step.status === 'inProgress' ? t('codex.plan.in_progress') : step.status === 'completed' ? t('codex.plan.completed') : t('codex.plan.pending')}</small></li>)}</ol></details>}
-    {p.notice && <div className="codex-native__feedback" role="status">{p.notice}</div>}
-    {snapshot.error && <div className="codex-native__feedback" role="alert">{snapshot.error}</div>}
-    {failure && <div className="codex-native__feedback" role="alert">{t('codex.actionFailed').replace('{error}', failure)}</div>}
-    {picker && visible && canChange && <PiPopup anchor={picker} above close={close} role={picker.kind === 'effort' ? 'listbox' : 'dialog'} label={t(picker.kind === 'model' ? 'codex.selectModel' : picker.kind === 'effort' ? 'codex.selectEffort' : 'codex.sessionActions')}>
+    {props.noticeSlot ? createPortal(feedback, props.noticeSlot) : feedback}
+    {picker && visible && canChange && <PiPopup anchor={picker} above close={close} role={picker.kind === 'effort' ? 'listbox' : 'dialog'} label={t(picker.kind === 'model' ? 'codex.selectModel' : 'codex.selectEffort')}>
       {picker.kind === 'model' ? <NativeModelPicker agent="codex" bridge={bridge} t={t} models={models} loading={loading || pending}
         current={model => model.id === p.model} select={(model, remembered) => {
           if (model.id === p.model) { close(); return; }
           const effort = [remembered, p.effort].find((level): level is string => !!level && model.efforts.includes(level));
           select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, model.id, effort ?? model.defaultEffort));
-        }} /> : picker.kind === 'threads' ? <>
-        <button type="button" disabled={pending} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'new'))}>{t('codex.newThread')}</button>
-        <button type="button" disabled={pending || !snapshot.sessionId || snapshot.sessionId !== p.threadId} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'fork', p.threadId))}>{t('codex.forkThread')}</button>
-        <strong className="codex-native__picker-heading">{t('codex.recentThreads')}</strong>
-        <input type="search" aria-label={t('codex.filterThreads')} placeholder={t('codex.filterThreads')} value={filter} onChange={event => setFilter(event.target.value)} />
-        <div className="pi-native__model-options" role="listbox" aria-label={t('codex.recentThreads')}>
-          {threadOptions.map(thread => <button type="button" role="option" key={thread.id} aria-selected={p.threadId === thread.id} disabled={pending || loading || p.threadId === thread.id} title={`${thread.id}\n${new Date(thread.updatedAt).toLocaleString()}`} onClick={() => select(() => bridge.switchThread(snapshot.surfaceId, snapshot.generation, 'resume', thread.id))}>{thread.title || thread.id}{p.threadId === thread.id ? ` · ${t('codex.currentThread')}` : ''}</button>)}
-        </div>
-        {!loading && !threadOptions.length && <span>{t(threads.length ? 'codex.noMatchingThreads' : 'codex.noThreads')}</span>}
-      </> : <div className="pi-native__model-options" aria-label={t('codex.selectEffort')}>
-        {currentModel?.efforts.slice().reverse().map(effort => <button type="button" role="option" key={effort} aria-selected={p.effort === effort} disabled={pending || loading} onClick={() => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))}>{effort}</button>)}
-        {!loading && !currentModel?.efforts.length && <span>{t('codex.noEfforts')}</span>}
-      </div>}
-      {loading && picker.kind !== 'model' && <span role="status">{t('codex.loading')}</span>}
+        }} /> : <NativeEffortOptions t={t} levels={currentModel?.efforts} active={p.effort} loading={loading} pending={pending}
+        select={effort => select(() => bridge.configure(snapshot.surfaceId, snapshot.generation, p.model!, effort))} />}
     </PiPopup>}
   </div>;
 }

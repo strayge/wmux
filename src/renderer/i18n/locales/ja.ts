@@ -193,6 +193,7 @@ export const ja: Translation = {
   'native.branchUnavailable': '保留中のメッセージがなく、会話が待機中になるまでお待ちください。',
   'native.branchBoundary': 'ターンの開始位置か最後の返信のみ使用できます。',
   'native.branchBusy': '会話を準備中…',
+  'native.sessionDraft': 'セッションを切り替える前に、下書きを送信または消去してください。',
   'native.history.title': '会話を再開',
   'native.history.search': '会話を検索',
   'native.history.current': '現在のフォルダー',

@@ -1,4 +1,4 @@
-import type { NativeActions, NativeBatch, NativeEntry, NativePhase, NativeSnapshot, NativeStart, NativeSubscription, NativeTarget } from './native-agent';
+import type { NativeActions, NativeBatch, NativeEntry, NativeContext, NativePhase, NativeSnapshot, NativeStart, NativeSubscription, NativeTarget } from './native-agent';
 import type { NativeSubagent } from './native-subagents';
 
 export interface CodexModel { id: string; name: string; efforts: string[]; defaultEffort?: string }
@@ -12,8 +12,16 @@ export function blocksCodexTurn(request: CodexRequest): boolean {
   return request.kind !== 'questions' || request.isBlocking;
 }
 export type CodexAnswer = { decision: 'allow' | 'decline' } | { answers: { id: string; value: string }[] };
+export type CodexChildAction = 'steer' | 'stop';
+export interface CodexSubagent extends NativeSubagent {
+  /** Live observations mint display and one-shot action references independently. */
+  token?: string;
+  inspect?: boolean;
+  actionToken?: string;
+  actions?: CodexChildAction[];
+}
 export interface CodexProjection {
-  entries: NativeEntry[]; subagents: NativeSubagent[]; requests: CodexRequest[];
+  entries: NativeEntry[]; subagents: CodexSubagent[]; requests: CodexRequest[];
   steerFailure?: string; steerSettled?: string; turnId?: string; threadId?: string; model?: string; effort?: string;
   sandbox?: string; approvalPolicy?: string; reviewer?: string;
   usage?: { tokens: number; contextWindow?: number };
@@ -28,7 +36,7 @@ export type CodexEvent =
   | { type: 'session_metadata'; sessionId: string | null }
   | { type: 'state'; patch: Partial<Omit<CodexProjection, 'entries'>> }
   | { type: 'history'; entries: NativeEntry[] }
-  | { type: 'entry'; entry: NativeEntry };
+  | { type: 'entry'; entry: NativeEntry; removed?: string[] };
 export type CodexBatch = NativeBatch<CodexEvent>;
 export interface CodexStartOptions { sessionId?: string; restart?: boolean }
 export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatch>, NativeActions {
@@ -36,6 +44,8 @@ export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatc
   prompt(id: string, generation: string, text: string, expectedTurnId?: string, images?: Uint8Array[]): Promise<void>;
   abort(id: string, generation: string, turnId: string): Promise<void>;
   respond(id: string, generation: string, token: string, answer: CodexAnswer): Promise<void>;
+  inspectChild(id: string, context: NativeContext, token: string): Promise<NativeEntry[]>;
+  childAction(id: string, context: NativeContext, token: string, op: CodexChildAction, message?: string): Promise<boolean>;
   models(id: string, generation: string): Promise<CodexModel[]>;
   configure(id: string, generation: string, model: string, effort?: string): Promise<void>;
   threads(id: string, generation: string): Promise<CodexThread[]>;
@@ -51,8 +61,11 @@ export function reduceCodexEvent(snapshot: CodexSnapshot, event: CodexEvent): Co
     case 'state': return { ...snapshot, projection: { ...p, ...event.patch } };
     case 'history': return { ...snapshot, projection: { ...p, entries: event.entries } };
     case 'entry': {
-      const entries = p.entries.slice();
-      const index = entries.findIndex(entry => entry.id === event.entry.id);
+      const removed = new Set(event.removed);
+      const entries = removed.size ? p.entries.filter(entry => !removed.has(entry.id)) : p.entries.slice();
+      let index = entries.length - 1;
+      while (index >= 0 && entries[index].id !== event.entry.id) index--;
+      if (removed.has(event.entry.id)) return { ...snapshot, projection: { ...p, entries } };
       if (index === -1) entries.push(event.entry);
       else entries[index] = event.entry;
       return { ...snapshot, projection: { ...p, entries } };

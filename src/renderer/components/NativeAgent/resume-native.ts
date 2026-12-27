@@ -7,6 +7,8 @@ import { focusAgentTarget } from '../../store/focus-agent';
 import { isPaneLocked } from '../../store/pane-lock';
 import { findSurfaceOwner } from '../../store/split-utils';
 import { isCurrentPiPresentation, piPresentation } from '../../utils/pi-native-presentation';
+import { guardNativeSessionDraft, nativeSessionReady } from './native-session';
+import { nativeContext } from './native-steers';
 
 /** A draft belongs to its original tab, even when the conversation has no saved messages yet. */
 export async function resumeNative(
@@ -19,7 +21,6 @@ export async function resumeNative(
   const owner = findSurfaceOwner(store.workspaces, id);
   if (!owner || owner.surface.type !== provider) return;
   const { session: field, target } = nativeSurfaceFields[provider];
-  if (owner.surface[field]) return;
   if (item.openSurfaceId) {
     const surfaceId = item.openSurfaceId as SurfaceId;
     const open = findSurfaceOwner(store.workspaces, surfaceId);
@@ -28,8 +29,15 @@ export async function resumeNative(
     if (pane) focusPane?.(pane);
     return;
   }
+  const observed = await bridge.attach(id);
+  if (!isCurrentPiPresentation(id, source) || !nativeSessionReady(observed, source)
+    || observed.generation !== context.generation || nativeContext(observed).conversation !== context.conversation
+    || nativeContext(observed).turnId !== context.turnId) return;
+  const occupied = !!owner.surface[field] || !!('sessionFile' in observed ? observed.sessionFile : 'sessionId' in observed ? observed.sessionId : undefined)
+    || !!observed.projection.entries.length;
+  if (occupied && !guardNativeSessionDraft(source)) return;
   let destination = id;
-  if (source.draft || source.screenshots?.length) {
+  if (!occupied && (source.draft || source.screenshots?.length)) {
     const workspace = store.workspaces.find(w => w.id === owner.workspaceId);
     if (!workspace || isPaneLocked(workspace.splitTree, owner.paneId)) throw Error('Cannot add a conversation tab');
     const created = store.addSurface(owner.workspaceId, owner.paneId, provider, { shell: owner.surface.shell });
@@ -59,7 +67,7 @@ export async function resumeNative(
     });
   } catch {
     // Retry without a pinned handle would silently create a new conversation instead.
-    dest.startMode = 'history';
+    dest.startMode = occupied && owner.surface[field] ? 'restore' : 'history';
     dest.promptNotice = { key: 'native.history.unavailable' };
   } finally {
     dest.startPending = dest.branching = false;

@@ -3,7 +3,8 @@
 .pi-native button { padding:3px 7px; cursor:pointer; }
 .pi-native button:disabled { opacity:.45; cursor:default; }
 .pi-native :focus-visible { outline:2px solid var(--ui-accent); outline-offset:2px; }
-.pi-native__notice { padding:4px 12px; color:var(--ui-text-primary); font-size:.92em; overflow-wrap:anywhere; flex-shrink:0; }
+.pi-native__notices,.pi-native > .pi-native__notice { max-height:25%; overflow:auto; flex:none; scrollbar-width:thin; }
+.pi-native__notice { padding:4px 12px; color:var(--ui-text-primary); font-size:.92em; overflow-wrap:anywhere; flex-shrink:0; white-space:pre-wrap; }
 .pi-native__notice > button + button { margin-left:8px; }
 .pi-native__info { color:var(--ui-text-muted); white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:17px; }
 .pi-native__log { --log-gutter:17px; user-select:text; flex:1; min-height:0; overflow:auto; overflow-anchor:none; padding:16px var(--log-gutter) 20px; }
@@ -121,13 +122,20 @@
 .pi-native__tool > pre,.pi-native__tool > .pi-native__markdown { padding-left:21px; }
 .pi-native__tool > summary:has(.pi-native__error-preview) { flex-wrap:wrap; }
 .pi-native__error-preview { flex-basis:100%; min-width:0; padding-left:21px; white-space:normal; overflow-wrap:anywhere; color:var(--ui-text-primary); }
-.pi-native__auxiliary { max-height:35%; overflow:auto; flex-shrink:0; }
-.pi-native__dialog { margin:0 12px 10px; padding:10px 12px; border:1px solid rgba(var(--ui-overlay-rgb),.15); border-left:2px solid var(--ui-accent); background:var(--ui-bg-2); overflow-wrap:anywhere; }
+.pi-native__auxiliary,.codex-native__requests { margin-inline:-13px; overflow:auto; overflow-anchor:none; scrollbar-width:thin; }
+.pi-native__dialog { margin:0 0 8px; padding:10px 13px; border-block:1px solid var(--question-edge); border-top:3px solid var(--ui-agent-question); background:var(--ui-bg-1); overflow-wrap:anywhere; }
+.pi-native__dialog > strong { color:light-dark(var(--ui-agent-question),#8ce0fc); }
+.pi-native__dialog :is(input,textarea,select) { background:var(--question-field); border-color:var(--question-edge); padding:6px 8px; }
 .pi-native__dialog p { margin:4px 0; white-space:pre-wrap; }
 .pi-native__dialog fieldset { border:0; padding:0; margin:4px 0 0; min-width:0; }
 .pi-native__dialog input,.pi-native__dialog select,.pi-native__dialog textarea { display:block; box-sizing:border-box; width:100%; margin:4px 0; }
 .pi-native__dialog textarea { min-height:70px; resize:vertical; }
-.pi-native__dialog-actions { display:flex; gap:5px; }
+.pi-native__dialog-actions { display:flex; gap:5px; flex-wrap:wrap; margin-top:7px; }
+.pi-native__dialog-actions button { min-width:0; white-space:normal; }
+.pi-native__dock:has(.pi-native__dialog),[data-native-codex] .pi-native__dock:has(.pi-questions) { display:flex; flex-direction:column; max-height:85%; }
+.pi-native__dock > :has(.pi-native__dialog, .codex-native__requests) { display:flex; flex-direction:column; min-height:0; }
+.pi-native__dock > :has(.pi-native__dialog, .codex-native__requests) > :not(.pi-native__auxiliary,.codex-native__requests) { flex:none; }
+.pi-native__auxiliary:has(.pi-native__dialog),.codex-native__requests { min-height:74px; }
 /* Toggling the button must not resize the scrollbar track under a drag. */
 .pi-native__latest-anchor { position:relative; flex:none; height:0; }
 .pi-native__latest { position:absolute; bottom:8px; left:50%; transform:translateX(-50%); z-index:1; white-space:nowrap; }

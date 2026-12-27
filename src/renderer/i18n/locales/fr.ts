@@ -193,6 +193,7 @@ export const fr: Translation = {
   'native.branchUnavailable': 'Attendez que la conversation soit inactive, sans message en attente.',
   'native.branchBoundary': 'Seuls le début ou la réponse finale d’un tour sont disponibles.',
   'native.branchBusy': 'Préparation de la conversation…',
+  'native.sessionDraft': 'Envoyez ou effacez votre brouillon avant de changer de session.',
   'native.history.title': 'Reprendre la conversation',
   'native.history.search': 'Rechercher des conversations',
   'native.history.current': 'Dossier actuel',

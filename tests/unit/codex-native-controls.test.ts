@@ -10,6 +10,7 @@ vi.mock('../../src/renderer/i18n', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/renderer/i18n')>(), useBuiltinT: () => (key: string) => ({
     'codex.requestIdentity': 'Request: {token}', 'codex.requestThread': 'Thread: {thread}', 'codex.requestTurn': 'Turn: {turn}',
     'codex.contextUsage': 'Context: {used} / {total} ({percent}%)',
+    'pi.thinking.high': 'high', 'pi.thinking.low': 'low',
     'codex.responseFailed': 'Response failed: {error}. Nothing was retried automatically.',
   } as Record<string, string>)[key] ?? key,
 }));
@@ -29,13 +30,17 @@ const deferred = <T,>() => {
   return { promise, resolve, reject };
 };
 let root: Root, container: HTMLDivElement, current: CodexSnapshot, bridge: CodexBridge;
+const sessionAction = vi.fn();
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(node => node.getAttribute('aria-label') === label || node.textContent === label)!;
 const click = (label: string) => act(async () => button(label).click());
 const render = (visible = true) => act(async () => root.render(React.createElement('section', { className: 'pi-native' },
   React.createElement(CodexRequests, { snapshot: current, bridge, visible }),
   React.createElement('textarea', { 'aria-label': 'composer', defaultValue: 'Retain composer draft' }),
-  React.createElement(CodexControls, { snapshot: current, bridge, visible, stopSlot: document.body }))));
+  React.createElement(CodexControls, { snapshot: current, bridge, visible, stopSlot: document.body,
+    sessionMenu: pending => React.createElement('button', { 'aria-label': 'codex.sessionActions',
+      disabled: pending || !visible || current.phase !== 'live' || !!current.projection.turnId || !!current.projection.requests.length,
+      onClick: sessionAction }, '⋯') }))));
 async function input(selector: string, value: string) {
   await act(async () => {
     const node = find<HTMLInputElement>(selector);
@@ -46,7 +51,7 @@ async function input(selector: string, value: string) {
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-  current = snapshot();
+  current = snapshot(); sessionAction.mockClear();
   bridge = {
     start: vi.fn(async () => current), attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
@@ -84,7 +89,7 @@ describe('Codex request controls', () => {
   });
   it('shows one request at a time, retaining drafts on failure and advancing when main removes the answer', async () => {
     const first = questions(), next = questions('questions-2');
-    current.projection.requests = [first, approval(), next]; await render();
+    current.projection.requests = [first, next]; await render();
     expect(container.querySelectorAll('.pi-questions')).toHaveLength(1);
     expect(container.querySelector('[data-request-token="questions-2"]')).toBeNull();
     expect(container.querySelector('input:checked')).toBeNull();
@@ -99,27 +104,53 @@ describe('Codex request controls', () => {
     await click('codex.sendAnswers');
     expect(bridge.respond).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'questions-1', { answers: [{ id: 'choice', value: 'Alternative' }, { id: 'secret', value: 'password' }] });
     expect(container.querySelector('[data-request-token="questions-2"]')).toBeNull();
-    current = { ...current, projection: { ...current.projection, requests: [approval(), next] } }; await render();
+    current = { ...current, projection: { ...current.projection, requests: [next] } }; await render();
     expect(container.querySelectorAll('.pi-questions')).toHaveLength(1);
-    expect(find('[data-question-slot]').dataset.requestToken).toBe('questions-2');
+    expect(find('.codex-native__question-request').dataset.requestToken).toBe('questions-2');
     expect(find<HTMLInputElement>('[type="password"]').value).toBe('');
     expect(container.querySelector('input:checked')).toBeNull();
     await act(async () => find<HTMLInputElement>('.pi-questions__bar input').click());
     await act(async () => pending.resolve());
     expect(find<HTMLInputElement>('.pi-questions__bar input').checked).toBe(true);
-    expect(button('codex.allow').disabled).toBe(false);
+  });
+  it('temporarily replaces an optional draft with one blocking request, without sharing secrets or accepting a double click', async () => {
+    const optional = questions('optional');
+    if (optional.kind !== 'questions') throw Error('Expected questions');
+    optional.isBlocking = false;
+    current.projection.requests = [optional]; await render();
+    await click('Credential'); await input('input[type=password]', 'private');
+    const update = async (...requests: CodexRequest[]) => {
+      current = { ...current, projection: { ...current.projection, requests } }; await render();
+      expect(container.querySelectorAll('[data-request-token]')).toHaveLength(1);
+    };
+    await update(optional, approval(), questions('blocking'));
+    expect(container.querySelector('input[type=password]')).toBeNull();
+    expect(find('[data-request-token]').dataset.requestToken).toBe('token-1');
+    await act(async () => {
+      for (const decision of ['codex.allow', 'codex.decline']) button(decision).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+    expect(bridge.respond).not.toHaveBeenCalled();
+    await click('codex.decline');
+    await update(optional, questions('blocking'));
+    expect(find('[data-request-token]').dataset.requestToken).toBe('blocking');
+    expect(find<HTMLInputElement>('input[type=password]').value).toBe('');
+    await update(optional);
+    expect(find('[data-request-token]').dataset.requestToken).toBe('optional');
+    expect(find<HTMLInputElement>('input[type=password]').value).toBe('private');
+    expect(find('[aria-pressed=true]').textContent).toContain('Credential');
+    expect(bridge.respond).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'token-1', { decision: 'decline' });
   });
   it('promotes a queued child request after withdrawal without inheriting the previous panel state', async () => {
     const child = questions('child-token');
     if (child.kind !== 'questions') throw Error('Expected questions');
     child.threadId = 'child'; child.isBlocking = false;
     child.questions[0].other = false; child.questions[0].question = '**Literal** <b>choice</b>';
-    current.projection.requests = [questions(), child, approval()]; await render();
+    current.projection.requests = [questions(), child]; await render();
     const key = (node: Element, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })); });
     await key(find('.pi-questions__handle'), 'ArrowUp');
     await click('pi.questions.collapse');
     expect(container.querySelector('[data-request-token="child-token"]')).toBeNull();
-    current = { ...current, projection: { ...current.projection, requests: [child, approval()] } }; await render();
+    current = { ...current, projection: { ...current.projection, requests: [child] } }; await render();
     const second = find('.pi-questions');
     expect(second.hasAttribute('data-manual')).toBe(false);
     expect(second.querySelector<HTMLElement>('.pi-questions__expanded')!.hidden).toBe(false);
@@ -132,8 +163,6 @@ describe('Codex request controls', () => {
     await act(async () => second.querySelector<HTMLButtonElement>('[data-fold]')!.click());
     expect(second.querySelector<HTMLElement>('.pi-questions__expanded')!.hidden).toBe(true);
     expect(container.textContent).not.toContain('exact secret');
-    expect(button('codex.allow').disabled).toBe(false);
-    expect(button('codex.allow').closest('[data-question-slot]')).toBeNull();
     await act(async () => second.querySelector<HTMLButtonElement>('.pi-questions__collapsed')!.click());
     await key(second, 'ArrowLeft');
     expect(second.querySelector<HTMLInputElement>('input[type=password]')!.value).toBe('  exact secret  ');
@@ -268,14 +297,15 @@ describe('Codex session controls', () => {
     await act(async () => old.resolve([{ id: 'stale', name: 'Stale', efforts: [] }]));
     expect(document.querySelector('[role="dialog"]')).toBeNull(); await click('codex.selectModel'); expect(document.body.textContent).not.toContain('Stale');
   });
-  it('keeps new, resume and fork explicit and scopes the recent list to the host-owned folder', async () => {
+  it('delegates sessions to the shared menu slot without fetching a separate thread catalog', async () => {
     await render(); await click('codex.sessionActions');
-    expect(bridge.threads).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1');
-    expect(find<HTMLButtonElement>('[role="option"][aria-selected="true"]').disabled).toBe(true);
-    await click('Recent'); expect(bridge.switchThread).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'resume', 'recent');
-    await click('codex.sessionActions'); await click('codex.forkThread'); expect(bridge.switchThread).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'fork', 'parent');
-    await click('codex.sessionActions'); await click('codex.newThread'); expect(bridge.switchThread).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'new');
-    await click('codex.sessionActions'); await render(false); expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(sessionAction).toHaveBeenCalledOnce();
+    expect(bridge.threads).not.toHaveBeenCalled(); expect(bridge.switchThread).not.toHaveBeenCalled();
+    const pending = deferred<void>(); vi.mocked(bridge.configure).mockReturnValueOnce(pending.promise);
+    await click('codex.selectEffort'); await click('high');
+    expect(button('codex.sessionActions').disabled).toBe(true);
+    await act(async () => pending.resolve());
+    expect(button('codex.sessionActions').disabled).toBe(false);
   });
   it('disables idle mutations while working or waiting and stops only the observed active turn', async () => {
     current.projection.turnId = 'turn-1'; await render();
@@ -287,9 +317,9 @@ describe('Codex session controls', () => {
     expect(button('codex.sessionActions').disabled).toBe(true); expect(button('codex.selectModel').disabled).toBe(true);
   });
   it('reports mutation failures without replay and never transfers stale feedback to a new thread', async () => {
-    vi.mocked(bridge.switchThread).mockRejectedValueOnce(Error('failed new session')); await render(); await click('codex.sessionActions'); await click('codex.newThread');
-    expect(find('[role="alert"]').textContent).toBe('codex.actionFailed'); await render(); expect(bridge.switchThread).toHaveBeenCalledTimes(1);
-    const late = deferred<void>(); vi.mocked(bridge.switchThread).mockReturnValueOnce(late.promise); await click('codex.sessionActions'); await click('codex.newThread');
+    vi.mocked(bridge.configure).mockRejectedValueOnce(Error('failed configuration')); await render(); await click('codex.selectEffort'); await click('high');
+    expect(find('[role="alert"]').textContent).toBe('codex.actionFailed'); await render(); expect(bridge.configure).toHaveBeenCalledTimes(1);
+    const late = deferred<void>(); vi.mocked(bridge.configure).mockReturnValueOnce(late.promise); await click('codex.selectEffort'); await click('high');
     current = { ...current, projection: { ...current.projection, threadId: 'new-thread' } }; await render();
     await act(async () => late.reject(Error('stale failure'))); expect(document.querySelector('[role="alert"]')).toBeNull();
   });

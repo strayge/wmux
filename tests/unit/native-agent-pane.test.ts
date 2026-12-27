@@ -3,6 +3,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import NativePane, { ZoomedOutAgents } from '../../src/renderer/components/NativeAgent/NativePane';
+import { rawPiText } from '../../src/renderer/components/NativeAgent/NativeEntry';
+import { resumedInputs } from '../../src/renderer/components/NativeAgent/native-input-history';
 import type { CodexBatch, CodexBridge, CodexEvent, CodexSnapshot } from '../../src/shared/codex-native-state';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
 import type { PaneId, SurfaceId, SurfaceRef, WorkspaceId, WorkspaceInfo } from '../../src/shared/types';
@@ -28,6 +30,7 @@ beforeEach(() => {
     steer: vi.fn(async () => ({ written: true })), commands: vi.fn(async () => []), command: vi.fn(), branch: vi.fn(),
     start: vi.fn(async () => initial()), attach: vi.fn(async () => initial()), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
+    inspectChild: vi.fn(async () => []), childAction: vi.fn(async () => true),
     modelPreferences: vi.fn(async () => ({ favorites: [], hidden: [], recent: [], remember: true, levels: {} })),
     models: vi.fn(async () => []), threads: vi.fn(async () => []), configure: vi.fn(async () => {}), switchThread: vi.fn(async () => {}),
     onEvents: callback => { listeners.add(callback); return () => { listeners.delete(callback); }; },
@@ -44,6 +47,10 @@ beforeEach(() => {
   Object.defineProperty(window, 'wmux', { configurable: true, value: { codexNative: bridge, piNative: pi } });
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } });
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } },
+  });
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => {
@@ -66,6 +73,15 @@ async function draft(text: string) {
 const editor = () => container.querySelector<HTMLElement>('.pi-native__composer :is(textarea,[role="textbox"])')!;
 const enter = () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
+function measureLog(log: HTMLElement) {
+  Object.defineProperties(log, { clientHeight: { value: 100 }, scrollHeight: { get: () => log.querySelectorAll('[data-entry]').length * 20 + (log.querySelector('.pi-native__load-earlier') ? 20 : 0) } });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const index = [...log.querySelectorAll('[data-entry]')].indexOf(this);
+    const top = index >= 0 ? index * 20 + (log.querySelector('.pi-native__load-earlier') ? 20 : 0) - log.scrollTop : 0;
+    return { top, bottom: top + (index >= 0 ? 20 : 100), height: index >= 0 ? 20 : 100 } as DOMRect;
+  });
+}
+
 async function escape(target: Element, init: KeyboardEventInit = {}) {
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
   await act(async () => { target.dispatchEvent(event); });
@@ -73,6 +89,129 @@ async function escape(target: Element, init: KeyboardEventInit = {}) {
 }
 
 describe('shared native conversation pane', () => {
+  it.each(['pi', 'codex'] as const)('pages retained %s parent history without moving the visible row', async provider => {
+    const entries = Array.from({ length: 250 }, (_, i) => ({ id: `row-${i}`, complete: true, message: { role: 'assistant', content: `Message ${i}` } }));
+    const selected = provider === 'pi' ? { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const } : surface;
+    if (provider === 'pi') vi.mocked(pi.attach).mockResolvedValue({ surfaceId: selected.id, generation: 'pi-generation', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries } });
+    else { const snapshot = initial(); vi.mocked(bridge.attach).mockResolvedValue({ ...snapshot, projection: { ...snapshot.projection, entries } }); }
+    const render = () => act(async () => root.render(React.createElement(NativePane, { surface: selected })));
+    await render();
+    const log = container.querySelector<HTMLElement>('.pi-native__log')!;
+    measureLog(log);
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(100);
+    expect(log.querySelector('[data-entry]')?.getAttribute('data-entry')).toBe('row-150');
+    await act(async () => { log.scrollTop = 220; log.dispatchEvent(new Event('scroll')); });
+    const anchor = log.querySelector<HTMLElement>('[data-entry="row-160"]')!;
+    expect(anchor.getBoundingClientRect().top).toBe(0);
+    await act(async () => log.querySelector<HTMLButtonElement>('.pi-native__load-earlier')!.click());
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(200);
+    expect(anchor.getBoundingClientRect().top).toBe(0);
+    expect(piPresentation(selected.id).follow).toBe(false);
+    await act(async () => log.querySelector<HTMLButtonElement>('.pi-native__load-earlier')!.click());
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(250);
+    expect(anchor.getBoundingClientRect().top).toBe(0);
+    expect(log.querySelector('.pi-native__load-earlier')).toBeNull();
+    if (provider === 'codex') {
+      await act(async () => emit({ type: 'entry', entry: { id: 'newest', complete: true, message: { role: 'assistant', content: 'New output' } } }));
+      expect(log.querySelectorAll('[data-entry]')).toHaveLength(251);
+      expect(anchor.getBoundingClientRect().top).toBe(0);
+    }
+    await act(async () => root.render(null));
+    await render();
+    expect(container.querySelectorAll('[data-entry]')).toHaveLength(250);
+    expect(container.querySelector('.pi-native__load-earlier')).toBeNull();
+  });
+
+  it('keeps the expanded visible window and anchor when retention prunes its first entry', async () => {
+    const snapshot = initial();
+    snapshot.projection.entries = Array.from({ length: 300 }, (_, i) => ({ id: `row-${i}`, complete: true, message: { role: 'assistant', content: String(i) } }));
+    vi.mocked(bridge.attach).mockResolvedValue(snapshot);
+    await mount();
+    const log = container.querySelector<HTMLElement>('.pi-native__log')!;
+    measureLog(log);
+    for (let i = 0; i < 2; i++) await act(async () => log.querySelector<HTMLButtonElement>('.pi-native__load-earlier')!.click());
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(300);
+    await act(async () => { log.scrollTop = 2400; log.dispatchEvent(new Event('scroll')); });
+    const anchor = log.querySelector<HTMLElement>('[data-entry="row-120"]')!;
+    expect(anchor.getBoundingClientRect().top).toBe(0);
+    await act(async () => emit({ type: 'entry', removed: ['row-0'], entry: { id: 'image', complete: true, message: { role: 'user', content: [{ type: 'image' }] } } }));
+    expect(log.querySelector('[data-entry="row-120"]')).toBe(anchor);
+    expect(anchor.getBoundingClientRect().top).toBe(0);
+    expect(log.querySelector('[data-entry]')?.getAttribute('data-entry')).toBe('row-1');
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(300);
+  });
+
+  it('bounds fresh streaming while following and freezes the current window while scrolled up', async () => {
+    const snapshot = initial();
+    snapshot.projection.entries = Array.from({ length: 150 }, (_, i) => ({ id: `row-${i}`, complete: true, message: { role: 'assistant', content: String(i) } }));
+    vi.mocked(bridge.attach).mockResolvedValue(snapshot);
+    await mount();
+    const log = container.querySelector<HTMLElement>('.pi-native__log')!;
+    measureLog(log);
+    const append = (start: number, end: number) => act(async () => {
+      for (let i = start; i < end; i++) emit({ type: 'entry', entry: { id: `row-${i}`, complete: true, message: { role: 'assistant', content: String(i) } } });
+    });
+    await append(150, 270);
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(100);
+    expect(log.querySelector('[data-entry]')?.getAttribute('data-entry')).toBe('row-170');
+    await act(async () => { log.scrollTop = 220; log.dispatchEvent(new Event('scroll')); });
+    const anchor = log.querySelector<HTMLElement>('[data-entry="row-180"]')!;
+    await append(270, 370);
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(100);
+    expect(log.querySelector('[data-entry="row-180"]')).toBe(anchor);
+    expect(anchor.getBoundingClientRect().top).toBe(0);
+    expect(log.querySelector('[data-entry="row-369"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__latest')!.click());
+    expect(log.querySelectorAll('[data-entry]')).toHaveLength(100);
+    expect(log.querySelector('[data-entry="row-369"]')).not.toBeNull();
+    expect(piPresentation(id).follow).toBe(true);
+  });
+
+  it.each(['pi', 'codex'] as const)('uses the same inline image preview and full-size dialog for %s history', async provider => {
+    const observers: ResizeObserverCallback[] = [];
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: ResizeObserverCallback) { observers.push(callback); }
+      observe() {} disconnect() {}
+    });
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const image = { type: 'image', mimeType: 'image/png', data };
+    const entries = [
+      { id: 'image-prompt', complete: true, message: { role: 'user', imageCount: 1, content: [{ type: 'text', text: 'look' }, image] } },
+      { id: 'image-tool', complete: true, message: { role: 'toolResult', toolName: provider === 'pi' ? 'bash' : 'commandExecution', args: { command: 'render' }, content: [{ type: 'text', text: 'caption' }, image, { type: 'image' }] } },
+    ];
+    const selected = provider === 'pi' ? { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const } : surface;
+    if (provider === 'pi') vi.mocked(pi.attach).mockResolvedValueOnce({ surfaceId: selected.id, generation: 'pi-generation', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries } });
+    else { const snapshot = initial(); vi.mocked(bridge.attach).mockResolvedValueOnce({ ...snapshot, projection: { ...snapshot.projection, entries } }); }
+    await act(async () => root.render(React.createElement(NativePane, { surface: selected })));
+    expect(rawPiText(entries[0])).toBe('look');
+    expect(resumedInputs(provider, entries)).toEqual(['look']);
+    expect(container.querySelectorAll('.pi-native__image-preview')).toHaveLength(2);
+    expect(container.querySelector('[data-entry="image-tool"] .native-tool-output')?.textContent).toContain('caption');
+    expect(container.querySelector('[data-entry="image-tool"] .pi-native__image-preview')?.closest('details')).toBeNull();
+    await act(async () => container.querySelector('[data-entry="image-prompt"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === 'Copy Markdown')!.click());
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith('look');
+    expect(container.querySelector('[data-entry="image-prompt"]')?.textContent).not.toContain('Unsupported');
+    expect(container.querySelector('[data-entry="image-tool"]')?.textContent).toContain('Unsupported image');
+    const preview = container.querySelector<HTMLButtonElement>('.pi-native__image-preview')!;
+    expect(preview.querySelector('img')?.src).toBe(`data:image/png;base64,${data}`);
+    await act(async () => preview.click());
+    const dialog = document.querySelector('dialog')!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector('img')?.src).toBe(`data:image/png;base64,${data}`);
+    const fullImage = dialog.querySelector('img')!;
+    Object.defineProperties(fullImage, { naturalWidth: { value: 2000 }, naturalHeight: { value: 1000 }, clientWidth: { value: 400 }, clientHeight: { value: 200 } });
+    await act(async () => observers.at(-1)!([], {} as ResizeObserver));
+    const zoom = dialog.querySelector<HTMLButtonElement>('button.pi-native__image-zoom')!;
+    expect(zoom.disabled).toBe(false);
+    await act(async () => zoom.click());
+    expect(zoom.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+    await act(async () => preview.querySelector('img')!.dispatchEvent(new Event('error')));
+    expect(preview.disabled).toBe(true);
+    expect(preview.textContent).toBe('Unsupported image');
+  });
+
   it('routes both providers through shared transcript and composer without starting or stopping runtimes', async () => {
     await act(async () => root.render(React.createElement(React.Fragment, null,
       React.createElement(NativePane, { surface: { id: 'surf-shared-pi' as SurfaceId, type: 'pi' } }),
@@ -261,6 +400,8 @@ describe('shared native conversation pane', () => {
     const snapshot = initial();
     const answer = 'WMUX answers test\n' + JSON.stringify({ answers: [{ question: 'Not a Pi answer', selected: [{ label: 'Raw text' }] }] });
     snapshot.projection.entries = [{ id: 'raw', complete: true, message: { role: 'user', content: answer } }];
+    snapshot.projection.turnId = 'turn';
+    snapshot.projection.notice = 'Check the command';
     snapshot.projection.requests = [{ kind: 'command', token: 'request', threadId: 'thread', turnId: 'turn', detail: 'local fake command', canAllow: true }];
     vi.mocked(bridge.attach).mockResolvedValue(snapshot);
     await mount();
@@ -269,6 +410,9 @@ describe('shared native conversation pane', () => {
     const request = container.querySelector('[data-request-token="request"]')!;
     expect(request).not.toBeNull();
     expect(request.closest('.pi-native__auxiliary')).toBeNull();
+    expect(container.querySelector('.pi-native__notices')?.textContent).toBe('Check the command');
+    expect(container.querySelector('.pi-native__busy')?.textContent).toBe('Waiting for your response');
+    expect(container.querySelector('.pi-native__statuses')?.textContent).not.toContain('Waiting for your response');
     expect(request.compareDocumentPosition(container.querySelector('.pi-native__composer')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pi.dialog).not.toHaveBeenCalled(); expect(pi.answerQuestions).not.toHaveBeenCalled();
   });
@@ -981,6 +1125,44 @@ describe('shared native conversation pane', () => {
     expect(names()).toHaveLength(3);
     await act(async () => root.render(null));
     expect(useStore.getState().sidebarSubagents.has(piId)).toBe(false);
+  });
+
+  it('shares Codex live child entries and explicit capabilities without loading invisible or unselected children', async () => {
+    vi.useFakeTimers();
+    const snapshot = initial();
+    snapshot.projection.turnId = 'parent-turn';
+    const child = { id: 'child', name: 'Worker', status: 'active' as const, token: 'inspect-token', inspect: true, actionToken: 'action-token', actions: ['steer', 'stop'] as const };
+    snapshot.projection.subagents = [{ ...child, actions: [...child.actions] }];
+    vi.mocked(bridge.attach).mockResolvedValue(snapshot);
+    vi.mocked(bridge.inspectChild).mockResolvedValue([{ id: 'child-answer', complete: false, message: { role: 'assistant', content: '**Live child output**' } }]);
+    await mount(false);
+    expect(bridge.inspectChild).not.toHaveBeenCalled();
+    await mount();
+    expect(bridge.inspectChild).not.toHaveBeenCalled();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
+    expect(bridge.inspectChild).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'parent-turn' }, 'inspect-token');
+    expect(container.querySelector('.pi-native__child [data-entry="child-answer"] strong')?.textContent).toBe('Live child output');
+    expect(container.querySelector('.pi-native__child [data-entry="child-answer"] [data-branch-menu]')).toBeNull();
+    expect(container.querySelector('.pi-native__child-tail')?.textContent).not.toContain('Resume child');
+    const actions = container.querySelector('.pi-native__child-actions')!;
+    const textarea = actions.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Child-only guidance');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => [...actions.querySelectorAll('button')].find(button => button.textContent === 'Steer child')!.click());
+    expect(bridge.childAction).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'parent-turn' }, 'action-token', 'steer', 'Child-only guidance');
+    expect(bridge.prompt).not.toHaveBeenCalled();
+    expect(pi.prompt).not.toHaveBeenCalled();
+    vi.mocked(bridge.inspectChild).mockResolvedValue([{ id: 'child-answer', complete: true, message: { role: 'assistant', content: 'Completed child output' } }]);
+    await act(async () => emit({ type: 'state', patch: { subagents: [{ ...child, status: 'completed', actions: [], actionToken: undefined }] } }));
+    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Completed child output');
+    expect(container.querySelector('.pi-native__child-actions button')).toBeNull();
+    const reads = vi.mocked(bridge.inspectChild).mock.calls.length;
+    await act(async () => { vi.advanceTimersByTime(6000); });
+    expect(bridge.inspectChild).toHaveBeenCalledTimes(reads);
+    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Completed child output');
   });
 
   it('shares read-only subagent navigation without exposing the parent composer', async () => {

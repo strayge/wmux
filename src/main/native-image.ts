@@ -1,3 +1,5 @@
+import { MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES, type NativeBlock } from '../shared/native-agent';
+
 function invalid(): never { throw new Error('Invalid screenshot image'); }
 
 function dimensions(width: number, height: number): void {
@@ -60,4 +62,44 @@ export function nativeImageMime(bytes: Buffer): string {
   }
   if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') { webp(bytes); return 'image/webp'; }
   throw new Error('Unsupported screenshot image');
+}
+
+export interface NativeImageBudget { count: number; bytes: number }
+
+/** History may contain unavailable URLs or paths; only bounded, verified inline pixels become previews. */
+export function nativeHistoryImage(value: unknown, budget: NativeImageBudget): NativeBlock {
+  const unavailable: NativeBlock = { type: 'image' };
+  if (budget.count >= MAX_SCREENSHOTS) return unavailable;
+  let mimeType: unknown, data: unknown;
+  if (typeof value === 'string') {
+    if (value.length > Math.ceil(MAX_SCREENSHOT_BYTES / 3) * 4 + 64) return unavailable;
+    const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+    if (!match) return unavailable;
+    [, mimeType, data] = match;
+  } else if (value && typeof value === 'object') {
+    ({ mimeType, data } = value as Record<string, unknown>);
+  }
+  if (typeof mimeType !== 'string' || !/^image\/(png|jpeg|gif|webp)$/.test(mimeType)
+    || typeof data !== 'string' || !data.length || data.length > Math.ceil(MAX_SCREENSHOT_BYTES / 3) * 4
+    || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return unavailable;
+  try {
+    const bytes = Buffer.from(data, 'base64');
+    if (budget.bytes + bytes.length > MAX_SCREENSHOT_BYTES || bytes.toString('base64') !== data || nativeImageMime(bytes) !== mimeType) return unavailable;
+    budget.count++; budget.bytes += bytes.length;
+    return { type: 'image', mimeType, data };
+  } catch { return unavailable; }
+}
+
+/** Keep provider prose/tool metadata intact, but never forward unvalidated image fields. */
+function nativeHistoryContent(content: unknown): unknown {
+  if (!Array.isArray(content) || !content.some(part => part?.type === 'image')) return content;
+  const budget = { count: 0, bytes: 0 };
+  return content.map(part => part?.type === 'image' ? nativeHistoryImage(part, budget) : part);
+}
+
+export function nativeHistoryRecord(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const record = value as Record<string, unknown>;
+  const content = nativeHistoryContent(record.content);
+  return content === record.content ? value : { ...record, content };
 }

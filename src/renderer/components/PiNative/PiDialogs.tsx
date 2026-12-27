@@ -4,6 +4,7 @@ import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native
 import { isCurrentPiPresentation, piNoticeText, piPresentation } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
+import { NativeDialogActions } from '../NativeAgent/NativeQuestions';
 
 export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiNativeSnapshot; bridge: PiNativeBridge; visible: boolean }) {
   const t = useT();
@@ -20,13 +21,13 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
   const keys = new Set(snapshot.projection.dialogs.map(d => `${snapshot.generation}:${String(d.id)}`));
   for (const key of state.dialogs.keys()) if (!keys.has(key)) state.dialogs.delete(key);
   return <div className="pi-native__dialogs">
-    {(snapshot.phase === 'live' || snapshot.phase === 'starting') && snapshot.projection.dialogs.map(d => {
+    {(snapshot.phase === 'live' || snapshot.phase === 'starting') && snapshot.projection.dialogs.slice(0, 1).map(d => {
       const key = `${snapshot.generation}:${String(d.id)}`;
       let draft = state.dialogs.get(key);
       if (!draft) { draft = { value: d.method === 'editor' ? String(d.prefill ?? '') : d.method === 'select' ? String((d.options as string[])?.[0] ?? '') : '' }; state.dialogs.set(key, draft); }
       const edit = draft;
       const answer = async (value: Parameters<PiNativeBridge['dialog']>[3]) => {
-        if (edit.pending) return;
+        if (edit.pending || !visible) return;
         edit.pending = true; refresh(n => n + 1);
         try {
           await bridge.dialog(snapshot.surfaceId, snapshot.generation, String(d.id), value);
@@ -39,7 +40,7 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
         }
       };
       return <section className="pi-native__dialog" key={key} aria-label={String(d.title ?? t('pi.dialog.question'))} onKeyDown={e => {
-        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing && d.method !== 'confirm') {
+        if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.repeat && !e.nativeEvent.isComposing && d.method !== 'confirm') {
           e.preventDefault(); e.stopPropagation(); void answer({ value: edit.value });
         }
       }}>
@@ -53,10 +54,10 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
             aria-label={t(d.method === 'editor' ? 'pi.dialog.editAnswer' : 'pi.dialog.answer')}
             title={d.method === 'editor' ? t('pi.dialog.submitHint') : undefined} placeholder={d.method === 'input' ? String(d.placeholder ?? '') : undefined}
             value={edit.value} canDrop={() => visible && !edit.pending} onValue={text => { edit.value = text; refresh(n => n + 1); }} />}
-          <div className="pi-native__dialog-actions">
+          <NativeDialogActions>
             {d.method === 'confirm' ? <><button onClick={() => void answer({ confirmed: true })}>{t('pi.dialog.yes')}</button><button onClick={() => void answer({ confirmed: false })}>{t('pi.dialog.no')}</button></> : <button onClick={() => void answer({ value: edit.value })}>{t('pi.dialog.submit')}</button>}
             <button onClick={() => void answer({ cancelled: true })}>{t('pi.dialog.cancel')}</button>
-          </div>
+          </NativeDialogActions>
         </fieldset>
       </section>;
     })}

@@ -19,7 +19,7 @@ export interface NativeRuntime<S, E> {
   launch?: Promise<S>; stop?: Promise<void>; closed: boolean; stopping?: boolean;
   destructive?: boolean; cleanup?: Promise<void>; cleanupDone?: boolean;
   writeTimers: Set<ReturnType<typeof setTimeout>>;
-  diagnostics: string; batch: NativeBatch<E>['events']; timer?: ReturnType<typeof setTimeout>;
+  diagnostics: string; batch: NativeBatch<E>['events']; batchBytes?: number; timer?: ReturnType<typeof setTimeout>;
 }
 export interface NativeHostDeps<E> {
   platform?: NodeJS.Platform;
@@ -247,14 +247,18 @@ export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends
     throw new Error(`Native ${this.provider} requires an explicit macOS, Windows or WSL target`);
   }
   protected queue(r: R, seq: number, event: E): void {
+    const bytes = Buffer.byteLength(JSON.stringify(event));
+    // A single authenticated history reply may be large; never batch several large image records together.
+    if ((r.batchBytes ?? 0) + bytes > 32 * 1024 * 1024) this.flush(r);
     r.batch.push({ seq, event });
+    r.batchBytes = (r.batchBytes ?? 0) + bytes;
     if (!r.timer) r.timer = setTimeout(() => this.flush(r), 16);
-    if (r.batch.length >= 128) this.flush(r);
+    if (r.batch.length >= 128 || r.batchBytes >= 32 * 1024 * 1024) this.flush(r);
   }
   protected flush(r: R): void {
     clearTimeout(r.timer); r.timer = undefined;
     if (this.records.get(r.snapshot.surfaceId) !== r || !r.batch.length) return;
-    const events = r.batch; r.batch = [];
+    const events = r.batch; r.batch = []; r.batchBytes = 0;
     this.deps.publish(r.owner, { surfaceId: r.snapshot.surfaceId, generation: r.snapshot.generation, events });
   }
   protected fail(r: R, error: unknown): void {

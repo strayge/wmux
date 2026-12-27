@@ -8,6 +8,7 @@ export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
 import { PiChildren } from './pi-native-children';
+import { nativeHistoryRecord } from './native-image';
 import { listPiHistory, validatePiHistory, type PiHistoryItem } from './pi-native-history';
 import { isPiSubagentRecord, isThinkingLevel, type PiChildAction } from '../shared/pi-native-subagents';
 import { nativeModelKey } from '../shared/native-model-preferences';
@@ -49,7 +50,7 @@ interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   ask?: { context: string; staged: Map<string, PiQuestion>; seen: Set<string>; sending?: boolean; claimedQuestions?: number; rebinding: boolean };
   declared?: string; reportedAt?: number; action?: symbol; historyVersion?: number; branching?: boolean;
   commandFailure?: { name: string; error?: string }; stagedSession?: string | null;
-  recent?: { conversation: string; items: PiHistoryItem[] };
+  recent?: { conversation: string; history?: number; items: PiHistoryItem[] };
   switchingTo?: string;
 }
 export interface PiNativeHostDeps extends NativeHostDeps<PiRecord> {
@@ -369,6 +370,16 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   }
   private emit(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
+    if (event.type === 'initial_history' && Array.isArray(event.messages)) {
+      event = { ...event, messages: event.messages.map(nativeHistoryRecord) };
+    } else if (/^(message_|tool_execution_)/.test(event.type)) {
+      event = { ...event };
+      for (const key of ['message', 'result', 'partialResult']) {
+        if (event[key]) event[key] = nativeHistoryRecord(event[key]);
+      }
+      const delta = event.assistantMessageEvent as PiRecord | undefined;
+      if (delta) event.assistantMessageEvent = { ...delta, partial: nativeHistoryRecord(delta.partial), message: nativeHistoryRecord(delta.message) };
+    }
     if (event.type === 'agent_settled' || event.type === 'questions_reset' || event.type === 'conversation_reset') this.releaseTurn(r);
     // Attach and subscribers must never persist an intermediate --fork copy or an
     // unverified RPC branch, including metadata discovered by background refreshes.
@@ -603,22 +614,22 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (!context || this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
       || context.generation !== r.snapshot.generation || context.conversation !== this.conversation(r)) throw new Error('Stale Pi conversation');
   }
-  private checkEmpty(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
+  private checkSessionIdle(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
     this.checkContext(r, owner, context);
     const p = r.snapshot.projection;
-    if (r.snapshot.sessionFile || p.entries.length || p.busy || p.dialogs.length || p.questions?.length || r.ask?.rebinding
+    if (p.busy || p.dialogs.length || p.questions?.length || r.ask?.rebinding || r.branching || r.children.pendingMutation
       || r.ask?.sending || r.notifications.queued || p.subagents?.some(child => child.status === 'accepted' || child.status === 'active')
-      || [...r.pending.values()].some(request => !request.command.startsWith('get_'))) throw new Error('Pi tab is not empty');
+      || [...r.pending.values()].some(request => !request.command.startsWith('get_'))) throw new Error('Pi session requires an idle conversation');
   }
   async recent(id: string, owner: PiNativeOwner, context: NativeContext, allFolders: boolean): Promise<NativeHistoryItem[]> {
     const r = this.live(id, owner);
-    this.checkEmpty(r, owner, context);
+    this.checkSessionIdle(r, owner, context);
     if (typeof allFolders !== 'boolean' || r.action) throw new Error('Invalid Pi history request');
-    const listing: NonNullable<Runtime['recent']> = { conversation: context.conversation, items: [] };
+    const listing: NonNullable<Runtime['recent']> = { conversation: context.conversation, history: r.historyVersion, items: [] };
     r.recent = listing;
     const items = await listPiHistory(r.target!, allFolders, r.controller.signal);
-    this.checkEmpty(r, owner, context);
-    if (r.recent !== listing) throw new Error('Stale Pi history');
+    this.checkSessionIdle(r, owner, context);
+    if (r.recent !== listing || listing.history !== r.historyVersion) throw new Error('Stale Pi history');
     const terminals = this.terminalWriters(r.target!);
     for (const item of items) {
       const key = this.sessionKey(r.target!, item.id);
@@ -633,10 +644,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     }
     return listing.items.map(({ id, title, cwd, updatedAt, openSurfaceId }) => ({ id, title, cwd, updatedAt, openSurfaceId }));
   }
-  /** Only a selection from this unused tab may change its captured folder. Never follow a renderer path. */
+  /** Only a main-listed selection may change the captured folder; an idle saved source remains in history. */
   async resumeRecent(id: string, owner: PiNativeOwner, context: NativeContext, session: string, authorize: () => Promise<void>, destination = id): Promise<void> {
     const r = this.live(id, owner);
-    this.checkEmpty(r, owner, context);
+    this.checkSessionIdle(r, owner, context);
     const listing = r.recent, item = listing?.items.find(row => row.id === session);
     if (!item || item.openSurfaceId || listing?.conversation !== context.conversation || r.action || r.launch || !destination || typeof destination !== 'string'
       || this.branchDestinations.has(destination) || destination !== id && this.attachIfPresent(destination, owner)) throw new Error('Invalid Pi session selection');
@@ -645,8 +656,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     validatePiNativeSession(target, session);
     const key = this.sessionKey(target, session);
     const checkSource = () => {
-      this.checkEmpty(r, owner, context);
-      if (r.recent !== listing) throw new Error('Stale Pi history');
+      this.checkSessionIdle(r, owner, context);
+      if (r.recent !== listing || listing.history !== r.historyVersion) throw new Error('Stale Pi history');
     };
     const check = () => {
       if (destination !== id) checkSource();
@@ -664,8 +675,15 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       const state = await this.request(r, 'get_state') as SessionState;
       checkSource();
       const file = state.sessionFile == null ? undefined : this.sessionKey(r.target!, this.checkedSessionFile(r.target!, state.sessionFile));
-      if (state.isStreaming !== false || state.isCompacting !== false || state.pendingMessageCount !== 0 || state.messageCount !== 0
+      if (state.isStreaming !== false || state.isCompacting !== false || state.pendingMessageCount !== 0
+        || !Number.isSafeInteger(state.messageCount) || state.messageCount! < 0
         || !state.sessionId || state.sessionId !== r.conversation?.id || file !== r.conversation.file) throw new Error('Pi conversation changed');
+      if (destination === id && (state.messageCount! > 0 || r.snapshot.projection.entries.length)) {
+        if (typeof state.sessionFile !== 'string' || !await launchDeadline((this.deps.sessionExists ?? piNativeSessionExists)(r.target!, state.sessionFile), this.deps.requestMs ?? 30000)) {
+          throw new Error('Pi conversation changed or is not persisted');
+        }
+        checkSource();
+      }
       check();
       if (destination === id) {
         await this.stop(id, owner, false);

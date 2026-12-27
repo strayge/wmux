@@ -3,7 +3,8 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import type { CodexEvent, CodexProjection } from '../shared/codex-native-state';
-import type { NativeEntry, NativeMessage } from '../shared/native-agent';
+import { MAX_NATIVE_HISTORY_BYTES, type NativeEntry, type NativeMessage } from '../shared/native-agent';
+import { nativeHistoryImage } from './native-image';
 import { subagentGroup, timedSubagent, type NativeSubagent } from '../shared/native-subagents';
 import { codexFinalReply, codexPromptDraft } from './codex-native-branch';
 
@@ -33,6 +34,19 @@ function output(value: unknown, types: readonly string[]): string {
     return block && types.includes(String(block.type)) && typeof block.text === 'string' ? [block.text] : [];
   }));
 }
+function mediaOutput(value: unknown, types: readonly string[], allowImages: boolean): NativeMessage['content'] {
+  const prose = output(value, types);
+  if (!allowImages) return prose;
+  const budget = { count: 0, bytes: 0 };
+  const images = array(value).flatMap(value => {
+    const part = object(value);
+    if (!part || !['image', 'localImage', 'inputImage', 'input_image'].includes(String(part.type))) return [];
+    const source = part.type === 'image' ? (typeof part.url === 'string' ? part.url : part)
+      : part.type === 'inputImage' ? part.imageUrl : part.type === 'input_image' ? part.image_url : undefined;
+    return [nativeHistoryImage(source, budget)];
+  });
+  return images.length ? [...(prose ? [{ type: 'text', text: prose }] : []), ...images] : prose;
+}
 function toolStatus(value: unknown, historical: boolean): string | undefined {
   if (value === 'inProgress') return historical ? 'unknown' : value;
   return typeof value === 'string' && ['completed', 'failed', 'declined', 'interrupted'].includes(value) ? value : undefined;
@@ -60,16 +74,20 @@ interface Bucket { name: string; primary?: Limit; secondary?: Limit }
 
 export class CodexItems {
   private items = new Map<string, Item>();
+  private sizes = new Map<string, number>();
+  private bytes = 0;
   private rawChanges = new Map<string, unknown>();
   private activeTurn?: string;
   private agents = new Map<string, NativeSubagent>();
+  private liveChildren = new Map<string, string>();
   private childTurns = new Map<string, { id: string; status: NativeSubagent['status'] }>();
   private closedTurns = new Set<string>();
   private evictedItems = new Set<string>();
   private limits = new Map<string, Bucket>();
   private branchTurns = new Map<string, { firstUser?: string; prompt?: string; last?: string; reply?: string; seen: Set<string> }>();
 
-  constructor(private readonly emit: (event: CodexEvent) => void) {}
+  constructor(private readonly emit: (event: CodexEvent) => void, private readonly maxEntries = MAX_ENTRIES,
+    private readonly allowImages = false, private readonly maxBytes = MAX_NATIVE_HISTORY_BYTES) {}
 
   /** Approval callers get the unabridged provider changes, never the truncated display diff. */
   fileChanges(itemId: string): unknown {
@@ -94,6 +112,14 @@ export class CodexItems {
 
   knowsChild(threadId: string): boolean { return this.agents.has(threadId); }
 
+  /** Saved rows and arbitrary wait/send receivers cannot mint a child capability. */
+  knowsLiveChild(threadId: string, parentThreadId: string): boolean {
+    return this.agents.has(threadId) && this.liveChildren.get(threadId) === parentThreadId;
+  }
+
+  /** Only the already-observed, bounded display projection is inspectable. */
+  transcript(): NativeEntry[] { return this.entries(); }
+
   /** A child may finish without its parent ever issuing a wait call. */
   childTurn(threadId: string, turnId: unknown, status: NativeSubagent['status']): void {
     if (!id(threadId) || typeof turnId !== 'string' || !id(turnId)) return;
@@ -112,7 +138,7 @@ export class CodexItems {
 
   /** History is replacement display state, not a replay of requests or notification effects. */
   history(turns: unknown[]): void {
-    this.items.clear(); this.rawChanges.clear(); this.agents.clear(); this.childTurns.clear(); this.closedTurns.clear(); this.evictedItems.clear(); this.branchTurns.clear(); this.activeTurn = undefined;
+    this.items.clear(); this.sizes.clear(); this.bytes = 0; this.rawChanges.clear(); this.agents.clear(); this.liveChildren.clear(); this.childTurns.clear(); this.closedTurns.clear(); this.evictedItems.clear(); this.branchTurns.clear(); this.activeTurn = undefined;
     for (const value of turns) {
       const turn = object(value);
       if (!turn) continue;
@@ -243,7 +269,7 @@ export class CodexItems {
       if (!historical && !complete && turnId && turnId === this.activeTurn && Array.isArray(raw.changes)) this.rawChanges.set(itemId, raw.changes);
       else this.rawChanges.delete(itemId);
     }
-    this.observeAgents(raw, historical, publish);
+    this.observeAgents(raw, historical, publish, turnId);
     const tool = !historical && !complete && raw.type === 'mcpToolCall' && raw.status === 'inProgress'
       ? { server: raw.server, environmentId: raw.environmentId, tool: raw.tool, arguments: raw.arguments } : undefined;
     this.put(itemId, { type: raw.type, turnId: turnId ?? old?.turnId, tool, ...projected }, publish);
@@ -255,7 +281,7 @@ export class CodexItems {
     let message: NativeMessage;
     let summaries: Map<number, string> | undefined;
     const status = toolStatus(raw.status, historical);
-    const tool = (name: string, content = '', args?: Record<string, unknown>): NativeMessage => ({
+    const tool = (name: string, content: NativeMessage['content'] = '', args?: Record<string, unknown>): NativeMessage => ({
       role: 'toolResult', toolCallId: itemId, toolName: name, content, status,
       isError: status === 'failed' || status === 'declined' || raw.success === false,
       ...(args ? { args } : {}),
@@ -271,10 +297,12 @@ export class CodexItems {
           textLength += part.text.length + (textLength ? 1 : 0);
           return index >= MAX_PARTS || textLength > MAX_TEXT;
         });
-        message = { role: 'user', content: output(raw.content, ['text']), ...(imageCount && { imageCount }), ...(truncated && { truncated: true }) }; break;
+        const media = mediaOutput(raw.content, ['text'], this.allowImages);
+        const previews = Array.isArray(media) && media.some(part => part.type === 'image' && typeof part.data === 'string');
+        message = { role: 'user', content: previews ? media : output(raw.content, ['text']), ...(imageCount && { imageCount }), ...(truncated && { truncated: true }) }; break;
       }
       case 'agentMessage': case 'plan':
-        message = { role: 'assistant', content: text(raw.text) ?? '' }; break;
+        message = { role: 'assistant', content: text(raw.text) ?? '', ...(typeof raw.text === 'string' && raw.text.length > MAX_TEXT && { truncated: true }) }; break;
       case 'reasoning':
         summaries = new Map();
         for (const [index, part] of array(raw.summary).entries()) {
@@ -302,16 +330,19 @@ export class CodexItems {
       case 'mcpToolCall': {
         if (sensitiveTool(raw.tool)) return;
         const result = object(raw.result), error = object(raw.error);
-        message = tool(text(raw.tool, 256) ?? 'mcpToolCall', join([output(result?.content, ['text']), text(error?.message) ?? '']), { server: text(raw.server, 256) ?? '' });
+        const content = mediaOutput(result?.content, ['text'], this.allowImages);
+        message = tool(text(raw.tool, 256) ?? 'mcpToolCall', Array.isArray(content)
+          ? [...content, ...(typeof error?.message === 'string' ? [{ type: 'text', text: text(error.message) }] : [])]
+          : join([content, text(error?.message) ?? '']), { server: text(raw.server, 256) ?? '' });
         if (error) message.isError = true;
         break;
       }
       case 'dynamicToolCall':
         if (sensitiveTool(raw.tool)) return;
-        message = tool(text(raw.tool, 256) ?? 'dynamicToolCall', output(raw.contentItems, ['inputText'])); break;
+        message = tool(text(raw.tool, 256) ?? 'dynamicToolCall', mediaOutput(raw.contentItems, ['inputText'], this.allowImages)); break;
       case 'functionCallOutput':
         if (sensitiveTool(raw.name)) return;
-        message = tool(text(raw.name, 256) ?? 'functionCallOutput', typeof raw.output === 'string' ? text(raw.output) ?? '' : output(raw.output, ['input_text'])); break;
+        message = tool(text(raw.name, 256) ?? 'functionCallOutput', typeof raw.output === 'string' ? text(raw.output) ?? '' : mediaOutput(raw.output, ['input_text'], this.allowImages)); break;
       case 'collabAgentToolCall':
         message = tool(text(raw.tool, 256) ?? 'collabAgentToolCall', '', { threadIds: array(raw.receiverThreadIds).flatMap(value => id(value) ? [value] : []) }); break;
       case 'subAgentActivity':
@@ -321,11 +352,12 @@ export class CodexItems {
       case 'webSearch':
         message = tool('webSearch', text(raw.query) ?? ''); break;
       case 'imageView':
-        message = tool('imageView', '', { path: text(raw.path, 4096) ?? '' }); break;
+        message = tool('imageView', [{ type: 'image' }], { path: text(raw.path, 4096) ?? '' }); break;
       case 'sleep':
         message = tool('sleep', '', { durationMs: number(raw.durationMs) }); break;
       case 'imageGeneration':
-        message = tool('imageGeneration', text(object(raw.failure)?.message) ?? '', { savedPath: text(raw.savedPath, 4096) ?? '' }); break;
+        message = tool('imageGeneration', complete && !raw.failure && (!status || status === 'completed') ? [{ type: 'image' }]
+          : text(object(raw.failure)?.message) ?? '', { savedPath: text(raw.savedPath, 4096) ?? '' }); break;
       case 'enteredReviewMode': case 'exitedReviewMode':
         message = tool(raw.type, text(raw.review) ?? ''); break;
       default: return;
@@ -345,7 +377,7 @@ export class CodexItems {
     this.agents.set(threadId, group === undefined ? agent : timedSubagent(agent, group, Date.now()));
   }
 
-  private observeAgents(raw: Record<string, unknown>, historical: boolean, publish: boolean): void {
+  private observeAgents(raw: Record<string, unknown>, historical: boolean, publish: boolean, turnId?: string): void {
     if (raw.type !== 'collabAgentToolCall' && raw.type !== 'subAgentActivity') return;
     const group = historical ? undefined : subagentGroup(this.agents.values());
     if (raw.type === 'collabAgentToolCall') {
@@ -353,6 +385,9 @@ export class CodexItems {
       for (const child of array(raw.receiverThreadIds)) {
         const childId = id(child);
         if (!childId || childId === raw.senderThreadId) continue;
+        if (!historical && turnId && turnId === this.activeTurn && raw.tool === 'spawnAgent' && raw.status === 'completed' && id(raw.senderThreadId)) {
+          this.liveChildren.set(childId, String(raw.senderThreadId));
+        }
         const old = this.agents.get(childId);
         const state = states && Object.hasOwn(states, childId) ? object(states[childId]) : undefined;
         const observed = agentStatus(state?.status, historical);
@@ -381,7 +416,10 @@ export class CodexItems {
         name: text(raw.agentPath, 1024) ?? old?.name, model: text(raw.model, 256) ?? old?.model,
       }, group);
     }
-    while (this.agents.size > MAX_AGENTS) this.agents.delete(this.agents.keys().next().value!);
+    while (this.agents.size > MAX_AGENTS) {
+      const oldest = this.agents.keys().next().value!;
+      this.agents.delete(oldest); this.liveChildren.delete(oldest);
+    }
     if (publish) this.emit({ type: 'state', patch: { subagents: [...this.agents.values()] } });
   }
 
@@ -392,15 +430,20 @@ export class CodexItems {
   private entries(): NativeEntry[] { return [...this.items.values()].map(item => item.entry); }
 
   private put(itemId: string, item: Item, publish = true): void {
+    const size = Buffer.byteLength(JSON.stringify(item.entry));
+    this.bytes += size - (this.sizes.get(itemId) ?? 0);
+    this.sizes.set(itemId, size);
     this.items.set(itemId, item);
-    let evicted = false;
-    while (this.items.size > MAX_ENTRIES) {
+    const removed: string[] = [];
+    while (this.items.size > this.maxEntries || this.bytes > this.maxBytes) {
       const oldest = this.items.keys().next().value!;
-      this.items.delete(oldest); this.rawChanges.delete(oldest); evicted = true;
+      this.bytes -= this.sizes.get(oldest) ?? 0;
+      this.sizes.delete(oldest);
+      this.items.delete(oldest); this.rawChanges.delete(oldest); removed.push(oldest);
       this.evictedItems.add(oldest);
       while (this.evictedItems.size > MAX_ENTRIES * 4) this.evictedItems.delete(this.evictedItems.values().next().value!);
     }
-    if (publish) this.emit(evicted ? { type: 'history', entries: this.entries() } : { type: 'entry', entry: item.entry });
+    if (publish) this.emit({ type: 'entry', entry: item.entry, ...(removed.length ? { removed } : {}) });
   }
 
   /** Display hints mirror whole-turn boundaries; actions still reload authoritative history. */
@@ -412,7 +455,7 @@ export class CodexItems {
     }
     const itemId = String(raw.id);
     if (!boundary.seen.has(itemId)) {
-      if (boundary.seen.size >= 50000) { boundary.prompt = undefined; boundary.reply = undefined; return; }
+      if (boundary.seen.size >= this.maxEntries) { boundary.prompt = undefined; boundary.reply = undefined; return; }
       boundary.seen.add(itemId); boundary.last = itemId; boundary.reply = undefined;
       if (raw.type === 'userMessage' && !boundary.firstUser) boundary.firstUser = itemId;
     }
@@ -428,9 +471,9 @@ export class CodexItems {
     for (const [itemId, branch] of [[boundary.prompt, 'prompt'], [status === 'completed' ? boundary.reply : undefined, 'reply']] as const) {
       if (!itemId) continue;
       const item = this.items.get(itemId);
-      if (!item || item.turnId !== turnId || !item.entry.complete) continue;
+      if (!item || item.turnId !== turnId || !item.entry.complete || item.entry.message.truncated) continue;
       item.entry = { ...item.entry, branch };
-      if (publish) this.emit({ type: 'entry', entry: item.entry });
+      this.put(itemId, item, publish);
     }
   }
 

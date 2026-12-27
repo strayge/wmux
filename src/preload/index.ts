@@ -129,6 +129,8 @@ contextBridge.exposeInMainWorld('wmux', {
     prompt: (id, generation, text, turn, images) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_PROMPT, id, generation, text, turn, images),
     abort: (id, generation, turn) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_ABORT, id, generation, turn),
     respond: (id, generation, token, answer) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_RESPOND, id, generation, token, answer),
+    inspectChild: (id, context, token) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_INSPECT_CHILD, id, context, token),
+    childAction: (id, context, token, op, message) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_CHILD_ACTION, id, context, token, op, message),
     models: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_MODELS, id, generation),
     configure: (id, generation, model, effort) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_CONFIGURE, id, generation, model, effort),
     threads: (id, generation) => ipcRenderer.invoke(IPC_CHANNELS.CODEX_NATIVE_THREADS, id, generation),

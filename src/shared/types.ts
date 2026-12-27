@@ -791,6 +791,8 @@ export const IPC_CHANNELS = {
   CODEX_NATIVE_PROMPT: 'codex-native:prompt',
   CODEX_NATIVE_ABORT: 'codex-native:abort',
   CODEX_NATIVE_RESPOND: 'codex-native:respond',
+  CODEX_NATIVE_INSPECT_CHILD: 'codex-native:inspect-child',
+  CODEX_NATIVE_CHILD_ACTION: 'codex-native:child-action',
   CODEX_NATIVE_MODELS: 'codex-native:models',
   CODEX_NATIVE_CONFIGURE: 'codex-native:configure',
   CODEX_NATIVE_THREADS: 'codex-native:threads',

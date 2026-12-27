@@ -1,5 +1,5 @@
-.pi-questions {
-  flex:none; min-width:0; container-type:inline-size;
+.pi-questions { flex:none; min-width:0; container-type:inline-size; }
+.pi-questions,.pi-native__dialog {
   --ui-bg-1:light-dark(#f0f5f8,#2e3946);
   --ui-bg-2:light-dark(#fff,#394756);
   --ui-text-primary:light-dark(#16283b,#f5f8ff);

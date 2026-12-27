@@ -193,6 +193,7 @@ export const nl: Translation = {
   'native.branchUnavailable': 'Wacht tot het gesprek inactief is en er geen berichten meer in afwachting zijn.',
   'native.branchBoundary': 'Alleen het begin of het laatste antwoord van een beurt kan worden gebruikt.',
   'native.branchBusy': 'Gesprek voorbereiden…',
+  'native.sessionDraft': 'Verstuur of wis je concept voordat je van sessie wisselt.',
   'native.history.title': 'Gesprek hervatten',
   'native.history.search': 'Gesprekken zoeken',
   'native.history.current': 'Huidige map',

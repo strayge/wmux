@@ -8,6 +8,7 @@ interface Props {
   load: (allFolders: boolean) => Promise<NativeHistoryItem[]>;
   onSelect: (item: NativeHistoryItem) => void;
   pending: boolean;
+  onClose?: () => void;
 }
 
 const PAGE_SIZE = 5;
@@ -17,7 +18,7 @@ const timeUnits: [Intl.RelativeTimeFormatUnit, number][] = [
 ];
 
 /** The parent keys this optional browser to one provider and conversation; it never owns composer focus. */
-export function NativeHistory({ load, onSelect, pending }: Props) {
+export function NativeHistory({ load, onSelect, pending, onClose }: Props) {
   const t = useT();
   const language = useStore(s => s.language);
   const heading = useId();
@@ -54,8 +55,9 @@ export function NativeHistory({ load, onSelect, pending }: Props) {
   const scope = (all: boolean) => { setAllFolders(all); setCount(PAGE_SIZE); };
 
   return <section className="native-history" aria-labelledby={heading}>
+    {onClose && <button type="button" onClick={onClose}>{t('pi.dialog.cancel')}</button>}
     <h2 id={heading}>{t('native.history.title')}</h2>
-    <input type="search" aria-label={t('native.history.search')} placeholder={t('native.history.search')}
+    <input type="search" autoFocus={!!onClose} aria-label={t('native.history.search')} placeholder={t('native.history.search')}
       value={query} onChange={event => { setQuery(event.target.value); setCount(PAGE_SIZE); }} />
     <div className="native-history__scope">
       <button type="button" aria-pressed={!allFolders} onClick={() => scope(false)}>{t('native.history.current')}</button>

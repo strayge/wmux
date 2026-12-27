@@ -193,6 +193,7 @@ export const de: Translation = {
   'native.branchUnavailable': 'Warte, bis das Gespräch ruht und keine Nachrichten mehr ausstehen.',
   'native.branchBoundary': 'Nur der Anfang einer Runde oder ihre letzte Antwort kann ausgewählt werden.',
   'native.branchBusy': 'Gespräch wird vorbereitet…',
+  'native.sessionDraft': 'Sende oder lösche deinen Entwurf, bevor du die Sitzung wechselst.',
   'native.history.title': 'Unterhaltung fortsetzen',
   'native.history.search': 'Unterhaltungen suchen',
   'native.history.current': 'Aktueller Ordner',

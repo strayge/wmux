@@ -600,6 +600,24 @@ describe('native Pi surface', () => {
     expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'q', { value: field.value });
     await drop(); expect(getPathForFile).toHaveBeenCalledOnce();
   });
+  it('docks one extension dialog at a time and ignores repeat Stop while cancellation is pending', async () => {
+    const initial = snapshot(); initial.projection.busy = true;
+    initial.projection.stats = { contextUsage: { tokens: 100, contextWindow: 200, percent: 50 } };
+    initial.projection.dialogs = [{ id: 'first', method: 'input', title: 'First' }, { id: 'next', method: 'confirm', title: 'Next' }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    expect(container.querySelector('.pi-native__stats')?.getAttribute('title')).toBe('Context: 100 / 200 tokens (50.0%)');
+    expect(container.querySelectorAll('.pi-native__dock .pi-native__dialog')).toHaveLength(1);
+    expect(container.querySelector('.pi-native__busy')?.textContent).toBe('Waiting for your response');
+    expect(button('Yes')).toBeUndefined();
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'dialog_closed', id: 'first', expired: true } }] }));
+    expect(container.querySelector('.pi-native__dialog')?.getAttribute('aria-label')).toBe('Next');
+    let done!: () => void;
+    vi.mocked(rpc.bridge.abort).mockReturnValueOnce(new Promise<void>(resolve => { done = resolve; }));
+    await click('Stop'); await click('Stop');
+    expect(button('Stop').disabled).toBe(true); expect(rpc.bridge.abort).toHaveBeenCalledOnce();
+    await act(async () => done()); expect(button('Stop').disabled).toBe(false);
+    expect(rpc.bridge.dialog).not.toHaveBeenCalled();
+  });
   it('Stop aborts a question outside a run; local notices neither answer nor overwrite the composer', async () => {
     const initial = snapshot(); initial.projection.busy = false; initial.projection.dialogs = [{ type: 'extension_ui_request', id: 'q', method: 'input' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount(); await draft('human draft');

@@ -145,15 +145,15 @@ function fixture(preferences?: NativeModelPreferences) {
   const resolveTarget = vi.fn(async () => target as NativeTarget);
   const ledger = { add: vi.fn(), remove: vi.fn() };
   const publish = vi.fn<(_owner: unknown, batch: CodexBatch) => void>();
-  const report = vi.fn(), modelPreferences = vi.fn(() => preferences!), recordModel = vi.fn();
+  const report = vi.fn(), modelPreferences = vi.fn(() => preferences!), recordModel = vi.fn(), notify = vi.fn();
   const terminalSessions = vi.fn((): string[] => []);
-  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel, terminalSessions,
+  const host = new CodexNativeHost({ invocation, spawn, force, resolveTarget, ledger, publish, report, recordModel, terminalSessions, notify,
     ...(preferences ? { modelPreferences } : {}), requestMs: 300 });
   hosts.push(host);
   const snapshot = () => host.attach('s', owner);
   const start = () => host.start('s', owner, target, async () => {});
   const active = () => { children.at(-1)!.record({ method: 'turn/started', params: { threadId, turn: turn() } }); };
-  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, terminalSessions, start, snapshot, active };
+  return { host, children, get child() { return children.at(-1)!; }, prepare, invocation, spawn, force, resolveTarget, ledger, publish, report, modelPreferences, recordModel, terminalSessions, notify, start, snapshot, active };
 }
 afterEach(async () => {
   await Promise.all(hosts.splice(0).map(host => host.stopAll()));
@@ -162,6 +162,165 @@ const waitForRequest = async (child: ReturnType<typeof fakeChild>, method: strin
   await vi.waitFor(() => expect(child.request(method)).toBeDefined(), { interval: 1 });
   return child.request(method);
 };
+
+describe('Native Codex notifications', () => {
+  const completed = (f: ReturnType<typeof fixture>, id = turnId, status = 'completed', source = threadId) =>
+    f.child.record({ method: 'turn/completed', params: { threadId: source, turn: turn(id, status) } });
+  afterEach(() => vi.useRealTimers());
+
+  it('ignores startup, history, unsolicited turns, child completions and attach replay', async () => {
+    const f = fixture();
+    f.prepare.mockImplementation(child => child.handlers.set('thread/resume', () => {
+      child.record({ method: 'turn/started', params: { threadId, turn: turn() } });
+      child.record({ id: 1, method: 'item/tool/requestUserInput', params: questions() });
+      return opened();
+    }));
+    await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    vi.useFakeTimers();
+    f.active();
+    f.child.record({ id: 2, method: 'item/tool/requestUserInput', params: questions() });
+    f.child.record({ method: 'item/started', params: { threadId, turnId,
+      item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: [otherThread] } } });
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(nextTurn) } });
+    completed(f, nextTurn, 'completed', otherThread); completed(f);
+    f.host.attach('s', owner); await f.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
+  it('notifies once per live request without leaking payloads or blocking nonblocking questions', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    await f.host.prompt('s', owner, generation, 'private prompt');
+    f.child.record({ id: 1, method: 'item/tool/requestUserInput', params: { ...questions(), isBlocking: false } });
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: false, runDepth: 1 }));
+    f.host.attach('s', owner);
+    f.child.record({ method: 'serverRequest/resolved', params: { threadId, requestId: 1 } });
+    f.child.record({ id: 1, method: 'item/tool/requestUserInput', params: { ...questions(), isBlocking: false } });
+    f.child.record({ id: 2, method: 'item/commandExecution/requestApproval', params: command() });
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: true, runDepth: 1 }));
+    expect(f.notify.mock.calls).toEqual([
+      [owner, { event: 'CodexInput', surfaceId: 's' }], [owner, { event: 'CodexInput', surfaceId: 's' }],
+    ]);
+  });
+
+  it('binds fast events to the acknowledged user turn and waits until requests and children settle', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => {
+      f.active();
+      f.child.record({ id: 3, method: 'item/tool/requestUserInput', params: { ...questions(), isBlocking: false } });
+      f.child.record({ method: 'item/started', params: { threadId, turnId,
+        item: { type: 'collabAgentToolCall', id: 'spawn', tool: 'spawnAgent', receiverThreadIds: [otherThread] } } });
+      f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(nextTurn) } });
+      completed(f);
+      return undefined;
+    });
+    const prompt = f.host.prompt('s', owner, generation, 'run');
+    const request = await waitForRequest(f.child, 'turn/start');
+    expect(f.notify).not.toHaveBeenCalled();
+    f.child.reply(request, { turn: turn() }); await prompt;
+    expect(f.notify).not.toHaveBeenCalled(); // The main turn already retired its unanswered question.
+    vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+    f.child.record({ id: 4, method: 'item/commandExecution/requestApproval', params: command({ threadId: otherThread, turnId: nextTurn }) });
+    expect(f.notify).toHaveBeenLastCalledWith(owner, { event: 'CodexInput', surfaceId: 's' });
+    completed(f, nextTurn, 'completed', otherThread);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(f.notify).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(f.notify).toHaveBeenLastCalledWith(owner, { event: 'CodexFinished', surfaceId: 's' });
+    completed(f); f.active(); completed(f); f.host.attach('s', owner);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('notifies pending input only after the user start acknowledgement', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => {
+      f.active(); f.child.record({ id: 1, method: 'item/tool/requestUserInput', params: questions() }); return undefined;
+    });
+    const prompt = f.host.prompt('s', owner, generation, 'run');
+    const request = await waitForRequest(f.child, 'turn/start');
+    expect(f.notify).not.toHaveBeenCalled();
+    f.child.reply(request, { turn: turn() }); await prompt;
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(owner, { event: 'CodexInput', surfaceId: 's' });
+  });
+
+  it.each(['interrupted', 'failed', 'abort', 'stop', 'quit', 'close', 'new run'])('suppresses a stale finish after %s', async mode => {
+    const f = fixture(); const { generation } = await f.start();
+    await f.host.prompt('s', owner, generation, 'run'); vi.useFakeTimers();
+    if (mode === 'abort') await f.host.abort('s', owner, generation, turnId);
+    completed(f, turnId, mode === 'failed' || mode === 'interrupted' ? mode : 'completed');
+    if (mode === 'stop') await f.host.stop('s', owner);
+    if (mode === 'quit') await f.host.stopAll();
+    if (mode === 'close') f.child.close();
+    if (mode === 'new run') {
+      f.child.handlers.set('turn/start', () => ({ turn: turn(nextTurn) }));
+      await f.host.prompt('s', owner, generation, 'next');
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
+  it('finishes a user run even when completion precedes the start reply', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => { f.active(); completed(f); return { turn: turn() }; });
+    vi.useFakeTimers(); await f.host.prompt('s', owner, generation, 'run');
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(owner, { event: 'CodexFinished', surfaceId: 's' });
+  });
+
+  it('does not rearm an aborted run when its delayed start reply arrives', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', () => { f.active(); return undefined; });
+    const prompt = f.host.prompt('s', owner, generation, 'run');
+    const request = await waitForRequest(f.child, 'turn/start');
+    await f.host.abort('s', owner, generation, turnId);
+    completed(f); f.child.reply(request, { turn: turn() }); await prompt;
+    vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
+  it('does not arm a run after an explicit start refusal', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('turn/start', request => {
+      f.active(); f.child.record({ id: request.id, error: { code: -32000, message: 'refused' } }); return undefined;
+    });
+    await expect(f.host.prompt('s', owner, generation, 'run')).rejects.toThrow('refused');
+    f.child.record({ id: 1, method: 'item/tool/requestUserInput', params: questions() }); completed(f);
+    vi.useFakeTimers(); await vi.advanceTimersByTimeAsync(2000);
+    expect(f.notify).not.toHaveBeenCalled();
+  });
+
+  it.each(['skill', 'compact'])('arms only the conversational command: %s', async mode => {
+    const f = fixture(); const { generation } = await f.start();
+    f.child.handlers.set('skills/list', () => ({ data: [{ cwd: target.cwd, skills: [
+      { name: 'fixture', path: 'C:\\skills\\SKILL.md', enabled: true, description: 'fixture' },
+    ] }] }));
+    await f.host.command('s', owner, { generation, conversation: threadId }, mode === 'skill' ? '/skill:fixture run' : '/compact');
+    if (mode === 'compact') f.active();
+    vi.useFakeTimers(); completed(f); await vi.advanceTimersByTimeAsync(1500);
+    expect(f.notify.mock.calls).toEqual(mode === 'skill' ? [[owner, { event: 'CodexFinished', surfaceId: 's' }]] : []);
+  });
+
+  it('lets a checked user steer arm an otherwise unsolicited live turn', async () => {
+    const f = fixture(); const { generation } = await f.start(); f.active();
+    await f.host.prompt('s', owner, generation, 'steer', turnId);
+    vi.useFakeTimers(); completed(f); await vi.advanceTimersByTimeAsync(1500);
+    expect(f.notify).toHaveBeenCalledExactlyOnceWith(owner, { event: 'CodexFinished', surfaceId: 's' });
+  });
+
+  it('does not let notification delivery failures fail an RPC or change request state', async () => {
+    const f = fixture(); const { generation } = await f.start();
+    f.notify.mockImplementation(() => { throw Error('window closed'); });
+    await f.host.prompt('s', owner, generation, 'run');
+    expect(() => f.child.record({ id: 1, method: 'item/tool/requestUserInput', params: { ...questions(), isBlocking: false } })).not.toThrow();
+    expect(f.snapshot().projection.requests).toMatchObject([{ isBlocking: false }]);
+    expect(f.report).toHaveBeenLastCalledWith('s', expect.objectContaining({ awaitingHuman: false }));
+    vi.useFakeTimers(); completed(f); await vi.advanceTimersByTimeAsync(1500);
+    expect(f.snapshot().phase).toBe('live');
+    expect(f.notify).toHaveBeenCalledTimes(2);
+  });
+});
 
 describe('Codex native lifecycle and JSONL', () => {
   it('uses fatal UTF-8, LF framing and CRLF without splitting Unicode separators', () => {
@@ -288,7 +447,7 @@ describe('Codex native lifecycle and JSONL', () => {
       input: [{ type: 'text', text: 'compare', text_elements: [] }, image, image] });
     f.child.record({ method: 'item/completed', params: { threadId, turnId, item: { id: 'user', type: 'userMessage', content: [image] } } });
     expect(f.snapshot().projection.entries[0].message).toMatchObject({ role: 'user', imageCount: 1 });
-    expect(JSON.stringify(f.snapshot())).not.toContain(data);
+    expect(f.snapshot().projection.entries[0].message.content).toEqual([{ type: 'image', mimeType: 'image/png', data }]);
   });
 
   it('does not resurrect a turn completed before the turn/start response', async () => {
@@ -414,6 +573,179 @@ describe('Codex native lifecycle and JSONL', () => {
     expect(f.snapshot().phase).toBe('failed');
     expect(f.snapshot().projection.requests).toEqual([]);
     expect(f.force).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Codex observed child inspection and actions', () => {
+  const supported = () => {
+    const f = fixture();
+    f.prepare.mockImplementation(child => child.handlers.set('initialize', () => ({ userAgent: 'wmux/0.166.0 (Windows)' })));
+    return f;
+  };
+  const spawn = (f: ReturnType<typeof fixture>, patch: Json = {}) => f.child.record({ method: 'item/completed', params: { threadId, turnId,
+    item: { type: 'collabAgentToolCall', id: 'spawn-child', tool: 'spawnAgent', status: 'completed', senderThreadId: threadId,
+      receiverThreadIds: [otherThread], agentsStates: { [otherThread]: { status: 'running' } }, ...patch } } });
+  const childTurn = (f: ReturnType<typeof fixture>) => f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(nextTurn) } });
+  const context = (f: ReturnType<typeof fixture>) => ({ generation: f.snapshot().generation, conversation: threadId, turnId });
+  const row = (f: ReturnType<typeof fixture>) => f.snapshot().projection.subagents[0];
+
+  it('inspects only bounded live-observed direct children, retaining completed details without a read or attach RPC', async () => {
+    const f = supported(); await f.start(); f.active(); spawn(f); childTurn(f);
+    const notify = (method: string, extra: Json) => f.child.record({ method, params: { threadId: otherThread, turnId: nextTurn, ...extra } });
+    notify('item/agentMessage/delta', { itemId: 'reply', delta: 'Live child reply' });
+    notify('item/reasoning/textDelta', { itemId: 'reasoning', delta: 'private-child-reasoning', contentIndex: 0 });
+    notify('item/completed', { item: { id: 'image', type: 'userMessage', content: [{ type: 'image', url: `data:image/png;base64,${tinyImages[0].data}` },
+      { type: 'localImage', path: 'C:\\private.png' }] } });
+    expect(row(f)).toMatchObject({ inspect: true, token: expect.any(String), actionToken: expect.any(String), actions: ['steer', 'stop'] });
+    const token = row(f).token!, sent = f.child.sent.length;
+    const entries = await f.host.inspectChild('s', owner, context(f), token);
+    expect(entries.find(entry => entry.id === 'reply')?.message.content).toBe('Live child reply');
+    expect(JSON.stringify(entries)).not.toMatch(/private-child-reasoning|base64|private\.png/);
+    expect(f.snapshot().projection.entries.map(entry => entry.id)).toEqual(['spawn-child']);
+    f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(nextTurn, 'completed', [{ id: 'reply', type: 'agentMessage', text: 'Final child reply', phase: 'final_answer' }]) } });
+    expect(row(f)).toMatchObject({ status: 'completed', inspect: true, token, actions: [] });
+    expect(row(f).actionToken).toBeUndefined();
+    expect(await f.host.inspectChild('s', owner, context(f), token)).toContainEqual(expect.objectContaining({ id: 'reply', complete: true, message: expect.objectContaining({ content: 'Final child reply' }) }));
+    expect(f.child.sent).toHaveLength(sent);
+    childTurn(f);
+    expect(row(f).status).toBe('completed');
+    expect(row(f).actions).toEqual([]);
+    await expect(f.host.inspectChild('s', { ...owner, webContentsId: 2 }, context(f), token)).rejects.toThrow(/Unauthorized/);
+    await expect(f.host.inspectChild('s', owner, { ...context(f), conversation: otherThread }, token)).rejects.toThrow(/Stale/);
+    await expect(f.host.inspectChild('s', owner, { ...context(f), generation: 'old' }, token)).rejects.toThrow(/Stale/);
+    await expect(f.host.inspectChild('s', owner, context(f), otherThread)).rejects.toThrow(/Stale/);
+  });
+
+  it('retains early passive details until a live direct spawn correlates, without promoting approval authority', async () => {
+    const f = supported(); await f.start(); f.active(); childTurn(f);
+    f.child.record({ method: 'item/agentMessage/delta', params: { threadId: otherThread, turnId: nextTurn, itemId: 'early', delta: 'Early observed child' } });
+    f.child.record({ id: 8, method: 'item/commandExecution/requestApproval', params: command({ threadId: otherThread, turnId: nextTurn }) });
+    expect(f.snapshot().projection.requests).toEqual([]);
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    spawn(f);
+    expect(await f.host.inspectChild('s', owner, context(f), row(f).token!)).toContainEqual(expect.objectContaining({ id: 'early' }));
+    f.child.record({ id: 9, method: 'item/commandExecution/requestApproval', params: command({ threadId: otherThread, turnId: nextTurn }) });
+    expect(f.snapshot().projection.requests).toEqual([]);
+    await vi.waitFor(() => expect(f.child.sent.find(record => record.id === 9)).toHaveProperty('error'), { interval: 1 });
+    expect(f.child.sent.find(record => record.id === 8)).toHaveProperty('error');
+  });
+
+  it.each([{ tool: 'sendInput' }, { senderThreadId: forkId }, { status: 'inProgress' }])('does not turn non-spawn or mismatched evidence into capabilities: %j', async patch => {
+    const f = supported(); await f.start(); f.active(); spawn(f, patch); childTurn(f);
+    expect(row(f)?.token).toBeUndefined();
+    expect(row(f)?.actions).toBeUndefined();
+    await expect(f.host.childAction('s', owner, context(f), otherThread, 'stop')).rejects.toThrow(/Stale/);
+    expect(f.child.request('turn/interrupt')).toBeUndefined();
+  });
+
+  it('does not mint child capabilities from a live parent item missing exact turn correlation', async () => {
+    const f = supported(); await f.start(); f.active();
+    f.child.record({ method: 'item/completed', params: { threadId, item: { type: 'collabAgentToolCall', id: 'uncorrelated', tool: 'spawnAgent',
+      status: 'completed', senderThreadId: threadId, receiverThreadIds: [otherThread] } } });
+    childTurn(f);
+    expect(row(f)?.token).toBeUndefined();
+    expect(row(f)?.actions).toBeUndefined();
+    await expect(f.host.inspectChild('s', owner, context(f), otherThread)).rejects.toThrow(/Stale/);
+  });
+
+  it('keeps inspection available but hides actions on versions whose exact-turn child behavior was not verified', async () => {
+    const f = fixture(); await f.start(); f.active(); spawn(f); childTurn(f);
+    expect(row(f)).toMatchObject({ inspect: true, actions: [] });
+    await expect(f.host.childAction('s', owner, context(f), row(f).actionToken!, 'steer', 'Do not send')).rejects.toThrow(/Stale/);
+    expect(f.child.request('turn/steer')).toBeUndefined();
+  });
+
+  it('steers exactly the observed active child and makes action tokens one-shot, including while a reply is pending', async () => {
+    const f = supported(); await f.start(); f.active(); spawn(f); childTurn(f);
+    const token = row(f).actionToken!;
+    await expect(f.host.childAction('s', { ...owner, webContentsId: 2 }, context(f), token, 'steer', 'Unauthorized')).rejects.toThrow(/Unauthorized/);
+    await expect(f.host.childAction('s', owner, { ...context(f), turnId: 'stale-parent' }, token, 'steer', 'Stale')).rejects.toThrow(/Stale/);
+    f.child.handlers.set('turn/steer', () => undefined);
+    const pending = f.host.childAction('s', owner, context(f), token, 'steer', 'Synthetic child steer');
+    const request = await waitForRequest(f.child, 'turn/steer');
+    expect(request.params).toEqual({ threadId: otherThread, expectedTurnId: nextTurn, input: [{ type: 'text', text: 'Synthetic child steer', text_elements: [] }] });
+    await expect(f.host.childAction('s', owner, context(f), token, 'steer', 'Replay')).rejects.toThrow(/Stale/);
+    expect(row(f).actions).toEqual([]);
+    f.child.reply(request, { turnId: nextTurn });
+    await expect(pending).resolves.toBe(true);
+    expect(row(f).actionToken).not.toBe(token);
+    await expect(f.host.childAction('s', owner, context(f), token, 'stop')).rejects.toThrow(/Stale/);
+    await expect(f.host.childAction('s', owner, context(f), row(f).actionToken!, 'resume' as 'steer', 'Unsupported')).rejects.toThrow(/Invalid/);
+  });
+
+  it('revalidates parent context immediately before a queued child action writes', async () => {
+    const f = supported(); const { generation } = await f.start(); f.active(); spawn(f); childTurn(f);
+    const token = row(f).actionToken!;
+    f.child.holdWrite('turn/steer');
+    const blocker = f.host.prompt('s', owner, generation, 'Hold transport', turnId);
+    await waitForRequest(f.child, 'turn/steer');
+    const stale = expect(f.host.childAction('s', owner, context(f), token, 'steer', 'Stale child steer')).rejects.toThrow(/Stale/);
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    f.child.releaseWrite(); await blocker; await stale;
+    expect(f.child.sent.filter(record => record.method === 'turn/steer')).toHaveLength(1);
+  });
+
+  it('suspends child approvals on Stop and never replays their old consent after a rejected interrupt', async () => {
+    const f = supported(); const { generation } = await f.start(); f.active(); spawn(f); childTurn(f);
+    f.child.record({ id: 8, method: 'item/commandExecution/requestApproval', params: command({ threadId: otherThread, turnId: nextTurn }) });
+    const review = f.snapshot().projection.requests[0];
+    f.child.handlers.set('turn/interrupt', () => undefined);
+    const token = row(f).actionToken!, stopping = f.host.childAction('s', owner, context(f), token, 'stop');
+    expect(f.snapshot().projection.requests).toEqual([]);
+    await expect(f.host.respond('s', owner, generation, review.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    const request = await waitForRequest(f.child, 'turn/interrupt');
+    expect(request.params).toEqual({ threadId: otherThread, turnId: nextTurn });
+    f.child.record({ id: request.id, error: { code: -32600, message: 'Fixture rejection' } });
+    await expect(stopping).rejects.toThrow(/Fixture rejection/);
+    expect(f.snapshot().projection.requests[0].token).not.toBe(review.token);
+    expect(row(f).actionToken).not.toBe(token);
+    await expect(f.host.respond('s', owner, generation, review.token, { decision: 'allow' })).rejects.toThrow(/Stale/);
+    f.child.handlers.delete('turn/interrupt');
+    await f.host.childAction('s', owner, context(f), row(f).actionToken!, 'stop');
+    expect(row(f).actions).toEqual([]);
+    f.child.record({ method: 'turn/completed', params: { threadId: otherThread, turn: turn(nextTurn, 'interrupted') } });
+    expect(f.snapshot().projection.requests).toEqual([]);
+    expect(row(f)).toMatchObject({ status: 'stopped', inspect: true, actions: [] });
+    expect(f.child.sent.some(record => record.id === 8)).toBe(false);
+  });
+
+  it.each(['steer', 'stop'] as const)('never offers an automatic %s retry after unknown delivery', async op => {
+    const f = supported(); await f.start(); f.active(); spawn(f); childTurn(f);
+    const method = op === 'steer' ? 'turn/steer' : 'turn/interrupt', token = row(f).actionToken!;
+    f.child.handlers.set(method, () => undefined);
+    await expect(f.host.childAction('s', owner, context(f), token, op, op === 'steer' ? 'One-shot guidance' : undefined)).rejects.toThrow(/delivery unknown/);
+    expect(row(f).actions).toEqual([]);
+    expect(row(f).actionToken).toBeUndefined();
+    await expect(f.host.childAction('s', owner, context(f), token, op, op === 'steer' ? 'Replay' : undefined)).rejects.toThrow(/Stale/);
+    expect(f.child.sent.filter(record => record.method === method)).toHaveLength(1);
+  });
+
+  it('retires old completed inspection tokens at the aggregate child bound without making completed children busy', async () => {
+    const f = supported(); await f.start(); f.active();
+    let first: string | undefined;
+    for (let i = 0; i < 129; i++) {
+      const childId = `01900000-0000-7000-8000-${(0x100000 + i).toString(16).padStart(12, '0')}`;
+      spawn(f, { id: `spawn-${i}`, receiverThreadIds: [childId], agentsStates: { [childId]: { status: 'running' } } });
+      f.child.record({ method: 'turn/started', params: { threadId: childId, turn: turn(nextTurn) } });
+      first ??= f.snapshot().projection.subagents.find(agent => agent.agentId === childId)?.token;
+      f.child.record({ method: 'turn/completed', params: { threadId: childId, turn: turn(nextTurn, 'completed') } });
+    }
+    expect(f.snapshot().projection.subagents).toHaveLength(128);
+    await expect(f.host.inspectChild('s', owner, context(f), first!)).rejects.toThrow(/Stale/);
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    await f.host.command('s', owner, { ...context(f), turnId: undefined }, '/compact');
+    expect(f.child.request('thread/compact/start').params).toEqual({ threadId });
+  });
+
+  it('bounds each observed child transcript by bytes and entries', async () => {
+    const f = supported(); await f.start(); f.active(); spawn(f); childTurn(f);
+    for (let i = 0; i < 80; i++) f.child.record({ method: 'item/completed', params: { threadId: otherThread, turnId: nextTurn,
+      item: { id: `reply-${i}`, type: 'agentMessage', text: 'x'.repeat(32768), phase: 'commentary' } } });
+    const entries = await f.host.inspectChild('s', owner, context(f), row(f).token!);
+    expect(entries.length).toBeGreaterThan(0);
+    expect(entries.length).toBeLessThanOrEqual(64);
+    expect(Buffer.byteLength(JSON.stringify(entries))).toBeLessThanOrEqual(256 * 1024);
+    expect(entries.at(-1)?.id).toBe('reply-79');
   });
 });
 
@@ -767,7 +1099,7 @@ describe('Codex local model preferences', () => {
     expect(replacement.generation).not.toBe(generation);
     expect(replacement).toMatchObject({ phase: 'live', projection: { model: 'fixture-model', effort: 'low' } });
     expect(f.modelPreferences).toHaveBeenCalledTimes(2);
-    expect(authorize).toHaveBeenCalledOnce();
+    expect(authorize).toHaveBeenCalledTimes(2);
     await f.host.prompt('s', owner, replacement.generation, 'Begin');
     expect(f.child.request('turn/start').params).toMatchObject({ model: 'fixture-model', effort: 'low' });
   });
@@ -1048,16 +1380,73 @@ describe('Codex empty-tab history', () => {
     expect(f.snapshot().projection.turnId).toBe(turnId);
   });
 
-  it('rejects unauthorized/stale/nonempty source tabs without issuing a history RPC', async () => {
+  it('rejects unauthorized, stale and busy sources but allows history from a saved idle conversation', async () => {
     const f = fixture(); await f.start(); const ctx = context(f);
     await expect(f.host.recent('s', { ...owner, webContentsId: 99 }, ctx, true)).rejects.toThrow(/owner/);
     await expect(f.host.recent('s', owner, { ...ctx, conversation: otherThread }, true)).rejects.toThrow(/context/);
     await f.host.start('saved', owner, target, async () => {}, { sessionId: otherThread });
     const saved = f.host.attach('saved', owner);
-    await expect(f.host.recent('saved', owner, { generation: saved.generation, conversation: otherThread }, true)).rejects.toThrow(/unused/);
+    await expect(f.host.recent('saved', owner, { generation: saved.generation, conversation: otherThread }, true)).resolves.toEqual([]);
     expect(f.children[0].request('thread/list')).toBeUndefined();
     f.children[0].record({ method: 'turn/started', params: { threadId, turn: turn() } });
     await expect(f.host.recent('s', owner, ctx, true)).rejects.toThrow(/context|busy/);
+  });
+
+  it('replaces an occupied idle surface with a main-listed session while preserving the original persisted thread', async () => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const child = f.child, ctx = { generation: original.generation, conversation: threadId };
+    expect(original.projection.entries.length).toBeGreaterThan(0);
+    expect(await f.host.recent('s', owner, ctx, false)).toMatchObject([{ id: otherThread }]);
+    await f.host.resumeRecent('s', owner, ctx, otherThread, async () => {});
+    expect(child.child.stdin.writableEnded).toBe(true);
+    expect(f.snapshot()).toMatchObject({ phase: 'live', sessionId: otherThread, projection: { threadId: otherThread } });
+    expect(f.child.request('thread/start')).toBeUndefined();
+    expect(f.child.request('turn/start')).toBeUndefined();
+    await expect(f.host.start('original-again', owner, target, async () => {}, { sessionId: threadId })).resolves.toMatchObject({ sessionId: threadId });
+  });
+
+  it('refuses late settled history and pending approvals before replacing an occupied source', async () => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const child = f.child, ctx = { generation: original.generation, conversation: threadId }, gate = deferred();
+    await f.host.recent('s', owner, ctx, false);
+    const pending = f.host.resumeRecent('s', owner, ctx, otherThread, () => gate.promise);
+    child.record({ method: 'turn/started', params: { threadId, turn: turn(nextTurn) } });
+    child.record({ method: 'item/completed', params: { threadId, turnId: nextTurn, item: { type: 'agentMessage', id: 'late', text: 'Late reply' } } });
+    child.record({ method: 'turn/completed', params: { threadId, turn: turn(nextTurn, 'completed') } });
+    gate.resolve(); await expect(pending).rejects.toThrow(/Stale/);
+    expect(child.child.stdin.writableEnded).toBe(false);
+    const approvalTurn = '01900000-0000-7000-8000-000000000013';
+    child.record({ method: 'turn/started', params: { threadId, turn: turn(approvalTurn) } });
+    child.record({ id: 700, method: 'item/commandExecution/requestApproval', params: command({ turnId: approvalTurn }) });
+    await expect(f.host.recent('s', owner, { ...ctx, turnId: approvalTurn }, false)).rejects.toThrow(/busy/);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['new', 'fork'] as const)('releases the %s switch guard after rejected authorization so the original generation can still prompt', async action => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const child = f.child;
+    await expect(f.host.switchThread('s', owner, original.generation, action, undefined, async () => { throw Error('Locked'); })).rejects.toThrow('Locked');
+    expect(f.snapshot()).toMatchObject({ generation: original.generation, sessionId: threadId, phase: 'live' });
+    expect(child.child.stdin.writableEnded).toBe(false);
+    await f.host.prompt('s', owner, original.generation, 'Continue my original conversation');
+    expect(child.request('turn/start').params).toMatchObject({ threadId, input: [{ type: 'text', text: 'Continue my original conversation', text_elements: [] }] });
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['new', 'fork'] as const)('authorizes %s before stopping and refuses a late active turn', async action => {
+    const f = fixture();
+    const original = await f.host.start('s', owner, target, async () => {}, { sessionId: threadId });
+    const child = f.child, gate = deferred();
+    await expect(f.host.switchThread('s', owner, original.generation, action, undefined, async () => { throw Error('Locked'); })).rejects.toThrow('Locked');
+    expect(child.child.stdin.writableEnded).toBe(false);
+    const pending = f.host.switchThread('s', owner, original.generation, action, undefined, () => gate.promise);
+    child.record({ method: 'turn/started', params: { threadId, turn: turn() } });
+    gate.resolve(); await expect(pending).rejects.toThrow(/Stale|busy/);
+    expect(child.child.stdin.writableEnded).toBe(false);
+    expect(f.spawn).toHaveBeenCalledTimes(1);
   });
 
   it('advertises already-open same-window native sessions for focus, but never resumes them again', async () => {

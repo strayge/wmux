@@ -193,6 +193,7 @@ export const pl: Translation = {
   'native.branchUnavailable': 'Poczekaj, aż rozmowa będzie bezczynna i nie będzie oczekujących wiadomości.',
   'native.branchBoundary': 'Można wybrać tylko początek tury lub jej końcową odpowiedź.',
   'native.branchBusy': 'Przygotowywanie rozmowy…',
+  'native.sessionDraft': 'Przed zmianą sesji wyślij lub usuń wersję roboczą.',
   'native.history.title': 'Wznów rozmowę',
   'native.history.search': 'Wyszukaj rozmowy',
   'native.history.current': 'Bieżący folder',

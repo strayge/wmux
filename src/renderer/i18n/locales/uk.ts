@@ -193,6 +193,7 @@ export const uk: Translation = {
   'native.branchUnavailable': 'Дочекайтеся, поки листування буде неактивним і не залишиться повідомлень в очікуванні.',
   'native.branchBoundary': 'Можна вибрати лише початок ходу або його підсумкову відповідь.',
   'native.branchBusy': 'Підготовка листування…',
+  'native.sessionDraft': 'Перш ніж змінити сеанс, надішліть або видаліть чернетку.',
   'native.history.title': 'Відновити розмову',
   'native.history.search': 'Пошук розмов',
   'native.history.current': 'Поточна папка',

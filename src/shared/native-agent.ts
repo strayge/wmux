@@ -2,6 +2,16 @@ import type { ExplorerErrorCode, SurfaceType } from './types';
 import type { NativeModelChange, NativeModelPreferences } from './native-model-preferences';
 
 export type NativeAgent = 'pi' | 'codex';
+/** Native bells bypass terminal hook lifecycle semantics in both main and renderer. */
+export function classifyNativeNotification(event: unknown): { provider: 'Pi' | 'Codex'; input: boolean } | undefined {
+  switch (event) {
+    case 'PiInput': return { provider: 'Pi', input: true };
+    case 'PiFinished': return { provider: 'Pi', input: false };
+    case 'CodexInput': return { provider: 'Codex', input: true };
+    case 'CodexFinished': return { provider: 'Codex', input: false };
+    default: return undefined;
+  }
+}
 export const nativeSurfaceFields = {
   pi: { target: 'piTarget', session: 'piSessionFile', bridge: 'piNative' },
   codex: { target: 'codexTarget', session: 'codexSessionId', bridge: 'codexNative' },

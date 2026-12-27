@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { classifyNativeNotification } from '../shared/native-agent';
 import { registerIpcHandlers, agentManager, ptyManager, reapOrphanedPtys, nativeHosts, reapOrphanedNativePi, sshDetector, agentIdentity, replayRemoteBindings, terminalHistory } from './ipc-handlers';
 import { prepareAgentSpawn } from './agent-spawn-window';
 import { sequenceFrom, splitSequencedReport } from './ssh-detect';
@@ -1146,7 +1147,7 @@ function notifyPi(surfaceId: SurfaceId, event: 'PiInput' | 'PiFinished'): void {
 
 /** One Claude Code hook event, fanned out to every consumer that wants it. */
 function handleHookEvent(params: any): void {
-  if (params?.event === 'PiInput' || params?.event === 'PiFinished') return;
+  if (classifyNativeNotification(params?.event)) return;
   BrowserWindow.getAllWindows().forEach(w => {
     if (!w.isDestroyed()) w.webContents.send(IPC_CHANNELS.HOOK_EVENT, params);
   });

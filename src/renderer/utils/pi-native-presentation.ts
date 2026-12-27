@@ -68,10 +68,10 @@ export interface LogPresentation {
   expanded: Set<string>;
 }
 
-export function rememberLog(el: HTMLElement, state: LogPresentation) {
+export function rememberLog(el: HTMLElement, state: LogPresentation, allowFollow = true) {
   state.top = el.scrollTop;
   // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
-  state.follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  state.follow = allowFollow && el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
   if (!state.follow) {
     const top = el.getBoundingClientRect().top;
     const row = Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(node => node.getBoundingClientRect().bottom > top);
@@ -88,6 +88,7 @@ export function positionLog(el: HTMLElement, state: LogPresentation) {
 }
 
 export interface PiPresentation extends LogPresentation {
+  transcript?: { conversation: string; first?: string; last?: string; limit?: number };
   draft: string;
   inputEpoch?: string;
   inputHistory?: string[];
