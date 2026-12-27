@@ -262,8 +262,13 @@ describe('native Pi surface', () => {
     await act(async () => vi.advanceTimersByTime(2000));
     expect(rows()[0].textContent).toContain('test-model');
     expect(rows()[0].textContent).toContain('0:02');
+    expect(rows()[0].getAttribute('aria-description')).toBe('Accepted');
+    expect(rows()[0].textContent).not.toContain('Accepted');
     await emit(2, { type: 'tool_execution_end', toolCallId: 'a', result: { details: { status: 'completed', durationMs: 2000 } } });
     expect(summary()).toContain('1/1 completed');
+    expect(rows()[0].querySelector('.pi-native__subagent-icon.is-completed')?.textContent).toBe('✓');
+    expect(rows()[0].title).toBe('Completed');
+    expect(rows()[0].textContent).not.toContain('Completed');
     expect(summary()).not.toContain('failed');
     await act(async () => vi.advanceTimersByTime(4999));
     expect(rows()).toHaveLength(1);
@@ -338,6 +343,38 @@ describe('native Pi surface', () => {
     expect(container.querySelector('textarea')!.value).toBe('parent');
     expect(rpc.bridge.branch).not.toHaveBeenCalled();
     expect(rpc.bridge.prompt).not.toHaveBeenCalled();
+  });
+  it('loads child images separately, keeps zoom local, and releases offscreen previews', async () => {
+    const initial = snapshot();
+    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'active', token: 'attempt', inspect: true }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    let intersect!: (visible: boolean) => void;
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: (entries: { isIntersecting: boolean }[]) => void) { intersect = visible => callback([{ isIntersecting: visible }]); }
+      observe() {} disconnect() {}
+    });
+    const url = 'data:image/png;base64,AAAA';
+    vi.mocked(rpc.bridge.inspectChild).mockImplementation(async (_surface, _context, _token, imageId) => imageId ? url : [
+      { id: 'image', complete: true, message: { role: 'toolResult', toolName: 'read', content: [{ type: 'image', imageId: 'image-ref' }] } },
+    ]);
+    try {
+      await mount();
+      await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+      await click('Open');
+      expect(rpc.bridge.inspectChild).toHaveBeenCalledTimes(1);
+      await act(async () => intersect(true));
+      expect(rpc.bridge.inspectChild).toHaveBeenLastCalledWith('surf-pi', { generation: 'g', conversation: 'g' }, 'attempt', 'image-ref');
+      const preview = container.querySelector<HTMLButtonElement>('.pi-native__child .pi-native__image-preview')!;
+      expect(preview.querySelector('img')?.src).toBe(url);
+      await act(async () => preview.click());
+      expect(document.querySelector<HTMLImageElement>('dialog img')?.src).toBe(url);
+      await act(async () => intersect(false));
+      expect(document.querySelector('dialog img')).not.toBeNull();
+      await act(async () => document.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
+      expect(preview.querySelector('img')).toBeNull();
+      await click('Back');
+      expect(container.querySelector('.pi-native__image-preview')).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
   it('follows new child messages until scrolled up and anchors a surviving row when the tail rolls', async () => {
     const initial = snapshot();

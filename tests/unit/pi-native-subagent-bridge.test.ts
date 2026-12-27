@@ -39,11 +39,11 @@ class Pi {
   readonly closed: Promise<number | null>;
   private readonly child: ChildProcessWithoutNullStreams;
   private next = 0;
-  constructor(root: string, dir = PACKAGE!) {
+  constructor(root: string, dir = PACKAGE!, allowRead = false) {
     const agentDir = path.join(root, 'agent'), cwd = path.join(root, 'project'), temp = path.join(root, 'temp');
     for (const dir of [path.join(agentDir, 'agents'), cwd, temp]) mkdirSync(dir, { recursive: true });
     const nico = manifest(dir).author === 'Nico Bailon';
-    const childTool = manifest(dir).name === 'pi-subagents';
+    const childTool = manifest(dir).name === 'pi-subagents' || allowRead;
     const entry = path.join(dir, nico ? 'index.ts' : 'src/index.ts');
     writeFileSync(path.join(agentDir, 'settings.json'), JSON.stringify({ extensions: nico ? [GATE] : [entry] }));
     writeFileSync(path.join(agentDir, 'agents', 'offline.md'), `---\nname: offline\ndescription: Offline fixture\ntools: ${childTool ? 'read' : 'none'}\nmodel: offline/gate\n---\nFixture`);
@@ -93,10 +93,10 @@ class Pi {
     expect(request.placeholder).toBe(this.records.filter(r => r.statusKey === 'wmux:ask:context').at(-1)?.statusText);
     return request;
   }
-  async inspect(token: string, op = 'inspect', message?: string) {
+  async inspect(token: string, op = 'inspect', message?: string, imageId?: string) {
     const request = this.records.filter(r => r.method === 'input' && r.title === KEY).at(-1)!;
     const from = this.records.length, id = randomUUID();
-    this.write({ type: 'extension_ui_response', id: request.id, value: JSON.stringify({ id, context: request.placeholder, op, message, token }) });
+    this.write({ type: 'extension_ui_response', id: request.id, value: JSON.stringify({ id, context: request.placeholder, op, message, token, imageId }) });
     await this.armed(from);
     const response = await this.wait(r => r.statusKey === KEY && JSON.parse(r.statusText).reply === id, 'inspection', from);
     return JSON.parse(response.statusText);
@@ -112,11 +112,11 @@ afterEach(async () => {
   vi.unstubAllEnvs(); vi.unstubAllGlobals();
   rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
-async function start() {
+async function start(allowRead = false) {
   expect(manifest(path.resolve(path.dirname(piCli()), '../..')).version).toBe('1.10.0');
   const { name, version } = manifest(PACKAGE!);
   expect([['@strayge/pi-subagents', '0.0.3'], ['@tintinweb/pi-subagents', '0.27.0']]).toContainEqual([name, version]);
-  pi = new Pi(root);
+  pi = new Pi(root, PACKAGE, allowRead);
   await pi.armed();
   return pi;
 }
@@ -210,10 +210,10 @@ async function fixture(listeners = 1) {
   const observe = () => bus.emit('subagents:completed', { id });
   observe();
   await pause(120);
-  const line = (content: unknown, agentId = id) => JSON.stringify({ agentId, cwd, isSidechain: true, message: { role: 'assistant', content } }) + '\n';
-  const inspect = async (op = 'inspect') => {
+  const line = (content: unknown, agentId = id, role = 'assistant') => JSON.stringify({ agentId, cwd, isSidechain: true, message: { role, content } }) + '\n';
+  const inspect = async (op = 'inspect', imageId?: string) => {
     const requestId = randomUUID();
-    answer!(JSON.stringify({ context, id: requestId, op, token: statuses.at(-1)?.row?.token ?? statuses[0].row.token }));
+    answer!(JSON.stringify({ context, id: requestId, op, imageId, token: statuses.at(-1)?.row?.token ?? statuses[0].row.token }));
     return vi.waitFor(() => {
       const reply = statuses.find(item => item.reply === requestId);
       if (!reply) throw new Error('No reply');
@@ -312,6 +312,28 @@ it('preserves ordered display blocks and stable byte offsets without passing thr
   expect((await f.inspect()).transcript[1]).toEqual(transcript[1]);
 });
 
+it('retains messages around large image reads and fetches only the referenced unchanged embedded image', async () => {
+  const f = await fixture();
+  const data = 'A'.repeat(424232);
+  const tool = f.line([{ type: 'text', text: 'Read image file' }, { type: 'image', mimeType: 'image/png', data },
+    { type: 'image', mimeType: 'image/svg+xml', data: 'AAAA' }], undefined, 'toolResult');
+  writeFileSync(f.file, f.line('before') + tool + tool.slice(0, -1));
+  const { transcript } = await f.inspect();
+  expect(transcript).toHaveLength(2);
+  const imageId = transcript[1].message.content[1].imageId;
+  expect(transcript[1].message.content).toEqual([{ type: 'text', text: 'Read image file' }, { type: 'image', imageId: expect.any(String) }]);
+  expect(JSON.stringify(transcript).length).toBeLessThan(512);
+  appendFileSync(f.file, '\n' + f.line('after'));
+  const next = (await f.inspect()).transcript;
+  expect(next).toHaveLength(4);
+  expect(next.slice(0, 2)).toEqual(transcript);
+  expect(next[3]).toEqual(childText('assistant', 'after'));
+  expect((await f.inspect('inspect', imageId)).image).toEqual({ id: imageId, data, mimeType: 'image/png' });
+  expect((await f.inspect('inspect', randomUUID())).error).toBeTruthy();
+  writeFileSync(f.file, f.line('before') + tool.replace(data, 'B'.repeat(data.length)) + tool + f.line('after'));
+  expect((await f.inspect('inspect', imageId)).error).toBeTruthy();
+});
+
 it('reads complete records only, bounds the tail, and rejects replacement or wrong child evidence', async () => {
   const f = await fixture();
   writeFileSync(f.file, f.line([{ type: 'text', text: 'ready' }, { type: 'image', data: 'hidden' }]) + '{');
@@ -319,7 +341,7 @@ it('reads complete records only, bounds the tail, and rejects replacement or wro
   expect(transcript).toEqual([{ offset: 0, message: { role: 'assistant', content: [{ type: 'text', text: 'ready' }] } }]);
   appendFileSync(f.file, f.line('x'.repeat(10000)).slice(1) + f.line('y'.repeat(10000)).repeat(30));
   const tail = (await f.inspect()).transcript;
-  expect(JSON.stringify(tail).length).toBeLessThanOrEqual(65536);
+  expect(JSON.stringify(tail).length).toBeLessThanOrEqual(192 * 1024);
   expect(tail.at(-1)).toMatchObject({ message: { content: [{ text: 'y'.repeat(10000) }] } });
   appendFileSync(f.file, f.line('wrong child', 'sibling'));
   expect((await f.inspect()).error).toBeTruthy();
@@ -376,6 +398,20 @@ live('inspects an idle detached child beside a real dialog without answering it 
   expect(await p.row(r => r.token === first.token && r.status === 'completed')).toMatchObject({ result: 'ok' });
   expect((await p.inspect(first.token)).transcript).toContainEqual(childText('assistant', 'ok'));
   await p.wait(r => r.type === 'agent_start' && p.records.filter(e => e.type === 'agent_start').length > 1, 'normal completion notification');
+}, 60000);
+
+live('reads a real child tool image without including its bytes in the message history', async () => {
+  mkdirSync(path.join(root, 'project'));
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  writeFileSync(path.join(root, 'project', 'preview.png'), Buffer.from(png, 'base64'));
+  const p = await start(true);
+  await p.prompt(agent({ prompt: call('read', { path: 'preview.png' }) }));
+  const child = await p.row(r => r.inspect && r.status === 'completed');
+  const { transcript } = await p.inspect(child.token);
+  expect(JSON.stringify(transcript)).not.toContain('iVBOR');
+  const image = transcript.find((row: Json) => row.message.role === 'toolResult').message.content.find((block: Json) => block.type === 'image');
+  expect(image.imageId).toBeTruthy();
+  expect((await p.inspect(child.token, 'inspect', undefined, image.imageId)).image).toMatchObject({ mimeType: 'image/png', data: png });
 }, 60000);
 
 live('publishes the capped background preview before the full provider result', async () => {

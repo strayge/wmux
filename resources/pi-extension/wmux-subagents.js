@@ -2,7 +2,7 @@
 // Native Pi 1.10. Only a directly addressed service can expose child controls.
 // A tool's source and ping identify a monitoring adapter, NOT an exclusive RPC recipient.
 // Pi broadcasts to every listener. Never send a mutation (including result consumption).
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { observeChildren } from './wmux-child-providers.js';
 import { agentStatus, childMessage } from './pi-child-results.js';
 import { constants } from 'node:fs';
@@ -25,35 +25,48 @@ function outputPath(ctx, id) {
   return path.join(`pi-subagents-${process.getuid?.() ?? 0}`, cwd, session, 'tasks', `${id}.output`);
 }
 
-function transcriptTail(buffer, size, attempt, cwd) {
-  const rows = [];
-  let budget = 65534;
-  // The byte offset is stable when older records roll out of the bounded tail.
-  let end = buffer.lastIndexOf(10); // Ignore a final record still being written.
-  for (let i = 0; i < 100 && end > 0; i++) {
+const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+
+/** Keep one selected child's compact history, never its raw JSONL or base64. Only advance past complete records. */
+function appendRecords(buffer, offset, history, cwd) {
+  const { attempt } = history;
+  let end = buffer.lastIndexOf(10);
+  if (end < 0) return;
+  const cursor = offset + end + 1;
+  const added = [];
+  for (let i = 0; i < 200 && end > 0; i++) {
     const start = buffer.lastIndexOf(10, end - 1) + 1;
-    if (!start && size > buffer.length) break;
-    const line = buffer.toString('utf8', start, end);
+    if (!start && offset !== history.cursor) break;
+    const line = buffer.subarray(start, end);
     end = start - 1;
-    if (!line) continue;
-    const entry = JSON.parse(line);
+    if (!line.length) continue;
+    const entry = JSON.parse(line.toString('utf8'));
     if (attempt.sessionFile) {
       if (entry.type !== 'message') continue;
     } else if (entry.isSidechain !== true || entry.agentId !== attempt.row.agentId || entry.cwd !== cwd) throw new Error();
-    // Check ownership even for records beyond the display budget.
-    if (budget <= 0) continue;
-    const message = childMessage(entry.message);
+    const images = new Map();
+    const message = childMessage(entry.message, (part, index) => {
+      if (typeof part.data !== 'string' || !part.data.length || part.data.length > 8 * 1024 * 1024
+        || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(part.mimeType)) return;
+      const id = randomUUID();
+      images.set(id, index);
+      return id;
+    });
     if (!message) continue;
-    const row = { offset: size - buffer.length + start, message };
-    budget -= JSON.stringify(row).length + 1;
-    if (budget >= 0) rows.push(row);
+    const row = { offset: offset + start, message };
+    added.push({ row, cost: JSON.stringify(row).length + 1, images, length: line.length, hash: images.size ? digest(line) : undefined });
   }
-  if (!rows.length) throw new Error();
-  return rows.reverse();
+  let budget = 192 * 1024 - 2;
+  const rows = [...history.rows, ...added.reverse()].slice(-200);
+  let first = rows.length;
+  while (first && (budget -= rows[first - 1].cost) >= 0) first--;
+  history.rows = rows.slice(first);
+  history.cursor = cursor;
 }
 
-/** Read only a bounded tail of the provider's exact child file. Never follow a changed file. */
-async function snapshot(ctx, attempt) {
+/** Read only a bounded range of the provider's exact child file. Never follow a changed file. */
+async function snapshot(ctx, history, imageId) {
+  const { attempt } = history;
   const parent = ctx.sessionManager.getSessionFile();
   if (!parent || attempt.invalid) throw new Error();
   const root = attempt.sessionFile ? path.dirname(parent) : tmpdir();
@@ -77,7 +90,7 @@ async function snapshot(ctx, attempt) {
       throw new Error();
     }
     attempt.stat = stat;
-    const size = Number(stat.size), buffer = Buffer.alloc(Math.min(size, 256 * 1024));
+    const size = Number(stat.size);
     if (attempt.sessionFile) {
       const head = Buffer.alloc(Math.min(size, 65536));
       await file.read(head, 0, head.length, 0);
@@ -92,9 +105,25 @@ async function snapshot(ctx, attempt) {
           || meta.data.name !== attempt.row.name || meta.data.agent !== attempt.agent) throw new Error();
       }
     }
-    const { bytesRead } = await file.read(buffer, 0, buffer.length, size - buffer.length);
+    // Only an opaque ID from this attempt's retained rows can select a range.
+    const image = imageId !== undefined && history.rows.find(item => item.images.has(imageId));
+    if (imageId !== undefined && !image) throw new Error();
+    const cursor = history.cursor;
+    const offset = image ? image.row.offset : Math.max(cursor, size - 16 * 1024 * 1024);
+    const buffer = Buffer.alloc(image ? image.length : size - offset);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, offset);
     if (bytesRead !== buffer.length || await realpath(attempt.file) !== expected || !matches(await lstat(expected, { bigint: true }))) throw new Error();
-    return transcriptTail(buffer, size, attempt, ctx.cwd);
+    if (image) {
+      if (digest(buffer) !== image.hash) throw new Error();
+      const part = JSON.parse(buffer.toString('utf8')).message.content[image.images.get(imageId)];
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(part.data)) throw new Error();
+      return { image: { id: imageId, data: part.data, mimeType: part.mimeType } };
+    }
+    // A timed-out inspection may finish after the next one has already advanced the cursor.
+    if (history.cursor !== cursor) throw new Error();
+    appendRecords(buffer, offset, history, ctx.cwd);
+    if (!history.rows.length) throw new Error();
+    return { transcript: history.rows.map(item => item.row) };
   } finally { await file.close(); }
 }
 
@@ -122,7 +151,7 @@ export function installSubagents(pi) {
     const attempts = new Map(), resumes = new Map(), calls = new Map(), subscriptions = [];
     const carry = previous?.session === session && previous.owner === owner ? previous.attempts : undefined;
     previous = { session, owner, attempts };
-    let enabled = false, timer, probe;
+    let enabled = false, timer, probe, history;
     const current = () => !signal.aborted && (!family || registry() === owner) && ctx.sessionManager.getSessionId() === session;
     dispose = () => {
       lifetime.abort();
@@ -257,9 +286,11 @@ export function installSubagents(pi) {
         const inspectable = () => current() && attempts.get(attempt.key) === attempt && attempt.row.inspect
           && (!adapter.valid || adapter.valid(attempt));
         if (!inspectable()) throw new Error();
-        const transcript = await (adapter.transcript ? adapter.transcript(attempt) : snapshot(ctx, attempt));
+        if (request.imageId !== undefined && (history?.attempt !== attempt || adapter.transcript || !uuid.test(request.imageId))) throw new Error();
+        if (history?.attempt !== attempt) history = { attempt, cursor: 0, rows: [] };
+        const result = adapter.transcript ? { transcript: await adapter.transcript(attempt) } : await snapshot(ctx, history, request.imageId);
         if (!inspectable()) throw new Error();
-        publish({ reply, transcript });
+        publish({ reply, ...result });
       } catch { publish({ reply, error: 'Child transcript unavailable' }); }
     }
     // Pi awaits session_start handlers in order. A slow earlier extension can leave

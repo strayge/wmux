@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent, type 
 import type { NativeAgent, NativeBlock, NativeEntry } from '../../../shared/native-agent';
 import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
 import type { LogPresentation } from '../../utils/pi-native-presentation';
-import PiImage from '../PiNative/PiImage';
+import PiImage, { type ChildImageLoader } from '../PiNative/PiImage';
 import PiPopup from '../PiNative/PiPopup';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
 import { answersHeader } from './native-input-history';
@@ -151,9 +151,9 @@ export function useToolExecutions(entries?: NativeEntry[]) {
   return useMemo(() => new Set<string>(JSON.parse(ids)), [ids]);
 }
 
-export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, latestReply, readOnly }: {
+export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, latestReply, readOnly, loadImage }: {
   entry: NativeEntry; state: LogPresentation; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
-  branch?: BranchAction; latestReply?: boolean; readOnly?: boolean;
+  branch?: BranchAction; latestReply?: boolean; readOnly?: boolean; loadImage?: ChildImageLoader;
 }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number; owner: HTMLElement; selection: string; text: string; confirm?: boolean }>();
@@ -229,7 +229,9 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       }
       if (block.type === 'image') {
         const src = piImageSource(block);
-        const image = src ? <PiImage key={key} src={src} visible={visible} /> : <span key={key}>{t('pi.unsupportedImage')}</span>;
+        const image = loadImage && typeof block.imageId === 'string'
+          ? <PiImage key={block.imageId} imageId={block.imageId} load={loadImage} visible={visible} />
+          : src ? <PiImage key={key} src={src} visible={visible} /> : <span key={key}>{t('pi.unsupportedImage')}</span>;
         if (!tool) return image;
         toolImages.push(image);
       }

@@ -13,8 +13,8 @@ function clean(value, limit) {
     return clipped.replace(/(?![\n\t])\p{Cc}/gu, '');
 }
 const callId = (value) => typeof value === 'string' && value.length <= 512 && !/\p{Cc}/u.test(value) ? value : undefined;
-/** Rebuild display fields at both boundaries. Never pass through provider metadata, images or signed reasoning. */
-function childMessage(value) {
+/** Image bytes travel separately. Never pass through provider metadata, file paths as image sources or signed reasoning. */
+function childMessage(value, imageRef) {
     const source = value;
     const role = source?.role;
     if (!source || source.display === false || (role !== 'user' && role !== 'assistant' && role !== 'toolResult'))
@@ -23,9 +23,15 @@ function childMessage(value) {
     let remaining = 16384;
     const parts = typeof source.content === 'string' ? [{ type: 'text', text: source.content }] : source.content;
     if (Array.isArray(parts))
-        for (const part of parts.slice(0, 100)) {
+        for (const [index, part] of parts.slice(0, 100).entries()) {
+            if (part?.type === 'image' && role === 'toolResult') {
+                const imageId = imageRef(part, index);
+                if (imageId)
+                    content.push({ type: 'image', imageId });
+                continue;
+            }
             if (remaining <= 0)
-                break;
+                continue;
             if (part?.type === 'text' || (role === 'assistant' && part?.type === 'thinking' && !part.redacted)) {
                 const key = part.type === 'text' ? 'text' : 'thinking';
                 const body = clean(part[key], key === 'thinking' ? Math.min(8192, remaining) : remaining);

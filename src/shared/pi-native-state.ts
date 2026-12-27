@@ -30,7 +30,7 @@ export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiN
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
   childAction(id: string, context: NativeContext, token: string, op: PiChildAction, message?: string): Promise<boolean>;
-  inspectChild(id: string, context: NativeContext, token: string): Promise<PiChildTranscript>;
+  inspectChild(id: string, context: NativeContext, token: string, imageId?: string): Promise<PiChildTranscript>;
   models(id: string): Promise<PiModel[]>;
   setModel(id: string, provider: string, modelId: string, context: NativeContext): Promise<PiModel>;
   setThinking(id: string, level: PiThinkingLevel, context: NativeContext): Promise<void>;

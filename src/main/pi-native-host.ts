@@ -690,8 +690,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       if (r.action === action) r.action = undefined;
     }
   }
-  async inspectChild(id: string, owner: PiNativeOwner, context: NativeContext, token: string): Promise<PiChildTranscript> {
-    const result = await this.childRequest(id, owner, context, token, 'inspect');
+  async inspectChild(id: string, owner: PiNativeOwner, context: NativeContext, token: string, imageId?: string): Promise<PiChildTranscript> {
+    const result = await this.childRequest(id, owner, context, token, 'inspect', undefined, imageId);
     if (typeof result === 'boolean') throw new Error('Invalid child transcript');
     return result;
   }
@@ -699,7 +699,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (!['stop', 'steer', 'resume'].includes(op) || (op === 'stop' ? message !== undefined : typeof message !== 'string' || !message.trim() || message.length > 16384)) throw new Error('Invalid Pi child action');
     return await this.childRequest(id, owner, context, token, op, message) === true;
   }
-  private async childRequest(id: string, owner: PiNativeOwner, context: NativeContext, token: string, op: PiChildAction | 'inspect', message?: string) {
+  private async childRequest(id: string, owner: PiNativeOwner, context: NativeContext, token: string, op: PiChildAction | 'inspect', message?: string, imageId?: string) {
     const r = this.live(id, owner), ask = r.ask;
     if (!ask) throw new Error('Missing Pi child channel');
     const check = (requireAction = true) => {
@@ -710,7 +710,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         || requireAction && !(op === 'inspect' ? row.inspect : row.actions?.includes(op))) throw new Error('Stale Pi child');
     };
     check();
-    const result = await r.children.request(ask.context, token, op, message, (event, claim) => this.write(r, event, () => { check(); claim(); }));
+    const result = await r.children.request(ask.context, token, op, message, (event, claim) => this.write(r, event, () => { check(); claim(); }), imageId);
     // An accepted stop or resume can retire its own capability before the reply arrives.
     check(op === 'inspect');
     return result;

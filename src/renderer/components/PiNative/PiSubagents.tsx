@@ -1,5 +1,5 @@
 /** Only the visible selection requests a snapshot; child text is never parsed as parent events. */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PiChildTranscript, PiNativeBridge } from '../../../shared/pi-native-state';
 import type { PiChildAction, PiSubagent } from '../../../shared/pi-native-subagents';
 import { positionLog, rememberLog, type PiPresentation } from '../../utils/pi-native-presentation';
@@ -8,6 +8,7 @@ import { renderPiMarkdown } from './pi-markdown';
 import { makeT, useT, type Translator } from '../../i18n';
 
 type State = NonNullable<PiPresentation['subagents']>;
+const statusIcon = { active: '●', accepted: '○', completed: '✓', failed: '✕', stopped: '■', unknown: '?' };
 export function subagentStatus(agent: PiSubagent, t: Translator = makeT('en')): string {
   return t(`pi.subagents.status.${agent.status}`);
 }
@@ -46,28 +47,46 @@ export function ChildActions({ agent, bridge, surface, generation, conversation 
 function useChildTranscript({ bridge, generation, surface, visible }: ChildView, conversation: string, token?: string, status?: PiSubagent['status']) {
   const [snapshot, setSnapshot] = useState<PiChildTranscript>();
   const [failed, setFailed] = useState(false);
+  // Images and refreshes share one private input. Skip queued reads when their row leaves the viewport.
+  const tail = useRef(Promise.resolve());
+  const inspect = useCallback((signal: AbortSignal, imageId?: string) => {
+    const next = tail.current.then(() => {
+      if (signal.aborted || !bridge || !generation || !token) throw new Error('Child unavailable');
+      const context = { generation, conversation };
+      return imageId ? bridge.inspectChild(surface, context, token, imageId) : bridge.inspectChild(surface, context, token);
+    });
+    tail.current = next.then(() => {}, () => {});
+    return next;
+  }, [bridge, surface, generation, conversation, token]);
+  const loadImage = useCallback(async (id: string, signal: AbortSignal) => {
+    const url = await inspect(signal, id);
+    if (typeof url !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(url)) throw new Error('Child image unavailable');
+    return url;
+  }, [inspect]);
   useEffect(() => {
     if (!bridge || !generation || !visible || !token) return;
-    let retired = false, timer: ReturnType<typeof setTimeout>, retries = 4;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>, retries = 4;
     const refresh = async () => {
       try {
-        const snapshot = await bridge.inspectChild(surface, { generation, conversation }, token);
-        if (!retired) {
+        const snapshot = await inspect(signal);
+        if (!signal.aborted) {
           setSnapshot(previous => JSON.stringify(previous) === JSON.stringify(snapshot) ? previous : snapshot);
           setFailed(false);
         }
       } catch {
-        if (retired) return;
+        if (signal.aborted) return;
         setFailed(true);
         // A previous selection may still own the channel, or the final turn may not be flushed.
         if (retries-- > 0) { timer = setTimeout(refresh, 1500); return; }
       }
-      if (!retired && (status === 'active' || status === 'accepted')) timer = setTimeout(refresh, 1500);
+      if (!signal.aborted && (status === 'active' || status === 'accepted')) timer = setTimeout(refresh, 1500);
     };
     void refresh();
-    return () => { retired = true; clearTimeout(timer); };
-  }, [bridge, surface, generation, conversation, visible, token, status]);
-  return { snapshot, failed };
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [bridge, generation, visible, token, status, inspect]);
+  return { snapshot, failed, loadImage };
 }
 
 export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state: State }) {
@@ -76,7 +95,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
   const body = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const token = agent?.inspect && generation ? agent.token : undefined;
-  const { snapshot, failed } = useChildTranscript(props, state.generation, token, agent?.status);
+  const { snapshot, failed, loadImage } = useChildTranscript(props, state.generation, token, agent?.status);
   const entries = token && Array.isArray(snapshot) ? snapshot : undefined;
   const executions = useToolExecutions(entries);
   // The token survives late correlation with the parent's tool call, unlike the row ID.
@@ -119,8 +138,8 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
     if (!visible) return;
     if (!token) { view.top = el.scrollTop; return; }
     if (snapshot === undefined || !el.clientHeight) return;
-    // A scroll from Jump to latest can arrive after a resize changes the bottom.
-    if (view.follow && el.scrollTop === view.top) return;
+    // A pending scroll can arrive after images resize the log, with a pixel of rounding.
+    if (view.follow && Math.abs(el.scrollTop - view.top) <= 1) return;
     const following = view.follow;
     rememberLog(el, view);
     if (view.follow !== following) refreshView(n => n + 1);
@@ -149,7 +168,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
       {token && <section className="pi-native__transcript">
         <h4>{t('pi.subagents.transcript')}</h4>
         {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !snapshot && <p>{t('pi.subagents.loading')}</p>}
-        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider="pi" readOnly />)}
+        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider="pi" readOnly loadImage={loadImage} />)}
         {typeof snapshot === 'string' && <>
           {snapshot.length > view.limit && <button onClick={() => {
             previousHeight.current = body.current?.scrollHeight ?? 0;
@@ -223,14 +242,14 @@ export default function PiSubagents({ agents, state, visible, refresh, navigate 
   const row = (agent: PiSubagent) => {
     const selected = state.selected === agent.id;
     const name = agent.name ?? t('pi.subagents.fallbackName');
+    const status = subagentStatus(agent, t);
     return <button key={agent.id} className={`pi-native__subagent-row${selected ? ' is-selected' : ''}`} aria-pressed={selected}
       aria-label={t(selected ? 'pi.subagents.backFrom' : 'pi.subagents.openAgent').replace('{name}', () => name)}
-      onClick={() => navigate(selected ? undefined : agent.id)}>
-      <span className={`pi-native__subagent-dot is-${agent.status}`} aria-hidden="true">●</span>
+      aria-description={status} title={status} onClick={() => navigate(selected ? undefined : agent.id)}>
+      <span className={`pi-native__subagent-icon is-${agent.status}`} aria-hidden="true">{statusIcon[agent.status]}</span>
       <span className="pi-native__subagent-name" title={agent.description ?? agent.prompt}>{name}{agent.description ? ` · ${agent.description}` : ''}</span>
       {agent.model && <span className="pi-native__subagent-model" title={agent.model}>{agent.model}</span>}
       <span className="pi-native__subagent-time">{elapsed(agent, now)}</span>
-      <span className="pi-native__subagent-status">{subagentStatus(agent, t)}</span>
     </button>;
   };
   return <div className="pi-native__subagents">

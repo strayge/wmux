@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useT } from '../../i18n';
 import NativePreviewDialog from '../NativeAgent/NativePreviewDialog';
 
@@ -29,16 +29,49 @@ export function ImageDialog({ src, label, close }: { src: string | File; label: 
   </NativePreviewDialog>;
 }
 
-export default function PiImage({ src, visible }: { src: string; visible: boolean }) {
+export type ChildImageLoader = (id: string, signal: AbortSignal) => Promise<string>;
+
+type ImageProps = { visible: boolean } & ({ src: string; imageId?: never; load?: never } | { src?: never; imageId: string; load: ChildImageLoader });
+
+export default function PiImage({ src, visible, imageId, load }: ImageProps) {
   const t = useT();
   const [enlarged, setEnlarged] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
+  const [near, setNear] = useState(false);
+  const [loaded, setLoaded] = useState<string>();
+  const [retry, setRetry] = useState(0);
   useLayoutEffect(() => { if (!visible) setEnlarged(false); }, [visible]);
+  useLayoutEffect(() => {
+    if (!load || !visible) return;
+    const el = opener.current!;
+    if (typeof IntersectionObserver === 'undefined') { setNear(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      // Preserve the row's footprint when evicting offscreen pixels, including above the scroll anchor.
+      if (!entry.isIntersecting) el.style.height = `${el.getBoundingClientRect().height}px`;
+      setNear(entry.isIntersecting);
+    }, { root: el.closest('.pi-native__log'), rootMargin: '100px' });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [load, visible]);
+  const wanted = visible && (near || enlarged);
+  useEffect(() => {
+    if (!load || !wanted) { setLoaded(undefined); return; }
+    const controller = new AbortController();
+    void load(imageId, controller.signal).then(url => {
+      if (!controller.signal.aborted) setLoaded(url);
+    }, () => { if (!controller.signal.aborted) setLoaded(''); });
+    return () => controller.abort();
+  }, [imageId, load, wanted, retry]);
+  const url = src ?? loaded;
+  const failed = loaded === '';
   return <>
-    <button ref={opener} type="button" className="pi-native__image-preview" aria-haspopup="dialog" aria-label={t('pi.image.viewFullSize')} onClick={() => setEnlarged(true)}>
-      <img src={src} loading="lazy" alt={t('pi.image.output')} />
+    <button ref={opener} type="button" className="pi-native__image-preview" aria-haspopup="dialog" data-deferred={!!load || undefined}
+      aria-label={t(failed ? 'pi.retry' : 'pi.image.viewFullSize')} disabled={!url && !failed}
+      onClick={() => { if (url) setEnlarged(true); else { setLoaded(undefined); setRetry(n => n + 1); } }}>
+      {url ? <img src={url} loading="lazy" alt={t('pi.image.output')} onLoad={load ? () => { if (opener.current) opener.current.style.height = ''; } : undefined} />
+        : t(failed ? 'pi.retry' : 'pi.loading')}
     </button>
-    {enlarged && visible && <ImageDialog src={src} label={t('pi.image.fullSize')} close={() => {
+    {url && enlarged && visible && <ImageDialog src={url} label={t('pi.image.fullSize')} close={() => {
       setEnlarged(false);
       opener.current?.focus({ preventScroll: true });
     }} />}

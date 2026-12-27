@@ -347,6 +347,36 @@ describe('native Pi JSONL and projection', () => {
     expect(JSON.parse(String(f.sent.at(-1)?.value))).toMatchObject({ token, op: 'stop', context });
     vi.useRealTimers(); await f.host.stopAll();
   });
+  it('allows large child images only for a matching inspection and a byte-verified raster', async () => {
+    const f = fixture();
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:subagents:${invocation.env.WMUX_NATIVE_SUBAGENTS}`;
+    const context = crypto.randomUUID(), token = crypto.randomUUID(), imageId = crypto.randomUUID();
+    const ui = (fields: object) => f.record({ type: 'extension_ui_request', id: crypto.randomUUID(), ...fields });
+    const frame = (fields: object) => ui({ method: 'setStatus', statusKey: key, statusText: JSON.stringify({ context, ...fields }) });
+    ui({ method: 'setStatus', statusKey: 'wmux:ask:context', statusText: context });
+    ui({ method: 'input', title: key, placeholder: context });
+    frame({ row: { provider: 'strayge', token, agentId: 'child', status: 'active', inspect: true } });
+    const current = { generation, conversation: generation };
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const data = Buffer.concat([png.subarray(0, -12), Buffer.alloc(300000), png.subarray(-12)]).toString('base64');
+    const image = { id: imageId, mimeType: 'image/png', data };
+    f.onRequest(r => {
+      const op = JSON.parse(String(r.value));
+      expect(op).toMatchObject({ op: 'inspect', imageId, token, context });
+      ui({ method: 'input', title: key, placeholder: context });
+      frame({ reply: op.id, image });
+    });
+    await expect(f.host.inspectChild('s', owner, current, token, 'file:///secret')).rejects.toThrow();
+    await expect(f.host.inspectChild('s', owner, current, token, imageId)).resolves.toBe(`data:image/png;base64,${data}`);
+    image.mimeType = 'image/gif';
+    await expect(f.host.inspectChild('s', owner, current, token, imageId)).rejects.toThrow();
+    image.id = crypto.randomUUID(); image.mimeType = 'image/png';
+    await expect(f.host.inspectChild('s', owner, current, token, imageId)).rejects.toThrow();
+    expect(JSON.stringify(f.host.attach('s', owner))).not.toContain('iVBOR');
+    await f.host.stopAll();
+  });
   it('isolates private inspection from real dialogs and fences owner, attempt and rebind', async () => {
     const f = fixture();
     const { generation } = await f.host.start('s', owner, target, async () => {});
