@@ -99,8 +99,9 @@
 .pi-native summary { cursor:pointer; padding:4px 0; color:var(--ui-text-primary); }
 .pi-native img { max-width:100%; height:auto; }
 .pi-native__thinking > summary { color:var(--ui-text-muted); padding:2px 0; list-style:none; font-style:italic; user-select:text; }
-.pi-native__thinking > summary:hover { color:var(--ui-text-primary); }
+.pi-native__thinking:not([open]) > summary:hover { color:var(--ui-text-primary); }
 .pi-native__thinking .pi-native__markdown { color:var(--ui-text-muted); }
+.pi-native__thinking .pi-native__markdown strong { color:inherit; }
 .pi-native__thinking + .pi-native__markdown { margin-top:.7em; }
 :is(.pi-native__entry,.pi-native__tool)[data-tool] { margin-block:5px; padding-block:5px; background:rgba(var(--ui-overlay-rgb),.06); }
 .pi-native__entry[data-tool="success"] { background:color-mix(in srgb,#279748 17%,transparent); }
