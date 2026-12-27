@@ -17,6 +17,11 @@ export function ChildActions({ agent, bridge, surface, generation, conversation 
   const t = useT();
   const [message, setMessage] = useState('');
   const [notice, setNotice] = useState<'pending' | 'rejected' | 'uncertain' | 'steered' | 'stopping' | 'resuming'>();
+  useEffect(() => {
+    if (notice !== 'steered' && notice !== 'stopping' && notice !== 'resuming') return;
+    const timer = setTimeout(() => setNotice(current => current === notice ? undefined : current), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const pending = notice === 'pending';
   const perform = async (op: PiChildAction) => {
     if (pending || !agent.token || !agent.actions?.includes(op)) return;

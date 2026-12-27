@@ -186,8 +186,16 @@ describe('native Pi surface', () => {
     const ctx = { generation: 'g', conversation: 'g' };
     expect(rpc.bridge.childAction).toHaveBeenCalledWith('surf-pi', ctx, 'target', 'steer', 'child');
     expect(container.querySelector<HTMLTextAreaElement>('.pi-native__child-actions textarea')!.value).toBe('child');
-    await click('Stop child');
-    expect(rpc.bridge.childAction).toHaveBeenLastCalledWith('surf-pi', ctx, 'target', 'stop', undefined);
+    vi.useFakeTimers();
+    try {
+      await act(async () => vi.advanceTimersByTime(5000));
+      expect(container.textContent).toContain('The child no longer accepts this action.');
+      await click('Stop child');
+      expect(rpc.bridge.childAction).toHaveBeenLastCalledWith('surf-pi', ctx, 'target', 'stop', undefined);
+      expect(container.textContent).toContain('Stop accepted.');
+      await act(async () => vi.advanceTimersByTime(3500));
+      expect(container.textContent).not.toContain('Stop accepted.');
+    } finally { vi.useRealTimers(); }
     await click('Back'); expect(container.querySelector('textarea')!.value).toBe('parent');
     expect(rpc.bridge.prompt).not.toHaveBeenCalled(); expect(rpc.bridge.abort).not.toHaveBeenCalled();
   });

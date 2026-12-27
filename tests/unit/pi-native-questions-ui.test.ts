@@ -52,7 +52,7 @@ beforeEach(() => {
   (window as any).wmux = {};
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); disposePiPresentation(current.surfaceId); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); disposePiPresentation(current.surfaceId); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('compact Native Pi questions', () => {
   it('sends one ready batch with independent notes on unselected choices and never edits the composer', async () => {
@@ -177,12 +177,26 @@ describe('compact Native Pi questions', () => {
     expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
     expect(find<HTMLElement>('.pi-questions__panel').hidden).toBe(false);
   });
+  it.each(['queued', 'started'] as const)('expires a %s receipt after the answered questions disappear', async disposition => {
+    vi.useFakeTimers();
+    vi.mocked(bridge.answerQuestions).mockResolvedValueOnce(disposition);
+    await render(); await click('[data-option-index="0"] input'); await click('.pi-questions__send');
+    current.projection.questions = [];
+    await render();
+    await act(async () => vi.advanceTimersByTime(3499));
+    expect(find('.pi-native__notice').textContent).toBe(disposition === 'queued' ? 'Answers queued for Pi.' : 'Answers accepted — Pi started.');
+    await act(async () => vi.advanceTimersByTime(1));
+    expect(container.querySelector('.pi-native__notice')).toBeNull();
+    expect(bridge.answerQuestions).toHaveBeenCalledOnce();
+  });
   it('retains the correct disposition after host removal and ignores stale settlements', async () => {
+    vi.useFakeTimers();
     let settle!: (disposition: 'handled') => void;
     vi.mocked(bridge.answerQuestions).mockImplementation(() => new Promise(resolve => { settle = resolve; }));
     await render(); await click('[data-option-index="0"] input'); await act(async () => button('Send').click());
     current = { ...current, projection: { ...current.projection, questions: [] } }; await render();
     await act(async () => settle('handled'));
+    await act(async () => vi.advanceTimersByTime(5000));
     expect(container.textContent).toContain('Answers handled by an extension — not delivered to Pi.');
     current = { ...current, projection: { ...current.projection, questions: [question('new')] } }; await render();
     await click('[data-option-index="0"] input'); await act(async () => button('Send').click());
@@ -191,11 +205,13 @@ describe('compact Native Pi questions', () => {
     expect(container.textContent).not.toContain('not delivered to Pi.');
   });
   it('retains rejection diagnostics after disappearance without automatic retry', async () => {
+    vi.useFakeTimers();
     let reject!: (error: Error) => void;
     vi.mocked(bridge.answerQuestions).mockImplementation(() => new Promise((_, no) => { reject = no; }));
     await render(); await click('[data-option-index="0"] input'); await act(async () => button('Send').click());
     current = { ...current, projection: { ...current.projection, questions: [] } }; await render();
     await act(async () => reject(Error('Uncertain transport')));
+    await act(async () => vi.advanceTimersByTime(5000));
     expect(container.textContent).toContain('Uncertain transport — no automatic retry.');
     await render(); expect(bridge.answerQuestions).toHaveBeenCalledTimes(1);
   });

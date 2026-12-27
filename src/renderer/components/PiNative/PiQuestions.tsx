@@ -1,5 +1,5 @@
 /** Answer drafts are independent of the composer and are submitted only as one ready batch. */
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { PiQuestion, PiQuestionContent, PiQuestionAnswer } from '../../../shared/pi-questions';
 import { isCurrentPiPresentation, piNoticeText, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
@@ -25,6 +25,14 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     !!pane.current?.querySelector('.pi-native__composer')?.contains(document.activeElement));
   const [, update] = useState(0);
   const refresh = () => update(n => n + 1);
+  useEffect(() => {
+    const notice = state.notice;
+    if (!notice || typeof notice === 'string' || (notice.key !== 'pi.questions.queued' && notice.key !== 'pi.questions.sent')) return;
+    const timer = setTimeout(() => {
+      if (state.notice === notice) { state.notice = ''; update(n => n + 1); }
+    }, 3500);
+    return () => clearTimeout(timer);
+  }, [state, state.notice]);
   const tray = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const forms = useRef(new Map<string, HTMLElement>());
