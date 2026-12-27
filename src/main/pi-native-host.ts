@@ -82,6 +82,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   private branchDestinations = new Set<string>();
   constructor(deps: PiNativeHostDeps) { super(deps, 'Pi'); }
   protected empty = emptyPiProjection;
+  protected conversation(r: Runtime): string { return r.snapshot.projection.conversation ?? r.snapshot.generation; }
   protected parseRoot = parsePiNativeLinuxRoot;
   protected parser(r: Runtime): NativeJsonl { return new PiJsonl(event => this.receive(r, event), r.pending); }
   protected phase(r: Runtime): void { this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error }); }
@@ -585,7 +586,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   private live(id: string, owner: PiNativeOwner): Runtime { const r = this.owned(id, owner); if (r.snapshot.phase !== 'live') throw new Error('Native Pi is not live'); return r; }
   private checkContext(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
     if (!context || this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
-      || context.generation !== r.snapshot.generation || context.conversation !== (r.snapshot.projection.conversation ?? r.snapshot.generation)) throw new Error('Stale Pi conversation');
+      || context.generation !== r.snapshot.generation || context.conversation !== this.conversation(r)) throw new Error('Stale Pi conversation');
   }
   private checkEmpty(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
     this.checkContext(r, owner, context);
@@ -688,6 +689,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (!ask) throw new Error('Missing Pi child channel');
     const check = (requireAction = true) => {
       this.checkContext(r, owner, context);
+      if (requireAction && op !== 'inspect' && r.action) throw new Error('Native Pi action already in progress');
       const row = r.snapshot.projection.subagents?.find(a => a.token === token);
       if (r.ask !== ask || ask.rebinding || r.branching || typeof token !== 'string' || !row
         || requireAction && !(op === 'inspect' ? row.inspect : row.actions?.includes(op))) throw new Error('Stale Pi child');
@@ -778,7 +780,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         const idle = () => {
           check();
           const p = r.snapshot.projection;
-          if (p.busy || p.dialogs.length || p.questions?.length || r.ask?.sending || r.ask?.rebinding || r.notifications.queued
+          if (p.busy || p.dialogs.length || p.questions?.length || r.ask?.sending || r.ask?.rebinding || r.notifications.queued || r.children.pendingMutation
             || p.subagents?.some(child => child.status === 'accepted' || child.status === 'active')) throw new Error(`/${name} requires an idle conversation`);
         };
         idle();

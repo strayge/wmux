@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import type { ExplorerErrorCode } from '../shared/types';
-import { sameNativeTarget, type NativeAgent, type NativeContext, type NativeFileLinkAction, type NativeFileLinkResult, type NativeSnapshot, type NativeTarget } from '../shared/native-agent';
+import { sameNativeTarget, type NativeContext, type NativeFileLinkAction, type NativeFileLinkResult, type NativeSnapshot, type NativeTarget } from '../shared/native-agent';
 import { isWslDistroName } from '../shared/wsl-distro';
 import { canonical } from './file-grants';
 import { resolveInRoot, validateRelPath } from './explorer-fs';
@@ -13,7 +13,7 @@ import { IMAGE_TYPES, MAX_IMAGE_BYTES, sniffImageType } from './markdown-image';
 
 interface FileLinkDeps {
   /** Must check desktop sender, app lock and exact host ownership on every call. */
-  snapshot(): Pick<NativeSnapshot<{ conversation?: string; threadId?: string }>, 'generation' | 'phase' | 'target' | 'projection'> | undefined;
+  snapshot(): (Pick<NativeSnapshot<unknown>, 'generation' | 'phase' | 'target'> & { conversation?: string }) | undefined;
   reveal(abs: string): void;
   openFolder(abs: string): Promise<void>;
 }
@@ -59,13 +59,11 @@ function readRaster(abs: string): NativeFileLinkResult | null {
 
 /** Rechecking identity after disk awaits prevents stale conversations from reading or revealing. */
 export async function nativeFileLink(
-  provider: NativeAgent,
   context: NativeContext,
   relPath: string,
   action: NativeFileLinkAction,
   deps: FileLinkDeps,
 ): Promise<NativeFileLinkResult> {
-  if (provider !== 'pi' && provider !== 'codex') return failure('invalid_path');
   if (action === 'open-root') {
     if (relPath !== '') return failure('invalid_path');
   } else if ((action !== 'open' && action !== 'reveal') || typeof relPath !== 'string' || !relPath || relPath.length > 4096
@@ -76,9 +74,8 @@ export async function nativeFileLink(
   let target: NativeTarget | undefined;
   const check = () => {
     const snapshot = deps.snapshot();
-    const conversation = provider === 'pi' ? snapshot?.projection.conversation ?? snapshot?.generation : snapshot?.projection.threadId;
     if (!snapshot || snapshot.phase !== 'live' || !snapshot.target || snapshot.generation !== context.generation
-      || conversation !== context.conversation || target && !sameNativeTarget(target, snapshot.target)) throw new Error('Stale native file link');
+      || snapshot.conversation !== context.conversation || target && !sameNativeTarget(target, snapshot.target)) throw new Error('Stale native file link');
     return snapshot.target;
   };
   try { target = structuredClone(check()); } catch { return failure('denied'); }

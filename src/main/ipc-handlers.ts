@@ -448,7 +448,7 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     }, destination);
   });
   ipcMain.handle(IPC_CHANNELS.NATIVE_FILE_LINK, (e, id: string, provider: NativeAgent, context: NativeContext, relPath: string, action: NativeFileLinkAction) =>
-    nativeFileLink(provider, context, relPath, action, {
+    nativeFileLink(context, relPath, action, {
       snapshot: () => nativeHost(provider).liveIdentity(id, nativeOwner(e, id, true)),
       reveal: abs => shell.showItemInFolder(abs),
       openFolder: async abs => {

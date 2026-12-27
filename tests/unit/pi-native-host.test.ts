@@ -162,6 +162,22 @@ describe('Native Pi recent conversations', () => {
 });
 
 describe('native Pi JSONL and projection', () => {
+  it('exposes only the live normalized identity using the same conversation fence as actions', async () => {
+    const f = fixture();
+    f.rpcData.set('get_commands', { commands: [] });
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    expect(f.host.liveIdentity('s', owner)).toEqual({ generation, phase: 'live', target, conversation: generation });
+    for (let i = 0; i < 2; i++) f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText: crypto.randomUUID() });
+    const conversation = f.host.attach('s', owner).projection.conversation!;
+    expect(conversation).toBeTruthy();
+    expect(f.host.liveIdentity('s', owner)).toEqual({ generation, phase: 'live', target, conversation });
+    await expect(f.host.commands('s', owner, { generation, conversation: generation })).rejects.toThrow('Stale Pi conversation');
+    await expect(f.host.commands('s', owner, { generation, conversation })).resolves.toBeDefined();
+    expect(() => f.host.liveIdentity('s', { ...owner, webContentsId: 2 })).toThrow('Unauthorized');
+    await f.host.stop('s', owner, false);
+    expect(f.host.liveIdentity('s', owner)).toBeUndefined();
+    await f.host.stopAll();
+  });
   it('prioritizes an exact stop over a slow inspection only after Pi has re-armed', async () => {
     const f = fixture();
     const { generation } = await f.host.start('s', owner, target, async () => {});

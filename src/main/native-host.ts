@@ -96,7 +96,7 @@ export function launchDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export abstract class NativeHost<S extends NativeSnapshot<{ conversation?: string; threadId?: string }>, E, R extends NativeRuntime<S, E>, D extends NativeHostDeps<E>> {
+export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends NativeRuntime<S, E>, D extends NativeHostDeps<E>> {
   protected abstract parser(r: R): NativeJsonl;
   protected abstract parseRoot(line: string): NativeLinuxRoot | undefined;
   protected abstract phase(r: R): void;
@@ -105,6 +105,7 @@ export abstract class NativeHost<S extends NativeSnapshot<{ conversation?: strin
   protected abstract rejectPending(r: R, error: Error): void;
   protected abstract shutdown(r: R): Promise<void>;
   protected abstract empty(): S['projection'];
+  protected abstract conversation(r: R): string | undefined;
   protected records = new Map<string, R>();
   private tombstones = new Map<string, { owner: NativeOwner; snapshot: S }>();
   protected quitting = false;
@@ -123,8 +124,8 @@ export abstract class NativeHost<S extends NativeSnapshot<{ conversation?: strin
   liveIdentity(id: string, owner: NativeOwner) {
     const r = this.owned(id, owner);
     if (!r.child || !this.currentLive(r) || this.quitting) return;
-    const { generation, phase, projection: { conversation, threadId } } = r.snapshot;
-    return { generation, phase, target: r.target, projection: { conversation, threadId } };
+    const { generation, phase } = r.snapshot;
+    return { generation, phase, target: r.target, conversation: this.conversation(r) };
   }
   /** The renderer can mount before an explicit launch, or restore an unused tab. */
   attachIfPresent(id: string, owner: NativeOwner): S | undefined {

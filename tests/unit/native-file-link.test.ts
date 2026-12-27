@@ -6,17 +6,17 @@ import { nativeFileLink, nativeFileLinkRoot } from '../../src/main/native-file-l
 import { MAX_CODE_BYTES } from '../../src/main/code-file';
 import { MAX_IMAGE_BYTES } from '../../src/main/markdown-image';
 import { isFilePathGranted } from '../../src/main/file-grants';
-import type { NativeAgent, NativeContext, NativeFileLinkAction, NativeSnapshot } from '../../src/shared/native-agent';
+import type { NativeContext, NativeFileLinkAction, NativeSnapshot } from '../../src/shared/native-agent';
 
 let base: string;
 let root: string;
-let snapshot: NativeSnapshot<{ conversation?: string; threadId?: string }>;
+let snapshot: Pick<NativeSnapshot<unknown>, 'generation' | 'phase' | 'target'> & { conversation?: string };
 const context: NativeContext = { generation: 'generation', conversation: 'conversation' };
 const reveal = vi.fn();
 const current = vi.fn(() => snapshot);
 const openFolder = vi.fn(async () => {});
 const deps = { snapshot: current, reveal, openFolder };
-const open = (rel: string, provider: NativeAgent = 'pi', action: NativeFileLinkAction = 'open') => nativeFileLink(provider, context, rel, action, deps);
+const open = (rel: string, action: NativeFileLinkAction = 'open') => nativeFileLink(context, rel, action, deps);
 
 beforeAll(() => {
   base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'wmux-native-link-')));
@@ -41,17 +41,16 @@ beforeEach(() => {
   reveal.mockReset();
   openFolder.mockReset();
   current.mockReset().mockImplementation(() => snapshot);
-  snapshot = { surfaceId: 'surf-test', generation: context.generation, seq: 1, phase: 'live',
-    target: { host: process.platform === 'win32' ? 'windows' : 'darwin', cwd: root },
-    projection: { conversation: context.conversation, threadId: context.conversation } };
+  snapshot = { generation: context.generation, phase: 'live',
+    target: { host: process.platform === 'win32' ? 'windows' : 'darwin', cwd: root }, conversation: context.conversation };
 });
 
 describe('native file link previews', () => {
-  it.each(['pi', 'codex'] as const)('uses the exact live %s snapshot for read-only text and markdown', async provider => {
-    expect(await open('index.ts', provider)).toEqual({ kind: 'text', content: 'export const value = 1;' });
-    expect(await open('docs/readme.md', provider)).toEqual({ kind: 'markdown', content: '# Preview' });
-    expect(await open('name%20.txt', provider)).toEqual({ kind: 'text', content: 'literal percent' });
-    expect(await open('run.ps1', provider)).toEqual({ kind: 'text', content: 'Write-Output hello' });
+  it('uses the exact normalized live identity for read-only text and markdown', async () => {
+    expect(await open('index.ts')).toEqual({ kind: 'text', content: 'export const value = 1;' });
+    expect(await open('docs/readme.md')).toEqual({ kind: 'markdown', content: '# Preview' });
+    expect(await open('name%20.txt')).toEqual({ kind: 'text', content: 'literal percent' });
+    expect(await open('run.ps1')).toEqual({ kind: 'text', content: 'Write-Output hello' });
     expect(reveal).not.toHaveBeenCalled();
     expect(isFilePathGranted(9876, path.join(root, 'index.ts'))).toBe(false);
     expect(isFilePathGranted(9876, path.join(root, 'docs', 'readme.md'))).toBe(false);
@@ -68,11 +67,11 @@ describe('native file link previews', () => {
   });
 
   it('opens only the live launch directory, never a renderer-supplied path or a file', async () => {
-    expect(await open('', 'codex', 'open-root')).toEqual({ kind: 'revealed' });
+    expect(await open('', 'open-root')).toEqual({ kind: 'revealed' });
     expect(openFolder).toHaveBeenCalledExactlyOnceWith(root);
-    expect(await open('docs', 'pi', 'open-root')).toEqual({ kind: 'error', code: 'invalid_path' });
+    expect(await open('docs', 'open-root')).toEqual({ kind: 'error', code: 'invalid_path' });
     snapshot.target!.cwd = path.join(root, 'run.ps1');
-    expect(await open('', 'pi', 'open-root')).toEqual({ kind: 'error', code: 'not_a_directory' });
+    expect(await open('', 'open-root')).toEqual({ kind: 'error', code: 'not_a_directory' });
     expect(openFolder).toHaveBeenCalledOnce();
     expect(reveal).not.toHaveBeenCalled();
   });
@@ -81,16 +80,16 @@ describe('native file link previews', () => {
     const original = fs.promises.lstat;
     vi.spyOn(fs.promises, 'lstat').mockImplementationOnce(async (...args) => {
       const stat = await original(...args);
-      snapshot.projection.conversation = 'changed';
+      snapshot.conversation = 'changed';
       return stat;
     });
-    expect(await open('', 'pi', 'open-root')).toEqual({ kind: 'error', code: 'denied' });
+    expect(await open('', 'open-root')).toEqual({ kind: 'error', code: 'denied' });
     expect(openFolder).not.toHaveBeenCalled();
   });
 
   it('explicit reveal never reads the content', async () => {
     const read = vi.spyOn(fs, 'readSync');
-    expect(await open('run.ps1', 'pi', 'reveal')).toEqual({ kind: 'revealed' });
+    expect(await open('run.ps1', 'reveal')).toEqual({ kind: 'revealed' });
     expect(read).not.toHaveBeenCalled();
     expect(reveal).toHaveBeenCalledExactlyOnceWith(path.join(root, 'run.ps1'));
   });
@@ -112,12 +111,12 @@ describe('native file link authority and jail', () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it.each(['pi', 'codex'] as const)('rejects stale %s generation and conversation', async provider => {
+  it('rejects stale generation and conversation', async () => {
     snapshot.generation = 'old';
-    expect(await open('index.ts', provider)).toEqual({ kind: 'error', code: 'denied' });
+    expect(await open('index.ts')).toEqual({ kind: 'error', code: 'denied' });
     snapshot.generation = context.generation;
-    snapshot.projection = { conversation: 'old', threadId: 'old' };
-    expect(await open('index.ts', provider)).toEqual({ kind: 'error', code: 'denied' });
+    snapshot.conversation = 'old';
+    expect(await open('index.ts')).toEqual({ kind: 'error', code: 'denied' });
     expect(reveal).not.toHaveBeenCalled();
   });
 
@@ -135,7 +134,7 @@ describe('native file link authority and jail', () => {
     vi.spyOn(fs.promises, 'realpath').mockImplementationOnce(async (...args) => {
       const result = await original(...args);
       if (change === 'generation') snapshot.generation = 'new';
-      if (change === 'conversation') snapshot.projection.conversation = 'new';
+      if (change === 'conversation') snapshot.conversation = 'new';
       if (change === 'target') snapshot.target = { host: snapshot.target!.host as 'windows', cwd: base };
       if (change === 'owner') current.mockImplementation(() => { throw Error('Locked'); });
       return result;
@@ -151,14 +150,14 @@ describe('native file link authority and jail', () => {
       const original = fs.promises.lstat;
       vi.spyOn(fs.promises, 'lstat').mockImplementationOnce(async (...args) => {
         const result = await original(...args);
-        snapshot.projection.conversation = 'new';
+        snapshot.conversation = 'new';
         return result;
       });
     } else {
       const original = fs.promises.realpath;
       vi.spyOn(fs.promises, 'realpath').mockImplementation(async (...args) => {
         const result = await original(...args);
-        if (String(args[0]).endsWith('index.ts')) snapshot.projection.conversation = 'new';
+        if (String(args[0]).endsWith('index.ts')) snapshot.conversation = 'new';
         return result;
       });
     }

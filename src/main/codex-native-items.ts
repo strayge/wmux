@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CodexEvent, CodexProjection } from '../shared/codex-native-state';
 import type { NativeEntry, NativeMessage } from '../shared/native-agent';
-import type { PiSubagent } from '../shared/pi-native-subagents';
+import { subagentGroup, timedSubagent, type NativeSubagent } from '../shared/native-subagents';
 import { codexFinalReply, codexPromptDraft } from './codex-native-branch';
 
 const MAX_ENTRIES = 400;
@@ -37,7 +37,7 @@ function toolStatus(value: unknown, historical: boolean): string | undefined {
   if (value === 'inProgress') return historical ? 'unknown' : value;
   return typeof value === 'string' && ['completed', 'failed', 'declined', 'interrupted'].includes(value) ? value : undefined;
 }
-function agentStatus(value: unknown, historical: boolean): PiSubagent['status'] | undefined {
+function agentStatus(value: unknown, historical: boolean): NativeSubagent['status'] | undefined {
   switch (value) {
     case 'pendingInit': return historical ? 'unknown' : 'accepted';
     case 'running': return historical ? 'unknown' : 'active';
@@ -62,8 +62,8 @@ export class CodexItems {
   private items = new Map<string, Item>();
   private rawChanges = new Map<string, unknown>();
   private activeTurn?: string;
-  private agents = new Map<string, PiSubagent>();
-  private childTurns = new Map<string, { id: string; status: PiSubagent['status'] }>();
+  private agents = new Map<string, NativeSubagent>();
+  private childTurns = new Map<string, { id: string; status: NativeSubagent['status'] }>();
   private closedTurns = new Set<string>();
   private evictedItems = new Set<string>();
   private limits = new Map<string, Bucket>();
@@ -95,7 +95,7 @@ export class CodexItems {
   knowsChild(threadId: string): boolean { return this.agents.has(threadId); }
 
   /** A child may finish without its parent ever issuing a wait call. */
-  childTurn(threadId: string, turnId: unknown, status: PiSubagent['status']): void {
+  childTurn(threadId: string, turnId: unknown, status: NativeSubagent['status']): void {
     if (!id(threadId) || typeof turnId !== 'string' || !id(turnId)) return;
     if (status !== 'active' && this.childTurns.get(threadId)?.id !== turnId) return;
     const agent = this.agents.get(threadId);
@@ -105,8 +105,8 @@ export class CodexItems {
       while (this.childTurns.size > MAX_AGENTS) this.childTurns.delete(this.childTurns.keys().next().value!);
     }
     if (!agent || agent.status === status) return;
-    this.agents.set(threadId, { ...agent, status,
-      ...(status === 'active' ? { result: undefined, error: undefined, activity: undefined } : {}) });
+    this.confirmChild(threadId, { ...agent, status,
+      ...(status === 'active' ? { result: undefined, error: undefined, activity: undefined } : {}) }, subagentGroup(this.agents.values()));
     this.emit({ type: 'state', patch: { subagents: [...this.agents.values()] } });
   }
 
@@ -264,7 +264,14 @@ export class CodexItems {
       case 'userMessage': {
         // A screenshot-only turn must stay visible without exposing provider URLs or local paths.
         const imageCount = array(raw.content).filter(part => object(part)?.type === 'image' || object(part)?.type === 'localImage').length;
-        message = { role: 'user', content: output(raw.content, ['text']), ...(imageCount && { imageCount }) }; break;
+        let textLength = 0;
+        const truncated = Array.isArray(raw.content) && raw.content.some((value, index) => {
+          const part = object(value);
+          if (part?.type !== 'text' || typeof part.text !== 'string' || !part.text) return false;
+          textLength += part.text.length + (textLength ? 1 : 0);
+          return index >= MAX_PARTS || textLength > MAX_TEXT;
+        });
+        message = { role: 'user', content: output(raw.content, ['text']), ...(imageCount && { imageCount }), ...(truncated && { truncated: true }) }; break;
       }
       case 'agentMessage': case 'plan':
         message = { role: 'assistant', content: text(raw.text) ?? '' }; break;
@@ -328,17 +335,19 @@ export class CodexItems {
     return { entry: { id: itemId, complete, message }, summaries };
   }
 
-  private confirmChild(threadId: string, agent: PiSubagent): void {
+  private confirmChild(threadId: string, agent: NativeSubagent, group: number | undefined): void {
     const early = this.agents.has(threadId) ? undefined : this.childTurns.get(threadId);
     if (early && early.status !== 'active') this.childTurns.delete(threadId);
     if (early && (agent.status === 'accepted' || agent.status === 'active')) {
       agent.status = early.status;
       if (early.status !== 'active') agent.activity = undefined;
     }
-    this.agents.set(threadId, agent);
+    this.agents.set(threadId, group === undefined ? agent : timedSubagent(agent, group, Date.now()));
   }
 
   private observeAgents(raw: Record<string, unknown>, historical: boolean, publish: boolean): void {
+    if (raw.type !== 'collabAgentToolCall' && raw.type !== 'subAgentActivity') return;
+    const group = historical ? undefined : subagentGroup(this.agents.values());
     if (raw.type === 'collabAgentToolCall') {
       const states = object(raw.agentsStates);
       for (const child of array(raw.receiverThreadIds)) {
@@ -357,9 +366,9 @@ export class CodexItems {
           ...old, ...(restarting ? { result: undefined, error: undefined, activity: undefined } : {}), id: `codex-child:${childId}`, agentId: childId, toolCallId: id(raw.id), status,
           prompt: text(raw.prompt, 4096) ?? old?.prompt, model: text(raw.model, 256) ?? old?.model,
           ...(activity !== undefined ? status === 'completed' ? { result: activity } : status === 'failed' ? { error: activity } : { activity } : {}),
-        });
+        }, group);
       }
-    } else if (raw.type === 'subAgentActivity') {
+    } else {
       const childId = id(raw.agentThreadId);
       if (!childId) return;
       const old = this.agents.get(childId);
@@ -370,8 +379,8 @@ export class CodexItems {
       this.confirmChild(childId, {
         ...old, id: `codex-child:${childId}`, agentId: childId, status,
         name: text(raw.agentPath, 1024) ?? old?.name, model: text(raw.model, 256) ?? old?.model,
-      });
-    } else return;
+      }, group);
+    }
     while (this.agents.size > MAX_AGENTS) this.agents.delete(this.agents.keys().next().value!);
     if (publish) this.emit({ type: 'state', patch: { subagents: [...this.agents.values()] } });
   }

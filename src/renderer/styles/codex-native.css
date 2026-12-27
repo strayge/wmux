@@ -1,6 +1,6 @@
-[data-native-codex] .pi-native__dock { max-height:85%; overflow:auto; scrollbar-width:thin; }
+/* The command list opens upward into the transcript, outside the dock. */
+[data-native-codex] .pi-native__dock:not(:has(.native-commands)) { max-height:85%; overflow:auto; scrollbar-width:thin; }
 .codex-native__controls { flex:none; min-width:0; max-height:25vh; overflow:auto; scrollbar-width:thin; }
-.codex-native__effort { max-width:30%; overflow:hidden; text-overflow:ellipsis; }
 .codex-native__plan { min-width:0; font-size:10px; color:var(--ui-text-muted); overflow-wrap:anywhere; }
 .codex-native__plan summary { padding:1px 0; color:inherit; }
 .codex-native__plan ol { max-height:22vh; overflow:auto; margin:3px 0; padding-left:20px; }

@@ -1,36 +1,15 @@
 /** Parent observations and verified launch-local updates share one row per attempt. */
 import type { PiEntry, PiRecord } from './pi-native-state';
+import { subagentGroup, timedSubagent, type NativeSubagent } from './native-subagents';
 import { agentStatus as status, childStatus, edxethResult, nicoResult } from './pi-child-results';
 
 export type PiChildAction = 'stop' | 'steer' | 'resume';
-export interface PiSubagent {
-  /** A tool invocation is a distinct run, even when the extension reuses an agent ID. */
-  id: string;
+export interface PiSubagent extends NativeSubagent {
   /** Only a validated live bridge event can supply the opaque attempt reference. */
   token?: string;
   provider?: 'strayge' | 'tintinweb' | 'gotgenes' | 'edxeth' | 'nicobailon';
   actions?: PiChildAction[];
   inspect?: boolean;
-  truncated?: boolean;
-  agentId?: string;
-  toolCallId?: string;
-  name?: string;
-  description?: string;
-  prompt?: string;
-  status: 'accepted' | 'active' | 'completed' | 'failed' | 'stopped' | 'unknown';
-  background?: boolean;
-  activity?: string;
-  /** Keep the observed terminal reason separate from provider-authored activity. */
-  turnLimit?: boolean;
-  result?: string;
-  error?: string;
-  model?: string;
-  tokens?: string;
-  toolUses?: number;
-  durationMs?: number;
-  startedAt?: number;
-  finishedAt?: number;
-  group?: number;
   /** Completion entry identity prevents replay from settling a later resumed run. */
   completionId?: string;
   resumed?: boolean;
@@ -249,13 +228,7 @@ export function reducePiSubagents(current: PiSubagent[] | undefined, event: PiRe
   if (next === agents) return current;
   const now = number(event.observedAt);
   if (now === undefined || event.type === 'initial_history') return next;
-  // Overlapping launches form one group. Terminal updates retain their original group.
-  const running = agents.find(a => a.status === 'active' || a.status === 'accepted');
-  const group = running?.group ?? agents.reduce((max, a) => Math.max(max, a.group ?? 0), 0) + 1;
+  const group = subagentGroup(agents);
   const unchanged = new Set(agents);
-  return next.map(agent => {
-    if (unchanged.has(agent)) return agent;
-    return { ...agent, group: agent.group ?? group, startedAt: agent.startedAt ?? now,
-      finishedAt: terminal(agent.status) ? agent.finishedAt ?? now : undefined };
-  });
+  return next.map(agent => unchanged.has(agent) ? agent : timedSubagent(agent, group, now));
 }

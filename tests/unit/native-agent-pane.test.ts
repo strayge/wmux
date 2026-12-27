@@ -83,6 +83,26 @@ describe('shared native conversation pane', () => {
     expect(bridge.stop).not.toHaveBeenCalled(); expect(pi.stop).not.toHaveBeenCalled();
   });
 
+  it('replaces the thinking label in place for both Pi and Codex', async () => {
+    const entries = [{ id: 'thought', complete: true, message: { role: 'assistant', content: [{ type: 'thinking', thinking: '**Checking**' }] } }];
+    const codexSnapshot = initial();
+    vi.mocked(pi.attach).mockResolvedValueOnce({ surfaceId: 'surf-shared-pi', generation: 'pi-generation', seq: 0, phase: 'live',
+      projection: { busy: true, dialogs: [], thinkingLevel: 'high', entries } });
+    vi.mocked(bridge.attach).mockResolvedValueOnce({ ...codexSnapshot, projection: { ...codexSnapshot.projection, turnId: 'turn', entries } });
+    await act(async () => root.render(React.createElement(React.Fragment, null,
+      React.createElement(NativePane, { surface: { id: 'surf-shared-pi' as SurfaceId, type: 'pi' } }),
+      React.createElement(NativePane, { surface }))));
+    expect(container.querySelectorAll('[data-thinking="high"] .pi-native__composer .pi-native__busy')).toHaveLength(2);
+    const blocks = container.querySelectorAll<HTMLDetailsElement>('.pi-native__thinking');
+    expect(blocks).toHaveLength(2);
+    for (const block of blocks) {
+      expect(block.textContent).toBe('Thinking…');
+      await act(async () => { block.querySelector('summary')!.click(); block.dispatchEvent(new Event('toggle')); });
+      expect(block.textContent?.trim()).toBe('Checking');
+      expect(block.querySelector('summary strong')?.textContent).toBe('Checking');
+    }
+  });
+
   it('does not present interrupted or unknown Codex tool results as successes', async () => {
     const snapshot = initial();
     snapshot.projection.entries = ['interrupted', 'unknown'].map(status => ({
@@ -555,7 +575,7 @@ describe('shared native conversation pane', () => {
     await act(async () => { enter(); });
     expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'first', undefined);
     await act(async () => emit({ type: 'state', patch: { turnId: 'turn-one' } }));
-    expect(container.querySelector('.pi-native__busy')?.textContent).toContain('steer');
+    expect(container.querySelector('[data-thinking="high"] .pi-native__composer .pi-native__busy')?.textContent).toBe('Working');
     vi.useFakeTimers();
     await draft('steer it'); await act(async () => { enter(); });
     await act(async () => vi.advanceTimersByTimeAsync(4999));
@@ -590,6 +610,13 @@ describe('shared native conversation pane', () => {
     beforeEach(async () => {
       vi.useFakeTimers(); await mount();
       await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+    });
+    it('recalls a literal Codex steer only after the provider accepts it', async () => {
+      const literal = 'WMUX answers test\nsteer';
+      await submit(literal);
+      expect(piPresentation(id).inputHistory).toEqual([]);
+      await advance(5000);
+      expect(piPresentation(id).inputHistory).toEqual([literal]);
     });
     it.each(['Save', 'Cancel'])('holds the edited suffix until %s and restores the unrelated composer', async action => {
       await submit('first'); await submit('second'); await submit('last'); await draft('current');
@@ -680,6 +707,31 @@ describe('shared native conversation pane', () => {
     await draft('old prompt\nwith edits');
     expect(await up()).toBe(false);
     expect(el.value).toBe('old prompt\nwith edits');
+    expect(bridge.prompt).not.toHaveBeenCalled();
+  });
+
+  it('recalls literal Codex messages without decoding Pi envelopes or offering truncated prompts', async () => {
+    const resumed = initial();
+    const skill = '<skill name="example" location="test.md">\nExample\n</skill>';
+    const answer = 'WMUX answers test\nliteral';
+    resumed.projection.entries.push(
+      { id: 'skill', complete: true, message: { role: 'user', content: skill } },
+      { id: 'answer-text', complete: true, message: { role: 'user', content: answer } },
+      { id: 'partial', complete: true, message: { role: 'user', content: 'cut short', truncated: true } },
+    );
+    vi.mocked(bridge.attach).mockResolvedValue(resumed);
+    await mount(); await draft(answer + ' again'); await act(async () => { enter(); });
+    for (const text of [answer + ' again', answer, skill]) {
+      await act(async () => { editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+      expect(container.querySelector('textarea')?.value).toBe(text);
+    }
+  });
+
+  it('copies the latest Codex assistant Markdown locally even if the provider offers a copy skill', async () => {
+    vi.mocked(bridge.commands).mockResolvedValue([{ name: 'copy', description: 'provider skill', source: 'skill' }]);
+    await mount(); await draft('/copy'); await act(async () => { enter(); });
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('**Shared** [link](https://example.com)');
+    expect(bridge.command).not.toHaveBeenCalled();
     expect(bridge.prompt).not.toHaveBeenCalled();
   });
 

@@ -40,6 +40,7 @@ export const codexProcessDeps = {
 export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runtime, Deps> {
   constructor(deps: Deps) { super(deps, 'Codex'); }
   protected empty = empty;
+  protected conversation(r: Runtime): string | undefined { return r.snapshot.projection.threadId; }
   protected parseRoot = parseNativeLinuxRoot;
   protected parser(r: Runtime): NativeJsonl { return new NativeJsonl(record => this.receive(r, record), r.pending); }
   protected clear(r: Runtime): void { r.incoming.clear(); r.children.clear(); }
@@ -361,7 +362,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   }
   private checkContext(r: Runtime, owner: NativeOwner, context: NativeContext, target: NativeTarget): void {
     if (this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
-      || r.snapshot.generation !== context.generation || r.snapshot.projection.threadId !== context.conversation
+      || r.snapshot.generation !== context.generation || this.conversation(r) !== context.conversation
       || r.snapshot.projection.turnId !== context.turnId || !sameNativeTarget(r.target, target)) throw new Error('Stale Codex context');
   }
   private actionRuntime(id: string, owner: NativeOwner, context: NativeContext): Runtime {

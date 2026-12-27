@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CodexItems } from '../../src/main/codex-native-items';
 import { reduceCodexEvent, type CodexEvent, type CodexSnapshot } from '../../src/shared/codex-native-state';
 
@@ -73,6 +73,35 @@ describe('Codex 0.180.0 item display projection', () => {
     expect(f.state.entries).toEqual([]);
     expect(f.state.subagents).toEqual([]);
     expect(f.state.plan).toEqual([]);
+  });
+
+  it.each([
+    { name: 'exact single block', texts: ['x'.repeat(32_768)], expected: 'x'.repeat(32_768) },
+    { name: 'oversized single block', texts: ['x'.repeat(32_769)], expected: 'x'.repeat(32_768), truncated: true },
+    { name: 'exact joined blocks', texts: ['x'.repeat(32_766), 'y'], expected: 'x'.repeat(32_766) + '\ny' },
+    { name: 'joined blocks exceeding the bound', texts: ['x'.repeat(32_767), 'y'], expected: 'x'.repeat(32_767) + '\n', truncated: true },
+    { name: 'text after a full block', texts: ['x'.repeat(32_768), 'y'], expected: 'x'.repeat(32_768), truncated: true },
+  ])('marks user text loss without changing bounded string output: $name', ({ texts, expected, truncated }) => {
+    const f = fixture();
+    f.finish('userMessage', 'user', { content: texts.map(text => ({ type: 'text', text })) });
+    expect(f.entry('user').message.content).toBe(expected);
+    expect(f.entry('user').message.truncated).toBe(truncated);
+  });
+
+  it('marks historical user text lost past the part limit, not omitted images or empty text', () => {
+    const f = fixture();
+    const content = Array.from({ length: 128 }, () => ({ type: 'text', text: 'x' }));
+    f.items.history([turn('past', [
+      { type: 'userMessage', id: 'exact', content },
+      { type: 'userMessage', id: 'text', content: [...content, { type: 'text', text: 'lost' }] },
+      { type: 'userMessage', id: 'empty', content: [...content, { type: 'text', text: '' }] },
+      { type: 'userMessage', id: 'image', content: [...content, { type: 'image', url: 'private' }] },
+    ])]);
+    for (const id of ['exact', 'text', 'empty', 'image']) {
+      expect(f.entry(id).message.content).toBe(Array(128).fill('x').join('\n'));
+      expect(f.entry(id).message.truncated).toBe(id === 'text' ? true : undefined);
+    }
+    expect(JSON.stringify(f.events)).not.toContain('private');
   });
 
   it('replaces streamed markdown with authoritative completion and ignores duplicate/late data', () => {
@@ -251,6 +280,24 @@ describe('Codex 0.180.0 item display projection', () => {
     const count = f.events.length;
     f.notify('item/completed', { turnId: 'turn-2', item: { type: 'collabAgentToolCall', id: 'wait', tool: 'wait', receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } } } });
     expect(f.events).toHaveLength(count);
+  });
+
+  it('times overlapping children as one group and starts a fresh clock on a resumed turn', ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    const f = fixture();
+    vi.setSystemTime(1000);
+    f.start('collabAgentToolCall', 'spawn', { tool: 'spawnAgent', receiverThreadIds: ['a', 'b'] });
+    expect(f.state.subagents.map(a => a.group)).toEqual([1, 1]);
+    f.items.childTurn('a', 'first', 'active');
+    vi.setSystemTime(2000);
+    f.items.childTurn('a', 'first', 'completed');
+    f.finish('subAgentActivity', 'done', { agentThreadId: 'b', kind: 'completed' });
+    vi.setSystemTime(8000);
+    f.finish('subAgentActivity', 'late', { agentThreadId: 'a', kind: 'completed' });
+    expect(f.state.subagents[0]).toMatchObject({ group: 1, startedAt: 1000, finishedAt: 2000 });
+    f.items.childTurn('a', 'second', 'active');
+    expect(f.state.subagents[0]).toMatchObject({ group: 2, startedAt: 8000, finishedAt: undefined });
   });
 
   it('does not let a delayed spawn snapshot undo child completion, but allows an explicit resumed run', () => {

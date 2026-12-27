@@ -32,6 +32,8 @@ export class PiChildren {
   private input?: string;
   private pending?: { id: string; inspect: boolean; resolve(value: string | boolean): void; reject(error: Error): void };
 
+  get pendingMutation(): boolean { return !!this.pending && !this.pending.inspect; }
+
   reset(): void {
     this.input = undefined;
     this.pending?.reject(new Error('Pi child view expired'));

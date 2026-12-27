@@ -5,12 +5,11 @@ import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest,
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
-import { NativeTargetPath } from '../NativeAgent/NativeLinks';
+import NativeFooter from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
 export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean; beforeStop?: () => void; blockSwitch?: boolean }
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const scope = (snapshot: CodexSnapshot) => JSON.stringify([snapshot.surfaceId, snapshot.generation, snapshot.projection.threadId ?? null]);
@@ -169,32 +168,29 @@ function Controls(props: CodexControlProps) {
     void mutate(action);
     if (owner.isConnected && visible) owner.focus({ preventScroll: true });
   };
-  const status = snapshot.phase === 'live' ? p.requests.some(blocksCodexTurn) ? t('codex.waiting') : p.turnId ? t('codex.working') : t('codex.phase.live') : t(`codex.phase.${snapshot.phase}`);
+  const status = snapshot.phase !== 'live' ? t(`codex.phase.${snapshot.phase}`) : p.requests.some(blocksCodexTurn) ? t('codex.waiting') : undefined;
   const threadOptions = threads.filter(thread => `${thread.title} ${thread.id}`.toLowerCase().includes(filter.trim().toLowerCase()));
   const currentModel = models.find(model => model.id === p.model);
   const usage = p.usage;
   const percent = usage && numeric(usage.tokens) && numeric(usage.contextWindow) && usage.contextWindow > 0 ? usage.tokens / usage.contextWindow * 100 : undefined;
   const contextLabel = percent !== undefined && usage ? t('codex.contextUsage').replace('{used}', usage.tokens.toLocaleString()).replace('{total}', usage.contextWindow!.toLocaleString()).replace('{percent}', percent.toFixed(1)) : usage && numeric(usage.tokens) ? t('codex.tokens').replace('{count}', usage.tokens.toLocaleString()) : '';
+  const statuses = <>
+    {status && <span>{status}</span>}
+    {pending && <span>{t('codex.actionPending')}</span>}
+    {p.limits?.map((limit, index) => numeric(limit.usedPercent) && <span key={index} title={[
+      t('codex.rateLimit').replace('{name}', limit.name).replace('{percent}', String(limit.usedPercent)),
+      numeric(limit.windowMinutes) ? t('codex.rateWindow').replace('{minutes}', String(limit.windowMinutes)) : '',
+      numeric(limit.resetsAt) ? t('codex.rateReset').replace('{time}', new Date(limit.resetsAt * 1000).toLocaleString()) : '',
+    ].filter(Boolean).join('\n')}>{t('codex.rateLimit').replace('{name}', limit.name).replace('{percent}', String(limit.usedPercent))}</span>)}
+  </>;
   return <div className="codex-native__controls" hidden={!visible} inert={!visible}>
-    <div className="pi-native__controls">
-      <NativeTargetPath target={snapshot.target} live={snapshot.phase === 'live'} resolving={t('codex.targetResolving')} />
+    <NativeFooter target={snapshot.target} live={snapshot.phase === 'live'} statuses={statuses}
+      tokens={usage?.tokens} percent={percent} contextLabel={contextLabel || undefined}>
       <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')}</button>
-      <button type="button" className="codex-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')}</button>
-      {snapshot.phase === 'live' && p.turnId && <button type="button" disabled={!visible || pending} onClick={() => { props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true); }}>{t('codex.stop')}</button>}
+      <button type="button" className="pi-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')}</button>
+      {snapshot.phase === 'live' && p.turnId && <button type="button" className="pi-native__stop" disabled={!visible || pending} onClick={() => { props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true); }}>{t('codex.stop')}</button>}
       <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending || props.blockSwitch} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
-    </div>
-    <footer className="pi-native__statuses" aria-label={t('codex.sessionStatus')}>
-      <span>{status}{pending ? ` · ${t('codex.actionPending')}` : ''}</span>
-      {p.limits?.map((limit, index) => numeric(limit.usedPercent) && <span key={index} title={[
-        t('codex.rateLimit').replace('{name}', limit.name).replace('{percent}', String(limit.usedPercent)),
-        numeric(limit.windowMinutes) ? t('codex.rateWindow').replace('{minutes}', String(limit.windowMinutes)) : '',
-        numeric(limit.resetsAt) ? t('codex.rateReset').replace('{time}', new Date(limit.resetsAt * 1000).toLocaleString()) : '',
-      ].filter(Boolean).join('\n')}>{t('codex.rateLimit').replace('{name}', limit.name).replace('{percent}', String(limit.usedPercent))}</span>)}
-      {contextLabel && <span className="pi-native__stats" title={contextLabel} aria-label={contextLabel}>
-        {percent !== undefined && <span className="pi-native__context-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, percent)}%` }} /></span>}
-        {compact.format(usage!.tokens).toLowerCase()}{percent !== undefined ? ` (${percent.toFixed(1)}%)` : ''}
-      </span>}
-    </footer>
+    </NativeFooter>
     {!!p.plan?.length && <details className="codex-native__plan"><summary>{t('codex.plan').replace('{count}', String(p.plan.length))}</summary><ol>{p.plan.map((step, index) => <li key={index}><span>{step.step}</span><small>{step.status === 'inProgress' ? t('codex.plan.in_progress') : step.status === 'completed' ? t('codex.plan.completed') : t('codex.plan.pending')}</small></li>)}</ol></details>}
     {p.notice && <div className="codex-native__feedback" role="status">{p.notice}</div>}
     {snapshot.error && <div className="codex-native__feedback" role="alert">{snapshot.error}</div>}

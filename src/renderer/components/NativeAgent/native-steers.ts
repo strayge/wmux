@@ -1,15 +1,15 @@
 import type { CodexSnapshot } from '../../../shared/codex-native-state';
 import type { PiNativeSnapshot } from '../../../shared/pi-native-state';
-import { MAX_SCREENSHOT_BYTES, type NativeActions, type NativeContext } from '../../../shared/native-agent';
+import { MAX_SCREENSHOT_BYTES, type NativeActions, type NativeAgent, type NativeContext } from '../../../shared/native-agent';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
 import { promptText } from './NativeComposer';
+import { appendInput } from './native-input-history';
 
 type Draft = Pick<PiPresentation, 'draft' | 'screenshots'>;
 type Steer = Draft & { id: number; due: number; uncertain?: boolean };
-type Connection = { bridge: NativeActions };
+type Connection = { provider: NativeAgent; bridge: NativeActions };
 type Snapshot = PiNativeSnapshot | CodexSnapshot;
 const grace = 5000;
-export const answersHeader = /^WMUX answers [\w-]+\n/;
 
 export function nativeContext(snapshot: Snapshot): NativeContext {
   const p = snapshot.projection;
@@ -147,7 +147,7 @@ export class NativeSteers {
       if (!result.started) this.starting = false;
       written = result.written && !result.rejected;
       if (result.error || !written) throw Error(result.error ?? 'Steer not sent');
-      if (!this.stale && item.draft.trim() && !answersHeader.test(item.draft)) this.p.inputHistory?.push(item.draft);
+      if (!this.stale && this.p.inputHistory) this.p.inputHistory = appendInput(connection.provider, this.p.inputHistory, item.draft);
       this.items.shift();
     } catch (error) {
       this.starting = false;

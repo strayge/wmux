@@ -16,7 +16,7 @@ import * as browser from '../../src/renderer/utils/open-in-browser';
 import { piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import { killSurfacePty } from '../../src/renderer/store/pty-teardown';
 import { isEditableTarget } from '../../src/renderer/hooks/shortcut-target';
-import type { PiNativeBatch, PiNativeBridge, PiNativeSnapshot, PiRecord } from '../../src/shared/pi-native-state';
+import { applyPiNativeBatch, type PiNativeBatch, type PiNativeBridge, type PiNativeSnapshot, type PiRecord } from '../../src/shared/pi-native-state';
 import type { PaneId, SurfaceId, WorkspaceId, SurfaceRef } from '../../src/shared/types';
 
 const ws = 'ws-test' as WorkspaceId;
@@ -756,6 +756,9 @@ describe('native Pi surface', () => {
     expect(await arrow('ArrowUp')).toBe('');
   });
   it('keeps command recall across extension reload but not a branch switch', async () => {
+    const initial = snapshot();
+    initial.projection.entries.push({ id: 'previous', complete: true, message: { role: 'user', content: 'other branch' } });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     await mount(); await draft('/session'); await enter();
     const reset = (seq: number, reload: boolean) => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
       { seq, event: { type: 'questions_reset', reload } },
@@ -769,7 +772,29 @@ describe('native Pi surface', () => {
     }
     await act(async () => reset(2, false));
     expect(el.value).toBe('');
-    expect(piPresentation('surf-pi').inputHistory).toBeUndefined();
+    const up = () => act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+    await up();
+    expect(el.value).toBe('');
+    await draft('new branch'); await enter();
+    await up(); await up();
+    expect(el.value).toBe('new branch');
+  });
+  it('does not seed from retained rows on reattach and accepts verified replacement history', async () => {
+    const initial = snapshot();
+    initial.projection.entries.push({ id: 'old', complete: true, message: { role: 'user', content: 'old branch' } });
+    const switched = applyPiNativeBatch(initial, { surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'questions_reset' } }, { seq: 2, event: { type: 'questions_reset', reload: true } },
+    ] });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(switched);
+    await mount();
+    const el = container.querySelector('textarea')!;
+    const up = () => act(async () => { el.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })); });
+    await up(); expect(el.value).toBe('');
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 3, event: { type: 'conversation_reset', keepQuestions: true } },
+      { seq: 4, event: { type: 'initial_history', messages: [{ role: 'user', content: 'replacement prompt' }] } },
+    ] }));
+    await up(); expect(el.value).toBe('replacement prompt');
   });
   it('recalls the original skill invocation rather than generated user instructions', async () => {
     const initial = snapshot();
@@ -961,9 +986,15 @@ describe('native Pi surface', () => {
     expect(entry.children[3].querySelector('img')).not.toBeNull();
     expect(entry.children[4].querySelector('strong')?.textContent).toBe('Conclusion');
     const thinking = entry.querySelector('details')!;
+    const summary = thinking.querySelector('summary')!;
+    expect(summary.textContent).toBe('Thinking…');
     expect(thinking.querySelector('.pi-native__markdown')).toBeNull();
-    await act(async () => { thinking.open = true; thinking.dispatchEvent(new Event('toggle')); });
-    expect(thinking.querySelector('strong')?.textContent).toBe('first thought');
+    await act(async () => { summary.click(); thinking.dispatchEvent(new Event('toggle')); });
+    expect(summary.textContent?.trim()).toBe('first thought');
+    expect(summary.querySelector('strong')?.textContent).toBe('first thought');
+    await act(async () => { summary.querySelector('strong')!.click(); thinking.dispatchEvent(new Event('toggle')); });
+    expect(thinking.open).toBe(false);
+    expect(summary.textContent).toBe('Thinking…');
     await click('Copy Markdown');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('```ts\nconst x = 1;\n```\n**Conclusion**');
   });

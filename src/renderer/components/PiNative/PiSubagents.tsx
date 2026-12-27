@@ -115,8 +115,8 @@ function elapsed(agent: PiSubagent, now: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-export default function PiSubagents({ agents, state, provider, visible, refresh, navigate }: {
-  agents: PiSubagent[]; state: State; provider: 'pi' | 'codex'; visible: boolean; refresh: () => void; navigate: (id?: string) => void;
+export default function PiSubagents({ agents, state, visible, refresh, navigate }: {
+  agents: PiSubagent[]; state: State; visible: boolean; refresh: () => void; navigate: (id?: string) => void;
 }) {
   const t = useT();
   const list = useRef<HTMLDivElement>(null);
@@ -126,24 +126,21 @@ export default function PiSubagents({ agents, state, provider, visible, refresh,
   const group = agents.filter(a => (a.group ?? 0) === latest);
   const completed = group.filter(a => a.status === 'completed').length;
   const failed = group.filter(a => a.status === 'failed').length;
-  const progress = provider === 'pi'
-    ? `${t('pi.subagents.title')} · ${completed}/${group.length} ${t('pi.subagents.status.completed').toLowerCase()}`
-      + (failed ? ` · ${failed} ${t('pi.subagents.status.failed').toLowerCase()}` : '')
-    : t('pi.subagents.summary').replace('{count}', String(agents.length))
-      .replace('{active}', String(agents.filter(a => a.status === 'active').length)).replace('{failed}', String(failed));
+  const progress = `${t('pi.subagents.title')} · ${completed}/${group.length} ${t('pi.subagents.status.completed').toLowerCase()}`
+    + (failed ? ` · ${failed} ${t('pi.subagents.status.failed').toLowerCase()}` : '');
   const summary = <>{progress} <span>{state.expanded ? '⌄' : '›'}</span></>;
   const [, tick] = useState(0);
   const now = Date.now();
   const current: PiSubagent[] = [], archived: PiSubagent[] = [];
   // Keep the way back to the parent visible while reading a child, even after it finishes.
-  let hideIn = provider === 'pi' && !state.selected ? 0 : Infinity;
+  let hideIn = state.selected ? Infinity : 0;
   let delay = Infinity;
   for (const agent of ordered) {
     const running = agent.status === 'active' || agent.status === 'accepted';
     const remaining = agent.finishedAt === undefined ? 0 : agent.finishedAt + 5000 - now;
     hideIn = running ? Infinity : Math.max(hideIn, remaining);
     if (!state.expanded) continue;
-    if (provider === 'pi' && agent.status === 'completed' && remaining <= 0 && (state.selected !== agent.id || state.showCompleted)) archived.push(agent);
+    if (agent.status === 'completed' && remaining <= 0 && (state.selected !== agent.id || state.showCompleted)) archived.push(agent);
     else current.push(agent);
     if (agent.status === 'completed' && remaining > 0) delay = Math.min(delay, remaining);
     if (agent.startedAt !== undefined && running) delay = Math.min(delay, 1000);

@@ -59,6 +59,17 @@ function fixture(initial = history()) {
   const request = (index: number, destination = 's'): NativeBranchRequest => ({ ...context(), entryId: host.attach('s', owner).projection.entries[index].id, destination });
   return { host, runtimes, invocation, spawn, publish, sessionExists, context, request, intercept: (fn: typeof intercept) => { intercept = fn; }, holdWrite: (type: string) => { heldType = type; }, releaseWrite: () => releaseWrite?.(), start: () => host.start('s', owner, target, async () => {}) };
 }
+async function childChannel(f: ReturnType<typeof fixture>) {
+  const r = f.runtimes[0], context = crypto.randomUUID(), token = crypto.randomUUID();
+  const invocation = await f.invocation.mock.results[0].value;
+  const key = `wmux:subagents:${(invocation.env as NodeJS.ProcessEnv).WMUX_NATIVE_SUBAGENTS}`;
+  const ui = (fields: object) => r.record({ type: 'extension_ui_request', id: crypto.randomUUID(), ...fields });
+  const frame = (fields: object) => ui({ method: 'setStatus', statusKey: key, statusText: JSON.stringify({ context, ...fields }) });
+  ui({ method: 'setStatus', statusKey: 'wmux:ask:context', statusText: context });
+  ui({ method: 'input', title: key, placeholder: context });
+  frame({ row: { token, provider: 'gotgenes', agentId: 'child', status: 'completed', inspect: true, actions: ['resume'] } });
+  return { r, token, frame };
+}
 afterEach(() => vi.useRealTimers());
 
 describe('Pi native explicit commands', () => {
@@ -150,6 +161,74 @@ describe('Pi native explicit commands', () => {
     const r = f.runtimes[0]; r.state.pendingMessageCount = 1;
     await expect(f.host.command('s', owner, f.context(), command)).rejects.toThrow('idle');
     expect(r.sent.every(q => String(q.type).startsWith('get_'))).toBe(true);
+    await f.host.stopAll();
+  });
+  it.each(['/new', '/reload'])('blocks child mutations during %s preflight without blocking inspection', async command => {
+    const f = fixture(); await f.start();
+    const { r, token, frame } = await childChannel(f);
+    let state: PiRecord | undefined;
+    f.intercept((_r, q) => {
+      if (q.type === 'get_state') { state = q; return true; }
+      if (q.type === 'extension_ui_response') frame({ reply: JSON.parse(String(q.value)).id, transcript: 'Child transcript' });
+      return false;
+    });
+    const transition = expect(f.host.command('s', owner, f.context(), command)).rejects.toThrow('idle');
+    await vi.waitFor(() => expect(state).toBeDefined());
+    await expect(f.host.childAction('s', owner, f.context(), token, 'resume', 'again')).rejects.toThrow('action already');
+    await expect(f.host.inspectChild('s', owner, f.context(), token)).resolves.toBe('Child transcript');
+    r.record({ type: 'response', command: 'get_state', id: state!.id, success: true, data: { ...r.state, isStreaming: true } });
+    await transition;
+    expect(r.sent.filter(q => q.type === 'extension_ui_response').map(q => JSON.parse(String(q.value)).op)).toEqual(['inspect']);
+    await f.host.stopAll();
+  });
+  it.each(['/new', '/reload'])('refuses %s while an already-written child resume awaits its receipt', async command => {
+    const f = fixture(); await f.start();
+    const { r, token, frame } = await childChannel(f);
+    const resume = f.host.childAction('s', owner, f.context(), token, 'resume', 'again');
+    await vi.waitFor(() => expect(r.sent.some(q => q.type === 'extension_ui_response')).toBe(true));
+    await expect(f.host.command('s', owner, f.context(), command)).rejects.toThrow('idle');
+    expect(r.sent.some(q => q.type === 'new_session' || q.type === 'prompt')).toBe(false);
+    const request = r.sent.find(q => q.type === 'extension_ui_response')!;
+    frame({ reply: JSON.parse(String(request.value)).id, accepted: true });
+    await expect(resume).resolves.toBe(true);
+    await f.host.stopAll();
+  });
+  it('rechecks a queued child mutation before writing when a native action acquired ownership', async () => {
+    const f = fixture(); await f.start();
+    const { r, token } = await childChannel(f);
+    f.holdWrite('get_available_models'); await f.host.models('s', owner);
+    const resume = expect(f.host.childAction('s', owner, f.context(), token, 'resume', 'again')).rejects.toThrow('action already');
+    const session = f.host.command('s', owner, f.context(), '/session');
+    f.releaseWrite();
+    await resume; await session;
+    expect(r.sent.some(q => q.type === 'extension_ui_response')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('accepts a written child mutation receipt while a later native action owns preflight', async () => {
+    const f = fixture(); await f.start();
+    const { r, token, frame } = await childChannel(f);
+    const resume = f.host.childAction('s', owner, f.context(), token, 'resume', 'again');
+    await vi.waitFor(() => expect(r.sent.some(q => q.type === 'extension_ui_response')).toBe(true));
+    let state: PiRecord | undefined;
+    f.intercept((_r, q) => { if (q.type !== 'get_state') return false; state = q; return true; });
+    const session = f.host.command('s', owner, f.context(), '/session');
+    await vi.waitFor(() => expect(state).toBeDefined());
+    const request = r.sent.find(q => q.type === 'extension_ui_response')!;
+    frame({ reply: JSON.parse(String(request.value)).id, accepted: true });
+    await expect(resume).resolves.toBe(true);
+    r.record({ type: 'response', command: 'get_state', id: state!.id, success: true, data: r.state });
+    await session;
+    await f.host.stopAll();
+  });
+  it('does not treat pending child inspection as a mutation during reload', async () => {
+    const f = fixture(); await f.start();
+    const { r, token, frame } = await childChannel(f);
+    const inspect = f.host.inspectChild('s', owner, f.context(), token);
+    await vi.waitFor(() => expect(r.sent.some(q => q.type === 'extension_ui_response')).toBe(true));
+    await f.host.command('s', owner, f.context(), '/reload');
+    const request = r.sent.find(q => q.type === 'extension_ui_response')!;
+    frame({ reply: JSON.parse(String(request.value)).id, transcript: 'Child transcript' });
+    await expect(inspect).resolves.toBe('Child transcript');
     await f.host.stopAll();
   });
   it('does not replace a different session file even if its ID matches', async () => {
