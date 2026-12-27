@@ -235,10 +235,9 @@
 .pi-native__child-actions { display:flex; flex-wrap:wrap; align-items:center; gap:5px; }
 .pi-native__child-actions textarea { flex:1 1 155px; min-width:0; padding:5px; resize:none; background:var(--ui-bg-1); color:var(--ui-text); border:1px solid rgba(var(--ui-overlay-rgb),.2); border-radius:4px; font:inherit; font-size:12px; }
 .pi-native__child-actions [role=status] { width:100%; }
-.pi-native__child h3 { margin-top:0; }
-.pi-native__child > p { white-space:pre-wrap; }
-.pi-native__transcript > div { max-height:42vh; overflow:auto; overflow-anchor:none; white-space:pre-wrap; overflow-wrap:anywhere; padding:10px; background:var(--ui-bg-1); border-left:2px solid var(--ui-accent); scrollbar-width:thin; }
-.pi-native__transcript button { margin:4px 0; font-size:11px; }
+.pi-native__child > div > p,.pi-native__child > div > .pi-native__markdown > p { white-space:pre-wrap; }
+.pi-native__transcript > h4 { margin:1em 0; color:var(--ui-text-muted); font:inherit; }
+.pi-native__transcript > button { margin:4px 0; font-size:11px; }
 .pi-native__render-error { box-sizing:border-box; padding:16px; gap:8px; align-items:flex-start; }
 .pi-native__render-error p { margin:0; max-width:60ch; }
 :root[data-ui-theme='light'] .pi-native__markdown pre { background:#f4f6f8; color:#25313f; }

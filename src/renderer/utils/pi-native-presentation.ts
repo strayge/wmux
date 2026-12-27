@@ -61,7 +61,33 @@ export interface PiQuestionsPresentation {
   pages: Map<string, PiQuestionPage>;
   panel?: { key: string; zoom: boolean };
 }
-export interface PiPresentation {
+export interface LogPresentation {
+  follow: boolean;
+  top: number;
+  anchor?: { id: string; offset: number };
+  expanded: Set<string>;
+}
+
+export function rememberLog(el: HTMLElement, state: LogPresentation) {
+  state.top = el.scrollTop;
+  // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
+  state.follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  if (!state.follow) {
+    const top = el.getBoundingClientRect().top;
+    const row = Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(node => node.getBoundingClientRect().bottom > top);
+    state.anchor = row ? { id: row.dataset.entry!, offset: row.getBoundingClientRect().top - top } : undefined;
+  }
+}
+
+export function positionLog(el: HTMLElement, state: LogPresentation) {
+  if (state.follow) { el.scrollTop = el.scrollHeight; return; }
+  const anchor = state.anchor && Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(row => row.dataset.entry === state.anchor?.id);
+  el.scrollTop = anchor && state.anchor
+    ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - state.anchor.offset
+    : state.top;
+}
+
+export interface PiPresentation extends LogPresentation {
   draft: string;
   inputEpoch?: string;
   inputHistory?: string[];
@@ -79,7 +105,7 @@ export interface PiPresentation {
     showCompleted?: boolean;
     order: string[];
     listTop: number;
-    scroll: Map<string, number>;
+    scroll: Map<string, LogPresentation & { limit: number }>;
     tailHeight?: number;
     nonEditorTailHeight?: number;
   };
@@ -98,10 +124,6 @@ export interface PiPresentation {
   promptPending?: boolean;
   promptNotice?: PiNotice;
   onPromptSettled?: () => void;
-  follow: boolean;
-  top: number;
-  anchor?: { id: string; offset: number };
-  expanded: Set<string>;
 }
 export function piQuestionPresentation(presentation: PiPresentation, generation: string, conversation: string, questions: PiQuestion[], quiet = false): PiQuestionsPresentation {
   let state = presentation.questions;

@@ -4,7 +4,7 @@
 // Pi broadcasts to every listener. Never send a mutation (including result consumption).
 import { randomUUID } from 'node:crypto';
 import { observeChildren } from './wmux-child-providers.js';
-import { agentStatus } from './pi-child-results.js';
+import { agentStatus, childMessage } from './pi-child-results.js';
 import { constants } from 'node:fs';
 import { providerOf } from './wmux.js';
 import { lstat, open, realpath } from 'node:fs/promises';
@@ -25,19 +25,31 @@ function outputPath(ctx, id) {
   return path.join(`pi-subagents-${process.getuid?.() ?? 0}`, cwd, session, 'tasks', `${id}.output`);
 }
 
-function renderLine(line, attempt, cwd) {
-  const entry = JSON.parse(line);
-  if (attempt.sessionFile) {
-    if (entry.type !== 'message') return '';
-  } else if (entry.isSidechain !== true || entry.agentId !== attempt.row.agentId || entry.cwd !== cwd) throw new Error();
-  const { role, content, toolName } = entry.message;
-  if (!['user', 'assistant', 'toolResult'].includes(role)) return '';
-  const label = role === 'toolResult' ? `Tool: ${text(toolName, 100) ?? 'result'}` : role === 'user' ? 'User' : 'Assistant';
-  const body = typeof content === 'string' ? content : Array.isArray(content) ? content.slice(0, 100).map(part => {
-    if (part.type === 'text') return text(part.text, 16384);
-    if (part.type === 'toolCall') return `[Tool: ${text(part.name, 100) ?? 'call'}]`;
-  }).filter(Boolean).join('\n') : '';
-  return body ? `${label}: ${text(body, 16384)}` : '';
+function transcriptTail(buffer, size, attempt, cwd) {
+  const rows = [];
+  let budget = 65534;
+  // The byte offset is stable when older records roll out of the bounded tail.
+  let end = buffer.lastIndexOf(10); // Ignore a final record still being written.
+  for (let i = 0; i < 100 && end > 0; i++) {
+    const start = buffer.lastIndexOf(10, end - 1) + 1;
+    if (!start && size > buffer.length) break;
+    const line = buffer.toString('utf8', start, end);
+    end = start - 1;
+    if (!line) continue;
+    const entry = JSON.parse(line);
+    if (attempt.sessionFile) {
+      if (entry.type !== 'message') continue;
+    } else if (entry.isSidechain !== true || entry.agentId !== attempt.row.agentId || entry.cwd !== cwd) throw new Error();
+    // Check ownership even for records beyond the display budget.
+    if (budget <= 0) continue;
+    const message = childMessage(entry.message);
+    if (!message) continue;
+    const row = { offset: size - buffer.length + start, message };
+    budget -= JSON.stringify(row).length + 1;
+    if (budget >= 0) rows.push(row);
+  }
+  if (!rows.length) throw new Error();
+  return rows.reverse();
 }
 
 /** Read only a bounded tail of the provider's exact child file. Never follow a changed file. */
@@ -82,12 +94,7 @@ async function snapshot(ctx, attempt) {
     }
     const { bytesRead } = await file.read(buffer, 0, buffer.length, size - buffer.length);
     if (bytesRead !== buffer.length || await realpath(attempt.file) !== expected || !matches(await lstat(expected, { bigint: true }))) throw new Error();
-    const lines = buffer.toString('utf8').split('\n');
-    lines.pop(); // A partial final record may still be in the provider's write buffer.
-    if (size > buffer.length) lines.shift();
-    const body = lines.slice(-100).filter(Boolean).map(line => renderLine(line, attempt, ctx.cwd)).filter(Boolean).join('\n\n');
-    if (!body) throw new Error();
-    return 'Child conversation · updates at turn boundaries\n\n' + body.slice(-32768);
+    return transcriptTail(buffer, size, attempt, ctx.cwd);
   } finally { await file.close(); }
 }
 

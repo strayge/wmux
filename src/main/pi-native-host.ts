@@ -17,7 +17,7 @@ import { piActiveChain, piBranchBoundary, samePiEntries, assertPiBranchRetained 
 import { realpathSync } from 'fs';
 import { win32, posix } from 'path';
 import { forceNative } from './native-launch';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiTurnDraft, type PiTurnResult, type PiScreenshots, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
+import { emptyPiProjection, reducePiEvent, type PiChildTranscript, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiTurnDraft, type PiTurnResult, type PiScreenshots, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
 import {
   validatePiNativeSession, piNativeSessionExists, windowsPiInvocation, wslPiInvocation, darwinPiInvocation,
   bindPiSurface, spawnPiNative, parsePiNativeLinuxRoot, type PiNativeInvocation,
@@ -692,9 +692,9 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       if (r.action === action) r.action = undefined;
     }
   }
-  async inspectChild(id: string, owner: PiNativeOwner, context: NativeContext, token: string): Promise<string> {
+  async inspectChild(id: string, owner: PiNativeOwner, context: NativeContext, token: string): Promise<PiChildTranscript> {
     const result = await this.childRequest(id, owner, context, token, 'inspect');
-    if (typeof result !== 'string') throw new Error('Invalid child transcript');
+    if (typeof result === 'boolean') throw new Error('Invalid child transcript');
     return result;
   }
   async childAction(id: string, owner: PiNativeOwner, context: NativeContext, token: string, op: PiChildAction, message?: string): Promise<boolean> {

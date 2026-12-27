@@ -122,6 +122,7 @@ async function start() {
 }
 const agent = (args: Json = {}) => call('Agent', { subagent_type: 'offline', description: 'fixture child', prompt: 'HOLD', run_in_background: true, ...args });
 const live = it.skipIf(!PACKAGE);
+const childText = (role: string, text: string) => expect.objectContaining({ message: { role, content: [{ type: 'text', text }] } });
 
 it.skipIf(!CHILDREN)('uses the real lowercase provider with isolated siblings', async () => {
   const { name, version } = manifest(CHILDREN!);
@@ -135,14 +136,14 @@ it.skipIf(!CHILDREN)('uses the real lowercase provider with isolated siblings', 
     await spawn('HOLD one'); await spawn('HOLD LONG');
     const first = await p.row(r => r.prompt === 'HOLD one' && r.inspect);
     const other = await p.row(r => r.prompt === 'HOLD LONG' && r.inspect);
-    expect((await p.inspect(first.token)).transcript).toContain('User: HOLD one');
+    expect((await p.inspect(first.token)).transcript).toContainEqual(childText('user', 'HOLD one'));
     expect((await p.inspect(first.token, 'steer', 'check')).accepted).toBe(true);
     expect((await p.inspect(first.token, 'stop')).accepted).toBe(true);
     await p.row(r => r.token === first.token && r.actions.includes('resume'));
     expect((await p.inspect(first.token, 'resume', 'HOLD again')).accepted).toBe(true);
     await p.row(r => r.agentId === first.agentId && r.token !== first.token);
     expect((await p.inspect(first.token, 'stop')).accepted).not.toBe(true);
-    expect((await p.inspect(other.token)).transcript).toContain('User: HOLD LONG');
+    expect((await p.inspect(other.token)).transcript).toContainEqual(childText('user', 'HOLD LONG'));
     const command = p.call('prompt', { message: '/gate-dialog' });
     const dialog = await p.wait(r => r.method === 'confirm', 'dialog');
     p.write({ type: 'extension_ui_response', id: dialog.id, confirmed: true });
@@ -165,7 +166,9 @@ it.skipIf(!CHILDREN)('uses the real lowercase provider with isolated siblings', 
   expect(sibling.agentId).not.toBe(first.agentId);
   for (const row of [first, sibling]) {
     expect(row.actions).toEqual([]);
-    expect((await p.inspect(row.token)).transcript).toContain('ok');
+    const { transcript } = await p.inspect(row.token);
+    if (version === '0.91.0') expect(transcript).toContain('ok');
+    else expect(transcript).toContainEqual(childText('assistant', 'ok'));
   }
 }, 60000);
 
@@ -290,14 +293,34 @@ it('never broadcasts a mutation, even when a private input asks for one or multi
   expect(single.events).toEqual(['subagents:rpc:ping']);
 });
 
-it('reads complete text only, bounds the tail, and rejects replacement or wrong child evidence', async () => {
+it('preserves ordered display blocks and stable byte offsets without passing through private payloads', async () => {
+  const f = await fixture();
+  const first = f.line('🧪');
+  writeFileSync(f.file, first + f.line([
+    { type: 'thinking', thinking: 'Check **this**', thinkingSignature: 'private' },
+    { type: 'thinking', thinking: 'private', redacted: true },
+    { type: 'text', text: 'Ready', textSignature: 'private' },
+    { type: 'toolCall', id: 'tool', name: 'bash', arguments: { command: 'pwd', timeout: 5, nested: { data: 'private' } } },
+    { type: 'image', data: 'private' },
+  ]));
+  const { transcript } = await f.inspect();
+  expect(transcript[1]).toEqual({ offset: Buffer.byteLength(first), message: { role: 'assistant', content: [
+    { type: 'thinking', thinking: 'Check **this**' }, { type: 'text', text: 'Ready' },
+    { type: 'toolCall', id: 'tool', name: 'bash', arguments: { command: 'pwd', timeout: 5 } },
+  ] } });
+  appendFileSync(f.file, f.line('next'));
+  expect((await f.inspect()).transcript[1]).toEqual(transcript[1]);
+});
+
+it('reads complete records only, bounds the tail, and rejects replacement or wrong child evidence', async () => {
   const f = await fixture();
   writeFileSync(f.file, f.line([{ type: 'text', text: 'ready' }, { type: 'image', data: 'hidden' }]) + '{');
   const { transcript } = await f.inspect();
-  expect(transcript).toContain('Assistant: ready');
-  expect(transcript).not.toContain('hidden');
+  expect(transcript).toEqual([{ offset: 0, message: { role: 'assistant', content: [{ type: 'text', text: 'ready' }] } }]);
   appendFileSync(f.file, f.line('x'.repeat(10000)).slice(1) + f.line('y'.repeat(10000)).repeat(30));
-  expect((await f.inspect()).transcript.length).toBeLessThan(33000);
+  const tail = (await f.inspect()).transcript;
+  expect(JSON.stringify(tail).length).toBeLessThanOrEqual(65536);
+  expect(tail.at(-1)).toMatchObject({ message: { content: [{ text: 'y'.repeat(10000) }] } });
   appendFileSync(f.file, f.line('wrong child', 'sibling'));
   expect((await f.inspect()).error).toBeTruthy();
   renameSync(f.file, f.file + '.old');
@@ -326,14 +349,14 @@ it('rejects a redirected tasks directory, a reported path outside the session, a
 it('cannot follow a reused or truncated file, even when the record object is reused', async () => {
   const f = await fixture();
   writeFileSync(f.file, f.line('original'));
-  expect((await f.inspect()).transcript).toContain('original');
+  expect((await f.inspect()).transcript).toContainEqual(childText('assistant', 'original'));
   writeFileSync(f.file, f.line('x'));
   expect((await f.inspect()).error).toBeTruthy();
   writeFileSync(f.file, f.line('new attempt'));
   expect((await f.inspect()).error).toBeTruthy();
   f.record.abortController = new AbortController();
   f.observe(); await Promise.resolve();
-  expect((await f.inspect()).transcript).toContain('new attempt');
+  expect((await f.inspect()).transcript).toContainEqual(childText('assistant', 'new attempt'));
 });
 
 live('inspects an idle detached child beside a real dialog without answering it or prompting the parent', async () => {
@@ -344,13 +367,13 @@ live('inspects an idle detached child beside a real dialog without answering it 
   const before = (await p.call('get_messages')).messages;
   const command = p.call('prompt', { message: '/gate-dialog' });
   const dialog = await p.wait(r => r.method === 'confirm', 'dialog');
-  expect((await p.inspect(first.token)).transcript).toContain('User: HOLD');
+  expect((await p.inspect(first.token)).transcript).toContainEqual(childText('user', 'HOLD'));
   expect((await p.call('get_messages')).messages).toEqual(before);
   expect(await p.call('get_state')).toMatchObject({ isStreaming: false, pendingMessageCount: 0 });
   p.write({ type: 'extension_ui_response', id: dialog.id, confirmed: true });
   await command;
   expect(await p.row(r => r.token === first.token && r.status === 'completed')).toMatchObject({ result: 'ok' });
-  expect((await p.inspect(first.token)).transcript).toContain('Assistant: ok');
+  expect((await p.inspect(first.token)).transcript).toContainEqual(childText('assistant', 'ok'));
   await p.wait(r => r.type === 'agent_start' && p.records.filter(e => e.type === 'agent_start').length > 1, 'normal completion notification');
 }, 60000);
 

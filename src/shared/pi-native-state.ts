@@ -9,6 +9,7 @@ export interface PiNativeStartOptions { sessionFile?: string; restart?: boolean 
 export type PiRecord = NativeBlock;
 export type PiMessage = NativeMessage;
 export type PiEntry = NativeEntry;
+export type PiChildTranscript = string | PiEntry[];
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
@@ -29,7 +30,7 @@ export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiN
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
   abort(id: string): Promise<void>;
   childAction(id: string, context: NativeContext, token: string, op: PiChildAction, message?: string): Promise<boolean>;
-  inspectChild(id: string, context: NativeContext, token: string): Promise<string>;
+  inspectChild(id: string, context: NativeContext, token: string): Promise<PiChildTranscript>;
   models(id: string): Promise<PiModel[]>;
   setModel(id: string, provider: string, modelId: string, context: NativeContext): Promise<PiModel>;
   setThinking(id: string, level: PiThinkingLevel, context: NativeContext): Promise<void>;
@@ -50,6 +51,18 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
     if (event.type === 'runtime_phase') next = { ...next, phase: event.phase as PiNativeSnapshot['phase'], error: event.error as string | undefined };
   }
   return next;
+}
+
+/** Pi stores arguments on the assistant's call, not on the result card. Use a fresh map per history. */
+export function withToolArgs(message: PiMessage, toolArgs: Map<string, unknown>): PiMessage {
+  if (message.role === 'assistant' && Array.isArray(message.content)) {
+    for (const block of message.content) {
+      if (block?.type === 'toolCall' && typeof block.id === 'string') toolArgs.set(block.id, block.arguments);
+    }
+  } else if (message.role === 'toolResult' && message.toolCallId && message.args === undefined && toolArgs.has(message.toolCallId)) {
+    return { ...message, args: toolArgs.get(message.toolCallId) };
+  }
+  return message;
 }
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
@@ -85,14 +98,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     const consumed = new Set<string>();
     const toolArgs = new Map<string, unknown>();
     const history = messages.map((message, index) => {
-      // History stores arguments on the assistant's call, not on the result card.
-      if (message.role === 'assistant' && Array.isArray(message.content)) {
-        for (const block of message.content) {
-          if (block?.type === 'toolCall' && typeof block.id === 'string') toolArgs.set(block.id, block.arguments);
-        }
-      } else if (message.role === 'toolResult' && message.toolCallId && message.args === undefined && toolArgs.has(message.toolCallId)) {
-        message = { ...message, args: toolArgs.get(message.toolCallId) };
-      }
+      message = withToolArgs(message, toolArgs);
       const sameBoundary = (candidate: PiMessage) => message.timestamp !== undefined && candidate.timestamp === message.timestamp && candidate.role === message.role;
       const existing = state.entries.find(e => !consumed.has(e.id) && (message.toolCallId
         ? e.message.toolCallId === message.toolCallId

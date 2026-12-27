@@ -1,8 +1,9 @@
 /** Only the visible selection requests a snapshot; child text is never parsed as parent events. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { PiNativeBridge } from '../../../shared/pi-native-state';
+import type { PiChildTranscript, PiNativeBridge } from '../../../shared/pi-native-state';
 import type { PiChildAction, PiSubagent } from '../../../shared/pi-native-subagents';
-import type { PiPresentation } from '../../utils/pi-native-presentation';
+import { positionLog, rememberLog, type PiPresentation } from '../../utils/pi-native-presentation';
+import { Entry, rawPiText, useToolExecutions } from '../NativeAgent/NativeEntry';
 import { renderPiMarkdown } from './pi-markdown';
 import { makeT, useT, type Translator } from '../../i18n';
 
@@ -41,21 +42,20 @@ export function ChildActions({ agent, bridge, surface, generation, conversation 
     {notice && <span role="status">{t(`pi.subagents.${notice}`)}</span>}
   </div>;
 }
-function Transcript({ surface, generation, bridge, visible, conversation, token, status }: ChildView & { conversation: string; token: string; status: PiSubagent['status'] }) {
-  const t = useT();
-  const [text, setText] = useState<string>();
+
+function useChildTranscript({ bridge, generation, surface, visible }: ChildView, conversation: string, token?: string, status?: PiSubagent['status']) {
+  const [snapshot, setSnapshot] = useState<PiChildTranscript>();
   const [failed, setFailed] = useState(false);
-  const [limit, setLimit] = useState(8192);
-  const log = useRef<HTMLDivElement>(null);
-  const [follow, setFollow] = useState(true);
-  const previousHeight = useRef(0);
   useEffect(() => {
-    if (!bridge || !generation || !visible) return;
+    if (!bridge || !generation || !visible || !token) return;
     let retired = false, timer: ReturnType<typeof setTimeout>, retries = 4;
     const refresh = async () => {
       try {
         const snapshot = await bridge.inspectChild(surface, { generation, conversation }, token);
-        if (!retired) { setText(snapshot); setFailed(false); }
+        if (!retired) {
+          setSnapshot(previous => JSON.stringify(previous) === JSON.stringify(snapshot) ? previous : snapshot);
+          setFailed(false);
+        }
       } catch {
         if (retired) return;
         setFailed(true);
@@ -67,43 +67,104 @@ function Transcript({ surface, generation, bridge, visible, conversation, token,
     void refresh();
     return () => { retired = true; clearTimeout(timer); };
   }, [bridge, surface, generation, conversation, visible, token, status]);
-  useLayoutEffect(() => {
-    const el = log.current;
-    if (!el || !visible) return;
-    if (previousHeight.current) { el.scrollTop += el.scrollHeight - previousHeight.current; previousHeight.current = 0; }
-    else if (follow) el.scrollTop = el.scrollHeight;
-  }, [text, limit, follow, visible]);
-  return <section className="pi-native__transcript">
-    <h4>{t('pi.subagents.transcript')}</h4>
-    {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !text && <p>{t('pi.subagents.loading')}</p>}
-    {text && <>
-      {text.length > limit && <button onClick={() => { previousHeight.current = log.current?.scrollHeight ?? 0; setFollow(false); setLimit(n => n + 8192); }}>{t('pi.subagents.earlier')}</button>}
-      <div tabIndex={0} ref={log} onScroll={e => { const el = e.currentTarget; setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24); }}>{text.slice(-limit)}</div>
-      {!follow && <button onClick={() => setFollow(true)}>{t('pi.jumpLatest')}</button>}
-    </>}
-  </section>;
+  return { snapshot, failed };
 }
-export function PiSubagentDetails({ agent, state, visible, bridge, generation, surface }: ChildView & { agent?: PiSubagent; state: State }) {
+
+export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state: State }) {
+  const { agent, state, visible, generation } = props;
   const t = useT();
   const body = useRef<HTMLDivElement>(null);
-  const promptHtml = useMemo(() => agent?.prompt ? renderPiMarkdown(agent.prompt, false) : '', [agent?.prompt]);
-  const resultHtml = useMemo(() => agent?.result ? renderPiMarkdown(agent.result, true) : '', [agent?.result]);
-  useLayoutEffect(() => { if (body.current && visible) body.current.scrollTop = state.scroll.get(state.selected!) ?? 0; }, [state, state.selected, visible]);
-  return <div ref={body} className="pi-native__log pi-native__child pi-native__markdown" tabIndex={0} aria-label={t('pi.subagents.detailsLabel')} onScroll={e => { if (visible) state.scroll.set(state.selected!, e.currentTarget.scrollTop); }}>
+  const content = useRef<HTMLDivElement>(null);
+  const token = agent?.inspect && generation ? agent.token : undefined;
+  const { snapshot, failed } = useChildTranscript(props, state.generation, token, agent?.status);
+  const entries = token && Array.isArray(snapshot) ? snapshot : undefined;
+  const executions = useToolExecutions(entries);
+  // The token survives late correlation with the parent's tool call, unlike the row ID.
+  const key = agent?.token ?? state.selected!;
+  const view = useMemo(() => {
+    const saved = state.scroll.get(key) ?? { follow: !!token, top: 0, expanded: new Set<string>(), limit: 8192 };
+    state.scroll.set(key, saved);
+    return saved;
+  }, [state, key, token]);
+  const [, refreshView] = useState(0);
+  const previousHeight = useRef(0);
+  const position = () => {
+    const el = body.current;
+    if (!el) return;
+    positionLog(el, view);
+    if (view.follow) view.top = el.scrollTop;
+  };
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || !visible || token && snapshot === undefined) return;
+    if (previousHeight.current) {
+      el.scrollTop += el.scrollHeight - previousHeight.current;
+      previousHeight.current = 0;
+      view.top = el.scrollTop;
+    }
+    position();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(position);
+    observer.observe(el);
+    if (content.current) observer.observe(content.current);
+    return () => observer.disconnect();
+  }, [view, visible, token, snapshot, view.limit]);
+  const prompt = agent?.prompt, result = agent?.result;
+  const promptHtml = useMemo(() => prompt && !entries?.some(e => e.message.role === 'user' && rawPiText(e, t) === prompt)
+    ? renderPiMarkdown(prompt, false) : '', [prompt, entries, t]);
+  const last = entries?.at(-1);
+  const resultHtml = useMemo(() => result && !(last?.message.role === 'assistant' && rawPiText(last, t) === result)
+    ? renderPiMarkdown(result, true) : '', [result, last, t]);
+  const scrolled = (el: HTMLDivElement) => {
+    if (!visible) return;
+    if (!token) { view.top = el.scrollTop; return; }
+    if (snapshot === undefined || !el.clientHeight) return;
+    // A scroll from Jump to latest can arrive after a resize changes the bottom.
+    if (view.follow && el.scrollTop === view.top) return;
+    const following = view.follow;
+    rememberLog(el, view);
+    if (view.follow !== following) refreshView(n => n + 1);
+  };
+  const header = <div className="pi-native__markdown">
     <h3 tabIndex={0}>{t('pi.subagents.detailsTitle').replace('{name}', () => agent?.name ?? t('pi.subagents.fallbackName'))}</h3>
     {!agent?.token && <p>{t('pi.subagents.readOnly')}</p>}
     {!agent ? <p>{t('pi.subagents.unavailable')}</p> : <>
       <p><strong>{subagentStatus(agent, t)}</strong>{agent.status === 'accepted' && !agent.token ? t('pi.subagents.liveUnavailable') : agent.status === 'unknown' ? t('pi.subagents.historical') : ''}</p>
       {agent.description && <p>{agent.description}</p>}
-      {agent.prompt && <><h4 tabIndex={0}>{t('pi.subagents.task')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: promptHtml }} /></>}
+      {promptHtml && <><h4 tabIndex={0}>{t('pi.subagents.task')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: promptHtml }} /></>}
       {(agent.activity || agent.turnLimit) && <><h4 tabIndex={0}>{t('pi.subagents.progress')}</h4>{agent.activity && <p>{agent.activity}</p>}{agent.turnLimit && <p>{t('pi.subagents.turnLimit')}</p>}</>}
-      {agent.inspect && agent.token && generation && <Transcript key={agent.token} surface={surface} generation={generation} conversation={state.generation} bridge={bridge} visible={visible} token={agent.token} status={agent.status} />}
-      {agent.error && <p role="status">{agent.error}</p>}
-      {agent.result && <><h4 tabIndex={0}>{t('pi.subagents.result')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: resultHtml }} /></>}
-      {agent.truncated && <p>{t('pi.subagents.truncated')}</p>}
       {(agent.model || agent.tokens || agent.toolUses !== undefined || agent.durationMs !== undefined) && <><h4 tabIndex={0}>{t('pi.subagents.metadata')}</h4><p>{[agent.model, agent.tokens, agent.toolUses !== undefined && t('pi.subagents.toolUses').replace('{count}', String(agent.toolUses)), agent.durationMs !== undefined && t('pi.subagents.duration').replace('{ms}', String(agent.durationMs))].filter(v => v !== undefined && v !== false && v !== '').join(' · ')}</p></>}
     </>}
   </div>;
+  return <>
+    <div ref={body} className="pi-native__log pi-native__child" tabIndex={0} aria-label={t('pi.subagents.detailsLabel')} onScroll={e => scrolled(e.currentTarget)}><div ref={content}>
+      {header}
+      {token && <section className="pi-native__transcript">
+        <h4>{t('pi.subagents.transcript')}</h4>
+        {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !snapshot && <p>{t('pi.subagents.loading')}</p>}
+        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider="pi" readOnly />)}
+        {typeof snapshot === 'string' && <>
+          {snapshot.length > view.limit && <button onClick={() => {
+            previousHeight.current = body.current?.scrollHeight ?? 0;
+            view.follow = false;
+            view.limit += 8192;
+            refreshView(n => n + 1);
+          }}>{t('pi.subagents.earlier')}</button>}
+          <pre>{snapshot.slice(-view.limit)}</pre>
+        </>}
+      </section>}
+      {agent?.error && <p role="status">{agent.error}</p>}
+      {resultHtml && <div className="pi-native__markdown"><h4 tabIndex={0}>{t('pi.subagents.result')}</h4><div dangerouslySetInnerHTML={{ __html: resultHtml }} /></div>}
+      {agent?.truncated && <p>{t('pi.subagents.truncated')}</p>}
+    </div></div>
+    {token && snapshot && !view.follow && <div className="pi-native__latest-anchor">
+      <button className="pi-native__latest" onClick={() => {
+        view.follow = true;
+        position();
+        refreshView(n => n + 1);
+      }}>{t('pi.jumpLatest')}</button>
+    </div>}
+  </>;
 }
 function elapsed(agent: PiSubagent, now: number) {
   const running = agent.status === 'active' || agent.status === 'accepted';

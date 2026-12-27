@@ -304,6 +304,66 @@ describe('native Pi surface', () => {
     await act(async () => vi.advanceTimersByTime(1));
     expect(panel()).toBeNull();
   });
+  it('renders child messages with native disclosures, without duplicating calls or sharing parent actions and state', async () => {
+    const initial = snapshot();
+    const prompt = 'Check **this**';
+    const result = '```ts\nconst ok = true;\n```\n![image](file:///secret) [file](private.md)';
+    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'active', token: 'attempt', inspect: true, prompt, result }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    vi.mocked(rpc.bridge.inspectChild).mockResolvedValue([
+      { id: 'u', complete: true, message: { role: 'user', content: prompt } },
+      { id: 'm', complete: true, message: { role: 'assistant', content: [
+        { type: 'thinking', thinking: 'Check **command**' }, { type: 'toolCall', id: 'call', name: 'bash' },
+      ] } },
+      { id: 'tool', complete: true, message: { role: 'toolResult', toolCallId: 'call', toolName: 'bash', args: { command: 'pwd' }, content: '/test' } },
+      { id: 'reply', complete: true, message: { role: 'assistant', content: result } },
+    ]);
+    await mount(); await draft('parent');
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await click('Open');
+    const log = container.querySelector('.pi-native__child')!;
+    expect(log.querySelector('.pi-native__entry--user strong')?.textContent).toBe('this');
+    expect(log.querySelectorAll('.pi-native__tool')).toHaveLength(1);
+    expect(log.querySelector('.pi-native__keyarg')?.textContent).toBe('$ pwd');
+    expect(log.querySelectorAll('.hljs-keyword')).toHaveLength(1);
+    expect(log.querySelector('img,[data-native-path]')).toBeNull();
+    const thinking = log.querySelector<HTMLDetailsElement>('.pi-native__thinking')!;
+    await act(async () => { thinking.open = true; thinking.dispatchEvent(new Event('toggle')); });
+    expect(thinking.querySelector('strong')?.textContent).toBe('command');
+    expect(piPresentation('surf-pi').expanded.size).toBe(0);
+    await act(async () => log.querySelector('[data-entry="u"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    expect(button('Copy Markdown')).toBeDefined();
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2);
+    await click('Back');
+    expect(container.querySelector('textarea')!.value).toBe('parent');
+    expect(rpc.bridge.branch).not.toHaveBeenCalled();
+    expect(rpc.bridge.prompt).not.toHaveBeenCalled();
+  });
+  it('follows new child messages until scrolled up and anchors a surviving row when the tail rolls', async () => {
+    const initial = snapshot();
+    initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'active', token: 'attempt', inspect: true }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    const rows = ['one', 'two', 'three', 'four'].map(id => ({ id, complete: true, message: { role: 'assistant', content: id } }));
+    vi.mocked(rpc.bridge.inspectChild).mockResolvedValueOnce(rows.slice(0, 2)).mockResolvedValueOnce(rows.slice(0, 3)).mockResolvedValue(rows.slice(1));
+    await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    vi.useFakeTimers();
+    try {
+      await click('Open');
+      const log = container.querySelector<HTMLElement>('.pi-native__child')!;
+      Object.defineProperties(log, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      expect(log.scrollTop).toBe(500);
+      const row = log.querySelector<HTMLElement>('[data-entry="two"]')!;
+      vi.spyOn(row, 'getBoundingClientRect').mockImplementation(() => ({ top: (log.querySelector('[data-entry="one"]') ? 200 : 100) - log.scrollTop, bottom: 80 } as DOMRect));
+      await act(async () => { log.scrollTop = 215; log.dispatchEvent(new Event('scroll')); });
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      expect(log.scrollTop).toBe(115);
+      await click('Jump to latest');
+      expect(log.scrollTop).toBe(500);
+      expect(piPresentation('surf-pi').top).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
   it('only reads the selected transcript, as inert text separate from the parent draft', async () => {
     const initial = snapshot();
     initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'completed', finishedAt: Date.now(), token: 'attempt', inspect: true }];

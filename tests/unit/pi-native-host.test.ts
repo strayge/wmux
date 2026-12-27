@@ -376,9 +376,18 @@ describe('native Pi JSONL and projection', () => {
       const op = JSON.parse(String(r.value));
       expect(op).toMatchObject({ op: 'inspect', token, context });
       ui({ method: 'input', title: key, placeholder: context });
-      frame({ reply: op.id, transcript: 'User: child' });
+      frame({ reply: op.id, transcript: [
+        { offset: 100, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call', name: 'bash', arguments: { command: 'pwd' } }], private: key } },
+        { offset: 200, message: { role: 'toolResult', toolCallId: 'call', toolName: 'bash', content: '/test', args: { command: 'forged' }, details: { private: key } } },
+      ] });
     });
-    await expect(f.host.inspectChild('s', owner, current, token)).resolves.toBe('User: child');
+    const transcript = await f.host.inspectChild('s', owner, current, token);
+    expect(transcript).toMatchObject([
+      { id: 'child:100', complete: true, message: { role: 'assistant' } },
+      { id: 'child:200', complete: true, message: { role: 'toolResult', args: { command: 'pwd' } } },
+    ]);
+    expect(JSON.stringify(transcript)).not.toContain(key);
+    expect(projection().entries).toEqual([]);
     const pending = f.host.inspectChild('s', owner, current, token);
     bind(crypto.randomUUID());
     await expect(pending).rejects.toThrow();

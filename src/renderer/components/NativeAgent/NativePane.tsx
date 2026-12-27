@@ -8,14 +8,14 @@ import NativeComposer, { promptText } from './NativeComposer';
 import { NativeSteers, nativeContext, slashName } from './native-steers';
 import { answersHeader, appendInput, resumedInputs } from './native-input-history';
 import NativeSteerList from './NativeSteerList';
-import { Entry, rawPiText, piAnswersText, type BranchAction } from './NativeEntry';
+import { Entry, rawPiText, piAnswersText, useToolExecutions, type BranchAction } from './NativeEntry';
 import { NativeHistory } from './NativeHistory';
 import { resumeNative } from './resume-native';
 import { branchNative, restoreBranchDraft } from './native-branch';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
 import { useNativeLinks } from './NativeLinks';
 import { useStore } from '../../store';
-import { isCurrentPiPresentation, piNoticeText, piPresentation } from '../../utils/pi-native-presentation';
+import { isCurrentPiPresentation, piNoticeText, piPresentation, positionLog, rememberLog } from '../../utils/pi-native-presentation';
 import { useT, type TranslationKey, type Translator } from '../../i18n';
 import PiControls from '../PiNative/PiControls';
 import PiSubagents, { ChildActions, PiSubagentDetails } from '../PiNative/PiSubagents';
@@ -219,11 +219,7 @@ function NativeContent(props: ContentProps) {
   const position = () => {
     const el = log.current;
     if (!el || !visible || presentation.subagents?.selected || !el.clientHeight || el.hasAttribute('data-history')) return;
-    if (presentation.follow) { el.scrollTop = el.scrollHeight; return; }
-    const anchor = presentation.anchor && Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(row => row.dataset.entry === presentation.anchor?.id);
-    el.scrollTop = anchor && presentation.anchor
-      ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - presentation.anchor.offset
-      : presentation.top;
+    positionLog(el, presentation);
   };
   useLayoutEffect(position, [snapshot, visible, editorHeight, notice, childSelected]);
   useLayoutEffect(() => {
@@ -447,11 +443,7 @@ function NativeContent(props: ContentProps) {
     subagents.selected = selected;
     refreshPresentation(n => n + 1);
   };
-  // Keep the Set stable across streamed text updates so completed rows stay memoized.
-  const executionIds = useMemo(() => JSON.stringify((snapshot?.projection.entries ?? [])
-    .filter(e => e.message.role === 'toolResult' && typeof e.message.toolCallId === 'string')
-    .map(e => e.message.toolCallId)), [snapshot?.projection.entries]);
-  const executions = useMemo(() => new Set<string>(JSON.parse(executionIds)), [executionIds]);
+  const executions = useToolExecutions(snapshot?.projection.entries);
   const failure = (presentation.startError || piSnapshot?.error)?.replace(/^(?:Error: )?(?:Error invoking remote method '(?:pi|codex)-native:start': )?(?:Error: )?/, '');
   const savedSession = surface[nativeSurfaceFields[provider].session];
   const showHistory = visible && !childSelected && branchReady && !presentation.startPending && !failure && !savedSession
@@ -505,18 +497,11 @@ function NativeContent(props: ContentProps) {
       const text = provider === 'pi' || typeof notice !== 'string' ? piNoticeText(notice, t) : notice;
       return <div key={index} role="status" className="pi-native__notice">{childSelected ? t('pi.parentNotice').replace('{notice}', () => text) : text}</div>;
     })}
-    {childSelected && subagents && <PiSubagentDetails surface={id} bridge={bridge} generation={piSnapshot?.phase === 'live' ? piSnapshot.generation : undefined} state={subagents} visible={visible} agent={selectedChild} />}
+    {childSelected && subagents && <PiSubagentDetails key={childControls?.token ?? subagents.selected} surface={id} bridge={bridge} generation={piSnapshot?.phase === 'live' ? piSnapshot.generation : undefined} state={subagents} visible={visible} agent={selectedChild} />}
     <div hidden={childSelected} className="pi-native__log" ref={log} data-history={showHistory || undefined} tabIndex={0} role={showHistory ? undefined : 'log'} aria-label={t('pi.conversation')} onScroll={() => {
       const el = log.current;
       if (!el || !visible || childSelected || showHistory || !el.clientHeight) return;
-      presentation.top = el.scrollTop;
-      // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
-      presentation.follow = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
-      if (!presentation.follow) {
-        const top = el.getBoundingClientRect().top;
-        const row = Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(node => node.getBoundingClientRect().bottom > top);
-        if (row) presentation.anchor = { id: row.dataset.entry!, offset: row.getBoundingClientRect().top - top };
-      }
+      rememberLog(el, presentation);
       setFollowing(presentation.follow);
     }}><div ref={content}>
       {inlineNotices.get(undefined)}
@@ -527,7 +512,7 @@ function NativeContent(props: ContentProps) {
             .catch(() => setNotice(t('native.history.unavailable')));
         }} />}
       {snapshot?.projection.entries.map(entry => <Fragment key={entry.id}>
-        <Entry entry={entry} surfaceId={id} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
+        <Entry entry={entry} state={presentation} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider} branch={branchReady ? branch : undefined} latestReply={branchReady && entry === lastMessage && entry.message.role === 'assistant'} />
         {inlineNotices.get(entry.id)}
       </Fragment>)}</div></div>
     {!childSelected && !showHistory && !following && <div className="pi-native__latest-anchor">

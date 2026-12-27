@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import type { NativeAgent, NativeBlock, NativeEntry } from '../../../shared/native-agent';
 import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
-import { piPresentation } from '../../utils/pi-native-presentation';
+import type { LogPresentation } from '../../utils/pi-native-presentation';
 import PiImage from '../PiNative/PiImage';
 import PiPopup from '../PiNative/PiPopup';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
@@ -143,15 +143,22 @@ function keepSelection(e: MouseEvent<HTMLElement>) {
 }
 
 export type BranchAction = (entryId: string, adjacent: boolean) => void;
-export const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provider, cwd, branch, latestReply }: {
-  entry: NativeEntry; surfaceId: string; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
-  branch?: BranchAction; latestReply: boolean;
+export function useToolExecutions(entries?: NativeEntry[]) {
+  // Keep the Set stable across streamed text updates so completed rows stay memoized.
+  const ids = useMemo(() => JSON.stringify((entries ?? [])
+    .filter(e => e.message.role === 'toolResult' && typeof e.message.toolCallId === 'string')
+    .map(e => e.message.toolCallId)), [entries]);
+  return useMemo(() => new Set<string>(JSON.parse(ids)), [ids]);
+}
+
+export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, latestReply, readOnly }: {
+  entry: NativeEntry; state: LogPresentation; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
+  branch?: BranchAction; latestReply?: boolean; readOnly?: boolean;
 }) {
   const t = useT();
   const [menu, setMenu] = useState<{ x: number; y: number; owner: HTMLElement; selection: string; text: string; confirm?: boolean }>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   useEffect(() => { if (!visible) closeMenu(); }, [visible, closeMenu]);
-  const state = piPresentation(surfaceId);
   const [, refresh] = useState(0);
   const text = rawPiText(entry, t);
   const outputExpanded = state.expanded.has(`${entry.id}:output`);
@@ -280,7 +287,7 @@ export const Entry = memo(function Entry({ entry, surfaceId, visible, executions
         <button disabled={!branch || !canBranch || latestReply} onClick={() => choose(false)}>{t('native.rewindConfirm')}</button>
       </> : <>
         {[...(menu.selection ? [[t('pi.copySelection'), menu.selection]] : []), [t('pi.copyMarkdown'), text], [t('pi.copyText'), menu.text]].map(([label, value]) => <button key={label} role="menuitem" onClick={() => { void navigator.clipboard.writeText(value).catch(() => {}); closeMenu(); menu.owner.focus({ preventScroll: true }); }}>{label}</button>)}
-        {entry.complete && (prompt || entry.message.role === 'assistant') && <>
+        {!readOnly && entry.complete && (prompt || entry.message.role === 'assistant') && <>
           <hr />
           <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => choose(true)}>{t('native.fork')}</button>
           {!latestReply && <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => setMenu({ ...menu, confirm: true })}>{t('native.rewind')}</button>}

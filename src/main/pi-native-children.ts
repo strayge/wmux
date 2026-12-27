@@ -1,6 +1,7 @@
 /** One private Pi input at a time. Never forward the nonce or a private dialog ID to the desktop. */
 import { randomUUID } from 'crypto';
-import type { PiRecord } from '../shared/pi-native-state';
+import { withToolArgs, type PiChildTranscript, type PiEntry, type PiRecord } from '../shared/pi-native-state';
+import { childMessage } from '../shared/pi-child-results';
 import type { PiChildAction, PiSubagent } from '../shared/pi-native-subagents';
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
@@ -26,11 +27,27 @@ function readRow(value: unknown): PiSubagent | undefined {
   return clean;
 }
 
+function readTranscript(value: unknown): PiChildTranscript | undefined {
+  if (typeof value === 'string') return value.length <= 65536 ? value : undefined;
+  if (!Array.isArray(value) || !value.length || value.length > 100) return;
+  const entries: PiEntry[] = [];
+  const toolArgs = new Map<string, unknown>();
+  let previous = -1;
+  for (const row of value) {
+    if (!Number.isSafeInteger(row?.offset) || row.offset <= previous) return;
+    previous = row.offset;
+    const message = childMessage(row.message);
+    if (!message) return;
+    entries.push({ id: `child:${row.offset}`, message: withToolArgs(message, toolArgs), complete: true });
+  }
+  return JSON.stringify(entries).length <= 131072 ? entries : undefined;
+}
+
 export class PiChildren {
   readonly nonce = randomUUID();
   private key = `wmux:subagents:${this.nonce}`;
   private input?: string;
-  private pending?: { id: string; inspect: boolean; resolve(value: string | boolean): void; reject(error: Error): void };
+  private pending?: { id: string; inspect: boolean; resolve(value: PiChildTranscript | boolean): void; reject(error: Error): void };
 
   get pendingMutation(): boolean { return !!this.pending && !this.pending.inspect; }
 
@@ -53,8 +70,11 @@ export class PiChildren {
     if (data.reply !== undefined) {
       if (this.pending && this.pending.id === data.reply) {
         if (!this.pending.inspect && typeof data.accepted === 'boolean') this.pending.resolve(data.accepted);
-        else if (this.pending.inspect && !data.error && typeof data.transcript === 'string' && data.transcript.length <= 65536) this.pending.resolve(data.transcript);
-        else this.pending.reject(new Error('Pi child transcript unavailable'));
+        else {
+          const transcript = this.pending.inspect && !data.error ? readTranscript(data.transcript) : undefined;
+          if (transcript !== undefined) this.pending.resolve(transcript);
+          else this.pending.reject(new Error('Pi child transcript unavailable'));
+        }
       }
     } else {
       const row = readRow(data.row);
@@ -68,7 +88,7 @@ export class PiChildren {
   }
 
   async request(context: string, token: string, op: PiChildAction | 'inspect', message: string | undefined,
-    send: (event: PiRecord, check: () => void) => Promise<void>): Promise<string | boolean> {
+    send: (event: PiRecord, check: () => void) => Promise<void>): Promise<PiChildTranscript | boolean> {
     const input = this.input;
     // Once Pi re-arms, a slow snapshot must not block Stop. Only reads can be superseded.
     if (input && op !== 'inspect' && this.pending?.inspect) {
@@ -79,7 +99,7 @@ export class PiChildren {
     const id = randomUUID();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await new Promise<string | boolean>((resolve, reject) => {
+      return await new Promise<PiChildTranscript | boolean>((resolve, reject) => {
         this.pending = { id, inspect: op === 'inspect', resolve, reject };
         timer = setTimeout(() => reject(new Error('Pi child request deadline')), 5000);
         const value = JSON.stringify({ context, id, token, op, message });
