@@ -549,6 +549,11 @@ function NativeContent(props: ContentProps) {
     return [...local, ...list.filter(c => !local.some(item => item.name === c.name))];
   };
   const changingSession = provider === 'pi' && (presentation.commandPending?.name === 'new' || presentation.commandPending?.name === 'reload');
+  const refreshDraft = () => {
+    // A follow-up may already have been queued or erased when the command fails.
+    if (presentation.commandPending && (presentation.draft || presentation.screenshots?.length)) presentation.commandPending.draftEdited = true;
+    refresh();
+  };
   const send = async () => {
     if (presentation.branching || changingSession) return;
     if (steers?.editing) { steers.finishEdit(true); return; }
@@ -561,7 +566,10 @@ function NativeContent(props: ContentProps) {
         presentation.promptNotice = { key: files.length ? 'native.commandImages' : 'native.commandBusy' }; refresh(); return;
       }
       if (presentation.commandPending) return;
-      const pending = presentation.commandPending = { name: command, generation: snapshot.generation };
+      const pending = presentation.commandPending = { name: command, generation: snapshot.generation, draftEdited: false };
+      const previousHeight = presentation.editorHeight;
+      presentation.draft = '';
+      presentation.editorHeight = undefined;
       presentation.promptNotice = '';
       refresh();
       try {
@@ -575,14 +583,17 @@ function NativeContent(props: ContentProps) {
           if (!reply) throw Error('No assistant message to copy');
           await navigator.clipboard.writeText(rawPiText(reply, t));
         } else await props.bridge.command(id, nativeContext(snapshot), draft);
-        if (presentation.commandPending === pending && presentation.draft === draft && !presentation.screenshots?.length && !steers?.editing) {
-          presentation.draft = '';
-          presentation.editorHeight = undefined;
+        if (presentation.commandPending === pending && !pending.draftEdited) {
           presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
             ? '' : { key: 'native.commandDone' };
         }
       } catch (error) {
-        if (presentation.commandPending === pending) presentation.promptNotice = String(error);
+        if (presentation.commandPending !== pending) return;
+        if (!pending.draftEdited && !presentation.draft && !presentation.screenshots?.length && !steers?.editing) {
+          presentation.draft = draft;
+          presentation.editorHeight ??= previousHeight;
+        }
+        presentation.promptNotice = String(error);
       } finally {
         if (presentation.commandPending === pending) presentation.commandPending = undefined;
         presentation.onPromptSettled?.();
@@ -834,7 +845,7 @@ function NativeContent(props: ContentProps) {
       }}>↕</button>
     <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
       commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
-      active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refresh} send={send} />
+      active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refreshDraft} send={send} />
     </div>
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
     {provider === 'pi' && <><div className="pi-native__controls">

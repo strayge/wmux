@@ -90,7 +90,7 @@ export interface PiPresentation {
   startRevision?: number;
   dialogs: Map<string, { value: string; pending?: boolean }>;
   dialogNotice?: PiNotice;
-  commandPending?: { name: string; generation: string };
+  commandPending?: { name: string; generation: string; draftEdited: boolean };
   promptPending?: boolean;
   promptNotice?: PiNotice;
   onPromptSettled?: () => void;

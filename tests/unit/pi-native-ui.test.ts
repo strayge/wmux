@@ -651,6 +651,32 @@ describe('native Pi surface', () => {
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 3, event: { type: 'conversation_reset' } }] }));
     expect(history()).not.toBeNull();
   });
+  it('clears a running command immediately and restores its draft and height on failure', async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    const p = piPresentation('surf-pi');
+    p.editorHeight = 120;
+    await mount(); await draft('/compact keep decisions'); await enter();
+    expect(container.textContent).toContain('Running /compact…');
+    expect(container.querySelector('textarea')?.value).toBe('');
+    expect(p.editorHeight).toBeUndefined();
+    await act(async () => reject(Error('Compaction failed')));
+    expect(container.textContent).toContain('Compaction failed');
+    expect(container.querySelector('textarea')?.value).toBe('/compact keep decisions');
+    expect(p.editorHeight).toBe(120);
+  });
+  it.each(['success', 'failure', 'erased'])('leaves a newer draft alone when a command settles (%s)', async result => {
+    let finish!: () => void;
+    vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => result === 'success' ? resolve() : reject(Error('Compaction failed'));
+    }));
+    await mount(); await draft('/compact'); await enter();
+    await draft('Next message');
+    if (result === 'erased') await draft('');
+    await act(async () => finish());
+    expect(container.querySelector('textarea')?.value).toBe(result === 'erased' ? '' : 'Next message');
+    expect(container.textContent).not.toContain('Running /compact');
+  });
   it.each(['handled', 'rejected'])('keeps the reply to a Pi command that changes branches before it is %s', async result => {
     let finish!: () => void;
     vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((resolve, reject) => {
