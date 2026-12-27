@@ -145,6 +145,7 @@ contextBridge.exposeInMainWorld('wmux', {
     start: (id, target, options) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_START, id, target, options),
     attach: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ATTACH, id),
     prompt: (id, text, screenshots) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_PROMPT, id, text, screenshots),
+    steerTurn: (id, context, token, draft) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_STEER_TURN, id, context, token, draft),
     answerQuestions: (id, generation, conversation, answers) =>
       ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, id, generation, conversation, answers),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),

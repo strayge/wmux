@@ -133,7 +133,7 @@ describe('native Pi installation and argv', () => {
   it('translates the WSL extension path through WSLENV and passes it quoted after the unchanged session guard', () => {
     vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
     const invocation = bindPiSurface(wslPiInvocation({ distro: 'Ubuntu', cwd: '/home/user' }, '/home/user/saved.jsonl'), 'surf-native', 'wsl');
-    expect(invocation.env.WSLENV).toContain('WMUX_NATIVE_ASK/up:WMUX_NATIVE_SUBAGENTS/u');
+    expect(invocation.env.WSLENV).toContain('WMUX_NATIVE_ASK/up:WMUX_NATIVE_SUBAGENTS/u:WMUX_NATIVE_STEER/u');
     expect(invocation.env.WMUX_NATIVE_ASK).toBe(path.resolve(__dirname, '../../resources/pi-extension/wmux-ask.js'));
     expect(invocation.args.join(' ')).not.toContain(invocation.env.WMUX_NATIVE_ASK);
     expect(invocation.args.join(' ')).not.toContain('never-in-argv');
@@ -144,7 +144,7 @@ describe('native Pi installation and argv', () => {
     });
     expect(command).toContain('ask=${WMUX_NATIVE_ASK-}');
     expect(command).toContain('subagents=${WMUX_NATIVE_SUBAGENTS-}');
-    expect(command).toContain('export WMUX_NATIVE_SUBAGENTS="$subagents"');
+    expect(command).toContain('export WMUX_NATIVE_SUBAGENTS="$subagents" WMUX_NATIVE_STEER="$steer"');
     expect(command).toContain('case "$ask" in /*)');
     expect(command).toContain('exec setsid --wait sh -c');
     expect(command).toContain('sh "$@"');

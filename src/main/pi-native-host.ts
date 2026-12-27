@@ -17,7 +17,7 @@ import { piActiveChain, piBranchBoundary, samePiEntries, assertPiBranchRetained 
 import { realpathSync } from 'fs';
 import { win32, posix } from 'path';
 import { forceNative } from './native-launch';
-import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiScreenshots, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
+import { emptyPiProjection, reducePiEvent, type PiRecord, type PiNativeTarget, type PiNativeStartOptions, type PiNativeStart, type PiNativeSnapshot, type PiPromptDisposition, type PiTurnDraft, type PiTurnResult, type PiScreenshots, type PiModel, type PiThinkingLevel, type PiSessionStats } from '../shared/pi-native-state';
 import {
   validatePiNativeSession, piNativeSessionExists, windowsPiInvocation, wslPiInvocation, darwinPiInvocation,
   bindPiSurface, spawnPiNative, parsePiNativeLinuxRoot, type PiNativeInvocation,
@@ -39,6 +39,9 @@ class PiSessionIdentityError extends Error {}
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout>; history?: 'pi'; command: string }
 interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   children: PiChildren;
+  steerKey?: string;
+  boundary?: { input: string; token?: string; run: string; deadline: number; timer: ReturnType<typeof setTimeout>; count: number; writing?: boolean };
+  abortingRun?: string;
   pending: Map<string, Pending>; dialogs: Map<string, ReturnType<typeof setTimeout>>;
   initialized?: boolean; refreshing?: boolean; metadataDirty?: boolean; resetting?: boolean;
   conversation?: { id?: string; file?: string }; conversationVersion?: number; startupEvents?: PiRecord[];
@@ -88,6 +91,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   protected phase(r: Runtime): void { this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error }); }
   protected clear(r: Runtime): void {
     this.resetNotifications(r);
+    this.releaseTurn(r);
     for (const timer of r.dialogs.values()) clearTimeout(timer);
     r.dialogs.clear();
     r.children.reset();
@@ -122,6 +126,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         history.check();
       }
       invocation.env.WMUX_NATIVE_SUBAGENTS = r.children.nonce;
+      invocation.env.WMUX_NATIVE_STEER = randomUUID();
+      r.steerKey = `wmux:steer:${invocation.env.WMUX_NATIVE_STEER}`;
       return invocation;
     }, async () => {
       const target = r.target!;
@@ -365,6 +371,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   }
   private emit(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
+    if (event.type === 'agent_settled' || event.type === 'questions_reset' || event.type === 'conversation_reset') this.releaseTurn(r);
     // Attach and subscribers must never persist an intermediate --fork copy or an
     // unverified RPC branch, including metadata discovered by background refreshes.
     if (event.type === 'session_metadata' && r.branching) { r.stagedSession = event.sessionFile as string | null; return; }
@@ -471,7 +478,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       // An extension command can finish after its caller's deadline, without a run.
       if (event.command === 'prompt' && event.success === true) { this.invalidateDetails(r); this.refreshMetadata(r); }
       const p = r.pending.get(String(event.id));
-      if (!p) return;
+      if (!p || p.command === 'steer' && event.command !== p.command) return;
       r.pending.delete(String(event.id)); clearTimeout(p.timer);
       if (event.command !== p.command || typeof event.success !== 'boolean') p.reject(new Error('Invalid Pi RPC reply'));
       else if (event.success) p.resolve(event.data);
@@ -507,6 +514,16 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
           ? { context, staged: new Map(), seen: new Set(), rebinding } : undefined;
         if (rebinding) this.refreshMetadata(r);
         return;
+      }
+      if (event.type === 'extension_ui_request' && r.steerKey) {
+        if (event.method === 'setStatus' && event.statusKey === r.steerKey) {
+          if (r.ask && event.statusText === r.ask.context) this.emit(r, { type: 'steer_ready' });
+          return;
+        }
+        if (event.method === 'input' && event.title === r.steerKey) {
+          this.openTurn(r, event);
+          return;
+        }
       }
       if (event.type === 'extension_ui_request' && r.children.receive(event, r.ask?.context, row => {
         if (!r.closed && !r.stopping) this.emit(r, { type: 'subagent_live', row });
@@ -699,6 +716,84 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     // An accepted stop or resume can retire its own capability before the reply arrives.
     check(op === 'inspect');
     return result;
+  }
+  /** The private Pi input holds only the steering poll, never a user dialog or Stop. */
+  private openTurn(r: Runtime, event: PiRecord): void {
+    const input = event.id, { steerRun: run, steerByTurn } = r.snapshot.projection;
+    if (typeof input !== 'string' || !/^[a-f0-9-]{36}$/i.test(input) || r.boundary?.input === input) return;
+    if (!this.currentLive(r) || !steerByTurn || !run || run === r.abortingRun || !r.ask || event.placeholder !== r.ask.context || r.boundary) {
+      void this.write(r, { type: 'extension_ui_response', id: input, cancelled: true }).catch(() => {});
+      return;
+    }
+    const token = randomUUID();
+    // Keep an unresponsive renderer off the critical path. A claim may take
+    // longer to write than to receive, especially with several large images.
+    const timer = setTimeout(() => this.releaseTurn(r), 500);
+    r.boundary = { input, token, run, timer, deadline: Date.now() + 2500, count: 0 };
+    this.emit(r, { type: 'steer_boundary', token });
+    this.flush(r);
+  }
+  private releaseTurn(r: Runtime): void {
+    const boundary = r.boundary;
+    if (!boundary || boundary.writing) return;
+    clearTimeout(boundary.timer);
+    r.boundary = undefined;
+    this.emit(r, { type: 'steer_boundary' });
+    if (this.currentLive(r)) void this.write(r, { type: 'extension_ui_response', id: boundary.input, cancelled: true }).catch(() => {});
+  }
+  async steerTurn(id: string, owner: PiNativeOwner, context: NativeContext, token: string, draft: PiTurnDraft | undefined, authorize: () => void): Promise<PiTurnResult> {
+    const r = this.owned(id, owner), boundary = r.boundary;
+    if (!boundary || !token || boundary.token !== token) return { written: false };
+    boundary.token = undefined;
+    const missed = new Error('Missed Pi steering poll');
+    let written = false;
+    try {
+      if (!draft) return { written };
+      const check = () => {
+        this.checkContext(r, owner, context);
+        const p = r.snapshot.projection;
+        if (r.boundary !== boundary || r.abortingRun === boundary.run || Date.now() >= boundary.deadline || context.turnId !== boundary.run || p.steerRun !== boundary.run
+          || r.action || r.ask?.rebinding || r.ask?.sending || p.dialogs.length || p.questions?.length) throw missed;
+        authorize();
+      };
+      check();
+      const { text } = draft;
+      if (typeof text !== 'string' || (!text.trim() && !draft.images) || text.length > 1_000_000 || /^\/[^\s/\\]+(?:\s|$)/.test(text)) throw Error('Invalid Pi steer');
+      const images = draft.images === undefined ? undefined : promptScreenshots(draft.images).map(image => ({ type: 'image', ...image }));
+      // Unlike prompt, steer cannot start a fresh run if an asynchronous input
+      // handler finishes after the poll has timed out. Never replay a lost ACK.
+      const reply = this.request(r, 'steer', { message: text, images }, null, () => {
+        check(); boundary.writing = written = true;
+      });
+      // A third-party input hook can wait for a human. Time out the caller,
+      // not the RPC: keep the branch fenced until Pi actually replies or exits.
+      let expired = false, timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => { expired = true; reject(Error('Native Pi steer deadline')); }, this.deps.requestMs ?? 30000);
+      });
+      const result = await Promise.race([deadline, reply.finally(() => {
+        clearTimeout(timer);
+        boundary.writing = false;
+        if (expired && r.boundary === boundary) this.releaseTurn(r);
+      })]) as { disposition?: unknown };
+      if (result?.disposition !== 'queued' && result?.disposition !== 'handled') throw Error('Invalid Pi steering reply');
+      if (draft.more && ++boundary.count < 32 && r.boundary === boundary && Date.now() < boundary.deadline) {
+        // Only ask about the drain mode when another draft can share this poll.
+        const all = boundary.count > 1 || await this.request(r, 'get_state', {}, 500).then(s => (s as { steeringMode?: string })?.steeringMode === 'all', () => false);
+        if (all && r.boundary === boundary && Date.now() < boundary.deadline && r.snapshot.projection.steerRun === boundary.run) {
+          clearTimeout(boundary.timer);
+          boundary.timer = setTimeout(() => this.releaseTurn(r), Math.min(500, boundary.deadline - Date.now()));
+          boundary.token = randomUUID();
+          return { written, next: boundary.token };
+        }
+      }
+      return { written };
+    } catch (error) {
+      if (error === missed) return { written: false };
+      return { written, rejected: error instanceof NativeRpcRejection, error: String(error) };
+    } finally {
+      if (r.boundary === boundary && !boundary.token) this.releaseTurn(r);
+    }
   }
   async prompt(id: string, owner: PiNativeOwner, message: string, screenshots?: PiScreenshots, context?: NativeContext, onWrite?: () => void): Promise<PiPromptDisposition> {
     const r = this.live(id, owner);
@@ -1029,7 +1124,11 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     }
   }
   async abort(id: string, owner: PiNativeOwner): Promise<void> {
-    const r = this.live(id, owner); this.resetNotifications(r); await this.cancelDialogs(r); await this.request(r, 'abort');
+    const r = this.live(id, owner);
+    const run = r.abortingRun = r.snapshot.projection.steerRun;
+    this.resetNotifications(r);
+    try { await this.cancelDialogs(r); await this.request(r, 'abort'); }
+    catch (error) { if (r.abortingRun === run) r.abortingRun = undefined; throw error; }
   }
   async models(id: string, owner: PiNativeOwner): Promise<PiModel[]> {
     const data = await this.request(this.live(id, owner), 'get_available_models') as { models: PiModel[] };

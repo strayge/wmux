@@ -12,7 +12,7 @@ export type PiEntry = NativeEntry;
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { hasCommandOutput?: boolean; queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; inputEpoch?: string; skipInputSeed?: boolean; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { steerByTurn?: boolean; steerBoundary?: string; hasCommandOutput?: boolean; queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; inputEpoch?: string; skipInputSeed?: boolean; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
@@ -20,7 +20,10 @@ export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
 export type PiNativeBatch = NativeBatch<PiRecord>;
 export type PiPromptDisposition = 'started' | 'queued' | 'handled';
 export interface PiScreenshots { generation: string; conversation: string; images: Uint8Array[] }
+export interface PiTurnDraft { text: string; images?: Uint8Array[]; more?: boolean }
+export interface PiTurnResult { written: boolean; rejected?: boolean; error?: string; next?: string }
 export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiNativeBatch>, NativeActions {
+  steerTurn?(id: string, context: NativeContext, token: string, draft?: PiTurnDraft): Promise<PiTurnResult>;
   start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
   prompt(id: string, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition>;
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
@@ -50,8 +53,10 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 }
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
+  if (event.type === 'steer_ready') return { ...state, steerByTurn: true };
+  if (event.type === 'steer_boundary') return { ...state, steerBoundary: event.token as string | undefined };
   if (event.type === 'conversation_reset') return event.keepQuestions
-    ? { ...emptyPiProjection(), inputEpoch: entryId, conversation: state.conversation, questions: state.questions, subagents: state.subagents, queuedMessages: state.queuedMessages }
+    ? { ...emptyPiProjection(), steerByTurn: state.steerByTurn, inputEpoch: entryId, conversation: state.conversation, questions: state.questions, subagents: state.subagents, queuedMessages: state.queuedMessages }
     : { ...emptyPiProjection(), inputEpoch: entryId, conversation: entryId };
   if (event.type === 'queue_update') {
     // Pi publishes complete queues, not deltas. Equal text can represent separate sends.
@@ -68,7 +73,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
   if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
   // Reload rotates the extension context, but unlike a branch switch it keeps typed history.
-  if (event.type === 'questions_reset') return { ...state, questions: [], subagents: undefined, queuedMessages: undefined,
+  if (event.type === 'questions_reset') return { ...state, steerByTurn: false, steerBoundary: undefined, questions: [], subagents: undefined, queuedMessages: undefined,
     // A same-file tree switch retains transcript rows, but those prompts belong to the old branch.
     conversation: entryId, inputEpoch: event.reload ? state.inputEpoch : entryId,
     skipInputSeed: event.reload ? state.skipInputSeed : true };
@@ -106,7 +111,8 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   if (event.type === 'model_changed') return { ...state, model: event.model as PiModel };
   if (event.type === 'agent_start') return { ...state, busy: true, steerRun: state.steerRun ?? entryId };
   if (event.type === 'auto_retry_start' || event.type === 'compaction_start') return { ...state, busy: true };
-  if (event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual') return { ...state, busy: false, steerRun: undefined, steerSettled: entryId };
+  if (event.type === 'agent_settled' || event.type === 'compaction_end' && event.reason === 'manual') return { ...state, busy: false, steerRun: undefined, steerBoundary: undefined,
+    steerFailure: event.aborted === true ? entryId : state.steerFailure, steerSettled: entryId };
   if (event.type === 'extension_ui_request' && ['select', 'confirm', 'input', 'editor'].includes(String(event.method))) {
     return { ...state, dialogs: [...state.dialogs.filter(d => d.id !== event.id), event] };
   }

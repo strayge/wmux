@@ -58,6 +58,124 @@ function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences:
 }
 afterEach(() => vi.useRealTimers());
 
+describe('Native Pi steering polls', () => {
+  async function active() {
+    const f = fixture();
+    const { generation } = await f.host.start('s', owner, target, async () => {});
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:steer:${invocation.env.WMUX_NATIVE_STEER}`, context = crypto.randomUUID();
+    const status = (statusKey: string, statusText: string) => f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey, statusText });
+    status('wmux:ask:context', context); status(key, context);
+    f.record({ type: 'agent_start' });
+    f.rpcData.set('steer', { disposition: 'queued' });
+    const state = () => f.host.attach('s', owner).projection;
+    const observed = { generation, conversation: generation, turnId: state().steerRun };
+    const poll = (placeholder = context) => {
+      f.record({ type: 'extension_ui_request', method: 'input', title: key, placeholder, id: crypto.randomUUID() });
+      return state().steerBoundary;
+    };
+    return { ...f, observed, state, poll, status, send: (token: string, text: string) => f.host.steerTurn('s', owner, observed, token, { text, more: true }, () => {}) };
+  }
+  it.each(['all', 'one-at-a-time'])('claims a private poll once and respects %s mode', async mode => {
+    const f = await active();
+    f.rpcData.set('get_state', { steeringMode: mode });
+    expect(f.poll(crypto.randomUUID())).toBeUndefined();
+    const token = f.poll()!;
+    const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const first = f.host.steerTurn('s', owner, f.observed, token, { text: 'first', images: [Buffer.from(data, 'base64')], more: true }, () => {});
+    expect((await f.send(token, 'duplicate')).written).toBe(false);
+    const result = await first;
+    expect(result.written).toBe(true);
+    if (mode === 'all') {
+      expect(result.next).not.toBe(token);
+      await f.host.steerTurn('s', owner, f.observed, result.next!, { text: 'second' }, () => {});
+    } else expect(result.next).toBeUndefined();
+    expect(f.state().steerBoundary).toBeUndefined();
+    expect(f.sent.filter(m => m.type === 'steer').map(m => m.message)).toEqual(mode === 'all' ? ['first', 'second'] : ['first']);
+    expect(f.sent.find(m => m.type === 'steer')?.images).toEqual([{ type: 'image', data, mimeType: 'image/png' }]);
+    expect(f.state().dialogs).toEqual([]);
+    expect(JSON.stringify(f.publish.mock.calls)).not.toContain('wmux:steer:');
+    expect(f.sent.some(m => m.type === 'clear_queue' || m.type === 'prompt')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('misses a poll without a write or error when the write queue stalls or a dialog opens', async () => {
+    const f = await active();
+    f.rpcData.set('get_available_models', { models: [] });
+    f.holdNextWrite('get_available_models'); const blocker = f.host.models('s', owner); await f.held;
+    const now = Date.now();
+    const send = f.send(f.poll()!, 'first');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 3000);
+    try {
+      f.releaseWrite(); await blocker;
+      expect(await send).toEqual({ written: false });
+    } finally { clock.mockRestore(); }
+    const dialog = f.poll()!;
+    f.record({ type: 'extension_ui_request', method: 'input', title: 'Question', id: 'human' });
+    expect(await f.send(dialog, 'first')).toEqual({ written: false });
+    await f.host.dialog('s', owner, f.observed.generation, 'human', { cancelled: true });
+    expect((await f.send(f.poll()!, 'first')).written).toBe(true);
+    expect(f.sent.filter(m => m.type === 'steer')).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it('does not release the private branch fence on settlement while Pi is still processing the steer', async () => {
+    const f = await active();
+    const poll = f.poll()!;
+    f.manual(); const sending = f.send(poll, 'in flight');
+    await new Promise(resolve => setImmediate(resolve));
+    const request = f.sent.find(m => m.type === 'steer')!;
+    f.automatic(); f.record({ type: 'agent_settled', aborted: true });
+    await new Promise(resolve => setImmediate(resolve));
+    expect(f.sent.some(m => m.type === 'extension_ui_response')).toBe(false);
+    f.record({ type: 'response', command: 'steer', id: request.id, success: true, data: { disposition: 'queued' } });
+    expect((await sending).written).toBe(true);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(f.sent.filter(m => m.type === 'extension_ui_response')).toHaveLength(1);
+    await f.host.stopAll();
+  });
+  it.each([true, false])('keeps Pi live and fenced past a slow input hook until its real reply (success: %s)', async success => {
+    const f = await active();
+    vi.useFakeTimers();
+    f.manual();
+    const token = f.poll()!;
+    const sending = f.send(token, 'only once');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await sending).toMatchObject({ written: true, rejected: false, error: expect.stringContaining('deadline') });
+    expect(f.host.attach('s', owner).phase).toBe('live');
+    expect(f.sent.some(m => m.type === 'extension_ui_response' || m.type === 'abort')).toBe(false);
+    const request = f.sent.find(m => m.type === 'steer')!;
+    f.record({ type: 'response', command: 'prompt', id: request.id, success: true });
+    expect((await f.send(token, 'duplicate')).written).toBe(false);
+    f.poll();
+    await vi.advanceTimersByTimeAsync(1);
+    const responses = () => f.sent.filter(m => m.type === 'extension_ui_response').map(m => m.id);
+    expect(responses()).toHaveLength(1);
+    expect(f.sent.filter(m => m.type === 'steer')).toHaveLength(1);
+    f.record({ type: 'response', command: 'steer', id: request.id, success, data: { disposition: 'queued' }, error: 'Declined' });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(responses()).toHaveLength(2); expect(new Set(responses()).size).toBe(2);
+    expect(f.state().steerBoundary).toBeUndefined();
+    f.automatic(); vi.useRealTimers();
+    expect((await f.send(f.poll()!, 'next')).written).toBe(true);
+    await f.host.stopAll();
+  });
+  it('expires missing renderers and refuses stale contexts and late writes after Stop', async () => {
+    const f = await active();
+    vi.useFakeTimers();
+    const expired = f.poll()!;
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.state().steerBoundary).toBeUndefined();
+    expect((await f.send(expired, 'late')).written).toBe(false);
+    const stale = f.poll()!;
+    expect((await f.host.steerTurn('s', owner, { ...f.observed, turnId: 'old' }, stale, { text: 'old' }, () => {})).written).toBe(false);
+    const stop = f.poll()!;
+    const sending = f.send(stop, 'race');
+    await f.host.abort('s', owner);
+    expect((await sending).written).toBe(false);
+    expect(f.sent.some(m => m.type === 'steer')).toBe(false);
+    vi.useRealTimers(); await f.host.stopAll();
+  });
+});
+
 describe('Native Pi recent conversations', () => {
   const item = { id: 'C:\\Users\\test\\.pi\\agent\\sessions\\--C--other--\\saved.jsonl', sessionId: 'original', title: 'Saved', cwd: 'C:\\other', updatedAt: 123 };
   const idle = { sessionId: 'new', isStreaming: false, isCompacting: false, pendingMessageCount: 0, messageCount: 0 };

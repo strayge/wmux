@@ -800,6 +800,7 @@ export const IPC_CHANNELS = {
   PI_NATIVE_START: 'pi-native:start',
   PI_NATIVE_ATTACH: 'pi-native:attach',
   PI_NATIVE_PROMPT: 'pi-native:prompt',
+  PI_NATIVE_STEER_TURN: 'pi-native:steer-turn',
   PI_NATIVE_ANSWER_QUESTIONS: 'pi-native:answer-questions',
   PI_NATIVE_ABORT: 'pi-native:abort',
   PI_NATIVE_CHILD_ACTION: 'pi-native:child-action',

@@ -1,5 +1,5 @@
 import type { CodexSnapshot } from '../../../shared/codex-native-state';
-import type { PiNativeSnapshot } from '../../../shared/pi-native-state';
+import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import { MAX_SCREENSHOT_BYTES, type NativeActions, type NativeAgent, type NativeContext } from '../../../shared/native-agent';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
 import { promptText } from './NativeComposer';
@@ -7,7 +7,7 @@ import { appendInput } from './native-input-history';
 
 type Draft = Pick<PiPresentation, 'draft' | 'screenshots'>;
 type Steer = Draft & { id: number; due: number; uncertain?: boolean };
-type Connection = { provider: NativeAgent; bridge: NativeActions };
+type Connection = { provider: NativeAgent; bridge: NativeActions & Pick<PiNativeBridge, 'steerTurn'> };
 type Snapshot = PiNativeSnapshot | CodexSnapshot;
 const grace = 5000;
 
@@ -28,6 +28,8 @@ export class NativeSteers {
   sending?: Steer;
   paused = false;
   stale = false;
+  byTurn = false;
+  private boundary?: string;
   private nextId = 0;
   private timer?: ReturnType<typeof setTimeout>;
   private connection?: Connection;
@@ -46,6 +48,7 @@ export class NativeSteers {
     this.connection = connection;
     if (this.p.commandPending && this.p.commandPending.generation !== next.generation) this.p.commandPending = undefined;
     this.context = next;
+    this.byTurn = 'busy' in projection && !!projection.steerByTurn && !!connection.bridge.steerTurn;
     this.blocked = snapshot.phase !== 'live' || ('busy' in projection
       ? !!(projection.dialogs.length || projection.questions?.length || projection.busy && !projection.steerRun) : !!projection.requests.length);
     // The start acknowledgement may precede the batched turn ID, or a very
@@ -62,6 +65,11 @@ export class NativeSteers {
       this.schedule();
     }
     this.failure = projection.steerFailure;
+    const token = 'busy' in projection && this.byTurn ? projection.steerBoundary : undefined;
+    if (token !== this.boundary) {
+      this.boundary = token;
+      if (token) void this.deliverTurn(connection, next, token);
+    }
   }
   detach(connection?: Connection) {
     if (connection && this.connection !== connection) return;
@@ -126,33 +134,63 @@ export class NativeSteers {
     clearTimeout(this.timer); this.timer = undefined;
     this.schedule(); this.p.onPromptSettled?.();
   }
+  private ready(item: Steer) {
+    return this.items[0] === item && !this.starting && !this.sending && !this.blocked && !this.stale && !this.paused && this.editing?.item !== item;
+  }
   private schedule() {
     const first = this.items[0];
-    if (!first || this.timer || this.starting || this.sending || !this.connection || this.blocked || this.stale || this.paused || this.editing?.item === first) return;
-    this.timer = setTimeout(() => { this.timer = undefined; void this.dispatch(first); }, Math.max(0, first.due - performance.now()));
+    if (!first || this.timer || !this.connection || !this.ready(first) || this.byTurn && this.context?.turnId) return;
+    // Pi can settle while the head is being edited. Once idle, submit it as
+    // a normal prompt rather than waiting for a turn that will never come.
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      if (!this.byTurn || !this.context?.turnId) void this.dispatch(first);
+    }, this.byTurn ? 0 : Math.max(0, first.due - performance.now()));
   }
-  private async dispatch(item: Steer) {
+  private attached(connection: Connection, context: NativeContext) {
+    // Remounts replace the props object, not necessarily the live conversation.
+    return this.connection?.provider === connection.provider && this.connection.bridge === connection.bridge
+      && this.context?.generation === context.generation && this.context.conversation === context.conversation && this.context.turnId === context.turnId;
+  }
+  private async deliverTurn(connection: Connection, context: NativeContext, boundary: string) {
+    // Only the prefix present when Pi asked can enter this poll. Each extra
+    // write needs another one-use token, issued only in Pi's all-at-once mode.
+    const pending = this.items.slice();
+    let token: string | undefined = boundary;
+    for (const item of pending) {
+      if (this.boundary !== boundary || !this.attached(connection, context) || !this.ready(item)) break;
+      token = await this.dispatch(item, token, item !== pending.at(-1));
+      if (!token) return;
+    }
+    await connection.bridge.steerTurn!(this.id, context, token).catch(() => {});
+  }
+  private async dispatch(item: Steer, token?: string, more?: boolean): Promise<string | undefined> {
     const context = this.context, connection = this.connection;
-    if (!connection || !context || this.blocked || this.stale || this.paused || this.editing?.item === item || this.items[0] !== item || this.sending) return;
+    if (!connection || !context || !this.ready(item)) return token;
+    const boundary = this.boundary;
     this.sending = item;
     this.refresh();
     let written = false;
     try {
       const text = promptText(item.draft, item.screenshots ?? []);
       const images = item.screenshots?.length ? await Promise.all(item.screenshots.map(async s => new Uint8Array(await s.file.arrayBuffer()))) : undefined;
-      if (this.paused || this.blocked || this.stale || this.connection !== connection || this.context?.turnId !== context.turnId) return;
+      if (this.paused || this.blocked || this.stale || !this.attached(connection, context) || token && this.boundary !== boundary) return token;
       if (!context.turnId) { this.turn = undefined; this.starting = true; }
       written = true; // IPC itself may fail without a reply.
-      const result = await connection.bridge.steer(this.id, context, text, images);
-      if (!result.started) this.starting = false;
+      const result = token ? await connection.bridge.steerTurn!(this.id, context, token, { text, images, more })
+        : await connection.bridge.steer(this.id, context, text, images);
+      if (!('started' in result && result.started)) this.starting = false;
       written = result.written && !result.rejected;
+      if (token && !written && !result.error) return; // Expired before claiming; still ours.
       if (result.error || !written) throw Error(result.error ?? 'Steer not sent');
       if (!this.stale && this.p.inputHistory) this.p.inputHistory = appendInput(connection.provider, this.p.inputHistory, item.draft);
       this.items.shift();
+      return 'next' in result ? result.next : undefined;
     } catch (error) {
       this.starting = false;
       item.uncertain = written;
       this.p.promptNotice = String(error); this.paused = true;
+      if (!written) return token;
     } finally {
       this.sending = undefined; this.refresh();
     }

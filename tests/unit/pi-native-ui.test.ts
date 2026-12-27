@@ -899,7 +899,87 @@ describe('native Pi surface', () => {
     expect(rpc.bridge.prompt).not.toHaveBeenCalled();
   });
 
-  it('steers after five seconds with exact Pi run identity, including across a remount', async () => {
+  async function turnQueue() {
+    const current = snapshot();
+    Object.assign(current.projection, { busy: true, steerRun: 'run', steerByTurn: true });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(current);
+    const send = rpc.bridge.steerTurn = vi.fn<NonNullable<PiNativeBridge['steerTurn']>>(async (_, _context, _token, message) => ({ written: !!message }));
+    await mount();
+    let seq = 0;
+    const emit = (event: PiRecord) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: ++seq, event }] }));
+    const turn = (token: string) => emit({ type: 'steer_boundary', token });
+    return { send, turn, emit };
+  }
+  it('keeps Pi messages editable through long tools and remounts until each steering poll', async () => {
+    vi.useFakeTimers();
+    try {
+      const { send, turn } = await turnQueue();
+      await draft('wrong'); await enter(); await draft('later'); await enter();
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      await act(async () => root.render(null)); await mount();
+      expect(container.querySelector('.native-steers small')).toBeNull();
+      expect(rpc.bridge.steer).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
+      await draft('unfinished'); await click('Edit'); await draft('corrected');
+      await turn('editing');
+      expect(send).toHaveBeenCalledExactlyOnceWith('surf-pi', { generation: 'g', conversation: 'g', turnId: 'run' }, 'editing');
+      await click('Save'); await turn('ready');
+      expect(send.mock.calls[1][3]).toMatchObject({ text: 'corrected', more: true });
+      expect(container.querySelector('textarea')?.value).toBe('unfinished');
+      expect(container.querySelector('.native-steers')?.textContent).toContain('later');
+      await click('Remove'); await turn('empty');
+      expect(send.mock.calls[2][3]).toBeUndefined();
+      expect(container.querySelector('.native-steers')).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it('finishes reading the original image across a same-turn remount', async () => {
+    const { send, turn } = await turnQueue();
+    const file = new File(['abc'], 'shot.png', { type: 'image/png' });
+    let finish!: (data: ArrayBuffer) => void;
+    vi.spyOn(file, 'arrayBuffer').mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const state = piPresentation('surf-pi');
+    state.screenshots = [{ file, offset: 0 }];
+    await act(async () => state.steers!.add());
+    await turn('read');
+    const next = snapshot('surf-pi', 1);
+    Object.assign(next.projection, { busy: true, steerRun: 'run', steerByTurn: true, steerBoundary: 'read' });
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(next);
+    await act(async () => root.render(null)); await mount();
+    await act(async () => finish(new Uint8Array([1, 2, 3]).buffer));
+    expect(send).toHaveBeenCalledExactlyOnceWith('surf-pi', expect.objectContaining({ turnId: 'run' }), 'read', expect.objectContaining({ images: [new Uint8Array([1, 2, 3])] }));
+    expect(state.steers!.items).toHaveLength(0);
+  });
+  it('keeps a missed poll editable without pausing or skipping ahead', async () => {
+    const { send, turn } = await turnQueue();
+    await draft('first'); await enter(); await draft('second'); await enter();
+    send.mockResolvedValueOnce({ written: false });
+    await turn('missed');
+    expect(button('Resume')).toBeUndefined();
+    await click('Edit'); await draft('updated'); await click('Save');
+    await turn('next');
+    expect(send.mock.calls.map(call => call[3]?.text)).toEqual(['first', 'updated']);
+  });
+  it('uses each additional poll token once and never retries a lost reply', async () => {
+    const { send, turn } = await turnQueue();
+    await draft('first'); await enter(); await draft('second'); await enter();
+    send.mockResolvedValueOnce({ written: true, next: 'more' }).mockRejectedValueOnce(Error('lost reply'));
+    await turn('initial'); await turn('initial'); await turn('another');
+    expect(send.mock.calls.map(([, , token, item]) => [token, item?.text])).toEqual([['initial', 'first'], ['more', 'second'], ['another', undefined]]);
+    expect(container.textContent).toContain('Delivery unconfirmed');
+    expect(button('Resume')).toBeUndefined();
+  });
+  it.each([false, true])('preserves a draft still being edited when Pi settles (aborted: %s)', async aborted => {
+    vi.useFakeTimers();
+    try {
+      const { emit } = await turnQueue();
+      await draft('draft'); await enter(); await click('Edit'); await draft('updated');
+      await emit({ type: 'agent_settled', aborted }); await click('Save');
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      if (aborted) {
+        expect(rpc.bridge.steer).not.toHaveBeenCalled(); expect(button('Resume')).toBeDefined();
+      } else expect(rpc.bridge.steer).toHaveBeenCalledExactlyOnceWith('surf-pi', { generation: 'g', conversation: 'g', turnId: undefined }, 'updated', undefined);
+    } finally { vi.useRealTimers(); }
+  });
+  it('falls back to timed steering without a Pi turn hook, including across a remount', async () => {
     vi.useFakeTimers();
     try {
       const current = snapshot(); current.projection.busy = true; current.projection.steerRun = 'run';

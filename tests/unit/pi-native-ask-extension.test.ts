@@ -89,6 +89,21 @@ describe('launch-only Native Pi ask scope and context', () => {
     expect(new Set(calls.map(call => call[1])).size).toBe(3);
     for (const [, token] of calls) expect(token).toMatch(/^[a-f0-9-]{36}$/);
   });
+  it('only holds successful RPC turn boundaries, with a bounded wait tied to Stop', async () => {
+    const nonce = '11111111-2222-4333-8444-555555555555';
+    vi.stubEnv('WMUX_NATIVE_STEER', nonce);
+    const { ctx, fire } = await extension();
+    let finish!: () => void;
+    const input = vi.fn(() => new Promise<void>(resolve => { finish = resolve; })), stop = new AbortController();
+    const active = { ...ctx, signal: stop.signal, ui: { ...ctx.ui, input, notify: vi.fn() }, hasPendingMessages: () => false };
+    for (const outcome of ['aborted', 'error']) await fire('turn_end', { outcome }, active);
+    const held = fire('turn_end', { outcome: 'completed' }, active);
+    stop.abort(); await held; await fire('turn_end', { outcome: 'completed' }, active);
+    expect(input).toHaveBeenCalledExactlyOnceWith(`wmux:steer:${nonce}`, ctx.ui.setStatus.mock.calls[0][1]);
+    expect(fire('session_before_tree', {}, active)).toEqual({ cancel: true });
+    finish(); await Promise.resolve();
+    expect(fire('session_before_tree', {}, active)).toBeUndefined();
+  });
   it('keeps already-admitted steers on their original branch even after abort', async () => {
     const { ctx, fire } = await extension();
     const token = ctx.ui.setStatus.mock.calls.at(-1)![1];

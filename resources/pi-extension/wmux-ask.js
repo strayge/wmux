@@ -149,12 +149,35 @@ export default function wmuxAsk(pi) {
     },
   });
   const resetSubagents = installSubagents(pi);
+  const nonce = process.env.WMUX_NATIVE_STEER;
+  const steerKey = /^[a-f0-9-]{36}$/i.test(nonce ?? '') && `wmux:steer:${nonce}`;
   let context;
+  let pendingPolls = 0;
+  // Pi awaits turn_end after tools finish and before polling steering. Bound the
+  // wait, not the input: a slow steer hook can still enqueue on this branch
+  // after Stop or settlement. Only main knows when that write has resolved.
+  if (steerKey) pi.on('turn_end', async (event, ctx) => {
+    const signal = ctx.signal;
+    if (ctx.mode !== 'rpc' || !context || event.outcome !== 'completed' || signal?.aborted) return;
+    const reply = ctx.ui.input(steerKey, context);
+    pendingPolls++;
+    let release;
+    const expired = new Promise(resolve => { release = resolve; });
+    const timer = setTimeout(release, 3500);
+    signal?.addEventListener('abort', release, { once: true });
+    try {
+      await Promise.race([reply.finally(() => { pendingPolls--; }), expired]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', release);
+    }
+  });
   let registered = false;
   const reset = (_event, ctx) => {
     if (ctx.mode !== 'rpc') return;
     context = randomUUID();
     ctx.ui.setStatus('wmux:ask:context', context);
+    if (steerKey) ctx.ui.setStatus(steerKey, context);
     resetSubagents?.(ctx, context);
   };
   pi.on('session_start', (event, ctx) => {
@@ -191,7 +214,7 @@ export default function wmuxAsk(pi) {
   // Pi can retain queued steers after an abort. Switching branches would
   // deliver them to the new branch, after the input hook has already run.
   pi.on('session_before_tree', (_event, ctx) => {
-    if (ctx.mode !== 'rpc' || !ctx.hasPendingMessages()) return;
+    if (ctx.mode !== 'rpc' || !pendingPolls && !ctx.hasPendingMessages()) return;
     ctx.ui.notify('Pi still has queued messages. If you stopped Pi, send a message to resume before switching branches.', 'warning');
     return { cancel: true };
   });

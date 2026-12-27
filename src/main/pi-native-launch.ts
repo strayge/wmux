@@ -76,7 +76,7 @@ export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: 
   const instructions = agentPreferences().piInstructions;
   if (host === 'wsl') {
     const key = Object.keys(env).find(k => k.toUpperCase() === 'WSLENV') ?? 'WSLENV';
-    env[key] += ':WMUX_NATIVE_ASK/up:WMUX_NATIVE_SUBAGENTS/u';
+    env[key] += ':WMUX_NATIVE_ASK/up:WMUX_NATIVE_SUBAGENTS/u:WMUX_NATIVE_STEER/u';
     env.WMUX_NATIVE_ASK = nativeAskExtensionPath();
     if (instructions) {
       env[key] += ':WMUX_NATIVE_INTEGRATION/up:WMUX_NATIVE_REFERENCE/up';
@@ -220,7 +220,7 @@ shift
 surface=\${WMUX_NATIVE_PI-}; pipe=\${WMUX_NATIVE_PIPE-}; token=\${WMUX_NATIVE_TOKEN-}
 cli=\${WMUX_NATIVE_CLI-}; bin=\${WMUX_NATIVE_BIN-}; ask=\${WMUX_NATIVE_ASK-}
 integration=\${WMUX_NATIVE_INTEGRATION-}; reference=\${WMUX_NATIVE_REFERENCE-}
-subagents=\${WMUX_NATIVE_SUBAGENTS-}
+subagents=\${WMUX_NATIVE_SUBAGENTS-}; steer=\${WMUX_NATIVE_STEER-}
 # Login profiles may have reintroduced pane identity; scrub again after login.
 ${NATIVE_LINUX_SCRUB}
 node=$(command -v node) || { echo 'Linux Node unavailable' >&2; exit 72; }
@@ -230,7 +230,7 @@ entry=$("$node" -e ${posixShellQuote(LINUX_RESOLVE)} "$pi") || exit 73
 if [ -n "$surface" ]; then
   case "$ask" in /*) ;; *) echo 'Native Pi ask extension needs an absolute Linux path' >&2; exit 76;; esac
   ${nativeLinuxCliEnv('pi')}
-  export WMUX_NATIVE_SUBAGENTS="$subagents"
+  export WMUX_NATIVE_SUBAGENTS="$subagents" WMUX_NATIVE_STEER="$steer"
   if [ -n "$integration" ]; then
     case "$integration:$reference" in /*:/*) ;; *) exit 76;; esac
     export WMUX_PI_INSTRUCTIONS=1 WMUX_PI_STATUS=0 WMUX_PI_REFERENCE="$reference"
