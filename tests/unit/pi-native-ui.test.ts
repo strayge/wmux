@@ -600,6 +600,31 @@ describe('native Pi surface', () => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://example.com');
     } finally { open.mockRestore(); }
   });
+  it('uses the same light-dismiss dialog and close icon for Markdown and linked images', async () => {
+    const initial = snapshot();
+    initial.target = { host: 'windows', cwd: 'C:\\repo' };
+    initial.projection.busy = true;
+    initial.projection.entries[0].message.content = '[doc](README.md) [image](preview.png)';
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    const nativeFileLink = vi.fn().mockResolvedValueOnce({ kind: 'markdown', content: '**Selectable**' })
+      .mockResolvedValueOnce({ kind: 'image', src: 'data:image/png;base64,AAAA' });
+    Object.assign(window.wmux, { explorer: { nativeFileLink } });
+    await mount();
+    for (const link of container.querySelectorAll('a')) {
+      await act(async () => link.click());
+      const dialog = container.querySelector<HTMLDialogElement>('dialog[open][data-browser-cover]')!;
+      expect(dialog.getAttribute('closedby')).toBe('any');
+      const close = dialog.querySelector<HTMLButtonElement>('.pi-native__preview-close')!;
+      expect(close.querySelector('svg')).not.toBeNull();
+      expect(close.getAttribute('aria-label')).toBe(link.textContent === 'doc' ? 'Close' : 'Close image');
+      await act(async () => dialog.querySelector<HTMLElement>('strong, img')!.click());
+      expect(dialog.open).toBe(true);
+      await act(async () => close.click());
+      expect(container.querySelector('dialog')).toBeNull();
+    }
+    expect(nativeFileLink).toHaveBeenCalledTimes(2);
+    expect(rpc.bridge.abort).not.toHaveBeenCalled();
+  });
   it('copies full project paths, sends only relative paths, and discards a late preview after conversation reset', async () => {
     const initial = snapshot();
     initial.target = { host: 'windows', cwd: 'C:\\repo' };
@@ -1209,7 +1234,9 @@ describe('native Pi surface', () => {
     await act(async () => preview().click());
     await act(async () => container.querySelector('dialog img')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(container.querySelector('dialog')).not.toBeNull();
-    await act(async () => container.querySelector('dialog')!.click());
+    const dialog = container.querySelector('dialog')!;
+    expect(dialog.getAttribute('closedby')).toBe('any');
+    await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
     expect(container.querySelector('dialog')).toBeNull();
     await act(async () => preview().click());
     await act(async () => root.render(React.createElement(PiNativePane, { surface: surface(), bridge: rpc.bridge, visible: false })));

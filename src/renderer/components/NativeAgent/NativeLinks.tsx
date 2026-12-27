@@ -5,6 +5,7 @@ import { openInNewBrowserTab, openInWmuxBrowser } from '../../utils/open-in-brow
 import { isHttpUrl } from '../../utils/open-link';
 import { codeErrorKey } from '../Explorer/explorer-errors';
 import { ImageDialog } from '../PiNative/PiImage';
+import NativePreviewDialog from './NativePreviewDialog';
 import PiPopup from '../PiNative/PiPopup';
 import { renderPiMarkdown } from '../PiNative/pi-markdown';
 
@@ -34,20 +35,12 @@ function linkAt(target: EventTarget): Link | undefined {
 
 function FilePreview({ preview: { title, result }, close }: { preview: Preview; close: () => void }) {
   const t = useT();
-  const dialog = useRef<HTMLDialogElement>(null);
   const html = useMemo(() => result.kind === 'markdown' && result.content.length <= 128_000 ? renderPiMarkdown(result.content) : undefined, [result]);
-  useLayoutEffect(() => {
-    const el = dialog.current;
-    if (!el) return;
-    el.showModal();
-    return () => { if (el.open) el.close(); };
-  }, [result]);
   if (result.kind === 'image') return <ImageDialog src={result.src} label={title} close={close} />;
-  return <dialog ref={dialog} data-browser-cover className="pi-native__file" aria-label={title} onCancel={close}>
-    <header><span>{title}</span><button type="button" autoFocus aria-label={t('titlebar.close')} onClick={close}>×</button></header>
-    {result.kind === 'error' ? <p role="alert">{t(codeErrorKey(result.code))}</p>
-      : html !== undefined ? <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{result.content}</pre>}
-  </dialog>;
+  return <NativePreviewDialog kind="file" label={title} close={close}>
+    <div>{result.kind === 'error' ? <p role="alert">{t(codeErrorKey(result.code))}</p>
+      : html !== undefined ? <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{result.content}</pre>}</div>
+  </NativePreviewDialog>;
 }
 
 /** A link owns its own context menu, before the surrounding message can claim it. */
@@ -116,7 +109,7 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
       </>}
       <button role="menuitem" onClick={() => { closeMenu(); void navigator.clipboard.writeText(menu.address).catch(() => {}); menu.owner.focus({ preventScroll: true }); }}>{t(menu.path === '' ? 'explorer.copyPath' : menu.path ? 'markdown.copyPath' : 'browser.menu.copyLink')}</button>
     </PiPopup>}
-    {preview && <FilePreview preview={preview} close={() => setPreview(undefined)} />}
+    {preview && <FilePreview key={preview.title} preview={preview} close={() => setPreview(undefined)} />}
   </>;
   return { handlers, overlays };
 }
