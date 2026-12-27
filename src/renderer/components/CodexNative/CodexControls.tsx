@@ -1,5 +1,5 @@
 /** Codex-only, transient controls. Main remains authoritative for requests and CLI configuration. */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { blocksCodexTurn } from '../../../shared/codex-native-state';
 import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot, CodexThread } from '../../../shared/codex-native-state';
 import { useBuiltinT, type TranslationKey } from '../../i18n';
@@ -81,7 +81,8 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }:
   };
   const child = request.threadId !== snapshot.projection.threadId;
   const asking = request.kind === 'questions';
-  return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
+  return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} data-question-slot={asking || undefined}
+    aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
     {!asking && <strong>{request.kind === 'mcp' ? 'MCP · ' : ''}{t(requestTitles[request.kind])}</strong>}
     {child && <span className="codex-native__source">{t('codex.requestChild')} · {request.threadId}</span>}
     <details className="codex-native__identity">
@@ -118,19 +119,22 @@ export function CodexRequests(props: RequestProps) {
   const latest = useRef(props); latest.current = props;
   // Hiding/unmounting discards answers, including secrets; never write them to a store or session.
   if (!props.visible || !props.snapshot.projection.requests.length) return null;
-  const questions: ReactNode[] = [], approvals: ReactNode[] = [];
-  for (const request of props.snapshot.projection.requests) {
+  // Main publishes outstanding requests in arrival order and removes answered or withdrawn
+  // requests. Mount only the head so queued questions have no draft, focus or drop target.
+  const { requests } = props.snapshot.projection;
+  const question = requests.find(request => request.kind === 'questions');
+  const approvals = requests.filter(request => request.kind !== 'questions');
+  const card = (request: CodexRequest) => {
     const key = requestKey(props.snapshot, request);
-    const cards = request.kind === 'questions' ? questions : approvals;
-    cards.push(<RequestCard {...props} request={request} key={key} current={() => {
+    return <RequestCard {...props} request={request} key={key} current={() => {
       const now = latest.current;
       return now.visible && now.bridge === props.bridge && now.snapshot.phase === 'live'
         && now.snapshot.projection.requests.some(candidate => requestKey(now.snapshot, candidate) === key);
-    }} />);
-  }
-  return <div className="codex-native__requests" aria-label={t('codex.requests').replace('{count}', String(props.snapshot.projection.requests.length))}>
-    {!!questions.length && <div data-question-stack>{questions}</div>}
-    {!!approvals.length && <div className="codex-native__approvals">{approvals}</div>}
+    }} />;
+  };
+  return <div className="codex-native__requests" aria-label={t('codex.requests').replace('{count}', String(requests.length))}>
+    {question && card(question)}
+    {!!approvals.length && <div className="codex-native__approvals">{approvals.map(card)}</div>}
   </div>;
 }
 

@@ -37,7 +37,7 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
   const collapsed = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<(() => void) | undefined>(undefined);
   const [size, setSize] = useState({ max: 500, auto: 360, narrow: false });
-  const dragging = useRef<{ y: number; height: number; bottom: number } | undefined>(undefined);
+  const dragging = useRef<{ y: number; height: number } | undefined>(undefined);
   const [isDragging, setDragging] = useState(false);
   const activeIndex = tabs.findIndex(q => q.id === view.active);
   const answered = tabs.filter(q => q.answered).length;
@@ -59,17 +59,15 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
     const el = tray.current, parent = el?.closest<HTMLElement>('.pi-native');
     const dock = el?.closest<HTMLElement>('.pi-native__dock');
     if (!el || !parent || !dock) return;
-    const stack = el.closest<HTMLElement>('[data-question-stack]');
+    const slot = el.closest<HTMLElement>('[data-question-slot]');
     const measure = () => {
       const other = Array.from(parent.children).filter(child => child !== dock && !child.classList.contains('pi-native__log'))
         .reduce((height, child) => height + (child as HTMLElement).offsetHeight, 0);
-      // Concurrent requests scroll together. Counting sibling panels as reserved space would
-      // make resizing one continually change the height limits of all the others.
-      const area = stack ?? el.querySelector<HTMLElement>('.pi-questions__expanded');
-      const reserved = dock.offsetHeight - (area?.offsetHeight ?? 0);
-      // The Codex dock leaves 15% for the log. On very short panes the stack itself
-      // scrolls so even a two-row header leaves room to edit an answer.
-      const max = stack ? Math.max(180, Math.floor(parent.clientHeight * .85) - reserved - other)
+      // Count the request details even when the Codex dock's 85% limit makes them scroll.
+      const expanded = el.querySelector<HTMLElement>('.pi-questions__expanded');
+      const overflow = slot ? slot.scrollHeight - slot.clientHeight : 0;
+      const reserved = dock.offsetHeight + overflow - (expanded?.offsetHeight ?? 0);
+      const max = slot ? Math.max(180, Math.floor(parent.clientHeight * .85) - reserved - other)
         : Math.max(100, parent.clientHeight - reserved - other);
       const next = { max, auto: Math.min(max, Math.max(210, Math.round(parent.clientHeight * .59))), narrow: el.clientWidth <= 590 };
       setSize(old => old.max === next.max && old.auto === next.auto && old.narrow === next.narrow ? old : next);
@@ -77,7 +75,7 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     observer?.observe(parent); observer?.observe(el); observer?.observe(dock);
-    if (stack) observer?.observe(stack);
+    if (slot) observer?.observe(slot);
     const log = parent.querySelector('.pi-native__log'); if (log) observer?.observe(log);
     return () => observer?.disconnect();
   }, [shown, view.collapsed]);
@@ -85,15 +83,6 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
   useLayoutEffect(() => {
     if (shown) positionLog?.();
   }, [shown, view.collapsed, view.active, size, view.height, !!positionLog]);
-  useLayoutEffect(() => {
-    const el = tray.current;
-    const stack = el?.closest<HTMLElement>('[data-question-stack]');
-    if (!dragging.current || !stack || !el) return;
-    // Once the dock fills up, keep the dragged panel's bottom anchored within the stack.
-    const rect = el.getBoundingClientRect();
-    const delta = Math.min(rect.bottom - dragging.current.bottom, rect.top - stack.getBoundingClientRect().top);
-    stack.scrollTop += delta / (el.currentCSSZoom || 1);
-  }, [view.height]);
   const resize = (height: number) => change({ height: Math.min(size.max, Math.max(Math.min(180, size.max), height)) });
   const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || !shown || view.collapsed) return;
@@ -144,7 +133,7 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
         onPointerDown={e => {
           if (e.button !== 0) return;
           e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId);
-          dragging.current = { y: e.clientY, height: e.currentTarget.parentElement!.offsetHeight || size.auto, bottom: tray.current!.getBoundingClientRect().bottom }; setDragging(true);
+          dragging.current = { y: e.clientY, height: e.currentTarget.parentElement!.offsetHeight || size.auto }; setDragging(true);
         }} onPointerMove={e => { if (dragging.current) resize(dragging.current.height + (dragging.current.y - e.clientY) / (e.currentTarget.currentCSSZoom || 1)); }}
         onPointerUp={e => { dragging.current = undefined; setDragging(false); if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }} onLostPointerCapture={() => { dragging.current = undefined; setDragging(false); }} onPointerCancel={() => { dragging.current = undefined; setDragging(false); }}
         onDoubleClick={() => change({ height: undefined })} onKeyDown={e => {
