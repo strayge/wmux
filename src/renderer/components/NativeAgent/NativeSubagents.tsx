@@ -123,7 +123,6 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
     const el = body.current;
     if (!el) return;
     positionLog(el, view);
-    if (view.follow) view.top = el.scrollTop;
   };
   useLayoutEffect(() => {
     const el = body.current;
@@ -150,8 +149,6 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
     if (!visible) return;
     if (!token) { view.top = el.scrollTop; return; }
     if (snapshot === undefined || !el.clientHeight) return;
-    // A pending scroll can arrive after images resize the log, with a pixel of rounding.
-    if (view.follow && Math.abs(el.scrollTop - view.top) <= 1) return;
     const following = view.follow;
     rememberLog(el, view);
     if (view.follow !== following) refreshView(n => n + 1);

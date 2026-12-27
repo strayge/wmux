@@ -69,9 +69,12 @@ export interface LogPresentation {
 }
 
 export function rememberLog(el: HTMLElement, state: LogPresentation, allowFollow = true) {
-  state.top = el.scrollTop;
+  const scrollTop = el.scrollTop;
   // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
-  const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+  const atEnd = el.scrollHeight - scrollTop - el.clientHeight <= 1;
+  // An image can grow after we scrolled to the bottom but before Chromium delivers that scroll.
+  if (allowFollow && state.follow && Math.abs(scrollTop - state.top) <= 1) return atEnd;
+  state.top = scrollTop;
   state.follow = allowFollow && atEnd;
   if (!state.follow) {
     const top = el.getBoundingClientRect().top;
@@ -82,7 +85,11 @@ export function rememberLog(el: HTMLElement, state: LogPresentation, allowFollow
 }
 
 export function positionLog(el: HTMLElement, state: LogPresentation) {
-  if (state.follow) { el.scrollTop = el.scrollHeight; return; }
+  if (state.follow) {
+    el.scrollTop = el.scrollHeight;
+    state.top = el.scrollTop;
+    return;
+  }
   const anchor = state.anchor && Array.from(el.querySelectorAll<HTMLElement>('[data-entry]')).find(row => row.dataset.entry === state.anchor?.id);
   el.scrollTop = anchor && state.anchor
     ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - state.anchor.offset

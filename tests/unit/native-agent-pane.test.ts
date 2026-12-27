@@ -132,7 +132,7 @@ describe('shared native conversation pane', () => {
     await act(async () => root.render(React.createElement(NativePane, { surface: selected })));
     const log = container.querySelector<HTMLElement>('.pi-native__log')!;
     measureLog(log);
-    await act(async () => log.dispatchEvent(new Event('scroll')));
+    await act(async () => { log.scrollTop = 5; log.dispatchEvent(new Event('scroll')); });
     expect(log.querySelectorAll('.pi-native__tool')).toHaveLength(2);
     await act(async () => publish({ surfaceId: selected.id, generation: 'g', events: [
       { seq: 1, event: { type: 'tool_execution_start', toolCallId: 'matched', toolName: 'matched' } },
@@ -159,6 +159,23 @@ describe('shared native conversation pane', () => {
     expect(anchor.getBoundingClientRect().top).toBe(0);
     expect(log.querySelector('[data-entry]')?.getAttribute('data-entry')).toBe('row-1');
     expect(log.querySelectorAll('[data-entry]')).toHaveLength(300);
+  });
+
+  it('keeps following when an image grows before the bottom scroll event arrives', async () => {
+    await mount();
+    const log = container.querySelector<HTMLElement>('.pi-native__log')!;
+    let height = 800, top = 0;
+    Object.defineProperties(log, {
+      clientHeight: { value: 300 }, scrollHeight: { get: () => height },
+      scrollTop: { get: () => top, set: (value: number) => { top = Math.min(value, height - 300); } },
+    });
+    await act(async () => emit({ type: 'entry', entry: { id: 'preview', complete: true, message: { role: 'user', content: [{ type: 'image' }] } } }));
+    expect(log.scrollTop).toBe(500);
+    height += 200;
+    await act(async () => log.dispatchEvent(new Event('scroll')));
+    expect(container.querySelector('.pi-native__latest')).toBeNull();
+    await act(async () => emit({ type: 'entry', entry: { id: 'next', complete: true, message: { role: 'assistant', content: 'Next' } } }));
+    expect(log.scrollTop).toBe(700);
   });
 
   it('bounds fresh streaming while following and freezes the current window while scrolled up', async () => {
