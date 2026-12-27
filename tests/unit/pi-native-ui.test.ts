@@ -672,7 +672,9 @@ describe('native Pi surface', () => {
     try {
       const current = snapshot(); current.projection.busy = true; current.projection.steerRun = 'run';
       vi.mocked(rpc.bridge.attach).mockResolvedValue(current);
+      piPresentation('surf-pi').editorHeight = 120;
       await mount(); await draft('steer'); await enter();
+      expect(piPresentation('surf-pi').editorHeight).toBeUndefined();
       await act(async () => vi.advanceTimersByTimeAsync(2000));
       await act(async () => root.render(null)); await mount();
       await act(async () => vi.advanceTimersByTimeAsync(2999));
@@ -1245,6 +1247,28 @@ describe('native Pi surface', () => {
     await draft('even more lines'); expect(height()).toBe('120px');
     Object.defineProperty(editor, 'scrollHeight', { configurable: true, value: 33 });
     await draft(''); expect(height()).toBe('34px');
+  });
+  it('ignores small resize movements and restores auto-fit at the minimum or after a successful send', async () => {
+    await mount();
+    const grip = container.querySelector<HTMLElement>('.pi-native__grip')!;
+    const editor = container.querySelector('textarea')!;
+    const height = () => editor.parentElement!.style.height;
+    Object.defineProperty(editor, 'scrollHeight', { get: () => editor.value ? 74 : 33 });
+    grip.setPointerCapture = vi.fn();
+    const drag = (dy: number) => act(async () => {
+      grip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientY: 100 }));
+      grip.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientY: 100 + dy, clientX: 10 }));
+      grip.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await drag(-1); await draft('one\ntwo\nthree');
+    expect(height()).toBe('75px');
+    await drag(-20); expect(height()).toBe('95px');
+    await drag(80); expect(height()).toBe('75px');
+    await drag(-20);
+    vi.mocked(rpc.bridge.prompt).mockRejectedValueOnce(Error('Not sent'));
+    await enter(); expect(height()).toBe('95px');
+    await enter(); expect(height()).toBe('34px');
+    await draft('next\ndraft'); expect(height()).toBe('75px');
   });
   it('retains a manual height on remount and refits the existing draft on reset', async () => {
     await mount(); const grip = () => container.querySelector<HTMLElement>('[aria-label="Resize editor upward"]')!;

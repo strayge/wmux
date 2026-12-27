@@ -75,7 +75,7 @@ export class NativeSteers {
     }
     if (!this.items.length) this.turn = this.context.turnId;
     this.items.push({ id: ++this.nextId, draft: p.draft, screenshots: p.screenshots, due: performance.now() + grace });
-    p.draft = ''; p.screenshots = undefined; p.promptNotice = '';
+    p.draft = ''; p.screenshots = undefined; p.editorHeight = undefined; p.promptNotice = '';
     this.refresh();
   }
   private fits(except?: Steer) {

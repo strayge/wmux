@@ -429,14 +429,23 @@ function NativeContent(props: ContentProps) {
   const [editorHeight, setEditorHeight] = useState(minEditor);
   const maxEditor = () => Math.max(minEditor, Math.floor((pane.current?.clientHeight || 600) * .4));
   const resizeEditor = (height: number) => {
-    presentation.editorHeight = Math.max(minEditor, Math.min(maxEditor(), height));
-    setEditorHeight(presentation.editorHeight);
+    const next = Math.min(maxEditor(), height);
+    if (next <= minEditor) { resetEditor(); return; }
+    presentation.editorHeight = next;
+    setEditorHeight(next);
   };
   useEffect(() => { if (!visible) closePicker(); }, [visible, closePicker]);
   useEffect(() => { closePicker(); setSelectionPending(false); setModels([]); }, [snapshot?.generation, conversation, closePicker]);
   const startResize = (e: PointerEvent<HTMLElement>) => {
     e.preventDefault(); const owner = e.currentTarget; const start = e.clientY; const height = editorHeight; owner.setPointerCapture(e.pointerId);
-    owner.onpointermove = ev => resizeEditor(height + start - ev.clientY);
+    // A click or a sideways wobble on the resize edge must not pin the auto-fit height.
+    let dragging = false;
+    owner.onpointermove = ev => {
+      const delta = start - ev.clientY;
+      if (!dragging && Math.abs(delta) < 4) return;
+      dragging = true;
+      resizeEditor(height + delta);
+    };
     owner.onpointerup = owner.onpointercancel = () => { owner.onpointermove = null; };
   };
   useLayoutEffect(() => {
@@ -537,6 +546,7 @@ function NativeContent(props: ContentProps) {
         } else await props.bridge.command(id, nativeContext(snapshot), draft);
         if (presentation.commandPending === pending && presentation.draft === draft && !presentation.screenshots?.length && !steers?.editing) {
           presentation.draft = '';
+          presentation.editorHeight = undefined;
           presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
             ? '' : { key: 'native.commandDone' };
         }
@@ -595,6 +605,7 @@ function NativeContent(props: ContentProps) {
       // A screenshot pasted while a text-only prompt is in flight outlives that text.
       if (presentation.draft === draft) {
         presentation.draft = '';
+        presentation.editorHeight = undefined;
         presentation.screenshots = remaining?.length ? remaining.map(s => ({ ...s, offset: 0 })) : undefined;
       } else if (files.length) {
         presentation.screenshots = remaining?.length ? remaining : undefined;
