@@ -1,7 +1,10 @@
 /** Parent observations and verified launch-local updates share one row per attempt. */
-import type { PiEntry, PiRecord } from './pi-native-state';
+import type { PiEntry, PiRecord, PiThinkingLevel } from './pi-native-state';
 import { subagentGroup, terminal, timedSubagent, type NativeSubagent } from './native-subagents';
 import { agentStatus as status, childStatus, edxethResult, nicoResult } from './pi-child-results';
+
+const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
 
 export type PiChildAction = 'stop' | 'steer' | 'resume';
 export interface PiSubagent extends NativeSubagent {
@@ -9,6 +12,7 @@ export interface PiSubagent extends NativeSubagent {
   token?: string;
   provider?: 'strayge' | 'tintinweb' | 'gotgenes' | 'edxeth' | 'nicobailon';
   actions?: PiChildAction[];
+  thinkingLevel?: PiThinkingLevel;
   inspect?: boolean;
   /** Completion entry identity prevents replay from settling a later resumed run. */
   completionId?: string;
@@ -43,6 +47,12 @@ function live(agents: PiSubagent[], row: PiSubagent): PiSubagent[] {
 }
 function detailsFields(details: Record<string, unknown>): Partial<PiSubagent> {
   const fields: Partial<PiSubagent> = {};
+  // Saved Agent results tag the effective level first, optionally followed by the requested one.
+  if (Array.isArray(details.tags)) {
+    const tag = details.tags.find(value => typeof value === 'string' && value.startsWith('thinking: '));
+    const level = tag && /^thinking: (\w+)(?: \(asked \w+\))?$/.exec(tag)?.[1];
+    if (isThinkingLevel(level)) fields.thinkingLevel = level;
+  }
   for (const [target, source] of [['agentId', 'agentId'], ['name', 'displayName'], ['description', 'description'], ['model', 'modelName'], ['tokens', 'tokens'], ['activity', 'activity']] as const) {
     const value = text(details[source]); if (value !== undefined) fields[target] = value;
   }
@@ -82,6 +92,7 @@ function tool(agents: PiSubagent[], event: PiRecord, args: Record<string, unknow
   if (old?.token) {
     next.status = old.status;
     next.model = old.model ?? next.model;
+    next.thinkingLevel = old.thinkingLevel ?? next.thinkingLevel;
     if (old.truncated && observed && terminal(observed) && next.result && next.result.length > (old.result?.length ?? 0)) next.truncated = false;
     else next.result = old.result ?? next.result;
     next.agentId = old.agentId;

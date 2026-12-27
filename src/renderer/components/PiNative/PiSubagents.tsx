@@ -125,6 +125,13 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
     rememberLog(el, view);
     if (view.follow !== following) refreshView(n => n + 1);
   };
+  const metadata = agent && [
+    agent.model,
+    agent.thinkingLevel && `${t('pi.thinking')}: ${t(`pi.thinking.${agent.thinkingLevel}`)}`,
+    agent.tokens,
+    agent.toolUses !== undefined && t('pi.subagents.toolUses').replace('{count}', String(agent.toolUses)),
+    agent.durationMs !== undefined && t('pi.subagents.duration').replace('{ms}', String(agent.durationMs)),
+  ].filter(Boolean).join(' · ');
   const header = <div className="pi-native__markdown">
     <h3 tabIndex={0}>{t('pi.subagents.detailsTitle').replace('{name}', () => agent?.name ?? t('pi.subagents.fallbackName'))}</h3>
     {!agent?.token && <p>{t('pi.subagents.readOnly')}</p>}
@@ -133,7 +140,7 @@ export function PiSubagentDetails(props: ChildView & { agent?: PiSubagent; state
       {agent.description && <p>{agent.description}</p>}
       {promptHtml && <><h4 tabIndex={0}>{t('pi.subagents.task')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: promptHtml }} /></>}
       {(agent.activity || agent.turnLimit) && <><h4 tabIndex={0}>{t('pi.subagents.progress')}</h4>{agent.activity && <p>{agent.activity}</p>}{agent.turnLimit && <p>{t('pi.subagents.turnLimit')}</p>}</>}
-      {(agent.model || agent.tokens || agent.toolUses !== undefined || agent.durationMs !== undefined) && <><h4 tabIndex={0}>{t('pi.subagents.metadata')}</h4><p>{[agent.model, agent.tokens, agent.toolUses !== undefined && t('pi.subagents.toolUses').replace('{count}', String(agent.toolUses)), agent.durationMs !== undefined && t('pi.subagents.duration').replace('{ms}', String(agent.durationMs))].filter(v => v !== undefined && v !== false && v !== '').join(' · ')}</p></>}
+      {metadata && <><h4 tabIndex={0}>{t('pi.subagents.metadata')}</h4><p>{metadata}</p></>}
     </>}
   </div>;
   return <>

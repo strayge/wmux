@@ -9,7 +9,7 @@ import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
 import { PiChildren } from './pi-native-children';
 import { listPiHistory, validatePiHistory, type PiHistoryItem } from './pi-native-history';
-import { isPiSubagentRecord, type PiChildAction } from '../shared/pi-native-subagents';
+import { isPiSubagentRecord, isThinkingLevel, type PiChildAction } from '../shared/pi-native-subagents';
 import { nativeModelKey } from '../shared/native-model-preferences';
 import { randomUUID } from 'crypto';
 import { sameNativeTarget, type NativeContext, type NativeHistoryItem, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
@@ -30,8 +30,6 @@ const builtins: NativeCommand[] = [
   { name: 'new', description: 'Start a new session in this tab', source: 'builtin' },
   { name: 'reload', description: 'Reload Pi extensions, skills and prompts', source: 'builtin' },
 ];
-const thinkingLevels: PiThinkingLevel[] = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
-const isThinkingLevel = (value: unknown): value is PiThinkingLevel => thinkingLevels.includes(value as PiThinkingLevel);
 const modelKey = (model?: PiModel): string | undefined => typeof model?.provider === 'string' && typeof model.id === 'string' ? nativeModelKey(model.provider, model.id) : undefined;
 type DetailsState = { model?: PiModel; thinkingLevel?: unknown };
 type SessionState = DetailsState & { sessionId?: unknown; sessionFile?: unknown; isStreaming?: boolean; isCompacting?: boolean; pendingMessageCount?: number; messageCount?: number };

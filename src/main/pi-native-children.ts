@@ -2,7 +2,7 @@
 import { randomUUID } from 'crypto';
 import { withToolArgs, type PiChildTranscript, type PiEntry, type PiRecord } from '../shared/pi-native-state';
 import { childMessage } from '../shared/pi-child-results';
-import type { PiChildAction, PiSubagent } from '../shared/pi-native-subagents';
+import { isThinkingLevel, type PiChildAction, type PiSubagent } from '../shared/pi-native-subagents';
 
 const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 function readRow(value: unknown): PiSubagent | undefined {
@@ -20,6 +20,7 @@ function readRow(value: unknown): PiSubagent | undefined {
     if (typeof field === 'string' && field.length <= (key === 'toolCallId' ? 256 : 16384)) clean[key] = field;
   }
   if (typeof row.model === 'string' && row.model.length <= 256) clean.model = row.model;
+  if (isThinkingLevel(row.thinkingLevel)) clean.thinkingLevel = row.thinkingLevel;
   for (const key of ['toolUses', 'durationMs', 'startedAt'] as const) {
     const field = row[key];
     if (typeof field === 'number' && Number.isSafeInteger(field) && field >= 0) clean[key] = field;

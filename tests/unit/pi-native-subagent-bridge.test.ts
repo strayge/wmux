@@ -367,6 +367,7 @@ live('inspects an idle detached child beside a real dialog without answering it 
   const before = (await p.call('get_messages')).messages;
   const command = p.call('prompt', { message: '/gate-dialog' });
   const dialog = await p.wait(r => r.method === 'confirm', 'dialog');
+  if (first.provider === 'strayge') await p.row(r => r.token === first.token && r.thinkingLevel === 'off');
   expect((await p.inspect(first.token)).transcript).toContainEqual(childText('user', 'HOLD'));
   expect((await p.call('get_messages')).messages).toEqual(before);
   expect(await p.call('get_state')).toMatchObject({ isStreaming: false, pendingMessageCount: 0 });

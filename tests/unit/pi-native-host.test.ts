@@ -363,7 +363,10 @@ describe('native Pi JSONL and projection', () => {
     frame({ row, context: 'wrong' });
     const projection = () => f.host.attach('s', owner).projection;
     expect(projection().subagents).toBeUndefined();
-    frame({ row });
+    frame({ row: { ...row, thinkingLevel: 'invalid' } });
+    expect(projection().subagents?.[0].thinkingLevel).toBeUndefined();
+    frame({ row: { ...row, thinkingLevel: 'xhigh' } });
+    expect(projection().subagents?.[0].thinkingLevel).toBe('xhigh');
     expect(projection().dialogs.map(d => d.id)).toEqual(['real']);
     expect(JSON.stringify(projection())).not.toContain('private');
     expect(JSON.stringify(projection())).not.toContain(key);

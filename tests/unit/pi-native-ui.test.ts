@@ -481,7 +481,7 @@ describe('native Pi surface', () => {
     await click('Back'); expect(names()).toEqual(['New failure', 'Done', 'Unknown', 'Live', 'Failed', 'Accepted']);
   });
   it('preserves measured resized-editor tail height and bounds shrink by editor capacity plus captured chrome', async () => {
-    const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'accepted', tokens: '1.2k token', model: 'Reported model', prompt: 'Task text', activity: 'Last observation', result: 'Final output' }];
+    const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'accepted', tokens: '1.2k token', model: 'Reported model', thinkingLevel: 'high', prompt: 'Task text', activity: 'Last observation', result: 'Final output' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); piPresentation('surf-pi').editorHeight = 120; await mount();
     const pane = container.querySelector('section.pi-native')!;
     Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 300 });
@@ -492,7 +492,7 @@ describe('native Pi surface', () => {
     expect(container.querySelector<HTMLElement>('.pi-native__child-tail')!.style.height).toBe('190px');
     expect(container.querySelector('.pi-native__auxiliary')!.hasAttribute('hidden')).toBe(true);
     const child = container.querySelector('.pi-native__child')!;
-    expect(child.textContent).toContain('1.2k token'); expect(child.textContent).not.toContain('1.2k token tokens');
+    expect(child.textContent).toContain('Reported model · Thinking: high · 1.2k token'); expect(child.textContent).not.toContain('1.2k token tokens');
     expect(Array.from(child.querySelectorAll('h3,h4')).every(el => el.getAttribute('tabindex') === '0')).toBe(true);
     expect(child.querySelector('button,input,textarea,select')).toBeNull(); expect(child.textContent).toContain('Metadata');
     Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 }); await mount();

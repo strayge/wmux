@@ -180,7 +180,8 @@ export function installSubagents(pi) {
       const relative = !queued && !attempt.noTranscript && record?.rootSessionId === session && record.outputFile && outputPath(ctx, id);
       attempt.file = relative && record.outputFile === path.join(tmpdir(), relative) ? record.outputFile : undefined;
       const row = { ...attempt.row, name: text(source.type, 160), description: text(source.description, 2048), status: agentStatus(source.status) ?? 'unknown',
-        model: text(source.invocation?.modelName ?? source.invocation?.modelId, 256), startedAt: queued ? undefined : count(source.startedAt),
+        model: text(source.invocation?.modelName ?? source.invocation?.modelId, 256), thinkingLevel: text(source.invocation?.thinking, 16),
+        startedAt: queued ? undefined : count(source.startedAt),
         toolUses: count(source.toolUses), durationMs: count(source.durationMs ?? source.completedAt - source.startedAt),
         turnLimit: source.status === 'steered', truncated: source.result?.length > 16384,
         result: text(source.result, 16384), error: text(source.error, 2048), inspect: !!attempt.file && !attempt.invalid };

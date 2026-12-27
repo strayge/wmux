@@ -22,10 +22,10 @@ describe('read-only Native Pi subagent evidence', () => {
   it('keeps elapsed time anchored to submission when a queued worker starts later', () => {
     const f = fixture();
     f.feed({ ...start(), observedAt: 1000 });
-    const row = { id: 'child:one', agentId: 'agent-a', token: 'one', toolCallId: 'call-1', model: 'worker-model' };
+    const row = { id: 'child:one', agentId: 'agent-a', token: 'one', toolCallId: 'call-1', model: 'worker-model', thinkingLevel: 'off' };
     f.feed({ type: 'subagent_live', row: { ...row, status: 'active', startedAt: 4000 }, observedAt: 4001 });
-    f.feed({ ...finish(), observedAt: 4002 });
-    expect(f.agents).toMatchObject([{ startedAt: 1000, model: 'worker-model', status: 'active' }]);
+    f.feed({ ...finish('background', 'call-1', { tags: ['thinking: high'] }), observedAt: 4002 });
+    expect(f.agents).toMatchObject([{ startedAt: 1000, model: 'worker-model', thinkingLevel: 'off', status: 'active' }]);
   });
   it('joins delayed tool correlation without mistaking a background receipt or old record for live status', () => {
     const f = fixture(); f.feed(start());
@@ -140,9 +140,9 @@ describe('read-only Native Pi subagent evidence', () => {
   it('restores arguments from assistant tool calls and marks old launches unconfirmed', () => {
     const f = fixture(); f.feed({ type: 'initial_history', messages: [
       { role: 'assistant', content: [{ type: 'toolCall', id: 'call-1', name: 'Agent', arguments: args }] },
-      { role: 'toolResult', toolCallId: 'call-1', toolName: 'Agent', ...result('background') },
+      { role: 'toolResult', toolCallId: 'call-1', toolName: 'Agent', ...result('background', { tags: ['background', 'thinking: high (asked xhigh)'] }) },
     ] });
-    expect(f.agents[0]).toMatchObject({ status: 'unknown', description: args.description, prompt: args.prompt });
+    expect(f.agents[0]).toMatchObject({ status: 'unknown', description: args.description, prompt: args.prompt, thinkingLevel: 'high' });
   });
   it('recognizes lowercase provider spellings without widening parent completion records', () => {
     const f = fixture();
