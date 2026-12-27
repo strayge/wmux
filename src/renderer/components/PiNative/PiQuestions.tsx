@@ -15,6 +15,20 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderPiMarkdown(text, true) }} />;
 });
 
+/** Shrinking the tray on mousedown can move the click target or hide a field mid-drag. */
+function afterPress(close: () => void) {
+  if (!document.documentElement.matches(':active')) return close();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const finish = () => {
+    controller.abort();
+    setTimeout(close, 0);
+  };
+  window.addEventListener('mouseup', finish, { capture: true, signal });
+  window.addEventListener('dragend', finish, { capture: true, signal });
+  window.addEventListener('blur', finish, { signal });
+}
+
 export default function PiQuestions({ snapshot, bridge, pane, visible, covered, positionLog, panelFull = false }: {
   snapshot: PiNativeSnapshot; bridge: PiNativeBridge; pane: RefObject<HTMLElement | null>; visible: boolean;
   covered: (full: boolean) => void; positionLog?: () => void; panelFull?: boolean;
@@ -233,7 +247,14 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
                   {(option.image || option.preview?.display === 'inline') && <button className="pi-questions__view" aria-pressed={draft.viewed === option.id} onClick={() => { draft.viewed = option.id; refresh(); }}>{draft.viewed === option.id ? t('pi.questions.viewing') : t('pi.questions.view')}</button>}
                   {option.preview && <button className="pi-questions__open" aria-label={t('pi.questions.openInPanel').replace('{label}', () => option.label)} aria-pressed={state.panel?.key === JSON.stringify([q.id, option.id])} onClick={e => openPanel(q, option, option.label, e.currentTarget, option.id)}>{t('pi.questions.open')}</button>}
                 </div>
-                <label className="pi-questions__note" hidden={!draft.openNotes.has(option.id)}>
+                <label className="pi-questions__note" hidden={!draft.openNotes.has(option.id)} onBlur={e => {
+                  if (draft.notes[option.id]?.trim()) return;
+                  const field = e.target;
+                  afterPress(() => {
+                    if (!field.isConnected || field === document.activeElement || draft.notes[option.id]?.trim()) return;
+                    if (draft.openNotes.delete(option.id)) refresh();
+                  });
+                }}>
                   {t('pi.questions.noteLabel').replace('{label}', () => option.label)} <small>{t('pi.questions.noteHint')}</small>
                   <NativeAnswerField t={t} multiline aria-label={t('pi.questions.feedbackOn').replace('{label}', () => option.label)} maxLength={16000}
                     placeholder={t('pi.questions.feedbackPlaceholder')} value={draft.notes[option.id] ?? ''} canDrop={() => canDrop() && draft.openNotes.has(option.id)}

@@ -112,6 +112,21 @@ describe('compact Native Pi questions', () => {
       expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: [], customText: 'My answer',
         optionNotes: [{ id: 'two', note: 'Compare "/tmp/example photo.png"' }] }]);
     });
+    it('keeps an empty note available as a drop target while a drag takes focus', async () => {
+      const toggle = '[aria-label="Note on First"]';
+      await click(toggle);
+      const note = find<HTMLTextAreaElement>('[aria-label="Feedback on First"]');
+      vi.spyOn(document.documentElement, 'matches').mockReturnValueOnce(true);
+      await act(async () => note.blur());
+      expect(find(toggle).getAttribute('aria-expanded')).toBe('true');
+      await dropOn(note, '/tmp/dropped.txt');
+      await act(async () => {
+        window.dispatchEvent(new Event('dragend'));
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+      expect(find(toggle).getAttribute('aria-expanded')).toBe('true');
+      expect(note.value).toBe('/tmp/dropped.txt');
+    });
     it('keeps the note limit and error separate from the custom field', async () => {
       await click('[aria-label="Note on First"]');
       const note = find<HTMLTextAreaElement>('[aria-label="Feedback on First"]');
@@ -158,6 +173,22 @@ describe('compact Native Pi questions', () => {
       await drop('private');
       expect(paths).not.toHaveBeenCalled(); expect(field().value).toBe('ready');
     });
+  });
+  it('keeps a cleared note open for replacement until focus leaves and preserves nonblank notes', async () => {
+    await render();
+    const toggle = '[aria-label="Note on First"]';
+    const field = '[aria-label="Feedback on First"]';
+    await click(toggle);
+    await input(field, 'Original'); await input(field, '');
+    expect(find(toggle).getAttribute('aria-expanded')).toBe('true');
+    await input(field, 'Replacement');
+    await act(async () => find('[aria-label="Message Pi"]').focus());
+    expect(find(toggle).getAttribute('aria-expanded')).toBe('true');
+    await act(async () => find(field).focus());
+    await input(field, '  ');
+    await act(async () => find('[aria-label="Message Pi"]').focus());
+    expect(find(toggle).getAttribute('aria-expanded')).toBe('false');
+    expect(bridge.answerQuestions).not.toHaveBeenCalled();
   });
   it('does not count notes or blank selected custom text as an answer', async () => {
     await render();
@@ -225,6 +256,7 @@ describe('compact Native Pi questions', () => {
     const note = find<HTMLTextAreaElement>('[aria-label="Feedback on Second"]'); expect(document.activeElement).toBe(note);
     await key(note, '1'); expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(true);
     await key(note, 'Escape'); expect(document.activeElement).toBe(find('[aria-label="Note on Second"]'));
+    expect(find('[aria-label="Note on Second"]').getAttribute('aria-expanded')).toBe('false');
     await key(find('[aria-label="Note on Second"]'), 'Escape'); expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
     await key(find('[aria-label="Message Pi"]'), '1'); expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
   });
