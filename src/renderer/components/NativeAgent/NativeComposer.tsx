@@ -325,6 +325,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
       if (e.currentTarget instanceof HTMLDivElement) readEditor(e.currentTarget);
     },
     onKeyDown: (e: React.KeyboardEvent<Editor>) => {
+      if (composing.current && e.key === 'Escape') e.stopPropagation();
       if (e.target !== e.currentTarget || composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
       if (active && history && !screenshots && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
           && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && commandCaretAtEnd(e.currentTarget)
@@ -339,7 +340,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
         refresh();
         return;
       }
-      if (commands && !screenshots?.length && commandCaretAtEnd(e.currentTarget) && commandMenu.onKeyDown(e)) return;
+      if (commands && !screenshots?.length && (e.key === 'Escape' || commandCaretAtEnd(e.currentTarget)) && commandMenu.onKeyDown(e)) return;
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
         e.preventDefault(); send();
       }

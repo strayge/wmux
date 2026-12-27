@@ -227,13 +227,17 @@ describe('native Pi surface', () => {
   });
   it('sends child-only controls to the exact attempt and preserves both drafts on rejection', async () => {
     const initial = snapshot();
+    initial.projection.busy = true;
     initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'active', token: 'target', provider: 'gotgenes', actions: ['steer', 'stop'] }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     vi.mocked(rpc.bridge.childAction).mockResolvedValueOnce(false);
     await mount(); await draft('parent');
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
     expect(button('Stop child')).toBeUndefined();
-    await click('Open'); await draft('child'); await click('Steer child');
+    await click('Open');
+    await act(async () => container.querySelector('.pi-native__subagent-row.is-selected')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(rpc.bridge.abort).not.toHaveBeenCalled();
+    await draft('child'); await click('Steer child');
     const ctx = { generation: 'g', conversation: 'g' };
     expect(rpc.bridge.childAction).toHaveBeenCalledWith('surf-pi', ctx, 'target', 'steer', 'child');
     expect(container.querySelector<HTMLTextAreaElement>('.pi-native__child-actions textarea')!.value).toBe('child');
@@ -1185,6 +1189,7 @@ describe('native Pi surface', () => {
     header.writeUInt32BE(2048); header.writeUInt32BE(1200, 4); header[8] = 8; header[9] = 6;
     const data = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', header), chunk('IDAT', deflateSync(Buffer.alloc((2048 * 4 + 1) * 1200))), chunk('IEND', Buffer.alloc(0))]).toString('base64');
     const image = snapshot();
+    image.projection.busy = true;
     image.projection.entries[0].message = { role: 'toolResult', toolName: 'read', content: [{ type: 'image', mimeType: 'image/png', data }] };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(image);
     const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function () { this.open = true; });
@@ -1196,6 +1201,8 @@ describe('native Pi surface', () => {
     await act(async () => preview().click());
     expect(show).toHaveBeenCalledOnce();
     expect(container.querySelector('dialog img')?.getAttribute('src')).toBe(`data:image/png;base64,${data}`);
+    await act(async () => container.querySelector('dialog button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(rpc.bridge.abort).not.toHaveBeenCalled();
     await act(async () => container.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
     expect(container.querySelector('dialog')).toBeNull();
     expect(document.activeElement).toBe(preview().closest('button'));

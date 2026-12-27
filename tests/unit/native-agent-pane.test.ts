@@ -66,6 +66,12 @@ async function draft(text: string) {
 const editor = () => container.querySelector<HTMLElement>('.pi-native__composer :is(textarea,[role="textbox"])')!;
 const enter = () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
+async function escape(target: Element, init: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+  await act(async () => { target.dispatchEvent(event); });
+  return event.defaultPrevented;
+}
+
 describe('shared native conversation pane', () => {
   it('routes both providers through shared transcript and composer without starting or stopping runtimes', async () => {
     await act(async () => root.render(React.createElement(React.Fragment, null,
@@ -101,6 +107,53 @@ describe('shared native conversation pane', () => {
       expect(block.textContent?.trim()).toBe('Checking');
       expect(block.querySelector('summary strong')?.textContent).toBe('Checking');
     }
+  });
+
+  it('interrupts only the focused native run from the composer or transcript without closing the session', async () => {
+    const piSurface = { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const };
+    vi.mocked(pi.attach).mockResolvedValue({ surfaceId: piSurface.id, generation: 'g', seq: 0, phase: 'live',
+      projection: { busy: true, dialogs: [], entries: [] } });
+    const running = initial(); running.projection.turnId = 'turn';
+    running.projection.entries[0].message.content = '<div role="menu" class="command-palette-overlay">Example</div>';
+    vi.mocked(bridge.attach).mockResolvedValue(running);
+    const render = (piFocused: boolean) => act(async () => root.render(React.createElement(React.Fragment, null,
+      React.createElement(NativePane, { surface: piSurface, focused: piFocused }),
+      React.createElement(NativePane, { surface, focused: !piFocused }))));
+    await render(true); await draft('keep my draft');
+    const log = container.querySelector('[data-native-codex] .pi-native__log')!;
+    expect(log.querySelector('[role="menu"]')).not.toBeNull();
+    expect(await escape(log)).toBe(false);
+    expect(await escape(editor())).toBe(true);
+    expect(pi.abort).toHaveBeenCalledExactlyOnceWith(piSurface.id);
+    expect(bridge.abort).not.toHaveBeenCalled();
+    expect(container.querySelector('textarea')?.value).toBe('keep my draft');
+    await render(false);
+    expect(await escape(log)).toBe(true);
+    expect(bridge.abort).toHaveBeenCalledExactlyOnceWith(id, 'generation', 'turn');
+    expect(pi.stop).not.toHaveBeenCalled(); expect(bridge.stop).not.toHaveBeenCalled();
+  });
+
+  it('leaves Escape to idle or hidden panes, IME, menus, and pending approvals', async () => {
+    await mount();
+    expect(await escape(editor())).toBe(false);
+    await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+    await mount(false); expect(await escape(editor())).toBe(false);
+    await mount();
+    for (const flags of [{ repeat: true }, { ctrlKey: true }, { shiftKey: true }, { isComposing: true }]) expect(await escape(editor(), flags)).toBe(false);
+    await act(async () => { editor().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); });
+    expect(await escape(editor())).toBe(false);
+    await act(async () => { editor().dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })); });
+    const menu = document.createElement('div'); menu.setAttribute('role', 'menu'); document.body.append(menu);
+    try {
+      expect(await escape(editor())).toBe(false);
+      const panel = document.createElement('div'); container.append(panel); panel.append(menu);
+      expect(await escape(editor())).toBe(false);
+      panel.dataset.workspaceId = 'docked';
+      expect(await escape(editor())).toBe(false);
+    } finally { menu.remove(); }
+    await act(async () => emit({ type: 'state', patch: { requests: [{ kind: 'command', token: 'request', threadId: 'thread', turnId: 'running', detail: 'test', canAllow: true }] } }));
+    expect(await escape(editor())).toBe(false);
+    expect(bridge.abort).not.toHaveBeenCalled(); expect(bridge.respond).not.toHaveBeenCalled();
   });
 
   it('does not present interrupted or unknown Codex tool results as successes', async () => {
@@ -610,6 +663,21 @@ describe('shared native conversation pane', () => {
     beforeEach(async () => {
       vi.useFakeTimers(); await mount();
       await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+    });
+    it('dismisses suggestions before stopping and pauses queued steers exactly like Stop', async () => {
+      await submit('hold this');
+      await act(async () => { editor().focus(); });
+      await draft('/mo');
+      expect(container.querySelector('.native-commands')).not.toBeNull();
+      expect(await escape(editor())).toBe(true);
+      expect(container.querySelector('.native-commands')).toBeNull();
+      expect(bridge.abort).not.toHaveBeenCalled();
+      expect(await escape(editor())).toBe(true);
+      expect(bridge.abort).toHaveBeenCalledExactlyOnceWith(id, 'generation', 'running');
+      await advance(6000);
+      expect(bridge.steer).not.toHaveBeenCalled();
+      expect(piPresentation(id).steers?.items[0].draft).toBe('hold this');
+      expect(container.querySelector('textarea')?.value).toBe('/mo');
     });
     it('recalls a literal Codex steer only after the provider accepts it', async () => {
       const literal = 'WMUX answers test\nsteer';

@@ -162,7 +162,9 @@ describe('shared native slash autocomplete', () => {
     const pending = deferred(); commands.mockReturnValue(pending.promise);
     await render(); await focus(); await input('/model');
     expect((await key('Tab')).defaultPrevented).toBe(false);
-    await key(value); expect(send).toHaveBeenCalledTimes(value === 'Enter' ? 1 : 0);
+    const event = await key(value);
+    expect(event.defaultPrevented).toBe(true);
+    expect(send).toHaveBeenCalledTimes(value === 'Enter' ? 1 : 0);
     await act(async () => pending.resolve(catalog));
     expect(popup()).toBeNull(); expect(presentation.draft).toBe('/model');
   });

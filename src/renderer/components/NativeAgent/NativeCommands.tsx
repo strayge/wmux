@@ -82,8 +82,8 @@ export function useNativeCommands({ draft, enabled, commands, context, insert }:
       if (open && !visible && event.key === 'Enter' && !event.shiftKey && !event.altKey) setDismissed({ draft, context });
       if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
       if (event.key === 'Escape' && open) {
+        // Dismissing even a pending menu must not also interrupt the active turn.
         setDismissed({ draft, context });
-        if (!visible) return false;
       } else {
         if (!visible) return false;
         if (event.key === 'ArrowDown') select((selected + 1) % items.length);

@@ -473,6 +473,20 @@ function NativeContent(props: ContentProps) {
   };
   const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull);
   return <section {...links.handlers} ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onKeyDown={e => {
+    if (e.key === 'Escape') {
+      if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (!visible || props.focused === false || childSelected || questionPanelFull || steers?.editing || requests || !busy || snapshot?.phase !== 'live') return;
+      const target = e.target as Element;
+      // Both portaled and inline menus can leave focus in the editor. Ignore menu-like
+      // markup in rendered documents and hidden workspaces, not a docked Explorer menu.
+      if (target.closest('dialog, [data-browser-cover]')) return;
+      if (document.querySelector(':is([role="menu"], .command-palette-overlay):not([data-hidden-layer] *, .pi-native__markdown *, .markdown-pane__content *, .markdown-body *)')) return;
+      if (target !== editor.current && target.closest('input, textarea, select, [contenteditable]')) return;
+      const stop = tail.current?.querySelector<HTMLButtonElement>('.pi-native__controls > button.pi-native__stop:enabled');
+      if (!stop) return;
+      e.preventDefault(); e.stopPropagation(); stop.click();
+      return;
+    }
     if (childSelected && e.altKey && e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !(e.target as Element).closest('input,textarea,select,[contenteditable="true"],[role="menu"],[role="dialog"]')) {
       e.preventDefault(); e.stopPropagation(); navigateChild();
     }
