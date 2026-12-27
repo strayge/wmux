@@ -707,6 +707,7 @@ describe('shared native conversation pane', () => {
     });
     it('pauses on Stop and never carries an overdue message to a replacement conversation', async () => {
       await submit('held'); await click('Stop'); await advance(6000);
+      expect(container.querySelector('.native-steers > .native-steers__row > span')?.textContent).toBe('Paused');
       expect(bridge.abort).toHaveBeenCalledOnce(); expect(bridge.steer).not.toHaveBeenCalled();
       await act(async () => emit({ type: 'state', patch: { threadId: 'other-thread', turnId: undefined } }));
       await advance(6000); expect(bridge.steer).not.toHaveBeenCalled();
@@ -756,6 +757,9 @@ describe('shared native conversation pane', () => {
       vi.mocked(bridge.steer).mockImplementationOnce(() => new Promise((_res, fail) => { reject = fail; }));
       await submit('once'); await advance(5000);
       expect(container.querySelector('.native-steers__items button')).toBeNull();
+      const preview = container.querySelector('.native-steers__items .native-steers__row > span')!;
+      await act(async () => preview.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+      expect(piPresentation(id).steers?.editing).toBeUndefined();
       await submit('later'); await act(async () => reject(Error('Lost connection'))); await advance(6000);
       expect(bridge.steer).toHaveBeenCalledOnce(); expect(container.textContent).toContain('Delivery unconfirmed');
       const actions = container.querySelectorAll('.native-steers__items .native-steers__row:first-child button');

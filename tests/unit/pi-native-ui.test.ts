@@ -1007,6 +1007,27 @@ describe('native Pi surface', () => {
     const turn = (token: string) => emit({ type: 'steer_boundary', token });
     return { send, turn, emit };
   }
+  it('hides pending counts but shows held status when a preview is double-clicked', async () => {
+    const { send } = await turnQueue();
+    const summary = () => container.querySelector('.native-steers > .native-steers__row')?.textContent;
+    await draft('first'); await enter();
+    expect(summary()).toBeUndefined();
+    await draft('second'); await enter(); await draft('unfinished');
+    expect(summary()).toBeUndefined();
+    expect(container.querySelector('.native-steers__items')?.getAttribute('aria-label')).toBe('2 pending');
+    const preview = container.querySelector<HTMLElement>('.native-steers__items .native-steers__row:last-child > span')!;
+    await act(async () => preview.click());
+    expect(container.querySelector('textarea')?.value).toBe('unfinished');
+    await act(async () => preview.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(container.querySelector('textarea')?.value).toBe('second');
+    expect(summary()).toBe('1 held');
+    await draft('corrected'); await click('Save');
+    expect(container.querySelector('textarea')?.value).toBe('unfinished');
+    await click('Remove');
+    expect(summary()).toBeUndefined();
+    expect(container.querySelector('.native-steers__items')?.textContent).toBe('corrected');
+    expect(send).not.toHaveBeenCalled();
+  });
   it('keeps Pi messages editable through long tools and remounts until each steering poll', async () => {
     vi.useFakeTimers();
     try {
