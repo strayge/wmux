@@ -4,7 +4,7 @@ import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/
 import { useT } from '../../i18n';
 import NativeFooter, { NativeEffortOptions, NativeStop, effortText } from '../NativeAgent/NativeFooter';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
-import { nativeContext } from '../NativeAgent/native-steers';
+import { nativeContext } from '../NativeAgent/native-context';
 import { plainStatus } from '../NativeAgent/native-text';
 import NativePopup from '../NativeAgent/NativePopup';
 import { NativePickerButton, useNativePicker } from '../NativeAgent/NativePicker';

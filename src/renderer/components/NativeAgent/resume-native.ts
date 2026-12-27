@@ -9,7 +9,7 @@ import { findSurfaceOwner } from '../../store/split-utils';
 import { isCurrentPiPresentation, piPresentation } from '../../utils/pi-native-presentation';
 import { nativeSessionIdle } from './native-branch';
 import { guardNativeSessionDraft, nativeSessionHandle, nativeSessionReady, transitionNativeSession } from './native-session';
-import { nativeContext } from './native-steers';
+import { nativeContext, sameNativeTurn } from './native-context';
 
 /** A draft belongs to its original tab, even when the conversation has no saved messages yet. */
 export async function resumeNative(
@@ -32,8 +32,7 @@ export async function resumeNative(
   }
   const observed = await bridge.attach(id);
   if (!isCurrentPiPresentation(id, source) || !nativeSessionReady(observed, source)
-    || observed.generation !== context.generation || nativeContext(observed).conversation !== context.conversation
-    || nativeContext(observed).turnId !== context.turnId) return;
+    || !sameNativeTurn(nativeContext(observed), context)) return;
   const occupied = !!owner.surface[field] || !!nativeSessionHandle(observed)
     || !!observed.projection.entries.length;
   if (occupied && !guardNativeSessionDraft(source)) return;

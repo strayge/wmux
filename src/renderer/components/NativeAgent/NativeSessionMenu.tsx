@@ -6,8 +6,8 @@ import type { SurfaceId } from '../../../shared/types';
 import { useT } from '../../i18n';
 import { piPresentation } from '../../utils/pi-native-presentation';
 import NativePopup from './NativePopup';
-import { changeNativeSession, nativeSessionFork, nativeSessionReady, type SessionSnapshot } from './native-session';
-import { nativeContext } from './native-steers';
+import { changeNativeSession, nativeSessionFork, nativeSessionReady } from './native-session';
+import { nativeContext, sameNativeConversation, type SessionSnapshot } from './native-context';
 
 type Props = {
   provider: NativeAgent; bridge: PiNativeBridge | CodexBridge; snapshot: SessionSnapshot;
@@ -27,8 +27,8 @@ export default function NativeSessionMenu(props: Props) {
   useEffect(close, [close, ready, context.generation, context.conversation]);
   const act = (action: 'new' | 'fork' | 'browse') => {
     const now = latest.current;
-    if (!ready || !now.visible || now.pending || now.bridge !== bridge || now.snapshot.generation !== snapshot.generation
-      || nativeContext(now.snapshot).conversation !== context.conversation || !nativeSessionReady(now.snapshot, p)) { close(); return; }
+    if (!ready || !now.visible || now.pending || now.bridge !== bridge
+      || !sameNativeConversation(nativeContext(now.snapshot), context) || !nativeSessionReady(now.snapshot, p)) { close(); return; }
     close(); anchor?.owner.focus({ preventScroll: true });
     if (action === 'browse') onBrowse();
     else void changeNativeSession(provider, bridge, snapshot.surfaceId as SurfaceId, now.snapshot, action);

@@ -402,7 +402,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     this.notify(r, event, previous);
   }
   private resetNotifications(r: Runtime): void {
-    clearTimeout(r.notifications.timer);
+    this.clearNotificationTimer(r.notifications);
     r.notifications = {};
   }
   private notify(r: Runtime, event: PiRecord, previous: PiNativeSnapshot['projection']): void {
@@ -417,10 +417,10 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       && projection.dialogs.some(d => d.id === event.id) && !previous.dialogs.some(d => d.id === event.id);
     const question = event.type === 'question_posted'
       && (previous.questions?.length ?? 0) === (r.ask?.claimedQuestions ?? 0);
-    if (dialog || question) this.sendNotification(r, 'PiInput');
+    if (dialog || question) this.sendNotification(r, 'Input');
     const progress = /^(agent_(start|end)|auto_retry_start|compaction_start|message_(start|update|end)|tool_execution_(start|update|end)|summarization_retry_attempt_start)$/.test(event.type);
     if (progress) {
-      clearTimeout(n.timer); n.timer = undefined; n.settled = false;
+      n.settled = false;
       if (event.type === 'message_start' && (event.message as { role?: string })?.role === 'user') n.userRun = true;
     } else if (event.type === 'agent_settled') {
       if (event.aborted === true) { this.resetNotifications(r); return; }
@@ -428,23 +428,18 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     } else if (event.type === 'queue_update') {
       n.queued = !Array.isArray(event.steering) || !Array.isArray(event.followUp) || event.steering.length > 0 || event.followUp.length > 0;
     } else if (!dialog && !question && !['subagent_live', 'subagent_record', 'dialog_closed', 'questions_sent'].includes(event.type)) return;
-    clearTimeout(n.timer); n.timer = undefined;
+    this.clearNotificationTimer(n);
     const ready = () => n.userRun && n.settled && !n.queued && !r.snapshot.projection.busy;
     if (!ready()) return;
-    n.timer = setTimeout(() => {
-      n.timer = undefined;
+    this.scheduleNotification(r, n, () => {
       const current = r.snapshot.projection;
-      if (r.notifications !== n || !this.currentLive(r) || this.quitting || r.branching || r.ask?.rebinding || r.action || r.ask?.sending
+      if (r.branching || r.ask?.rebinding || r.action || r.ask?.sending
         || !ready() || current.dialogs.length || current.questions?.length || r.attention.size
         || current.subagents?.some(child => child.status === 'accepted' || child.status === 'active')
         || [...r.pending.values()].some(p => !p.command.startsWith('get_'))) return;
       n.userRun = false;
-      this.sendNotification(r, 'PiFinished');
-    }, 1500);
-  }
-  private sendNotification(r: Runtime, event: 'PiInput' | 'PiFinished'): void {
-    // Notification delivery is best-effort and must never fail an RPC or alter blocking.
-    try { this.deps.notify?.(r.owner, { event, surfaceId: r.snapshot.surfaceId }); } catch { /* The owning window may be closing. */ }
+      this.sendNotification(r, 'Finished');
+    });
   }
   private declare(r: Runtime, event: PiRecord): void {
     const closed = event.type === 'runtime_closed' || event.type === 'runtime_phase' && ['failed', 'stopped', 'stopping'].includes(String(event.phase));
@@ -584,7 +579,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       beforeWrite?.();
       if (record.type === 'prompt') {
         const n = r.notifications;
-        clearTimeout(n.timer);
+        this.clearNotificationTimer(n);
         r.notifications = { userRun: r.snapshot.projection.busy && n.userRun, queued: n.queued };
       } else if (record.type === 'abort' || record.type === 'compact') this.resetNotifications(r);
       return true;

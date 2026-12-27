@@ -93,7 +93,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     this.deps.report?.(r.snapshot.surfaceId, { awaitingHuman: blocked, runDepth: turnId ? 1 : 0, choices: [], reason: blocked ? 'Native Codex' : undefined });
   }
   private resetNotifications(r: Runtime): void {
-    clearTimeout(r.notifications?.timer);
+    this.clearNotificationTimer(r.notifications);
     r.notifications = undefined;
   }
   /** A checked user write may produce events before its turn ID is acknowledged. */
@@ -110,28 +110,24 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   private updateNotifications(r: Runtime): void {
     const n = r.notifications;
     if (!n || !this.deps.notify) return;
-    clearTimeout(n.timer); n.timer = undefined;
+    this.clearNotificationTimer(n);
     if (!this.currentLive(r) || this.quitting || r.switching || r.interrupting || !n.turnId
       || r.snapshot.projection.threadId !== n.threadId) return;
     for (const [id, item] of r.incoming) {
       if (item.claimed || n.requests.has(id) || this.interrupted(r, item)) continue;
       if (item.request.threadId === n.threadId && item.request.turnId !== n.turnId) continue;
       n.requests.add(id);
-      this.sendNotification(r, 'CodexInput');
+      this.sendNotification(r, 'Input');
     }
     const ready = () => n.completed === n.turnId && !r.snapshot.projection.turnId && !r.sending
       && !r.incoming.size && !hasActiveChildren(r)
       && !r.snapshot.projection.subagents.some(child => child.status === 'accepted' || child.status === 'active');
     if (!ready()) return;
-    n.timer = setTimeout(() => {
-      if (r.notifications !== n || !this.currentLive(r) || this.quitting || r.switching || r.interrupting || !ready()) return;
+    this.scheduleNotification(r, n, () => {
+      if (r.switching || r.interrupting || !ready()) return;
       this.resetNotifications(r);
-      this.sendNotification(r, 'CodexFinished');
-    }, 1500);
-  }
-  private sendNotification(r: Runtime, event: 'CodexInput' | 'CodexFinished'): void {
-    // Attention delivery never changes approval blocking or fails a user RPC.
-    try { this.deps.notify?.(r.owner, { event, surfaceId: r.snapshot.surfaceId }); } catch { /* The owning window may be closing. */ }
+      this.sendNotification(r, 'Finished');
+    });
   }
   private writerKey(r: Runtime, target: NativeTarget, thread: string): string | undefined {
     const key = `${target.host === 'wsl' ? `wsl:${target.distro.toLowerCase()}` : target.host}:${thread.toLowerCase()}`;
@@ -320,7 +316,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       }
       if (r.completed === turn.id) return;
       if (r.notifications?.turnId && r.notifications.turnId !== turn.id) this.resetNotifications(r);
-      clearTimeout(r.notifications?.timer);
+      this.clearNotificationTimer(r.notifications);
       this.emit(r, { type: 'state', patch: { turnId: turn.id, notice: undefined, plan: undefined } });
       r.items.notify(method, params);
       return;

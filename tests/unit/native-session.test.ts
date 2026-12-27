@@ -7,10 +7,11 @@ import { nativeSurfaceFields, type NativeAgent, type NativeHistoryItem } from '.
 import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
 import type { PaneId, SurfaceId, SurfaceRef, WorkspaceId, WorkspaceInfo } from '../../src/shared/types';
 import NativeSessionMenu from '../../src/renderer/components/NativeAgent/NativeSessionMenu';
-import { changeNativeSession, nativeSessionFork, nativeSessionReady, type SessionSnapshot } from '../../src/renderer/components/NativeAgent/native-session';
+import { changeNativeSession, nativeSessionFork, nativeSessionReady } from '../../src/renderer/components/NativeAgent/native-session';
 import { resumeNative } from '../../src/renderer/components/NativeAgent/resume-native';
 import { branchNative } from '../../src/renderer/components/NativeAgent/native-branch';
-import { NativeSteers, nativeContext } from '../../src/renderer/components/NativeAgent/native-steers';
+import { nativeContext, type SessionSnapshot } from '../../src/renderer/components/NativeAgent/native-context';
+import { NativeSteers } from '../../src/renderer/components/NativeAgent/native-steers';
 import { useStore } from '../../src/renderer/store';
 import { disposePiPresentation, piPresentation } from '../../src/renderer/utils/pi-native-presentation';
 

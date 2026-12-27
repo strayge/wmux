@@ -15,6 +15,10 @@ function isImage(file: File) {
   return /^image\/(png|jpeg|webp|gif)$/.test(file.type);
 }
 
+export function promptImages(screenshots: Screenshots): Promise<Uint8Array[]> {
+  return Promise.all(screenshots.map(async ({ file }) => new Uint8Array(await file.arrayBuffer())));
+}
+
 /** Both providers receive one text block followed by the images in chip order. */
 export function promptText(draft: string, screenshots: Screenshots): string {
   if (!screenshots.length || !draft.trim()) return draft;

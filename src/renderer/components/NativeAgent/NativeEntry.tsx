@@ -143,16 +143,8 @@ function keepSelection(e: MouseEvent<HTMLElement>) {
 }
 
 export type BranchAction = (entryId: string, adjacent: boolean) => void;
-export function useToolExecutions(entries?: NativeEntry[]) {
-  // Keep the Set stable across streamed text updates so completed rows stay memoized.
-  const ids = useMemo(() => JSON.stringify((entries ?? [])
-    .filter(e => e.message.role === 'toolResult' && typeof e.message.toolCallId === 'string')
-    .map(e => e.message.toolCallId)), [entries]);
-  return useMemo(() => new Set<string>(JSON.parse(ids)), [ids]);
-}
-
 export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, forkOnly, latestReply, readOnly, loadImage }: {
-  entry: NativeEntry; state: LogPresentation; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
+  entry: NativeEntry; state: LogPresentation; visible: boolean; executions: ReadonlySet<string>; provider: NativeAgent; cwd?: string;
   branch?: BranchAction; forkOnly?: boolean; latestReply?: boolean; readOnly?: boolean; loadImage?: ChildImageLoader;
 }) {
   const t = useT();

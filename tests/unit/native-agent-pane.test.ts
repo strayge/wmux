@@ -122,6 +122,26 @@ describe('shared native conversation pane', () => {
     expect(container.querySelector('.pi-native__load-earlier')).toBeNull();
   });
 
+  it('suppresses only the matching Pi tool call when its result arrives beyond the frozen page', async () => {
+    const selected = { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const };
+    const calls = ['matched', 'pending'].map(id => ({ type: 'toolCall', id, name: id, arguments: {} }));
+    const entries = Array.from({ length: 100 }, (_, i) => ({ id: `row-${i}`, complete: true, message: { role: 'assistant', content: i ? `row ${i}` : calls } }));
+    vi.mocked(pi.attach).mockResolvedValue({ surfaceId: selected.id, generation: 'g', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries } });
+    let publish!: Parameters<PiNativeBridge['onEvents']>[0];
+    pi.onEvents = callback => { publish = callback; return () => {}; };
+    await act(async () => root.render(React.createElement(NativePane, { surface: selected })));
+    const log = container.querySelector<HTMLElement>('.pi-native__log')!;
+    measureLog(log);
+    await act(async () => log.dispatchEvent(new Event('scroll')));
+    expect(log.querySelectorAll('.pi-native__tool')).toHaveLength(2);
+    await act(async () => publish({ surfaceId: selected.id, generation: 'g', events: [
+      { seq: 1, event: { type: 'tool_execution_start', toolCallId: 'matched', toolName: 'matched' } },
+    ] }));
+    expect(log.querySelector('[data-entry="tool:matched"]')).toBeNull();
+    expect(log.querySelectorAll('.pi-native__tool')).toHaveLength(1);
+    expect(log.querySelector('.pi-native__tool strong')?.textContent).toBe('pending');
+  });
+
   it('keeps the expanded visible window and anchor when retention prunes its first entry', async () => {
     const snapshot = initial();
     snapshot.projection.entries = Array.from({ length: 300 }, (_, i) => ({ id: `row-${i}`, complete: true, message: { role: 'assistant', content: String(i) } }));
@@ -801,6 +821,26 @@ describe('shared native conversation pane', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1));
     expect(bridge.steer).toHaveBeenCalledExactlyOnceWith(id, { generation: 'generation', conversation: 'thread', turnId: 'turn-one' }, 'steer it', undefined);
     expect(pi.prompt).not.toHaveBeenCalled();
+  });
+
+  it('accepts a prompt acknowledgement after its turn starts but never converts a stale idle submit to a steer', async () => {
+    let accept!: () => void;
+    vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
+    await mount(); await draft('start');
+    await act(async () => { enter(); });
+    await act(async () => emit({ type: 'state', patch: { turnId: 'running' } }));
+    await act(async () => accept());
+    expect(piPresentation(id).draft).toBe('');
+    expect(piPresentation(id).inputHistory).toContain('start');
+    await act(async () => emit({ type: 'state', patch: { turnId: undefined } }));
+    await draft('keep this');
+    await act(async () => {
+      React.startTransition(() => emit({ type: 'state', patch: { turnId: 'other' } }));
+      enter();
+    });
+    expect(bridge.prompt).toHaveBeenCalledTimes(1);
+    expect(piPresentation(id).steers?.items).toHaveLength(0);
+    expect(piPresentation(id).draft).toBe('keep this');
   });
 
   it('retains the draft when the turn changes before the rendered submit can be handled', async () => {

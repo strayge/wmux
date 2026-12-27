@@ -4,17 +4,19 @@ import type { PaneId, SplitNode, SurfaceRef } from '../../../shared/types';
 import type { NativeSubagent } from '../../../shared/native-subagents';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import { isNativeAgent, nativeSurfaceFields, type NativeAgent } from '../../../shared/native-agent';
-import NativeComposer, { promptText } from './NativeComposer';
-import { NativeSteers, nativeContext, slashName } from './native-steers';
+import NativeComposer, { promptImages, promptText } from './NativeComposer';
+import { nativeContext, sameNativeConversation, sameNativeTurn, type NativeConnection, type SessionSnapshot } from './native-context';
+import { NativeSteers, slashName } from './native-steers';
 import { answersHeader, appendInput, resumedInputs } from './native-input-history';
 import NativeSteerList from './NativeSteerList';
-import { Entry, rawPiText, piAnswersText, useToolExecutions, type BranchAction } from './NativeEntry';
+import { Entry, rawPiText, piAnswersText, type BranchAction } from './NativeEntry';
+import { toolExecutionsFor } from './native-tool-executions';
 import { NativeHistory } from './NativeHistory';
 import NativeSessionMenu from './NativeSessionMenu';
 import { nativeSessionReady } from './native-session';
 import { resumeNative } from './resume-native';
 import { branchNative, restoreBranchDraft } from './native-branch';
-import { blocksCodexTurn, type CodexBridge, type CodexSnapshot } from '../../../shared/codex-native-state';
+import { blocksCodexTurn, type CodexSnapshot } from '../../../shared/codex-native-state';
 import { useNativeLinks } from './NativeLinks';
 import { useStore } from '../../store';
 import { isCurrentPiPresentation, piNoticeText, piPresentation, positionLog, rememberLog } from '../../utils/pi-native-presentation';
@@ -42,7 +44,6 @@ function questionNotificationText(message: string, kind: string, t: Translator):
 
 export type PiPaneProps = { surface: SurfaceRef; visible?: boolean; bridge?: PiNativeBridge };
 type PaneProps = { surface: SurfaceRef; visible?: boolean; focused?: boolean; onForkPane?: (pane: PaneId) => void };
-export type NativeConnection = { provider: 'pi'; bridge: PiNativeBridge } | { provider: 'codex'; bridge: CodexBridge };
 type ContentProps = PaneProps & NativeConnection;
 function connection(provider: NativeAgent): NativeConnection {
   switch (provider) {
@@ -77,7 +78,7 @@ export default function NativePane(props: PaneProps) {
 }
 function attachConversation(
   props: ContentProps,
-  receive: (snapshot: PiNativeSnapshot | CodexSnapshot) => void,
+  receive: (snapshot: SessionSnapshot) => void,
   failure: (error: unknown) => void,
 ) {
   const { id } = props.surface;
@@ -85,14 +86,14 @@ function attachConversation(
   const p = piPresentation(id);
   const steers = p.steers ??= new NativeSteers(id, p);
   let previous: NativeSubagent[] | undefined;
-  const publish = (next: PiNativeSnapshot | CodexSnapshot) => {
+  const publish = (next: SessionSnapshot) => {
     const agents = next.phase === 'live' ? next.projection.subagents : undefined;
     if (agents !== previous) {
       previous = agents;
       setSidebarSubagents(id, (agents ?? []).flatMap(({ id, name, status }, index) =>
         status === 'active' || status === 'accepted' ? [{ id, name: name?.trim(), ordinal: index + 1, status }] : []));
     }
-    if (p.branchDraft && (p.branchDraft.generation !== next.generation || p.branchDraft.conversation !== nativeContext(next).conversation)) p.branchDraft = undefined;
+    if (p.branchDraft && !sameNativeConversation(p.branchDraft, nativeContext(next))) p.branchDraft = undefined;
     steers.observe(props, next);
     receive(next);
   };
@@ -133,10 +134,10 @@ function NativeContent(props: ContentProps) {
   const fontFamily = useStore(s => s.terminalPrefs.fontFamily);
   const fontSize = useStore(s => s.terminalPrefs.fontSize);
   const presentation = piPresentation(id);
-  const [snapshot, setSnapshot] = useState<PiNativeSnapshot | CodexSnapshot>();
+  const [snapshot, setSnapshot] = useState<SessionSnapshot>();
   const piSnapshot = provider === 'pi' ? snapshot as PiNativeSnapshot | undefined : undefined;
   const codexSnapshot = provider === 'codex' ? snapshot as CodexSnapshot | undefined : undefined;
-  const latestSnapshot = useRef<PiNativeSnapshot | CodexSnapshot | undefined>(undefined);
+  const latestSnapshot = useRef<SessionSnapshot | undefined>(undefined);
   const currentGeneration = useRef<string | undefined>(undefined);
   currentGeneration.current = snapshot?.generation;
   const conversation = codexSnapshot ? JSON.stringify([codexSnapshot.generation, codexSnapshot.projection.threadId ?? null])
@@ -162,7 +163,7 @@ function NativeContent(props: ContentProps) {
     presentation.subagents = { generation: conversation, expanded: false, order: [], listTop: 0, scroll: new Map() };
   }
   const restored = presentation.branchDraft;
-  if (restored && snapshot && restored.generation === snapshot.generation && restored.conversation === nativeContext(snapshot).conversation) {
+  if (restored && snapshot && sameNativeConversation(restored, nativeContext(snapshot))) {
     if (restored.keptImages) presentation.screenshots = restored.keptImages;
     else restoreBranchDraft(presentation, restored);
     presentation.branchDraft = undefined;
@@ -242,7 +243,7 @@ function NativeContent(props: ContentProps) {
   };
   useEffect(() => {
     setNotice('');
-    const receive = (next: PiNativeSnapshot | CodexSnapshot) => { latestSnapshot.current = next; setSnapshot(next); };
+    const receive = (next: SessionSnapshot) => { latestSnapshot.current = next; setSnapshot(next); };
     return attachConversation(props, receive, error => { if (provider === 'codex') setNotice(String(error)); });
   }, [props.bridge, provider, id, presentation.startRevision]);
   const position = () => {
@@ -299,82 +300,69 @@ function NativeContent(props: ContentProps) {
   };
   const changingSession = provider === 'pi' && (presentation.commandPending?.name === 'new' || presentation.commandPending?.name === 'reload');
   const history = () => presentation.inputHistory ?? (piSnapshot?.projection.skipInputSeed ? [] : resumedInputs(provider, snapshot?.projection.entries ?? []));
-  const send = async () => {
-    if (presentation.branching || changingSession) return;
-    if (steers?.editing) { steers.finishEdit(true); return; }
+  const remember = (draft: string) => {
+    if (presentation.inputEpoch === inputEpoch) presentation.inputHistory = appendInput(provider, history(), draft);
+  };
+  const sendCommand = async (observed: SessionSnapshot, command: string) => {
+    const { draft, screenshots, editorHeight: previousHeight } = presentation;
+    if (screenshots?.length || steers?.items.length) {
+      presentation.promptNotice = { key: screenshots?.length ? 'native.commandImages' : 'native.commandBusy' }; refresh(); return;
+    }
+    if (presentation.commandPending) return;
+    const pending = presentation.commandPending = { name: command, generation: observed.generation, draftEdited: false };
+    presentation.draft = '';
+    presentation.editorHeight = undefined;
+    presentation.promptNotice = '';
+    refresh();
+    try {
+      if (command === 'model') {
+        const button = pane.current?.querySelector<HTMLButtonElement>('.pi-native__model');
+        if (button && !button.disabled && draft.trim() === '/model') button.click();
+        else throw Error(t('native.modelUnavailable'));
+      } else if (command === 'copy') {
+        if (draft.trim() !== '/copy') throw Error('Usage: /copy');
+        const reply = observed.projection.entries.findLast(entry => entry.message.role === 'assistant' && entry.message.display !== false && rawPiText(entry, t).trim());
+        if (!reply) throw Error('No assistant message to copy');
+        await navigator.clipboard.writeText(rawPiText(reply, t));
+      } else await props.bridge.command(id, nativeContext(observed), draft);
+      if (presentation.commandPending !== pending) return;
+      remember(draft);
+      if (!pending.draftEdited) {
+        presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
+          ? '' : { key: 'native.commandDone' };
+      }
+    } catch (error) {
+      if (presentation.commandPending !== pending) return;
+      if (!pending.draftEdited && !presentation.draft && !presentation.screenshots?.length && !steers?.editing) {
+        presentation.draft = draft;
+        presentation.editorHeight ??= previousHeight;
+      }
+      presentation.promptNotice = String(error);
+    } finally {
+      if (presentation.commandPending === pending) presentation.commandPending = undefined;
+      presentation.onPromptSettled?.();
+    }
+  };
+  const sendPrompt = async (observed: SessionSnapshot) => {
     const { draft, screenshots = [] } = presentation;
     const files = screenshots.map(s => s.file);
-    if (childSelected || presentation.promptPending || (!draft.trim() && !files.length) || snapshot?.phase !== 'live') return;
-    const remember = () => {
-      if (presentation.inputEpoch === inputEpoch) presentation.inputHistory = appendInput(provider, history(), draft);
-    };
-    const command = slashName(draft);
-    if (command) {
-      if (files.length || steers?.items.length) {
-        presentation.promptNotice = { key: files.length ? 'native.commandImages' : 'native.commandBusy' }; refresh(); return;
-      }
-      if (presentation.commandPending) return;
-      const pending = presentation.commandPending = { name: command, generation: snapshot.generation, draftEdited: false };
-      const previousHeight = presentation.editorHeight;
-      presentation.draft = '';
-      presentation.editorHeight = undefined;
-      presentation.promptNotice = '';
-      refresh();
-      try {
-        if (command === 'model') {
-          const button = pane.current?.querySelector<HTMLButtonElement>('.pi-native__model');
-          if (button && !button.disabled && draft.trim() === '/model') button.click();
-          else throw Error(t('native.modelUnavailable'));
-        } else if (command === 'copy') {
-          if (draft.trim() !== '/copy') throw Error('Usage: /copy');
-          const reply = snapshot.projection.entries.findLast(entry => entry.message.role === 'assistant' && entry.message.display !== false && rawPiText(entry, t).trim());
-          if (!reply) throw Error('No assistant message to copy');
-          await navigator.clipboard.writeText(rawPiText(reply, t));
-        } else await props.bridge.command(id, nativeContext(snapshot), draft);
-        if (presentation.commandPending !== pending) return;
-        remember();
-        if (!pending.draftEdited) {
-          presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new')
-            ? '' : { key: 'native.commandDone' };
-        }
-      } catch (error) {
-        if (presentation.commandPending !== pending) return;
-        if (!pending.draftEdited && !presentation.draft && !presentation.screenshots?.length && !steers?.editing) {
-          presentation.draft = draft;
-          presentation.editorHeight ??= previousHeight;
-        }
-        presentation.promptNotice = String(error);
-      } finally {
-        if (presentation.commandPending === pending) presentation.commandPending = undefined;
-        presentation.onPromptSettled?.();
-      }
-      return;
-    }
-    if (steers && (busy || steers.items.length)) {
-      const current = latestSnapshot.current;
-      if (!current || current.generation !== snapshot.generation || nativeContext(current).turnId !== nativeContext(snapshot).turnId
-          || nativeContext(current).conversation !== nativeContext(snapshot).conversation) {
-        presentation.promptNotice = { key: 'codex.turnChanged' }; refresh(); return;
-      }
-      presentation.inputHistory ??= history();
-      steers.add(); return;
-    }
+    const context = nativeContext(observed);
+    const sent = promptText(draft, screenshots);
     presentation.promptPending = true;
     presentation.promptNotice = '';
-    refreshPresentation(n => n + 1);
-    const sent = promptText(draft, screenshots);
-    const sameConversation = () => isCurrentPiPresentation(id, presentation) && presentation.subagents?.generation === conversation;
-    // Pi text commands can themselves change the conversation before their reply arrives.
-    const acceptsReply = () => provider === 'pi' && !files.length ? isCurrentPiPresentation(id, presentation) : sameConversation();
+    refresh();
+    // A Pi text command can itself change the conversation before its reply arrives.
+    const acceptsReply = () => isCurrentPiPresentation(id, presentation)
+      && (provider === 'pi' && !files.length || presentation.subagents?.generation === conversation);
     try {
       let images: Uint8Array[] | undefined;
       if (files.length) {
-        try { images = await Promise.all(files.map(async file => new Uint8Array(await file.arrayBuffer()))); }
-        catch { if (sameConversation()) presentation.promptNotice = { key: 'native.screenshotInvalid' }; return; }
-        if (!sameConversation() || !files.every(file => presentation.screenshots?.some(s => s.file === file))) return;
+        try { images = await promptImages(screenshots); }
+        catch { if (acceptsReply()) presentation.promptNotice = { key: 'native.screenshotInvalid' }; return; }
+        if (!acceptsReply() || !files.every(file => presentation.screenshots?.some(s => s.file === file))) return;
       }
       if (props.provider === 'pi') {
-        const disposition = images ? await props.bridge.prompt(id, sent, { images, generation: snapshot.generation, conversation: conversation! })
+        const disposition = images ? await props.bridge.prompt(id, sent, { images, generation: context.generation, conversation: context.conversation })
           : await props.bridge.prompt(id, sent);
         if (!acceptsReply()) return;
         if (images && disposition === 'handled') {
@@ -382,21 +370,18 @@ function NativeContent(props: ContentProps) {
           return;
         }
       } else if (props.provider === 'codex') {
-        const observed = codexSnapshot!;
-        const latest = latestSnapshot.current as CodexSnapshot | undefined;
-        // Never reinterpret an idle submit or an old turn's steer against a newer turn.
-        if (latest?.generation !== observed.generation || latest.phase !== 'live'
-          || latest.projection.threadId !== observed.projection.threadId || latest.projection.turnId !== observed.projection.turnId) {
+        const latest = latestSnapshot.current;
+        if (latest?.phase !== 'live' || !sameNativeTurn(nativeContext(latest), context)) {
           presentation.promptNotice = { key: 'codex.turnChanged' };
           return;
         }
-        if (images) await props.bridge.prompt(id, observed.generation, sent, observed.projection.turnId, images);
-        else await props.bridge.prompt(id, observed.generation, sent, observed.projection.turnId);
-        const current = latestSnapshot.current as CodexSnapshot | undefined;
-        if (!sameConversation() || current?.generation !== observed.generation || current.projection.threadId !== observed.projection.threadId) return;
+        if (images) await props.bridge.prompt(id, context.generation, sent, context.turnId, images);
+        else await props.bridge.prompt(id, context.generation, sent, context.turnId);
+        const current = latestSnapshot.current;
+        if (!acceptsReply() || !current || !sameNativeConversation(nativeContext(current), context)) return;
         presentation.promptNotice = { key: 'codex.accepted' };
       } else throw Error(`Unsupported native connection: ${props satisfies never}`);
-      remember();
+      remember(draft);
       const remaining = presentation.screenshots?.filter(s => !files.includes(s.file));
       // A screenshot pasted while a text-only prompt is in flight outlives that text.
       if (presentation.draft === draft) {
@@ -415,6 +400,21 @@ function NativeContent(props: ContentProps) {
         presentation.onPromptSettled?.();
       }
     }
+  };
+  const send = () => {
+    if (presentation.branching || changingSession) return;
+    if (steers?.editing) { steers.finishEdit(true); return; }
+    if (childSelected || presentation.promptPending || snapshot?.phase !== 'live'
+      || (!presentation.draft.trim() && !presentation.screenshots?.length)) return;
+    const command = slashName(presentation.draft);
+    if (command) return sendCommand(snapshot, command);
+    if (!steers || (!busy && !steers.items.length)) return sendPrompt(snapshot);
+    const current = latestSnapshot.current;
+    if (!current || !sameNativeTurn(nativeContext(current), nativeContext(snapshot))) {
+      presentation.promptNotice = { key: 'codex.turnChanged' }; refresh(); return;
+    }
+    presentation.inputHistory ??= history();
+    steers.add();
   };
   useEffect(() => {
     const accepted = presentation.promptNotice;
@@ -480,7 +480,7 @@ function NativeContent(props: ContentProps) {
     subagents.selected = selected;
     refreshPresentation(n => n + 1);
   };
-  const executions = useToolExecutions(snapshot?.projection.entries);
+  const executions = toolExecutionsFor(piSnapshot?.projection.entries);
   const failure = (presentation.startError || piSnapshot?.error)?.replace(/^(?:Error: )?(?:Error invoking remote method '(?:pi|codex)-native:start': )?(?:Error: )?/, '');
   const savedSession = surface[nativeSurfaceFields[provider].session];
   const historyKey = `${snapshot?.generation}:${conversation}`;

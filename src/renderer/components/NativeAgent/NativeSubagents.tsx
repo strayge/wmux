@@ -4,10 +4,11 @@ import type { PiChildTranscript } from '../../../shared/pi-native-state';
 import type { CodexSubagent } from '../../../shared/codex-native-state';
 import type { NativeSubagent } from '../../../shared/native-subagents';
 import type { NativeContext } from '../../../shared/native-agent';
-import type { NativeConnection } from './NativePane';
+import type { NativeConnection } from './native-context';
 import type { PiChildAction, PiSubagent } from '../../../shared/pi-native-subagents';
 import { positionLog, rememberLog, type PiPresentation } from '../../utils/pi-native-presentation';
-import { Entry, rawPiText, useToolExecutions } from './NativeEntry';
+import { Entry, rawPiText } from './NativeEntry';
+import { toolExecutionsFor } from './native-tool-executions';
 import { renderNativeMarkdown } from './native-markdown';
 import { useT, type Translator } from '../../i18n';
 
@@ -107,7 +108,8 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
   const token = agent?.inspect && context ? agent.token : undefined;
   const { snapshot, failed, loadImage } = useChildTranscript(props, token, agent?.status);
   const entries = token && Array.isArray(snapshot) ? snapshot : undefined;
-  const executions = useToolExecutions(entries);
+  // Codex projects tools directly as result rows, never assistant toolCall blocks.
+  const executions = toolExecutionsFor(props.connection.provider === 'pi' ? entries : undefined);
   // The token survives late correlation with the parent's tool call, unlike the row ID.
   const key = agent?.token ?? state.selected!;
   const view = useMemo(() => {

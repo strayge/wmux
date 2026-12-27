@@ -8,7 +8,7 @@ import { isPaneLocked } from '../../store/pane-lock';
 import { isCurrentPiPresentation, piPresentation, type PiPresentation } from '../../utils/pi-native-presentation';
 import { refreshCodexMetadata } from '../CodexNative/open-codex';
 import { refreshPiMetadata } from '../PiNative/open-pi';
-import { nativeContext } from './native-steers';
+import { nativeContext, sameNativeConversation } from './native-context';
 
 /** Presentation work must settle before replacing a conversation or branching a message. */
 export function nativeSessionIdle(p: PiPresentation): boolean {
@@ -69,8 +69,8 @@ export async function branchNative(
     const result = await bridge.branch(id, { ...context, entryId, destination });
     if (!isCurrentPiPresentation(destination, dest)) return;
     const current = await bridge.attach(destination);
-    if (!isCurrentPiPresentation(destination, dest) || !current || current.phase !== 'live' || current.generation !== result.generation
-        || nativeContext(current).conversation !== result.conversation) throw Error('The forked conversation changed');
+    if (!isCurrentPiPresentation(destination, dest) || !current || current.phase !== 'live'
+        || !sameNativeConversation(nativeContext(current), result)) throw Error('The forked conversation changed');
     dest.branchDraft = { ...result, keptImages: result.draft ? undefined : keptImages };
     dest.promptNotice = ''; dest.startError = ''; dest.follow = true;
     switch (provider) {

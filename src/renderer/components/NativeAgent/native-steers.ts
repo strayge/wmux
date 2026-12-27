@@ -1,21 +1,14 @@
-import type { CodexSnapshot } from '../../../shared/codex-native-state';
-import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
+import type { PiNativeBridge } from '../../../shared/pi-native-state';
 import { MAX_SCREENSHOT_BYTES, type NativeActions, type NativeAgent, type NativeContext } from '../../../shared/native-agent';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
-import { promptText } from './NativeComposer';
+import { promptImages, promptText } from './NativeComposer';
+import { nativeContext, sameNativeConversation, sameNativeTurn, type SessionSnapshot } from './native-context';
 import { appendInput } from './native-input-history';
 
 type Draft = Pick<PiPresentation, 'draft' | 'screenshots'>;
 type Steer = Draft & { id: number; due: number; uncertain?: boolean };
 type Connection = { provider: NativeAgent; bridge: NativeActions & Pick<PiNativeBridge, 'steerTurn'> };
-type Snapshot = PiNativeSnapshot | CodexSnapshot;
 const grace = 5000;
-
-export function nativeContext(snapshot: Snapshot): NativeContext {
-  const p = snapshot.projection;
-  return 'busy' in p ? { generation: snapshot.generation, conversation: p.conversation ?? snapshot.generation, turnId: p.steerRun }
-    : { generation: snapshot.generation, conversation: p.threadId ?? '', turnId: p.turnId };
-}
 
 export function slashName(text: string): string | undefined {
   return /^\/([^\s/\\]+)(?:\s|$)/.exec(text)?.[1];
@@ -41,7 +34,7 @@ export class NativeSteers {
   private starting = false;
   constructor(private id: string, private p: PiPresentation) {}
 
-  observe(connection: Connection, snapshot: Snapshot) {
+  observe(connection: Connection, snapshot: SessionSnapshot) {
     const next = nativeContext(snapshot);
     const previous = this.context;
     const projection = snapshot.projection;
@@ -56,7 +49,7 @@ export class NativeSteers {
     if (next.turnId || this.settled !== projection.steerSettled) this.starting = false;
     this.settled = projection.steerSettled;
     if (this.items.length) {
-      if (previous && (previous.generation !== next.generation || previous.conversation !== next.conversation)) {
+      if (previous && !sameNativeConversation(previous, next)) {
         this.stale = true;
         if (this.editing) this.finishEdit(false);
       }
@@ -150,7 +143,7 @@ export class NativeSteers {
   private attached(connection: Connection, context: NativeContext) {
     // Remounts replace the props object, not necessarily the live conversation.
     return this.connection?.provider === connection.provider && this.connection.bridge === connection.bridge
-      && this.context?.generation === context.generation && this.context.conversation === context.conversation && this.context.turnId === context.turnId;
+      && !!this.context && sameNativeTurn(this.context, context);
   }
   private async deliverTurn(connection: Connection, context: NativeContext, boundary: string) {
     // Only the prefix present when Pi asked can enter this poll. Each extra
@@ -173,7 +166,7 @@ export class NativeSteers {
     let written = false;
     try {
       const text = promptText(item.draft, item.screenshots ?? []);
-      const images = item.screenshots?.length ? await Promise.all(item.screenshots.map(async s => new Uint8Array(await s.file.arrayBuffer()))) : undefined;
+      const images = item.screenshots?.length ? await promptImages(item.screenshots) : undefined;
       if (this.paused || this.blocked || this.stale || !this.attached(connection, context) || token && this.boundary !== boundary) return token;
       if (!context.turnId) { this.turn = undefined; this.starting = true; }
       written = true; // IPC itself may fail without a reply.

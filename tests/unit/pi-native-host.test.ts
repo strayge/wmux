@@ -644,6 +644,8 @@ describe('Native Pi notifications', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(f.notify).not.toHaveBeenCalled();
     settle(f);
+    await vi.advanceTimersByTimeAsync(1000);
+    settle(f);
     await vi.advanceTimersByTimeAsync(1499);
     expect(f.notify).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);

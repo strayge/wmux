@@ -19,6 +19,7 @@ export interface NativeRuntime<S, E> {
   launch?: Promise<S>; stop?: Promise<void>; closed: boolean; stopping?: boolean;
   destructive?: boolean; cleanup?: Promise<void>; cleanupDone?: boolean;
   writeTimers: Set<ReturnType<typeof setTimeout>>;
+  notifications?: { timer?: ReturnType<typeof setTimeout> };
   diagnostics: string; batch: NativeBatch<E>['events']; batchBytes?: number; timer?: ReturnType<typeof setTimeout>;
 }
 export interface NativeHostDeps<E> {
@@ -28,6 +29,7 @@ export interface NativeHostDeps<E> {
   force(child: ChildProcessWithoutNullStreams, target: NativeTarget, root?: NativeLinuxRoot): Promise<void>;
   ledger: { add(pid: number, image: string): void; remove(pid: number): void };
   publish(owner: NativeOwner, batch: NativeBatch<E>): void;
+  notify?(owner: NativeOwner, event: { event: `${'Pi' | 'Codex'}${'Input' | 'Finished'}`; surfaceId: string }): void;
   report?(surfaceId: string, params?: ReportAgentParams): void;
   terminalSessions?(): string[];
   modelPreferences?(): NativeModelPreferences;
@@ -236,6 +238,21 @@ export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends
     return r.launch;
   }
   protected currentLive(r: R): boolean { return this.records.get(r.snapshot.surfaceId) === r && r.snapshot.phase === 'live' && !r.closed && !r.stopping; }
+  /** Attention is owner-only and best-effort; delivery cannot fail a user RPC or change blocking. */
+  protected sendNotification(r: R, kind: 'Input' | 'Finished'): void {
+    try { this.deps.notify?.(r.owner, { event: `${this.provider}${kind}`, surfaceId: r.snapshot.surfaceId }); } catch { /* The owning window may be closing. */ }
+  }
+  protected clearNotificationTimer(n: R['notifications']): void {
+    clearTimeout(n?.timer); if (n) n.timer = undefined;
+  }
+  /** Providers retain their completion evidence; only the quiet window and lifetime fence are shared. */
+  protected scheduleNotification(r: R, n: NonNullable<R['notifications']>, finish: () => void): void {
+    const timer = n.timer = setTimeout(() => {
+      if (n.timer !== timer) return;
+      n.timer = undefined;
+      if (r.notifications === n && this.currentLive(r) && !this.quitting) finish();
+    }, 1500);
+  }
   protected checkStarting(r: R): void { if (r.snapshot.phase !== 'starting' || this.quitting) throw new Error(`Native ${this.provider} launch cancelled`); }
   protected validateTarget(t: NativeTarget): void {
     if (!t || typeof t.cwd !== 'string' || /[\0\r\n]/.test(t.cwd)) throw new Error(`Invalid native ${this.provider} target`);

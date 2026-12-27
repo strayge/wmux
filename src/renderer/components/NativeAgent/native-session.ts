@@ -1,4 +1,4 @@
-import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
+import type { CodexBridge } from '../../../shared/codex-native-state';
 import { nativeSurfaceFields, sameNativeTarget, type NativeAgent, type NativeTarget } from '../../../shared/native-agent';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { SurfaceId, WorkspaceId } from '../../../shared/types';
@@ -6,9 +6,7 @@ import { useStore } from '../../store';
 import { findSurfaceOwner } from '../../store/split-utils';
 import { isCurrentPiPresentation, piPresentation, type PiPresentation } from '../../utils/pi-native-presentation';
 import { branchNative, nativeSessionIdle } from './native-branch';
-import { nativeContext } from './native-steers';
-
-export type SessionSnapshot = PiNativeSnapshot | CodexSnapshot;
+import { nativeContext, type SessionSnapshot } from './native-context';
 
 /** Draft policy is action-specific; unfinished answers and queued work block every transition. */
 export function nativeSessionReady(snapshot: SessionSnapshot | undefined, p: PiPresentation, action: 'replace' | 'forkPane' = 'replace'): snapshot is SessionSnapshot {
