@@ -123,6 +123,17 @@ const Text = memo(function Text({ text, complete, highlight, cwd }: { text: stri
   const html = useMemo(() => renderPiMarkdown(text, complete && highlight, cwd), [text, complete, highlight, cwd]);
   return <div className="pi-native__markdown" data-streaming={!complete || undefined} dangerouslySetInnerHTML={{ __html: html }} />;
 });
+const toolGlyph = { pending: '◌', success: '✓', error: '✕', interrupted: '◼', unknown: '?' };
+function toolState({ message, complete }: NativeEntry): keyof typeof toolGlyph | undefined {
+  const shell = message.role === 'bashExecution';
+  if (!shell && message.role !== 'toolResult') return;
+  if (message.cancelled === true || message.status === 'interrupted') return 'interrupted';
+  if (message.status === 'unknown') return 'unknown';
+  if (message.isError || (shell && typeof message.exitCode === 'number' && message.exitCode !== 0)) return 'error';
+  if (!complete) return 'pending';
+  return shell && typeof message.exitCode !== 'number' ? 'unknown' : 'success';
+}
+
 type BranchAction = (entryId: string, adjacent: boolean) => void;
 const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provider, cwd, branch, latestReply }: {
   entry: NativeEntry; surfaceId: string; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
@@ -149,6 +160,7 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     typeof block === 'string' || block.type !== 'toolCall' || typeof block.id !== 'string' || !executions.has(block.id));
   const inlineText = blocks.some(({ block }) => typeof block === 'string');
   const tool = entry.message.role === 'toolResult';
+  const outcome = toolState(entry);
   const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number' ? entry.message.imageCount : 0;
   const hasBody = tool || imageCount || text.trim() || assistantFailure || blocks.some(({ block }) => typeof block !== 'string');
   if (entry.message.role === 'system' || entry.message.display === false || !hasBody) return null;
@@ -182,7 +194,8 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
       </details>;
       if (block.type === 'toolCall') {
         const args = block.arguments === undefined ? displayValue(block.argumentsText, t) : displayValue(block.arguments, t);
-        return <details className="pi-native__tool is-pending" key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary><span className="pi-native__glyph">◌</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong><span className="pi-native__keyarg">{args.slice(0, 100)}</span><span className="pi-native__chevron">›</span></summary><pre>{args}</pre></details>;
+        const status = entry.message.stopReason === 'aborted' ? 'interrupted' : assistantFailure ? 'unknown' : 'pending';
+        return <details className="pi-native__tool" data-tool={status} key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary><span className="pi-native__glyph">{toolGlyph[status]}</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong><span className="pi-native__keyarg">{args.slice(0, 100)}</span><span className="pi-native__chevron">›</span></summary><pre>{args}</pre></details>;
       }
       if (block.type === 'image') {
         const src = piImageSource(block);
@@ -208,17 +221,17 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
     <pre className="pi-native__tool-tail">{read ? text.slice(0, 480).split('\n', 3).join('\n') : text.slice(-480).trimEnd().split('\n').slice(-3).join('\n')}</pre>
   ));
   return <article className={`pi-native__entry pi-native__entry--${prompt ? 'user' : 'plain'}`} data-entry={entry.id}
-    data-menu-open={!!menu && visible || undefined} data-tool={tool || entry.message.role === 'bashExecution' || undefined} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
+    data-menu-open={!!menu && visible || undefined} data-tool={outcome} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
   }}>
-    {tool ? <details className={`pi-native__tool ${entry.message.isError ? 'is-error' : !entry.complete ? 'is-pending' : ''}`} open={expanded} onToggle={e => {
+    {tool && outcome ? <details className="pi-native__tool" open={expanded} onToggle={e => {
       toggle(entry.id, e.currentTarget.open); refresh(n => n + 1);
     }}>
       <summary onClick={e => {
         const selection = window.getSelection();
         if (e.detail && selection && !selection.isCollapsed && e.currentTarget.contains(selection.anchorNode)) e.preventDefault();
       }}>
-        <span className="pi-native__glyph">{backgroundLaunch ? '↳' : entry.message.isError ? '✕' : entry.message.status === 'unknown' ? '?' : entry.message.status === 'interrupted' ? '◼' : entry.complete ? '✓' : '◌'}</span>
+        <span className="pi-native__glyph">{backgroundLaunch ? '↳' : toolGlyph[outcome]}</span>
         <strong>{backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong>
         <span className="pi-native__keyarg" title={argText.slice(0, 2400)}>{argText}</span><span className="pi-native__chevron">›</span>
         {errorPreview && <span className="pi-native__error-preview" title={errorPreview}>{errorPreview.slice(0, 200)}</span>}

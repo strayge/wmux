@@ -96,6 +96,16 @@ describe('native Pi surface', () => {
     expect(container.querySelector('textarea')).not.toBeNull();
     expect(rawPiText({ id: 'empty', complete: true, message: { role: 'assistant' } } as any)).toBe('');
   });
+  it('distinguishes unsuccessful and cancelled shell commands from successful ones', async () => {
+    const initial = snapshot();
+    initial.projection.entries = [
+      { exitCode: 0 }, { exitCode: 1 }, { cancelled: true, exitCode: 130 }, {},
+    ].map((result, index) => ({ id: `shell-${index}`, complete: true, message: { role: 'bashExecution', command: 'check', content: '', ...result } }));
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    expect([...container.querySelectorAll<HTMLElement>('[data-entry]')].map(row => row.dataset.tool))
+      .toEqual(['success', 'error', 'interrupted', 'unknown']);
+  });
   it('isolates a rendering failure to its pane and retries display without restarting Pi', async () => {
     const bad = snapshot('surf-bad'); bad.projection.entries[0].message = null as any;
     vi.mocked(rpc.bridge.attach).mockImplementation(async id => id === 'surf-bad' ? bad : snapshot(id));
@@ -718,6 +728,10 @@ describe('native Pi surface', () => {
     for (let i = 0; i < events.length; i++) {
       await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: i + 1, event: events[i] }] }));
       expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
+      expect(container.querySelector('.pi-native__thinking')?.closest('[data-tool]')).toBeNull();
+      const tinted = container.querySelector<HTMLElement>('[data-tool]')!;
+      expect(tinted.tagName).toBe(i === 0 ? 'DETAILS' : 'ARTICLE');
+      expect(tinted.dataset.tool).toBe(i < 3 ? 'pending' : 'success');
     }
     expect(container.querySelectorAll('[data-entry="tool:call"]')).toHaveLength(1);
     expect(container.querySelector('[data-entry="tool:call"]')?.textContent).toContain('complete');

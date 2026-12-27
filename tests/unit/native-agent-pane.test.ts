@@ -83,6 +83,17 @@ describe('shared native conversation pane', () => {
     expect(bridge.stop).not.toHaveBeenCalled(); expect(pi.stop).not.toHaveBeenCalled();
   });
 
+  it('does not present interrupted or unknown Codex tool results as successes', async () => {
+    const snapshot = initial();
+    snapshot.projection.entries = ['interrupted', 'unknown'].map(status => ({
+      id: status, complete: true, message: { role: 'toolResult', toolName: 'commandExecution', status, content: '' },
+    }));
+    vi.mocked(bridge.attach).mockResolvedValueOnce(snapshot);
+    await mount();
+    expect([...container.querySelectorAll<HTMLElement>('[data-entry]')].map(row => row.dataset.tool)).toEqual(['interrupted', 'unknown']);
+    expect([...container.querySelectorAll('.pi-native__glyph')].map(node => node.textContent)).toEqual(['◼', '?']);
+  });
+
   it('uses the Codex thread identity to open the footer folder and copies only its path', async () => {
     const nativeFileLink = vi.fn(async () => ({ kind: 'revealed' }));
     Object.assign(window.wmux, { explorer: { nativeFileLink } });
