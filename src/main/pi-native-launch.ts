@@ -77,12 +77,14 @@ export function bindPiSurface(invocation: PiNativeInvocation, id: string, host: 
   if (host === 'wsl') {
     const key = Object.keys(env).find(k => k.toUpperCase() === 'WSLENV') ?? 'WSLENV';
     env[key] += ':WMUX_NATIVE_ASK/up:WMUX_NATIVE_SUBAGENTS/u:WMUX_NATIVE_STEER/u';
+    if (env.WMUX_NATIVE_BTW) env[key] += ':WMUX_NATIVE_BTW/u:WMUX_BTW_MODEL/u:WMUX_BTW_EFFORT/u';
     env.WMUX_NATIVE_ASK = nativeAskExtensionPath();
     if (instructions) {
       env[key] += ':WMUX_NATIVE_INTEGRATION/up:WMUX_NATIVE_REFERENCE/up';
       Object.assign(env, { WMUX_NATIVE_INTEGRATION: piPaneExtensionPath(), WMUX_NATIVE_REFERENCE: getInstructionsPath() });
     }
   } else {
+    if (env.WMUX_NATIVE_BTW) invocation.args.push('--no-session', '--model', env.WMUX_BTW_MODEL!, '--thinking', env.WMUX_BTW_EFFORT!);
     invocation.args.push('--extension', nativeAskExtensionPath());
     if (instructions) {
       Object.assign(env, { WMUX_PI_INSTRUCTIONS: '1', WMUX_PI_STATUS: '0', WMUX_PI_REFERENCE: getInstructionsPath() });
@@ -221,6 +223,7 @@ surface=\${WMUX_NATIVE_PI-}; pipe=\${WMUX_NATIVE_PIPE-}; token=\${WMUX_NATIVE_TO
 cli=\${WMUX_NATIVE_CLI-}; bin=\${WMUX_NATIVE_BIN-}; ask=\${WMUX_NATIVE_ASK-}
 integration=\${WMUX_NATIVE_INTEGRATION-}; reference=\${WMUX_NATIVE_REFERENCE-}
 subagents=\${WMUX_NATIVE_SUBAGENTS-}; steer=\${WMUX_NATIVE_STEER-}
+btw=\${WMUX_NATIVE_BTW-}; model=\${WMUX_BTW_MODEL-}; effort=\${WMUX_BTW_EFFORT-}
 # Login profiles may have reintroduced pane identity; scrub again after login.
 ${NATIVE_LINUX_SCRUB}
 node=$(command -v node) || { echo 'Linux Node unavailable' >&2; exit 72; }
@@ -238,6 +241,11 @@ if [ -n "$surface" ]; then
 fi
 if [ "$#" -gt 0 ]; then
   { [ "$1" = --session ] || [ "$1" = --fork ]; } && [ "$#" -eq 2 ] && [ -f "$2" ] && [ -s "$2" ] || { echo 'Native Pi session missing, empty or not a regular file' >&2; exit 75; }
+fi
+if [ -n "$btw" ]; then
+  test -n "$surface" && test "$#" -eq 0 && test -n "$model" && test -n "$effort" || exit 76
+  export WMUX_NATIVE_BTW="$btw"
+  set -- --no-session --model "$model" --thinking "$effort"
 fi
 if [ -n "$ask" ]; then set -- --extension "$ask" "$@"; fi
 if [ -n "$integration" ]; then set -- --extension "$integration" "$@"; fi

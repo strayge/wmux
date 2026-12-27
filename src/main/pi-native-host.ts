@@ -8,12 +8,14 @@ export type { NativeOwner as PiNativeOwner } from './native-host';
 import type { PiQuestion, PiQuestionAnswer } from '../shared/pi-questions';
 import { readPiQuestion, questionPrompt } from './pi-questions';
 import { PiChildren } from './pi-native-children';
+import { beginBtw, checkBtw } from './native-btw';
+import { PiBtw, piBtwSeed } from './pi-native-btw';
 import { nativeHistoryRecord } from './native-image';
 import { listPiHistory, validatePiHistory, type PiHistoryItem } from './pi-native-history';
 import { isPiSubagentRecord, isThinkingLevel, type PiChildAction } from '../shared/pi-native-subagents';
 import { nativeModelKey } from '../shared/native-model-preferences';
 import { randomUUID } from 'crypto';
-import { sameNativeTarget, type NativeContext, type NativeHistoryItem, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
+import { sameNativeTarget, type NativeBtwRequest, type NativeContext, type NativeHistoryItem, type NativeCommand, type NativeBranchRequest, type NativeBranchResult } from '../shared/native-agent';
 import { piActiveChain, piBranchBoundary, samePiEntries, assertPiBranchRetained } from './pi-native-branches';
 import { realpathSync } from 'fs';
 import { win32, posix } from 'path';
@@ -38,6 +40,8 @@ class PiSessionIdentityError extends Error {}
 interface Pending { resolve(value: unknown): void; reject(error: Error): void; timer?: ReturnType<typeof setTimeout>; history?: 'pi'; command: string }
 interface Runtime extends NativeRuntime<PiNativeSnapshot, PiRecord> {
   children: PiChildren;
+  btw?: PiBtw;
+  privateBtw?: PiBtw;
   steerKey?: string;
   boundary?: { input: string; token?: string; run: string; deadline: number; timer: ReturnType<typeof setTimeout>; count: number; writing?: boolean };
   abortingRun?: string;
@@ -72,6 +76,12 @@ export const piNativeProcessDeps = {
 };
 
 export class PiJsonl extends NativeJsonl {
+  /** Drop only Pi's exact optional snapshot frame, even when the request already timed out. */
+  protected oversized(prefix: string): void {
+    const id = /^\{"id":"(btw-[a-f0-9-]{36})","type":"response","command":"get_messages","success":true,"data":/.exec(prefix)?.[1];
+    if (!id) return super.oversized(prefix);
+    this.accept({ id, type: 'response', command: 'get_messages', success: false, error: 'Pi history is too large for BTW' });
+  }
   constructor(accept: (record: PiRecord) => void, pending?: ReadonlyMap<string, Pending>) {
     super(value => {
       if (typeof value.type !== 'string') throw new Error('Invalid Pi RPC record');
@@ -87,7 +97,14 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   protected conversation(r: Runtime): string { return r.snapshot.projection.conversation ?? r.snapshot.generation; }
   protected parseRoot = parsePiNativeLinuxRoot;
   protected parser(r: Runtime): NativeJsonl { return new PiJsonl(event => this.receive(r, event), r.pending); }
-  protected phase(r: Runtime): void { this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error }); }
+  protected phase(r: Runtime): void {
+    if (r.privateBtw) {
+      if (r.snapshot.phase === 'failed') r.privateBtw.fail(r.snapshot.error ?? 'Pi BTW exited');
+      return;
+    }
+    if (!this.currentLive(r)) this.discardBtw(r);
+    this.emit(r, { type: 'runtime_phase', phase: r.snapshot.phase, error: r.snapshot.error });
+  }
   protected clear(r: Runtime): void {
     this.resetNotifications(r);
     this.releaseTurn(r);
@@ -101,11 +118,16 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (this.branchDestinations.has(id)) return Promise.reject(new Error('Native Pi branch destination is reserved'));
     return this.startRuntime(id, owner, input, authorize, options);
   }
+  private runtime(id: string, owner: PiNativeOwner, input: PiNativeStart): Runtime {
+    return { children: new PiChildren(), controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), notifications: {}, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+  }
   private startRuntime(id: string, owner: PiNativeOwner, input: PiNativeStart, authorize: () => Promise<void>, options: PiNativeStartOptions,
     fork?: { check(): void; action: symbol }, history?: { item: PiHistoryItem; check(): void }): Promise<PiNativeSnapshot> {
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.restart !== undefined && typeof options.restart !== 'boolean'
       || Object.hasOwn(options, 'sessionFile') && (typeof options.sessionFile !== 'string' || !options.sessionFile)) return Promise.reject(new Error('Invalid native Pi start options'));
-    const r: Runtime = { children: new PiChildren(), controller: new AbortController(), owner, snapshot: { surfaceId: id, generation: randomUUID(), seq: 0, target: input?.host === 'context' ? undefined : input, phase: 'starting', projection: emptyPiProjection() }, pending: new Map(), attention: new Map(), notifications: {}, action: fork?.action, branching: !!fork, writes: Promise.resolve(), closed: false, diagnostics: '', batch: [], dialogs: new Map(), writeTimers: new Set() };
+    const r = this.runtime(id, owner, input);
+    r.action = fork?.action;
+    r.branching = !!fork;
     return this.launch(r, input, authorize, !!options.restart, () => {
       if (options.sessionFile !== undefined) {
         if (input?.host === 'context') throw new Error('Resume requires a captured native Pi target');
@@ -369,7 +391,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     return r.detailsRefresh;
   }
   private emit(r: Runtime, event: PiRecord): void {
-    if (this.records.get(r.snapshot.surfaceId) !== r) return;
+    if (r.privateBtw || this.records.get(r.snapshot.surfaceId) !== r) return;
+    if (event.type === 'questions_reset' || event.type === 'conversation_reset') this.discardBtw(r);
     if (event.type === 'initial_history' && Array.isArray(event.messages)) {
       event = { ...event, messages: event.messages.map(nativeHistoryRecord) };
     } else if (/^(message_|tool_execution_)/.test(event.type)) {
@@ -395,6 +418,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (event.type === 'session_metadata') r.snapshot.sessionFile = event.sessionFile as string | null;
     const previous = r.snapshot.projection;
     r.snapshot.projection = reducePiEvent(previous, event, `${r.snapshot.generation}:${seq}`);
+    if (event.type === 'btw' || event.type === 'btw_delta') { this.queue(r, seq, event); return; }
     this.declare(r, event);
     this.queue(r, seq, event);
     // Publish the first command output before its reply can reopen the empty-pane picker.
@@ -478,9 +502,13 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
   }
   private receive(r: Runtime, event: PiRecord): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
+    if (r.privateBtw && event.type !== 'response') {
+      r.privateBtw.receive(event, reply => this.write(r, reply));
+      return;
+    }
     if (event.type === 'response') {
       // An extension command can finish after its caller's deadline, without a run.
-      if (event.command === 'prompt' && event.success === true) { this.invalidateDetails(r); this.refreshMetadata(r); }
+      if (!r.privateBtw && event.command === 'prompt' && event.success === true) { this.invalidateDetails(r); this.refreshMetadata(r); }
       const p = r.pending.get(String(event.id));
       if (!p || p.command === 'steer' && event.command !== p.command) return;
       r.pending.delete(String(event.id)); clearTimeout(p.timer);
@@ -585,14 +613,13 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       return true;
     }, () => {
       // This is handoff to stdin, not acknowledgment that Pi consumed the answer.
-      if (record.type === 'extension_ui_response' && conversation === r.conversationVersion && !r.closed && !r.stopping && r.snapshot.phase === 'live') {
+      if (!r.privateBtw && record.type === 'extension_ui_response' && conversation === r.conversationVersion && !r.closed && !r.stopping && r.snapshot.phase === 'live') {
         r.attention.delete(String(record.id));
         this.reportStatus(r);
       }
     });
   }
-  private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms: number | null = this.deps.requestMs ?? 30000, beforeWrite?: () => void): Promise<unknown> {
-    const id = randomUUID();
+  private request(r: Runtime, type: string, fields: Record<string, unknown> = {}, ms: number | null = this.deps.requestMs ?? 30000, beforeWrite?: () => void, id: string = randomUUID()): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const timer = ms === null ? undefined : setTimeout(() => {
         r.pending.delete(id);
@@ -609,6 +636,98 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
     if (!context || this.owned(r.snapshot.surfaceId, owner) !== r || !this.currentLive(r) || this.quitting
       || context.generation !== r.snapshot.generation || context.conversation !== this.conversation(r)) throw new Error('Stale Pi conversation');
   }
+  private discardBtw(r: Runtime): void {
+    const side = r.btw;
+    if (!side) return;
+    r.btw = undefined;
+    side.close();
+    this.emit(r, { type: 'btw' });
+  }
+
+  /** A private runtime uses the same process ledger and shutdown path, but has no renderer surface. */
+  async btw(id: string, owner: PiNativeOwner, context: NativeContext, request: NativeBtwRequest, authorize: () => Promise<void>): Promise<NativeBranchResult | void> {
+    const parent = this.live(id, owner);
+    this.checkContext(parent, owner, context);
+    const current = parent.snapshot.projection.btw;
+    checkBtw(current, request);
+    if (parent.privateBtw || parent.btw?.moving || parent.branching || parent.resetting || parent.ask?.rebinding) throw Error('Pi conversation is changing');
+    if (request.op === 'discard') { this.discardBtw(parent); return; }
+    const target = parent.target!;
+    let side = parent.btw;
+    if (side?.stopped) throw Error('Discard the stopped BTW session to start again');
+    if (!side) {
+      const { model, thinkingLevel } = parent.snapshot.projection;
+      if (request.op !== 'ask' || current || !model?.provider || !model.id || !thinkingLevel || !parent.conversation?.id) throw Error('Pi is not ready for BTW');
+      const session: PiBtw = new PiBtw(model, thinkingLevel,
+        () => parent.btw === session ? parent.snapshot.projection.btw : undefined,
+        event => { if (parent.btw === session) this.emit(parent, event); },
+        () => { if (this.records.has(session.surface)) void this.stop(session.surface, owner).catch(() => {}); });
+      side = parent.btw = session;
+    }
+    if (request.op === 'stop' && !side.ready) { side.fail('Stopped while opening BTW'); return; }
+    const child = current ? this.records.get(side.surface) : this.runtime(side.surface, owner, target);
+    if (!child) throw Error('Pi BTW session is not running');
+    const check = () => {
+      this.checkContext(parent, owner, context);
+      if (parent.btw !== side || side.stopped || !sameNativeTarget(parent.target, target)) throw Error('Stale BTW session');
+    };
+    const rpc = (type: string, fields?: Record<string, unknown>, guard?: () => void) => this.request(child, type, fields, undefined, guard ?? check);
+    if (request.op === 'stop') {
+      await rpc('abort', {}, () => { check(); checkBtw(parent.snapshot.projection.btw, request); });
+      return;
+    }
+    if (request.op === 'move') {
+      const destination = request.destination;
+      if (destination === id || this.branchDestinations.has(destination) || this.attachIfPresent(destination, owner)) throw Error('Pi destination is occupied');
+      this.branchDestinations.add(destination);
+      side.moving = true;
+      try {
+        await launchDeadline(authorize(), this.deps.requestMs ?? 30000); check();
+        const item = { ...await side.save(rpc, check), cwd: target.cwd };
+        check();
+        const result = await this.startRuntime(destination, owner, target, async () => { check(); await authorize(); check(); },
+          { sessionFile: item.id }, undefined, { item, check });
+        check();
+        const live = this.live(destination, owner);
+        if (result.generation !== live.snapshot.generation || live.conversation?.id !== item.sessionId || !sameNativeTarget(live.target, target)) throw Error('Pi BTW destination changed');
+        this.discardBtw(parent);
+        return { generation: result.generation, conversation: this.conversation(live) };
+      } finally { side.moving = false; this.branchDestinations.delete(destination); }
+    }
+    if (request.op !== 'ask') throw Error('Invalid BTW action');
+    const chat = beginBtw(current, request.text);
+    this.emit(parent, { type: 'btw', btw: chat });
+    this.flush(parent);
+    const active = () => {
+      check();
+      const state = parent.snapshot.projection.btw;
+      if (state?.run !== chat.run || !state.busy) throw Error('Stale BTW request');
+    };
+    try {
+      if (!current) {
+        // Pi's current model context excludes inactive branches and pre-compaction history.
+        const history = await this.request(parent, 'get_messages', {}, undefined, active, `btw-${chat.run}`);
+        active();
+        const seed = piBtwSeed(history, parent.conversation!.id!);
+        child.privateBtw = side;
+        child.transient = true;
+        await this.launch(child, target, async () => { active(); await authorize(); active(); }, false, active, async folder => {
+          const invocation = await this.deps.invocation(folder);
+          active();
+          Object.assign(invocation.env, { WMUX_NATIVE_BTW: side.nonce, WMUX_BTW_MODEL: `${side.model.provider}/${side.model.id}`, WMUX_BTW_EFFORT: side.effort });
+          return invocation;
+        }, async () => {
+          await side.initialize(rpc, seed, active);
+          this.checkStarting(child);
+          child.snapshot.phase = 'live';
+        });
+      }
+      await side.ask(rpc, chat, request.text, active);
+    } catch (error) {
+      if (parent.snapshot.projection.btw?.run === chat.run) side.fail(error);
+    }
+  }
+
   private checkSessionIdle(r: Runtime, owner: PiNativeOwner, context: NativeContext): void {
     this.checkContext(r, owner, context);
     const p = r.snapshot.projection;

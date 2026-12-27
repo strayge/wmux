@@ -118,6 +118,19 @@ describe('native Pi installation and argv', () => {
     expect(invocation.args.join(' ')).not.toContain('never-in-argv');
   });
 
+  it('uses in-memory Pi with the captured model only for a private BTW launch', () => {
+    vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
+    const env = { WMUX_NATIVE_BTW: 'nonce', WMUX_BTW_MODEL: 'provider/model', WMUX_BTW_EFFORT: 'high' };
+    const local = bindPiSurface({ file: 'node', args: ['--mode', 'rpc'], cwd: '/work', env: { ...env } }, 'btw-nonce', 'darwin');
+    expect(local.args.slice(2, 7)).toEqual(['--no-session', '--model', 'provider/model', '--thinking', 'high']);
+    expect(local.args).not.toContain('nonce');
+    const wsl = wslPiInvocation({ distro: 'Ubuntu', cwd: '/home/user' });
+    Object.assign(wsl.env, env);
+    bindPiSurface(wsl, 'btw-nonce', 'wsl');
+    expect(wsl.env.WSLENV).toContain('WMUX_NATIVE_BTW/u:WMUX_BTW_MODEL/u:WMUX_BTW_EFFORT/u');
+    expect(wsl.args.join(' ')).not.toContain('provider/model');
+  });
+
   it('adds native instructions independently while retaining RPC and the bundled ask tool', () => {
     vi.stubEnv('WMUX_PIPE_TOKEN', 'never-in-argv');
     preferences.piInstructions = true;
@@ -143,6 +156,7 @@ describe('native Pi installation and argv', () => {
       return decoded.includes('�') ? value : decoded;
     });
     expect(command).toContain('ask=${WMUX_NATIVE_ASK-}');
+    expect(command).toContain('set -- --no-session --model "$model" --thinking "$effort"');
     expect(command).toContain('subagents=${WMUX_NATIVE_SUBAGENTS-}');
     expect(command).toContain('export WMUX_NATIVE_SUBAGENTS="$subagents" WMUX_NATIVE_STEER="$steer"');
     expect(command).toContain('case "$ask" in /*)');

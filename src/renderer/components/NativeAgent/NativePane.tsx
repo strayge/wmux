@@ -5,6 +5,7 @@ import type { NativeSubagent } from '../../../shared/native-subagents';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import { isNativeAgent, nativeSurfaceFields, type NativeAgent } from '../../../shared/native-agent';
 import NativeComposer, { promptImages, promptText } from './NativeComposer';
+import { btwQuestion, NativeBtwChip, NativeBtwDrawer, useNativeBtw } from './NativeBtw';
 import { nativeContext, sameNativeConversation, sameNativeTurn, type NativeConnection, type SessionSnapshot } from './native-context';
 import { NativeSteers, slashName } from './native-steers';
 import { answersHeader, appendInput, resumedInputs } from './native-input-history';
@@ -182,6 +183,10 @@ function NativeContent(props: ContentProps) {
   const pane = useRef<HTMLElement>(null);
   const [questionPanelFull, setQuestionPanelFull] = useState(false);
   const editor = useRef<HTMLTextAreaElement | HTMLDivElement>(null);
+  const requests = provider === 'pi' ? (piSnapshot?.projection.dialogs.length ?? 0) + (piSnapshot?.projection.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
+  const btw = useNativeBtw({ id, connection: props, snapshot, presentation, blocked: !!requests || childSelected || questionPanelFull,
+    visible, editor, refresh, onForkPane: props.onForkPane });
+  const composer = btw.composer;
   // Match the inherited line height, vertical padding and top border in pi-native.css.
   const lineHeight = (fontSize || 13) * 1.6;
   const editorChrome = 9 + 3 + 1;
@@ -191,7 +196,7 @@ function NativeContent(props: ContentProps) {
   const resizeEditor = (height: number) => {
     const next = Math.min(maxEditor(), height);
     if (next <= minEditor) { resetEditor(); return; }
-    presentation.editorHeight = next;
+    composer.editorHeight = next;
     setEditorHeight(next);
   };
   const startResize = (e: PointerEvent<HTMLElement>) => {
@@ -250,7 +255,7 @@ function NativeContent(props: ContentProps) {
     if (!el || !visible || presentation.subagents?.selected || !el.clientHeight || el.hasAttribute('data-history')) return;
     positionLog(el, presentation);
   };
-  useLayoutEffect(position, [snapshot, visible, editorHeight, notice, childSelected, firstEntryId, lastEntryId]);
+  useLayoutEffect(position, [snapshot, visible, editorHeight, notice, childSelected, firstEntryId, lastEntryId, btw.open, btw.state?.expanded]);
   useLayoutEffect(() => {
     if (!childSelected && visible && focusQuestion.current) {
       focusQuestion.current = false;
@@ -265,7 +270,7 @@ function NativeContent(props: ContentProps) {
   const fitEditor = () => {
     const el = editor.current;
     if (!el || !visible || presentation.subagents?.selected) return;
-    let height = presentation.editorHeight;
+    let height = composer.editorHeight;
     if (height === undefined) {
       // Measure at full width: a temporary scrollbar would wrap a nearly full line.
       el.style.overflowY = 'hidden';
@@ -276,8 +281,8 @@ function NativeContent(props: ContentProps) {
     }
     setEditorHeight(Math.max(minEditor, Math.min(maxEditor(), height)));
   };
-  const resetEditor = () => { presentation.editorHeight = undefined; fitEditor(); };
-  useLayoutEffect(fitEditor, [presentation.draft, presentation.screenshots, visible, presentation, presentation.editorHeight, childSelected, fontSize, fontFamily]);
+  const resetEditor = () => { composer.editorHeight = undefined; fitEditor(); };
+  useLayoutEffect(fitEditor, [composer.draft, composer.screenshots, visible, composer, composer.editorHeight, childSelected, fontSize, fontFamily]);
   useLayoutEffect(() => {
     const el = content.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -286,17 +291,19 @@ function NativeContent(props: ContentProps) {
     if (log.current) observer.observe(log.current);
     if (pane.current) observer.observe(pane.current);
     return () => observer.disconnect();
-  }, [id, visible, fontSize, fontFamily]);
+  }, [id, visible, fontSize, fontFamily, composer]);
+  const btwCommand = useMemo(() => [{ name: 'btw', description: t('native.btw.command'), source: 'wmux' }], [t]);
   const commands = async () => {
     const observed = latestSnapshot.current;
-    if (!observed || observed.phase !== 'live') return [];
     const local = [
+      ...btwCommand,
       { name: 'model', description: t('native.modelCommand'), source: 'wmux' },
       { name: 'copy', description: t('pi.copyMarkdown'), source: 'wmux' },
       { name: 'new', description: t('codex.newThread'), source: 'wmux' },
       { name: 'resume', description: t('native.history.title'), source: 'wmux' },
       { name: 'fork', description: t('codex.forkThread'), source: 'wmux' },
     ];
+    if (!observed || observed.phase !== 'live') return local;
     const list = await props.bridge.commands(id, nativeContext(observed)).catch(() => []);
     return [...local, ...list.filter(c => !local.some(item => item.name === c.name))];
   };
@@ -429,6 +436,12 @@ function NativeContent(props: ContentProps) {
     }
   };
   const send = () => {
+    if (btw.open) { void btw.ask(); return; }
+    const question = btwQuestion(presentation.draft);
+    if (question !== undefined) {
+      if (steers?.editing) { presentation.promptNotice = { key: 'native.noQueuedCommand' }; refresh(); return; }
+      btw.fromMain(question); return;
+    }
     if (presentation.branching || reloading) return;
     if (steers?.editing) { steers.finishEdit(true); return; }
     if (childSelected || presentation.promptPending || snapshot?.phase !== 'live'
@@ -469,7 +482,6 @@ function NativeContent(props: ContentProps) {
     : projection?.compaction === 'auto' ? t('pi.autoCompacting')
     : projection?.compaction === 'manual' || compactPending ? t('pi.compacting')
     : presentation.promptPending ? t('pi.submitting') : busy ? t('pi.working') : undefined;
-  const requests = provider === 'pi' ? (projection?.dialogs.length ?? 0) + (projection?.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
   const branch = useCallback<BranchAction>((entryId, adjacent) => {
     const current = latestSnapshot.current;
     if (!current?.target || current.generation !== currentGeneration.current || !isCurrentPiPresentation(id, presentation)
@@ -525,7 +537,7 @@ function NativeContent(props: ContentProps) {
     return props.bridge.recent(id, nativeContext(current), allFolders);
   }, [props.bridge, id]);
   useLayoutEffect(() => {
-    if (!props.focused || !visible || childSelected || presentation.branching || requests) return;
+    if (!props.focused || !visible || childSelected || presentation.branching || requests || snapshot?.phase !== 'live') return;
     const active = document.activeElement;
     if (!active || active === document.body || active.closest('[data-hidden-layer]')) editor.current?.focus({ preventScroll: true });
   }, [props.focused, visible, childSelected, presentation.branching, requests, snapshot?.phase]);
@@ -536,16 +548,18 @@ function NativeContent(props: ContentProps) {
     }
   };
   const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull);
-  return <section {...links.handlers} ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onKeyDown={e => {
+  return <section {...links.handlers} ref={pane} className="pi-native" data-btw-open={btw.open || undefined} data-btw-expanded={btw.open && btw.state?.expanded || undefined} inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onKeyDown={e => {
     if (e.key === 'Escape') {
       if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
-      if (!visible || props.focused === false || childSelected || questionPanelFull || steers?.editing || requests || !busy || snapshot?.phase !== 'live') return;
+      if (!visible || props.focused === false || childSelected || questionPanelFull || requests) return;
       const target = e.target as Element;
       // Both portaled and inline menus can leave focus in the editor. Ignore menu-like
       // markup in rendered documents and hidden workspaces, not a docked Explorer menu.
       if (target.closest('dialog, [data-browser-cover]')) return;
       if (document.querySelector(':is([role="menu"], .command-palette-overlay):not([data-hidden-layer] *, .pi-native__markdown *, .markdown-pane__content *, .markdown-body *)')) return;
       if (target !== editor.current && target.closest('input, textarea, select, [contenteditable]')) return;
+      if (btw.open) { e.preventDefault(); e.stopPropagation(); btw.switchTo(false); return; }
+      if (steers?.editing || !busy || snapshot?.phase !== 'live') return;
       const stop = stopSlot?.querySelector<HTMLButtonElement>('button.pi-native__stop:enabled');
       if (!stop) return;
       e.preventDefault(); e.stopPropagation(); stop.click();
@@ -600,6 +614,7 @@ function NativeContent(props: ContentProps) {
     {!childSelected && !showHistory && !following && <div className="pi-native__latest-anchor">
       <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>
     </div>}
+    {!childSelected && <NativeBtwDrawer controller={btw} provider={provider} mainBusy={!!busy || !!requests} visible={visible} cwd={snapshot?.target?.cwd} />}
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <NativeSubagents agents={observedSubagents} state={subagents} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
@@ -617,29 +632,36 @@ function NativeContent(props: ContentProps) {
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} positionLog={position} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected}
       quiet={quietQuestionArrival(pane.current, presentation.draft, presentation.screenshots?.length)} positionLog={position} />}
-    {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers native-steers--queued" role="status" aria-label={t('pi.queuedMessages')}>
+    {!btw.open && piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers native-steers--queued" role="status" aria-label={t('pi.queuedMessages')}>
       <div className="native-steers__items">{projection.queuedMessages.map((text, index) => {
         const preview = answersHeader.test(text) ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧';
         return <div className="native-steers__row" key={index}><span>{preview}</span></div>;
       })}</div>
     </div>}
-    {!!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
-    <div className="pi-native__composer" inert={presentation.branching} style={{ height: editorHeight }}>
+    {!btw.open && !!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
+    <NativeBtwChip controller={btw} mainBlocked={!!requests} />
+    <div className="pi-native__composer" inert={btw.open ? btw.locked : presentation.branching} style={{ height: editorHeight }}>
       <div className="pi-native__divider">
-        {activity && <div className="pi-native__busy" role="status">{!waiting && <span aria-hidden="true" />}{activity}</div>}
-        <div ref={setStopSlot} className="pi-native__stop-slot" />
+        {btw.open && <span className="native-btw__target">{t('native.btw.reply')}</span>}
+        {btw.open ? (btw.state?.value?.busy || btw.state?.pending === 'ask') && <div className="pi-native__busy" role="status"><span aria-hidden="true" />{t('pi.working')}</div>
+          : activity && <div className="pi-native__busy" role="status">{!waiting && <span aria-hidden="true" />}{activity}</div>}
+        <div ref={setStopSlot} className="pi-native__stop-slot">
+          {btw.open && btw.state?.value?.busy && <button className="pi-native__stop" disabled={btw.state.pending === 'stop'} onClick={() => void btw.action('stop')}><span>{t('native.btw.stop')}</span></button>}
+        </div>
       </div>
       <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={resetEditor} />
       <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={minEditor} aria-valuemax={maxEditor()} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={resetEditor} onKeyDown={e => {
         if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') resetEditor(); else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }
       }}>↕</button>
-    <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
-      history={steers?.editing || presentation.branching ? undefined : history}
-      commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
-      active={visible && !childSelected && !questionPanelFull && !reloading && snapshot?.phase === 'live'} refresh={refresh} send={send} />
+    <NativeComposer key={btw.open ? 'btw' : 'main'} focused={props.focused} editor={editor} presentation={composer} textOnly={btw.open}
+      label={t(btw.open ? 'native.btw.reply' : provider === 'pi' ? 'pi.messagePi' : 'codex.message')} placeholder={btw.open ? t('native.btw.placeholder') : undefined}
+      history={btw.open || steers?.editing || presentation.branching ? undefined : history}
+      commands={btw.open || steers?.editing || presentation.branching ? undefined : commands} localCommands={btwCommand} commandContext={conversation}
+      active={visible && !childSelected && !questionPanelFull && !reloading && !btw.locked && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
-    {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} stopSlot={stopSlot} noticeSlot={noticeSlot} onPending={setSelectionPending} visible={visible && !childSelected} beforeStop={() => steers?.pause()} />}
-    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge} stopSlot={stopSlot}
+    {btw.state && <div className="native-btw__hint">{t(btw.open ? 'native.btw.minimizeHint' : 'native.btw.reopenHint')}</div>}
+    {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} stopSlot={btw.open ? null : stopSlot} noticeSlot={noticeSlot} onPending={setSelectionPending} visible={visible && !childSelected} beforeStop={() => steers?.pause()} />}
+    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge} stopSlot={btw.open ? null : stopSlot}
       visible={visible && !childSelected} beforeStop={() => steers?.pause()} onNotice={setNotice} onPending={setSelectionPending} />}
     </div>
     </div>

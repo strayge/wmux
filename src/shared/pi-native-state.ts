@@ -1,6 +1,7 @@
 /** Main and desktop share a projection, never a persisted RPC event log. */
 import type { PiQuestion, PiQuestionAnswer } from './pi-questions';
 import { reducePiSubagents, type PiChildAction, type PiSubagent } from './pi-native-subagents';
+import { appendBtwText, type NativeBtw } from './native-agent';
 import type { NativeActions, NativeBatch, NativeBlock, NativeContext, NativeEntry, NativeMessage, NativeSnapshot, NativeStart, NativeSubscription } from './native-agent';
 export type { NativeTarget as PiNativeTarget, NativeLaunchContext as PiNativeLaunchContext } from './native-agent';
 import type { NativeTarget as PiNativeTarget } from './native-agent';
@@ -13,7 +14,7 @@ export type PiChildTranscript = string | PiEntry[];
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { steerByTurn?: boolean; steerBoundary?: string; hasCommandOutput?: boolean; queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; inputEpoch?: string; skipInputSeed?: boolean; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; compaction?: 'manual' | 'auto'; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { btw?: NativeBtw; steerByTurn?: boolean; steerBoundary?: string; hasCommandOutput?: boolean; queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; inputEpoch?: string; skipInputSeed?: boolean; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; compaction?: 'manual' | 'auto'; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
@@ -66,6 +67,8 @@ export function withToolArgs(message: PiMessage, toolArgs: Map<string, unknown>)
 }
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
+  if (event.type === 'btw') return { ...state, btw: event.btw as NativeBtw | undefined };
+  if (event.type === 'btw_delta') return { ...state, btw: appendBtwText(state.btw, event.text as string) };
   if (event.type === 'steer_ready') return { ...state, steerByTurn: true };
   if (event.type === 'steer_boundary') return { ...state, steerBoundary: event.token as string | undefined };
   if (event.type === 'conversation_reset') return event.keepQuestions
@@ -86,7 +89,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
   if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
   // Reload rotates the extension context, but unlike a branch switch it keeps typed history.
-  if (event.type === 'questions_reset') return { ...state, compaction: undefined, steerByTurn: false, steerBoundary: undefined, questions: [], subagents: undefined, queuedMessages: undefined,
+  if (event.type === 'questions_reset') return { ...state, btw: undefined, compaction: undefined, steerByTurn: false, steerBoundary: undefined, questions: [], subagents: undefined, queuedMessages: undefined,
     // A same-file tree switch retains transcript rows, but those prompts belong to the old branch.
     conversation: entryId, inputEpoch: event.reload ? state.inputEpoch : entryId,
     skipInputSeed: event.reload ? state.skipInputSeed : true };

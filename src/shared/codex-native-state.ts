@@ -1,3 +1,4 @@
+import { appendBtwText, type NativeBtw, type NativeBtwEvent } from './native-agent';
 import type { NativeActions, NativeBatch, NativeEntry, NativeContext, NativePhase, NativeSnapshot, NativeStart, NativeSubscription, NativeTarget } from './native-agent';
 import type { NativeSubagent } from './native-subagents';
 
@@ -20,6 +21,7 @@ export interface CodexSubagent extends NativeSubagent {
   actions?: CodexChildAction[];
 }
 export interface CodexProjection {
+  btw?: NativeBtw;
   entries: NativeEntry[]; subagents: CodexSubagent[]; requests: CodexRequest[];
   steerFailure?: string; steerSettled?: string; turnId?: string; threadId?: string; model?: string; effort?: string;
   sandbox?: string; approvalPolicy?: string; reviewer?: string;
@@ -30,6 +32,7 @@ export interface CodexProjection {
 }
 export interface CodexSnapshot extends NativeSnapshot<CodexProjection> { sessionId?: string | null }
 export type CodexEvent =
+  | NativeBtwEvent
   | { type: 'runtime_target'; target: NativeTarget }
   | { type: 'runtime_phase'; phase: NativePhase; error?: string }
   | { type: 'session_metadata'; sessionId: string | null }
@@ -53,6 +56,8 @@ export interface CodexBridge extends NativeSubscription<CodexSnapshot, CodexBatc
 export function reduceCodexEvent(snapshot: CodexSnapshot, event: CodexEvent): CodexSnapshot {
   const p = snapshot.projection;
   switch (event.type) {
+    case 'btw': return { ...snapshot, projection: { ...p, btw: event.btw } };
+    case 'btw_delta': return { ...snapshot, projection: { ...p, btw: appendBtwText(p.btw, event.text) } };
     case 'runtime_target': return { ...snapshot, target: event.target };
     case 'runtime_phase': return { ...snapshot, phase: event.phase, error: event.error };
     case 'session_metadata': return { ...snapshot, sessionId: event.sessionId };

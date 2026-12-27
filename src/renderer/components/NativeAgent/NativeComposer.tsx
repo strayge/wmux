@@ -105,10 +105,10 @@ function copyText(event: ClipboardEvent<HTMLDivElement>) {
   if (event.type === 'copy') event.clipboardData.setData('text/plain', prose(range.cloneContents()));
 }
 
-export default function NativeComposer({ presentation, editor, label, active, refresh, send, history, commands, commandContext }: {
+export default function NativeComposer({ presentation, editor, label, active, focused, refresh, send, history, commands, commandContext, localCommands, textOnly = false, placeholder }: {
   presentation: PiPresentation; editor: RefObject<Editor | null>; label: string;
-  active: boolean; refresh: () => void; send: () => void;
-  history?: () => string[]; commands?: () => Promise<NativeCommand[]>; commandContext?: string;
+  active: boolean; focused?: boolean; refresh: () => void; send: () => void;
+  history?: () => string[]; commands?: () => Promise<NativeCommand[]>; commandContext?: string; localCommands?: NativeCommand[]; textOnly?: boolean; placeholder?: string;
 }) {
   const t = useT();
   const composing = useRef(false);
@@ -117,13 +117,25 @@ export default function NativeComposer({ presentation, editor, label, active, re
   const setEditor = useCallback((el: Editor | null) => {
     const previous = editor.current;
     if (!el) composing.current = false; // A replaced editor may never receive compositionend.
+    if (!el && previous instanceof HTMLTextAreaElement && previous === document.activeElement) {
+      presentation.editorSelection = { start: previous.selectionStart, end: previous.selectionEnd, top: previous.scrollTop };
+      presentation.editorFocused = true;
+    }
     if (!el && previous instanceof HTMLDivElement && previous.contains(document.activeElement)) {
       focusAfter.current ??= caretOffset(previous);
     }
     editor.current = el;
-  }, [editor]);
+  }, [editor, presentation]);
   const [preview, setPreview] = useState<File>();
   const { draft, screenshots } = presentation;
+  useLayoutEffect(() => {
+    const el = editor.current;
+    if (!active || !presentation.editorFocused || !(el instanceof HTMLTextAreaElement)) return;
+    const selection = presentation.editorSelection;
+    // A delayed discard can remount Main after the user has started typing elsewhere.
+    if (focused && document.activeElement === document.body) el.focus({ preventScroll: true });
+    if (selection) { el.setSelectionRange(selection.start, selection.end); el.scrollTop = selection.top; }
+  }, [active, focused, presentation, editor]);
   const changed = () => {
     // Browsing back to empty isn't an edit, but a follow-up may have been queued or erased.
     presentation.recall = undefined;
@@ -138,7 +150,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
   const [commandFocus, setCommandFocus] = useState(false);
   const [commandCaret, setCommandCaret] = useState(false);
   const commandMenu = useNativeCommands({
-    draft, commands, context: commandContext,
+    draft, commands, context: commandContext, local: localCommands,
     enabled: active && commandFocus && commandCaret && !screenshots?.length && !recall,
     insert: text => {
       presentation.draft = text;
@@ -221,6 +233,7 @@ export default function NativeComposer({ presentation, editor, label, active, re
 
   const attach = (el: Editor, incoming: File[], drop?: React.DragEvent<Editor>) => {
     if (!active || !incoming.length) return;
+    if (textOnly) { presentation.promptNotice = { key: 'native.btw.textOnly' }; refresh(); return; }
     // Only an explicit drop may put local paths into the prompt, never a clipboard paste.
     const items = incoming.map(file => {
       if (!drop) return file;
@@ -290,13 +303,22 @@ export default function NativeComposer({ presentation, editor, label, active, re
   };
 
   const common = {
-    'aria-label': label, title: t('pi.sendHint'), ...commandMenu.aria,
+    'aria-label': label, title: t('pi.sendHint'), placeholder, ...commandMenu.aria,
     onFocus: (e: React.FocusEvent<Editor>) => {
+      presentation.editorFocused = true;
       setCommandFocus(!composing.current);
       setCommandCaret(commandCaretAtEnd(e.currentTarget));
     },
-    onBlur: () => { setCommandFocus(false); },
-    onSelect: (e: React.SyntheticEvent<Editor>) => { setCommandCaret(commandCaretAtEnd(e.currentTarget)); },
+    onBlur: (e: React.FocusEvent<Editor>) => {
+      const el = e.currentTarget;
+      if (el instanceof HTMLTextAreaElement) presentation.editorSelection = { start: el.selectionStart, end: el.selectionEnd, top: el.scrollTop };
+      presentation.editorFocused = false; setCommandFocus(false);
+    },
+    onSelect: (e: React.SyntheticEvent<Editor>) => {
+      setCommandCaret(commandCaretAtEnd(e.currentTarget));
+      const el = e.currentTarget;
+      if (el instanceof HTMLTextAreaElement) presentation.editorSelection = { start: el.selectionStart, end: el.selectionEnd, top: el.scrollTop };
+    },
     onPaste: (e: ClipboardEvent<Editor>) => {
       // A copied spreadsheet range can include a bitmap alongside the actual cells.
       if (!e.clipboardData.files.length || e.clipboardData.getData('text/plain')) return;

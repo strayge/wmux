@@ -96,7 +96,23 @@ export function positionLog(el: HTMLElement, state: LogPresentation) {
     : state.top;
 }
 
+export interface NativeBtwPresentation {
+  conversation: string;
+  chat: PiPresentation;
+  value?: import('../../shared/native-agent').NativeBtw;
+  open: boolean;
+  expanded: boolean;
+  unread?: boolean;
+  pending?: 'ask' | 'stop' | 'discard' | 'move';
+  requestOwner?: object;
+  notice?: PiNotice;
+}
+
 export interface PiPresentation extends LogPresentation {
+  btw?: NativeBtwPresentation;
+  btwDismissed?: { conversation: string; id: string };
+  editorSelection?: { start: number; end: number; top: number };
+  editorFocused?: boolean;
   transcript?: { conversation: string; first?: string; last?: string; limit?: number };
   draft: string;
   inputEpoch?: string;

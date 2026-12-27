@@ -58,6 +58,168 @@ function fixture(resolveTarget?: PiNativeHostDeps['resolveTarget'], preferences:
 }
 afterEach(() => vi.useRealTimers());
 
+describe('Native Pi temporary side runtime', () => {
+  const model = { provider: 'anthropic', id: 'm' }, thinkingLevel = 'medium';
+  const authorize = async () => {};
+  async function setup(saved: object = { error: 'Export failed' }) {
+    const f = fixture(), side = fixture();
+    f.force.mockImplementation(child => child === side.child ? side.force(child, target) : Promise.resolve());
+    const parentId = crypto.randomUUID();
+    f.rpcData.set('get_state', { sessionId: parentId, model, thinkingLevel });
+    const { generation } = await f.host.start('s', owner, target, authorize);
+    f.rpcData.set('get_messages', { messages: [
+      { role: 'user', content: 'parent' },
+      { role: 'assistant', stopReason: 'aborted', content: [{ type: 'toolCall', id: 'abandoned' }] },
+      { role: 'user', content: 'latest question' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'running' }] },
+    ] });
+    const context = { generation, conversation: generation };
+    f.record({ type: 'agent_start' });
+    const childId = crypto.randomUUID();
+    side.rpcData.set('get_state', { sessionId: childId, model, thinkingLevel });
+    f.spawn.mockImplementationOnce((invocation: any) => {
+      const nonce = invocation.env.WMUX_NATIVE_BTW;
+      expect(invocation.env).toMatchObject({ WMUX_BTW_MODEL: 'anthropic/m', WMUX_BTW_EFFORT: 'medium' });
+      const command = 'wmux-btw-' + nonce, key = 'wmux:btw:' + nonce;
+      side.rpcData.set('get_commands', { commands: [{ name: command, source: 'extension' }] });
+      side.onRequest(request => {
+        if (request.type !== 'prompt') return;
+        if (request.message === `/${command} init`) {
+          side.record({ type: 'extension_ui_request', method: 'input', title: key, placeholder: 'init', id: 'seed' });
+          side.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: key, statusText: JSON.stringify({ op: 'init', id: childId }) });
+        } else if (request.message === `/${command} save`) {
+          side.rpcData.set('prompt', { disposition: 'handled' });
+          side.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: key, statusText: JSON.stringify({ op: 'save', ...saved }) });
+        } else side.rpcData.set('prompt', { disposition: 'started' });
+      });
+      return side.child;
+    });
+    const state = () => f.host.attach('s', owner).projection;
+    const ask = () => f.host.btw('s', owner, context, { op: 'ask', text: 'side question' }, authorize);
+    const action = (op: 'stop' | 'discard') => {
+      const { id, run } = state().btw!;
+      return f.host.btw('s', owner, context, { op, id, run }, authorize);
+    };
+    return { f, side, context, ask, action, state, parentId };
+  }
+  it('uses the last coherent snapshot, preserves parent activity and rejects stale side actions', async () => {
+    const { f, side, context, ask, state, action, parentId } = await setup();
+    const before = state();
+    await ask();
+    const seed = JSON.parse(String(side.sent.find(r => r.id === 'seed')?.value));
+    expect(seed.parentId).toBe(parentId);
+    expect(seed.messages).toHaveLength(3);
+    expect(seed.messages.at(-1).content).toBe('latest question');
+    expect(f.sent.some(r => r.type === 'get_entries')).toBe(false);
+    expect(side.sent.at(-1)?.message).toContain('Stay read-only unless');
+    side.record({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'result' } });
+    side.record({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'result' }] } });
+    side.record({ type: 'agent_settled' });
+    const { id, run } = state().btw!;
+    expect(state().btw).toMatchObject({ busy: false, movable: true, messages: [{ text: 'side question' }, { text: 'result' }] });
+    await expect(f.host.btw('s', owner, context, { op: 'move', destination: 'dest', id, run }, authorize)).rejects.toThrow('Export failed');
+    expect(state().btw?.movable).toBe(true);
+    await f.host.btw('s', owner, context, { op: 'ask', id, run, text: 'follow-up' }, authorize);
+    await expect(f.host.btw('s', owner, context, { op: 'stop', id, run }, authorize)).rejects.toThrow('Stale');
+    await action('stop');
+    expect(side.sent.at(-1)?.type).toBe('abort');
+    expect(f.sent.some(r => r.type === 'prompt' || r.type === 'abort')).toBe(false);
+    expect(f.spawn).toHaveBeenCalledTimes(2);
+    expect({ ...state(), btw: undefined }).toEqual({ ...before, btw: undefined });
+    await action('discard');
+    side.record({ type: 'agent_settled' });
+    expect(state().btw).toBeUndefined();
+    await f.host.stopAll();
+    expect(f.host.pendingCount).toBe(0);
+    expect(f.publish.mock.calls.every(([, batch]) => batch.surfaceId === 's')).toBe(true);
+  });
+  it('moves through validated history restore without replaying prompts or stopping the parent', async () => {
+    const file = 'C:\\Users\\test\\.pi\\agent\\sessions\\--C-work--\\moved.jsonl';
+    const saved = { id: crypto.randomUUID(), file, updatedAt: 123 };
+    const { f, side, context, ask, state } = await setup(saved);
+    await ask();
+    side.record({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'answer' }] } });
+    side.record({ type: 'agent_settled' });
+    const { id, run } = state().btw!;
+    const next = fixture();
+    next.rpcData.set('get_state', { sessionId: saved.id, sessionFile: file });
+    next.rpcData.set('get_messages', { messages: [{ role: 'user', content: 'parent' }, { role: 'user', content: 'side question' }, { role: 'assistant', content: 'answer' }] });
+    f.spawn.mockReturnValueOnce(next.child);
+    const moved = await f.host.btw('s', owner, context, { op: 'move', destination: 'dest', id, run }, authorize);
+    expect(validatePiHistory).toHaveBeenCalledWith(target, expect.objectContaining({ id: file, sessionId: saved.id, updatedAt: 123 }), expect.anything());
+    expect(f.host.attach('dest', owner)).toMatchObject({ generation: moved?.generation, phase: 'live', sessionFile: file });
+    expect(next.sent.some(r => r.type === 'prompt')).toBe(false);
+    expect(state().btw).toBeUndefined();
+    expect(state().busy).toBe(true);
+    expect(f.sent.some(r => r.type === 'abort')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('drops failed attempt text on retry and separates answers across tool calls', async () => {
+    const { f, side, ask, state } = await setup();
+    await ask();
+    const delta = (text: string) => side.record({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: text } });
+    const end = (stopReason: string) => side.record({ type: 'message_end', message: { role: 'assistant', stopReason, errorMessage: '529' } });
+    delta('Checking'); end('toolUse'); delta('partial'); end('error');
+    side.record({ type: 'auto_retry_start' }); delta('Full answer'); end('stop'); side.record({ type: 'agent_settled' });
+    expect(state().btw?.messages.at(-1)?.text).toBe('Checking\n\nFull answer');
+    expect(state().btw?.error).toBeUndefined();
+    await f.host.stopAll();
+  });
+  it('keeps side dialogs, tool output and child failures out of main', async () => {
+    const { f, side, ask, state } = await setup();
+    await ask();
+    side.record({ type: 'extension_ui_request', method: 'confirm', id: 'confirm', title: 'Run?' });
+    side.record({ type: 'tool_execution_end', toolName: 'Agent', toolCallId: 'side-call', result: { content: ['private'] } });
+    await vi.waitFor(() => expect(side.sent.at(-1)).toMatchObject({ type: 'extension_ui_response', id: 'confirm', cancelled: true }));
+    side.close();
+    expect(state()).toMatchObject({ busy: true, entries: [], dialogs: [], btw: { busy: false, movable: false, error: expect.stringContaining('exited') } });
+    expect(state().subagents).toBeUndefined();
+    expect(f.notify).not.toHaveBeenCalled();
+    await f.host.stopAll();
+  });
+  it('drops the private runtime and never replays its events after a parent context change', async () => {
+    const { f, side, ask, state } = await setup();
+    const reset = () => f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: 'wmux:ask:context', statusText: crypto.randomUUID() });
+    reset(); await ask(); expect(state().btw?.busy).toBe(true);
+    reset();
+    side.record({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', delta: 'late' } });
+    await vi.waitFor(() => expect(side.sent.at(-1)?.type).toBe('abort'));
+    expect(state().btw).toBeUndefined();
+    expect(state().entries).toEqual([]);
+    await f.host.stopAll();
+  });
+  it('drains an oversized late snapshot without losing the next Main record or relaxing other RPC limits', async () => {
+    const { f, ask, state } = await setup();
+    f.manual(); await ask();
+    const id = f.sent.at(-1)?.id;
+    expect(id).toMatch(/^btw-/);
+    const oversized = Buffer.alloc(32 * 1024 * 1024, 97);
+    f.child.stdout.write(`{"id":"${id}","type":"response","command":"get_messages","success":true,"data":{"messages":["`);
+    f.child.stdout.write(oversized);
+    f.child.stdout.write('tail"]}}\n{"type":"message_end","message":{"role":"user","content":"Main"}}\n');
+    expect(f.host.attach('s', owner).phase).toBe('live');
+    expect(state().busy).toBe(true);
+    expect(state().entries.at(-1)?.message.content).toBe('Main');
+    expect(state().btw?.busy).toBe(false);
+    const parser = new PiJsonl(() => {});
+    parser.push(Buffer.from('{"id":"other"'));
+    expect(() => parser.push(oversized)).toThrow('RPC record too large');
+    f.automatic(); await f.host.stopAll();
+  });
+  it('cancels before spawn while the snapshot is pending, without falling through to prompt', async () => {
+    const { f, ask, state, action } = await setup();
+    f.manual();
+    const pending = ask();
+    await vi.waitFor(() => expect(f.sent.at(-1)?.type).toBe('get_messages'));
+    await action('stop');
+    f.record({ type: 'response', command: 'get_messages', id: f.sent.at(-1)?.id, success: true, data: f.rpcData.get('get_messages') });
+    await pending;
+    expect(f.spawn).toHaveBeenCalledTimes(1);
+    expect(state().btw?.busy).toBe(false);
+    f.automatic(); await f.host.stopAll();
+  });
+});
+
 describe('Native Pi steering polls', () => {
   async function active() {
     const f = fixture();

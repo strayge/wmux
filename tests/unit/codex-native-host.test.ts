@@ -8,7 +8,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexNativeHost } from '../../src/main/codex-native-host';
 import { NativeJsonl, NativeRpcRejection, promptScreenshots } from '../../src/main/native-host';
 import type { CodexBatch } from '../../src/shared/codex-native-state';
-import type { NativeTarget } from '../../src/shared/native-agent';
+import { MAX_BTW_CHARS, type NativeTarget } from '../../src/shared/native-agent';
 import { nativeModelKey, type NativeModelPreferences } from '../../src/shared/native-model-preferences';
 
 // Real 1x1/2x2 files encoded offline with ImageMagick; WebP covers lossy, lossless, extended and animated containers.
@@ -162,6 +162,324 @@ const waitForRequest = async (child: ReturnType<typeof fakeChild>, method: strin
   await vi.waitFor(() => expect(child.request(method)).toBeDefined(), { interval: 1 });
   return child.request(method);
 };
+
+describe('Native Codex BTW', () => {
+  const setup = async () => {
+    const f = fixture(), { generation } = await f.start();
+    const context = { generation, conversation: threadId };
+    f.child.handlers.set('thread/fork', () => opened(thread(forkId, { forkedFromId: threadId, ephemeral: true })));
+    f.child.handlers.set('turn/start', request => ({ turn: turn(request.params.threadId === forkId ? nextTurn : turnId) }));
+    const ask = (text = 'Side question') => {
+      const btw = f.snapshot().projection.btw;
+      return f.host.btw('s', owner, context, { op: 'ask', id: btw?.id, run: btw?.run, text }, async () => { throw Error('Must not authorize'); });
+    };
+    const route = () => { const { id, run } = f.snapshot().projection.btw!; return { id, run }; };
+    const notify = (method: string, params: Json = {}) => f.child.record({ method, params: { threadId: forkId, turnId: nextTurn, ...params } });
+    return { ...f, ask, route, side: notify, context };
+  };
+
+  it('streams concurrently and keeps main activity, approvals, notifications and metadata independent', async () => {
+    const f = await setup();
+    f.active();
+    const main = f.snapshot().projection;
+    const reportCount = f.report.mock.calls.length;
+    await f.ask();
+    expect(f.child.request('thread/fork').params).toEqual({ threadId, experimentalPredictionMode: true,
+      ephemeral: true, excludeTurns: true, config: { thread_unload_delay_secs: 0 } });
+    expect(f.child.request('turn/start').params).toEqual({ threadId: forkId, model: 'fixture-model', effort: 'medium',
+      input: [{ type: 'text', text: expect.stringContaining('Stay read-only'), text_elements: [] }] });
+    f.side('item/agentMessage/delta', { itemId: 'side-answer', delta: 'Side reply' });
+    f.side('item/completed', { item: { type: 'agentMessage', id: 'side-answer', text: 'Side reply' } });
+    f.side('turn/completed', { turn: turn(nextTurn, 'completed') });
+    const p = f.snapshot().projection;
+    expect(p.btw).toMatchObject({ busy: false, messages: [{ role: 'user', text: 'Side question' }, { role: 'assistant', text: 'Side reply' }] });
+    expect({ ...p, btw: undefined }).toEqual({ ...main, btw: undefined });
+    expect(f.snapshot().sessionId).toBeNull();
+    expect(f.report).toHaveBeenCalledTimes(reportCount);
+    expect(f.notify).not.toHaveBeenCalled();
+    f.child.record({ method: 'turn/completed', params: { threadId, turn: turn(turnId, 'completed') } });
+    f.child.handlers.set('turn/start', () => ({ turn: turn('side-followup') }));
+    await f.ask('Follow-up after main finished');
+    expect(f.child.sent.filter(record => record.method === 'thread/fork')).toHaveLength(1);
+    expect(f.snapshot().projection.btw?.messages).toHaveLength(4);
+    expect(f.snapshot().projection.turnId).toBeUndefined();
+    f.side('item/agentMessage/delta', { itemId: 'stale', delta: 'Old run' });
+    expect(f.snapshot().projection.btw?.messages.at(-1)?.text).toBe('');
+    expect(f.child.request('turn/start').params.input[0].text).toContain('Follow-up after main finished');
+  });
+
+  it.each([
+    { id: threadId }, { id: 'invalid' }, { forkedFromId: otherThread }, { ephemeral: false }, { cwd: otherFolder },
+  ])('refuses an unverified ephemeral fork without starting a turn: %j', async patch => {
+    const f = await setup();
+    f.child.handlers.set('thread/fork', () => opened(thread(forkId, { forkedFromId: threadId, ephemeral: true, ...patch })));
+    await expect(f.ask()).rejects.toThrow();
+    expect(f.child.request('turn/start')).toBeUndefined();
+    expect(f.snapshot().projection.btw).toMatchObject({ busy: false, error: expect.any(String) });
+    expect(f.snapshot().projection.threadId).toBe(threadId);
+    expect(f.snapshot().projection.subagents).toEqual([]);
+  });
+
+  it('denies side approvals locally and preserves already streamed text without blocking the main turn', async () => {
+    const f = await setup(); f.active(); await f.ask();
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'Completed portion' });
+    f.child.record({ id: 501, method: 'item/commandExecution/requestApproval', params: command({ threadId: forkId, turnId: nextTurn }) });
+    await vi.waitFor(() => expect(f.child.sent.find(record => record.id === 501)).toEqual({ id: 501, result: { decision: 'decline' } }));
+    expect(f.snapshot().projection.btw).toMatchObject({ busy: false, error: expect.stringContaining('denied') });
+    expect(f.snapshot().projection.btw?.messages.at(-1)?.text).toBe('Completed portion');
+    expect(f.snapshot().projection.requests).toEqual([]);
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.snapshot().projection.notice).toBeUndefined();
+    expect(f.child.request('turn/interrupt').params).toEqual({ threadId: forkId, turnId: nextTurn });
+    expect(f.notify).not.toHaveBeenCalled();
+    await expect(f.ask('Try again')).rejects.toThrow('Discard');
+  });
+
+  it('stops only the side turn, retains its fork for followups and rejects stale run routes and Move', async () => {
+    const f = await setup(); f.active(); await f.ask(); const first = f.route();
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'Partial' });
+    await f.host.btw('s', owner, f.context, { op: 'stop', ...first }, async () => {});
+    expect(f.child.request('turn/interrupt').params).toEqual({ threadId: forkId, turnId: nextTurn });
+    expect(f.child.request('thread/unsubscribe')).toBeUndefined();
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.snapshot().projection.btw?.messages.at(-1)?.text).toBe('Partial');
+    await expect(f.ask()).rejects.toThrow('stopping');
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: ' ignored' });
+    f.side('turn/completed', { turn: turn(nextTurn, 'interrupted') });
+    f.child.handlers.set('turn/start', () => ({ turn: turn('followup') }));
+    await f.ask('Follow-up');
+    expect(f.child.sent.filter(record => record.method === 'thread/fork')).toHaveLength(1);
+    await expect(f.host.btw('s', owner, f.context, { op: 'stop', ...first }, async () => {})).rejects.toThrow('Stale');
+    await expect(f.host.btw('s', owner, f.context, { op: 'move', ...f.route(), destination: 'other' }, async () => {})).rejects.toThrow();
+  });
+
+  it('discards active replies and quarantines late turn, request and metadata notifications', async () => {
+    const f = await setup(); await f.ask();
+    await f.host.btw('s', owner, f.context, { op: 'discard', ...f.route() }, async () => {});
+    expect(f.child.request('thread/unsubscribe').params).toEqual({ threadId: forkId });
+    f.side('turn/started', { turn: turn('late-side-turn') });
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'Late' });
+    f.side('turn/completed', { turn: turn('late-side-turn', 'completed') });
+    f.child.record({ id: 502, method: 'unsupported/request', params: { threadId: forkId, turnId: nextTurn } });
+    await vi.waitFor(() => expect(f.child.sent.find(record => record.id === 502)?.error).toBeDefined());
+    expect(f.snapshot().projection).toMatchObject({ threadId, entries: [], requests: [], subagents: [] });
+    expect(f.snapshot().projection.btw).toBeUndefined();
+    expect(f.snapshot().projection.turnId).toBeUndefined();
+    expect(f.snapshot().projection.notice).toBeUndefined();
+    expect(f.snapshot().sessionId).toBeNull();
+  });
+
+  it('bounds streamed output, keeps the accepted prefix and never aborts the main run', async () => {
+    const f = await setup(); f.active(); await f.ask();
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'x'.repeat(MAX_BTW_CHARS + 100) });
+    const btw = f.snapshot().projection.btw!;
+    expect(btw.busy).toBe(false);
+    expect(btw.error).toContain('limit');
+    expect(btw.messages.reduce((n, message) => n + message.text.length, 0)).toBe(MAX_BTW_CHARS);
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    await vi.waitFor(() => expect(f.child.request('turn/interrupt').params).toEqual({ threadId: forkId, turnId: nextTurn }));
+  });
+
+  it('does not answer or claim a side request colliding with an outstanding main approval', async () => {
+    const f = await setup(); f.active(); await f.ask();
+    f.child.record({ id: 501, method: 'item/commandExecution/requestApproval', params: command() });
+    const main = f.snapshot().projection.requests[0];
+    f.child.record({ id: 501, method: 'item/commandExecution/requestApproval', params: command({ threadId: forkId, turnId: nextTurn }) });
+    f.child.record({ id: 502, method: 'item/commandExecution/requestApproval', params: command({ threadId: forkId, turnId: 'stale-side-turn' }) });
+    await vi.waitFor(() => expect(f.child.sent.find(record => record.id === 502)?.result).toEqual({ decision: 'decline' }));
+    expect(f.child.sent.filter(record => record.id === 501)).toEqual([]);
+    expect(f.snapshot().projection.requests).toEqual([main]);
+    expect(f.snapshot().projection.btw?.busy).toBe(true);
+    expect(f.snapshot().phase).toBe('live');
+    await f.host.respond('s', owner, f.context.generation, main.token, { decision: 'decline' });
+    expect(f.child.sent.filter(record => record.id === 501)).toEqual([{ id: 501, result: { decision: 'decline' } }]);
+  });
+
+  it.each(['metadata', 'spawn'])('quarantines side descendants from normal child capabilities via %s', async correlation => {
+    const f = await setup(); f.active(); await f.ask();
+    const childTurn = 'side-descendant-turn';
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn(childTurn) } });
+    const runtime = (f.host as any).records.get('s');
+    const oldToken = runtime.children.get(otherThread).token;
+    if (correlation === 'metadata') {
+      f.child.record({ method: 'thread/started', params: { thread: thread(otherThread, { parentThreadId: forkId }) } });
+    } else {
+      f.side('item/completed', { item: { type: 'collabAgentToolCall', id: 'side-spawn', senderThreadId: forkId,
+        tool: 'spawnAgent', status: 'completed', receiverThreadIds: [otherThread] } });
+    }
+    expect(runtime.children.has(otherThread)).toBe(false);
+    await expect(f.host.inspectChild('s', owner, { ...f.context, turnId }, oldToken)).rejects.toThrow('Stale Codex child');
+    f.child.record({ id: 503, method: 'item/commandExecution/requestApproval', params: command({ threadId: otherThread, turnId: childTurn }) });
+    await vi.waitFor(() => expect(f.child.sent.find(record => record.id === 503)?.result).toEqual({ decision: 'decline' }));
+    expect(f.snapshot().projection.requests).toEqual([]);
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.snapshot().projection.btw?.error).toContain('denied');
+    expect(f.child.sent.filter(record => record.method === 'turn/interrupt').map(record => record.params.threadId)).toContain(otherThread);
+  });
+
+  it('tracks nested side descendants and includes them in side-only Stop and discard', async () => {
+    const f = await setup(); f.active(); await f.ask();
+    const nested = '01900000-0000-7000-8000-000000abc099';
+    f.side('item/completed', { item: { type: 'collabAgentToolCall', id: 'side-spawn', senderThreadId: forkId,
+      tool: 'spawnAgent', receiverThreadIds: [otherThread] } });
+    f.child.record({ method: 'thread/started', params: { thread: thread(nested, { source: { subAgent: { thread_spawn: { parent_thread_id: otherThread } } } }) } });
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn('child-turn') } });
+    f.child.record({ method: 'turn/started', params: { threadId: nested, turn: turn('nested-turn') } });
+    await f.host.btw('s', owner, f.context, { op: 'stop', ...f.route() }, async () => {});
+    expect(f.child.sent.filter(record => record.method === 'turn/interrupt').map(record => record.params.threadId).sort())
+      .toEqual([forkId, otherThread, nested].sort());
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    await f.host.btw('s', owner, f.context, { op: 'discard', ...f.route() }, async () => {});
+    expect(f.child.sent.filter(record => record.method === 'thread/unsubscribe').map(record => record.params.threadId).sort())
+      .toEqual([forkId, otherThread, nested].sort());
+  });
+
+  it('never claims main children mentioned by a side send, wait or conflicting spawn', async () => {
+    const f = await setup(); f.active();
+    f.child.record({ method: 'item/completed', params: { threadId, turnId, item: { type: 'collabAgentToolCall', id: 'main-spawn',
+      senderThreadId: threadId, tool: 'spawnAgent', status: 'completed', receiverThreadIds: [otherThread] } } });
+    f.child.record({ method: 'turn/started', params: { threadId: otherThread, turn: turn('main-child-turn') } });
+    const token = f.snapshot().projection.subagents[0].token!;
+    await f.ask();
+    for (const tool of ['sendInput', 'wait', 'spawnAgent']) f.side('item/completed', { item: { type: 'collabAgentToolCall',
+      id: `side-${tool}`, senderThreadId: forkId, tool, status: 'completed', receiverThreadIds: [otherThread] } });
+    expect(f.snapshot().projection.subagents[0].token).toBe(token);
+    await expect(f.host.inspectChild('s', owner, { ...f.context, turnId }, token)).resolves.toEqual([]);
+    await f.host.btw('s', owner, f.context, { op: 'stop', ...f.route() }, async () => {});
+    expect(f.child.sent.filter(record => record.method === 'turn/interrupt').map(record => record.params.threadId)).toEqual([forkId]);
+  });
+
+  it('bounds abandoned forks and cleanup without blocking or stopping the main run', async () => {
+    const f = await setup(); f.active();
+    f.child.handlers.set('thread/fork', () => undefined);
+    const asking = f.ask();
+    const fork = await waitForRequest(f.child, 'thread/fork');
+    await f.host.btw('s', owner, f.context, { op: 'discard', ...f.route() }, async () => {});
+    await expect(f.ask('New question')).rejects.toThrow('opening');
+    expect(f.child.sent.filter(record => record.method === 'thread/fork')).toHaveLength(1);
+    f.child.handlers.set('thread/unsubscribe', () => undefined);
+    f.child.reply(fork, opened(thread(forkId, { forkedFromId: threadId, ephemeral: true })));
+    await asking;
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.child.request('turn/start')).toBeUndefined();
+  });
+
+  it('handles synchronous side notifications before fork/turn acknowledgements without creating a child', async () => {
+    const f = await setup(); f.active();
+    f.child.handlers.set('thread/fork', () => {
+      const value = thread(forkId, { forkedFromId: threadId, ephemeral: true });
+      f.child.record({ method: 'thread/started', params: { thread: value } });
+      return opened(value);
+    });
+    f.child.handlers.set('turn/start', () => {
+      f.side('turn/started', { turn: turn(nextTurn) });
+      f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'Fast reply' });
+      f.side('turn/completed', { turn: turn(nextTurn, 'completed') });
+      return { turn: turn(nextTurn) };
+    });
+    await f.ask();
+    expect(f.snapshot().projection.btw).toMatchObject({ busy: false });
+    expect(f.snapshot().projection.btw?.messages.at(-1)?.text).toBe('Fast reply');
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.child.request('turn/interrupt')).toBeUndefined();
+  });
+
+  it('unsubscribes a late verified fork after discard without ever starting it', async () => {
+    const f = await setup();
+    f.child.handlers.set('thread/fork', () => undefined);
+    const asking = f.ask();
+    const fork = await waitForRequest(f.child, 'thread/fork');
+    await f.host.btw('s', owner, f.context, { op: 'discard', ...f.route() }, async () => {});
+    f.child.reply(fork, opened(thread(forkId, { forkedFromId: threadId, ephemeral: true })));
+    await asking;
+    expect(f.child.request('turn/start')).toBeUndefined();
+    expect(f.child.request('thread/unsubscribe').params).toEqual({ threadId: forkId });
+    f.side('turn/started', { turn: turn(nextTurn) });
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    expect(f.snapshot().projection.btw).toBeUndefined();
+  });
+
+  it('quarantines and unloads a fork announced after its request timed out', async () => {
+    const f = await setup(); f.active();
+    f.child.handlers.set('thread/fork', () => undefined);
+    await expect(f.ask()).rejects.toThrow('deadline');
+    f.child.record({ method: 'thread/started', params: { thread: thread(forkId, { forkedFromId: threadId, ephemeral: true }) } });
+    await vi.waitFor(() => expect(f.child.request('thread/unsubscribe').params).toEqual({ threadId: forkId }));
+    f.side('turn/started', { turn: turn(nextTurn) });
+    await vi.waitFor(() => expect(f.child.request('turn/interrupt').params).toEqual({ threadId: forkId, turnId: nextTurn }));
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.snapshot().projection.subagents).toEqual([]);
+    expect(f.snapshot().projection.btw?.busy).toBe(false);
+  });
+
+  it('interrupts only the late side turn when Stop precedes its acknowledgement', async () => {
+    const f = await setup(); f.active();
+    f.child.handlers.set('turn/start', () => undefined);
+    const asking = f.ask();
+    const starting = await waitForRequest(f.child, 'turn/start');
+    await f.host.btw('s', owner, f.context, { op: 'stop', ...f.route() }, async () => {});
+    f.child.reply(starting, { turn: turn(nextTurn) });
+    await asking;
+    expect(f.child.request('turn/interrupt').params).toEqual({ threadId: forkId, turnId: nextTurn });
+    expect(f.snapshot().projection.turnId).toBe(turnId);
+    expect(f.snapshot().projection.btw?.busy).toBe(false);
+    expect(f.child.request('thread/unsubscribe')).toBeUndefined();
+  });
+
+  it('tears down side work on a real parent switch and fences old context', async () => {
+    const f = await setup(); await f.ask();
+    await f.host.switchThread('s', owner, f.context.generation, 'new', undefined, async () => {});
+    expect(f.child.request('turn/interrupt').params).toEqual({ threadId: forkId, turnId: nextTurn });
+    expect(f.snapshot().projection.btw).toBeUndefined();
+    await expect(f.ask()).rejects.toThrow('Stale');
+  });
+
+  it('finishes a crashed side reply without erasing its completed text', async () => {
+    const f = await setup(); await f.ask();
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'Retained answer' });
+    f.child.close();
+    expect(f.snapshot().projection.btw).toMatchObject({ busy: false, error: 'Codex session ended' });
+    expect(f.snapshot().projection.btw?.messages.at(-1)?.text).toBe('Retained answer');
+  });
+
+  it('lets Codex finish its own recoverable retries', async () => {
+    const f = await setup(); await f.ask();
+    f.side('error', { willRetry: true, error: { message: 'Reconnecting' } });
+    expect(f.snapshot().projection.btw?.busy).toBe(true);
+    expect(f.child.sent.some(r => r.method === 'turn/interrupt')).toBe(false);
+    f.side('turn/completed', { turn: turn(nextTurn, 'completed') });
+    expect(f.snapshot().projection.btw?.error).toBeUndefined();
+    expect(f.snapshot().projection.btw?.busy).toBe(false);
+  });
+
+  it('preserves partial output on a provider failure and rejects ambiguous retries', async () => {
+    const f = await setup(); await f.ask();
+    f.side('item/agentMessage/delta', { itemId: 'answer', delta: 'Useful prefix' });
+    f.side('error', { error: { message: 'Side provider failed' } });
+    expect(f.snapshot().projection.btw).toMatchObject({ busy: false, error: 'Side provider failed' });
+    expect(f.snapshot().projection.btw?.messages.at(-1)?.text).toBe('Useful prefix');
+    expect(f.snapshot().projection.notice).toBeUndefined();
+    await expect(f.ask()).rejects.toThrow('Discard');
+  });
+
+  it('rejects stale conversation/generation/owner and a durable-fork failure without a fallback', async () => {
+    const f = await setup();
+    for (const context of [{ ...f.context, generation: 'old' }, { ...f.context, conversation: otherThread }]) {
+      await expect(f.host.btw('s', owner, context, { op: 'ask', text: 'Question' }, async () => {})).rejects.toThrow('Stale');
+    }
+    await expect(f.host.btw('s', { ...owner, webContentsId: 99 }, f.context, { op: 'ask', text: 'Question' }, async () => {})).rejects.toThrow('owner');
+    f.child.handlers.set('thread/fork', request => {
+      f.child.record({ id: request.id, error: { code: -32602, message: 'Prediction fork unsupported' } }); return undefined;
+    });
+    await expect(f.ask()).rejects.toThrow('unsupported');
+    expect(f.child.sent.filter(record => record.method === 'thread/fork')).toHaveLength(1);
+    expect(f.child.request('turn/start')).toBeUndefined();
+    expect(f.snapshot().projection.btw).toMatchObject({ busy: false, error: expect.stringContaining('unsupported') });
+  });
+});
 
 describe('Native Codex notifications', () => {
   const completed = (f: ReturnType<typeof fixture>, id = turnId, status = 'completed', source = threadId) =>

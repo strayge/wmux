@@ -20,8 +20,8 @@ function commandRank(name: string, query: string): number {
 }
 
 /** A catalog belongs to one opening and conversation, never to an outstanding provider request. */
-export function useNativeCommands({ draft, enabled, commands, context, insert }: {
-  draft: string; enabled: boolean; commands?: () => Promise<NativeCommand[]>; context?: string;
+export function useNativeCommands({ draft, enabled, commands, context, insert, local }: {
+  draft: string; enabled: boolean; commands?: () => Promise<NativeCommand[]>; context?: string; local?: NativeCommand[];
   insert: (text: string) => void;
 }) {
   const t = useT();
@@ -53,11 +53,13 @@ export function useNativeCommands({ draft, enabled, commands, context, insert }:
 
   const query = draft.slice(1).toLowerCase();
   const items = useMemo(() => {
-    if (!open || !catalog || catalog.context !== context) return [];
-    if (!query) return catalog.items;
-    return catalog.items.map(item => ({ item, rank: commandRank(item.name.toLowerCase(), query) }))
+    if (!open) return [];
+    const remote = catalog && catalog.context === context ? catalog.items : [];
+    const available = [...local ?? [], ...remote.filter(item => !local?.some(command => command.name === item.name))];
+    if (!query) return available;
+    return available.map(item => ({ item, rank: commandRank(item.name.toLowerCase(), query) }))
       .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank).map(match => match.item);
-  }, [open, catalog, context, query]);
+  }, [open, catalog, context, query, local]);
   const selected = selection?.draft === draft && selection.context === context
     ? Math.min(selection.index, items.length - 1) : 0;
   const visible = items.length > 0;

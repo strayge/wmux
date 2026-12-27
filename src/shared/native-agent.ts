@@ -69,7 +69,29 @@ export interface NativeBranchRequest extends NativeContext { entryId: string; de
 export interface NativeBranchResult extends NativeContext { draft?: { text: string; images?: Uint8Array[] } }
 /** Main resolves a selection against the live tab's last listing, never a renderer-supplied folder. */
 export interface NativeHistoryItem { id: string; title: string; cwd: string; updatedAt: number; openSurfaceId?: string }
+export const MAX_BTW_CHARS = 256 * 1024;
+export const MAX_BTW_QUESTION = 32 * 1024;
+
+/** A side chat is tied to one live conversation, but not to the parent's current turn. */
+export interface NativeBtw {
+  id: string; run: string; busy: boolean; error?: string; movable?: boolean;
+  messages: { role: 'user' | 'assistant'; text: string }[];
+}
+export type NativeBtwRequest =
+  | { op: 'ask'; id?: string; run?: string; text: string }
+  | { op: 'stop' | 'discard'; id: string; run: string }
+  | { op: 'move'; id: string; run: string; destination: string };
+export type NativeBtwEvent = { type: 'btw'; btw?: NativeBtw } | { type: 'btw_delta'; text: string };
+
+/** Only already-correlated host events reach the ordered surface stream. */
+export function appendBtwText(chat: NativeBtw | undefined, text: string): NativeBtw | undefined {
+  const last = chat?.messages.at(-1);
+  if (!chat?.busy || last?.role !== 'assistant') return chat;
+  return { ...chat, messages: [...chat.messages.slice(0, -1), { ...last, text: last.text + text }] };
+}
+
 export interface NativeActions {
+  btw(id: string, context: NativeContext, request: NativeBtwRequest): Promise<NativeBranchResult | void>;
   recent(id: string, context: NativeContext, allFolders: boolean): Promise<NativeHistoryItem[]>;
   resumeRecent(id: string, context: NativeContext, session: string, destination: string): Promise<void>;
   modelPreferences(change?: NativeModelChange): Promise<NativeModelPreferences>;

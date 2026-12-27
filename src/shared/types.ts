@@ -786,6 +786,7 @@ export const IPC_CHANNELS = {
   NATIVE_RESUME_RECENT: 'native:resume-recent',
   NATIVE_COMMANDS: 'native:commands',
   NATIVE_COMMAND: 'native:command',
+  NATIVE_BTW: 'native:btw',
   NATIVE_BRANCH: 'native:branch',
   NATIVE_FILE_LINK: 'native:file-link',
   CODEX_NATIVE_PROMPT: 'codex-native:prompt',

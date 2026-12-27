@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import * as path from 'node:path';
 import { installSubagents } from './wmux-subagents.js';
+import { installBtw, isBtw } from './wmux-btw.js';
 
 const HTML_LIMIT = 512 * 1024;
 const IMAGE_LIMIT = 1024 * 1024;
@@ -148,8 +149,10 @@ export default function wmuxAsk(pi) {
       await ctx.reload();
     },
   });
-  const resetSubagents = installSubagents(pi);
-  const nonce = process.env.WMUX_NATIVE_STEER;
+  const btw = isBtw();
+  installBtw(pi);
+  const resetSubagents = btw ? undefined : installSubagents(pi);
+  const nonce = btw ? undefined : process.env.WMUX_NATIVE_STEER;
   const steerKey = /^[a-f0-9-]{36}$/i.test(nonce ?? '') && `wmux:steer:${nonce}`;
   let context;
   let pendingPolls = 0;
@@ -197,6 +200,7 @@ export default function wmuxAsk(pi) {
       parameters,
       async execute(toolCallId, input, signal, onUpdate, toolCtx) {
         if (toolCtx.mode !== 'rpc') throw new Error('wmux_ask is only available in Native Pi RPC');
+        if (btw) throw new Error('wmux_ask is unavailable in BTW side conversations; ask the user in your reply instead');
         signal?.throwIfAborted();
         const postingContext = context;
         if (typeof onUpdate !== 'function') throw new Error('wmux_ask requires RPC tool updates');

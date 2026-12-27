@@ -1,6 +1,6 @@
 /** Codex app-server stdio; native actions verified against the installed 0.166.0 v2 protocol. */
 import { randomUUID } from 'node:crypto';
-import { sameNativeTarget, type NativeStart, type NativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult, type NativeHistoryItem } from '../shared/native-agent';
+import { sameNativeTarget, type NativeStart, type NativeTarget, type NativeContext, type NativeCommand, type NativeBranchRequest, type NativeBranchResult, type NativeHistoryItem, type NativeBtwRequest } from '../shared/native-agent';
 import { blocksCodexTurn, reduceCodexEvent, type CodexAnswer, type CodexChildAction, type CodexEvent, type CodexModel, type CodexProjection, type CodexSnapshot, type CodexStartOptions } from '../shared/codex-native-state';
 import { NativeHost, NativeJsonl, NativeRpcRejection, launchDeadline, promptScreenshots, type NativeRuntime, type NativeHostDeps, type NativeOwner } from './native-host';
 import { forceNative, parseNativeLinuxRoot, spawnNative, type NativeInvocation } from './native-launch';
@@ -12,6 +12,7 @@ import { CODEX_HISTORY_LIMIT, isCodexThreadId, listCodexModels, listCodexHistory
 import type { CodexBranchPlan } from './codex-native-branch';
 import { codexCompact, listCodexSkills } from './codex-native-commands';
 import { nativeModelKey } from '../shared/native-model-preferences';
+import { CodexBtw } from './codex-native-btw';
 
 type Json = Record<string, unknown>;
 type RequestId = string | number;
@@ -27,6 +28,7 @@ const hasActiveChildren = (r: Runtime): boolean => [...r.children].some(([thread
 type Notifications = { threadId: string; turnId?: string; completed?: string; requests: Set<RequestId>; timer?: ReturnType<typeof setTimeout> };
 interface Runtime extends NativeRuntime<CodexSnapshot, CodexEvent> {
   notifications?: Notifications;
+  btw?: CodexBtw;
   items: CodexItems; call: CodexCall;
   pending: Map<string, Pending>; incoming: Map<RequestId, Incoming>;
   children: Map<string, Child>; childActionsSupported?: boolean; completed?: string; switchingTo?: string;
@@ -50,10 +52,11 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   protected conversation(r: Runtime): string | undefined { return r.snapshot.projection.threadId; }
   protected parseRoot = parseNativeLinuxRoot;
   protected parser(r: Runtime): NativeJsonl { return new NativeJsonl(record => this.receive(r, record), r.pending); }
-  protected clear(r: Runtime): void { this.resetNotifications(r); r.incoming.clear(); r.children.clear(); }
-  protected closed(r: Runtime): void { this.clear(r); r.heldThreads.clear(); }
+  protected clear(r: Runtime): void { this.resetNotifications(r); r.incoming.clear(); r.children.clear(); void r.btw?.clear(); }
+  protected closed(r: Runtime): void { r.btw?.invalidate(); this.clear(r); r.heldThreads.clear(); }
   protected phase(r: Runtime): void {
     if (!this.currentLive(r)) {
+      r.btw?.invalidate();
       this.resetNotifications(r);
       r.incoming.clear();
       if (r.snapshot.projection.requests.length) this.requestsChanged(r);
@@ -66,6 +69,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     r.pending.clear();
   }
   protected async shutdown(r: Runtime): Promise<void> {
+    await r.btw?.clear(false);
     const { turnId, threadId } = r.snapshot.projection;
     // Even when interrupt fails, let app-server reap its separate command groups on EOF.
     if (turnId && !r.closed) await this.call(r, 'turn/interrupt', { threadId, turnId }, 500).catch(() => {});
@@ -73,7 +77,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
   private emit(r: Runtime, event: CodexEvent): void {
     if (this.records.get(r.snapshot.surfaceId) !== r) return;
     if (event.type === 'state' && event.patch.subagents) {
-      event = { ...event, patch: { ...event.patch, subagents: event.patch.subagents.map(agent => {
+      event = { ...event, patch: { ...event.patch, subagents: event.patch.subagents.filter(agent => !r.btw?.owns(agent.agentId)).map(agent => {
         const child = agent.agentId && r.children.get(agent.agentId);
         if (!child || !r.items.knowsLiveChild(agent.agentId!, r.snapshot.projection.threadId!)) {
           return { ...agent, token: undefined, inspect: undefined, actionToken: undefined, actions: undefined };
@@ -84,7 +88,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     }
     r.snapshot = reduceCodexEvent(r.snapshot, event);
     this.queue(r, ++r.snapshot.seq, event);
-    if (!this.currentLive(r)) return;
+    if (event.type === 'btw' || event.type === 'btw_delta' || !this.currentLive(r)) return;
     const { requests, turnId } = r.snapshot.projection;
     const blocked = requests.some(blocksCodexTurn);
     const state = blocked ? 'blocked' : turnId ? 'working' : 'idle';
@@ -160,6 +164,21 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       pending: new Map(), incoming: new Map(), children: new Map(), heldThreads: new Set(), launchGuard: branch?.check ?? history?.check, selection,
       call: (method, params) => this.call(r, method, params), items: new CodexItems(event => this.emit(r, event), 50_000, true),
     };
+    r.btw = new CodexBtw({
+      current: () => this.currentLive(r) && !this.quitting,
+      value: () => r.snapshot.projection.btw, emit: event => this.emit(r, event),
+      call: (method, params, check) => this.call(r, method, params, method === 'turn/interrupt' || method === 'thread/unsubscribe' ? 500 : undefined, check),
+      target: () => r.target!, conversation: () => this.conversation(r)!, selection: () => this.sourceSelection(r),
+      available: thread => !r.items.knowsLiveChild(thread, this.conversation(r)!),
+      quarantine: thread => {
+        const turn = r.children.get(thread)?.turnId;
+        r.children.delete(thread);
+        if (r.snapshot.projection.subagents.some(agent => agent.agentId === thread)) {
+          this.emit(r, { type: 'state', patch: { subagents: r.snapshot.projection.subagents } });
+        }
+        return turn;
+      },
+    });
     return this.launch(r, input, authorize, !!options.restart, () => {
       if (session) {
         if (input?.host === 'context') throw new Error('Resume requires a captured Codex target');
@@ -239,7 +258,18 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
       : item.request.turnId === r.children.get(item.request.threadId)?.interrupting;
   }
   private request(r: Runtime, id: RequestId, method: string, params: Json): void {
-    if (r.incoming.has(id)) throw new Error('Ambiguous Codex request ID');
+    if (r.incoming.has(id)) {
+      if (r.btw?.owns(params.threadId)) return;
+      throw new Error('Ambiguous Codex request ID');
+    }
+    if (r.btw?.owns(params.threadId)) {
+      const denied = codexRequest(method, params, () => undefined);
+      const reply = denied && denied.request.kind !== 'questions' ? { result: denied.answer({ decision: 'decline' }) }
+        : { error: { code: -32601, message: 'Unsupported Codex BTW request' } };
+      r.btw.decline(params);
+      void this.send(r, { id, ...reply }, () => !r.stopping).catch(() => {});
+      return;
+    }
     const p = r.snapshot.projection, main = params.threadId === p.threadId;
     const child = typeof params.threadId === 'string' ? r.children.get(params.threadId) : undefined;
     const turn = main ? p.turnId : child?.interrupting || child?.approvalTurn !== child?.turnId ? undefined : child?.turnId;
@@ -273,6 +303,7 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     }
   }
   private notify(r: Runtime, method: string, params: Json): void {
+    if (r.btw?.notify(method, params)) return;
     const { threadId, turn, requestId: resolved } = params;
     if (method === 'account/rateLimits/updated') { r.items.notify(method, params); return; }
     if (typeof threadId !== 'string') return;
@@ -508,6 +539,13 @@ export class CodexNativeHost extends NativeHost<CodexSnapshot, CodexEvent, Runti
     const r = this.live(id, owner, context.generation);
     this.checkContext(r, owner, context, r.target!);
     return r;
+  }
+  async btw(id: string, owner: NativeOwner, context: NativeContext, request: NativeBtwRequest, _authorize: () => Promise<void>): Promise<NativeBranchResult | void> {
+    if (!context || typeof context !== 'object') throw new Error('Invalid Codex context');
+    const r = this.live(id, owner, context.generation);
+    // A side conversation is fenced by its parent conversation, never by the main turn it overlaps.
+    if (this.quitting || this.conversation(r) !== context.conversation) throw new Error('Stale Codex context');
+    await r.btw!.request(request);
   }
   private idle(r: Runtime): void {
     if (r.sending || r.incoming.size || r.snapshot.projection.turnId || hasActiveChildren(r) || r.launch || r.interrupting) throw new Error('Codex is busy');

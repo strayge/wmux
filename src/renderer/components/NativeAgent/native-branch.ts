@@ -33,6 +33,27 @@ export function restoreBranchDraft(p: PiPresentation, result: NativeBranchResult
   p.screenshots = screenshots?.length ? screenshots : undefined;
 }
 
+/** An explicit branch or BTW move uses the same right-hand split and lock checks. */
+export function createNativeSibling(provider: NativeAgent, id: SurfaceId, target: NativeTarget) {
+  const store = useStore.getState();
+  const owner = findSurfaceOwner(store.workspaces, id);
+  const workspace = store.workspaces.find(w => w.id === owner?.workspaceId);
+  if (!owner || !workspace || owner.surface.type !== provider || isPaneLocked(workspace.splitTree, owner.paneId)) throw Error('Cannot split this pane');
+  const { workspaceId, paneId } = owner;
+  const created = store.addSurface(workspaceId, paneId, provider, {
+    background: true, cwd: target.cwd, shell: owner.surface.shell,
+    [nativeSurfaceFields[provider].target]: target,
+  });
+  if (!created) throw Error('Cannot create a fork pane');
+  store.splitAndMoveSurface(workspaceId, paneId, paneId, created, 'right');
+  const sibling = findSurfaceOwner(useStore.getState().workspaces, created);
+  if (!sibling || sibling.paneId === paneId) {
+    if (sibling) store.closeSurface(workspaceId, paneId, created);
+    throw Error('Cannot split this pane');
+  }
+  return { id: created, pane: sibling.paneId, workspace: workspaceId };
+}
+
 /** Only the explicit menu action may allocate a sibling. A remount merely reattaches to it. */
 export async function branchNative(
   provider: NativeAgent, bridge: PiNativeBridge | CodexBridge, id: SurfaceId, target: NativeTarget,
@@ -42,24 +63,9 @@ export async function branchNative(
   if (!nativeSessionIdle(source)) return false;
   let destination = id;
   if (adjacent) {
-    const store = useStore.getState();
-    const owner = findSurfaceOwner(store.workspaces, id);
-    const workspace = store.workspaces.find(w => w.id === owner?.workspaceId);
-    if (!owner || !workspace || owner.surface.type !== provider || isPaneLocked(workspace.splitTree, owner.paneId)) throw Error('Cannot split this pane');
-    const { workspaceId, paneId } = owner;
-    const created = store.addSurface(workspaceId, paneId, provider, {
-      background: true, cwd: target.cwd, shell: owner.surface.shell,
-      [nativeSurfaceFields[provider].target]: target,
-    });
-    if (!created) throw Error('Cannot create a fork pane');
-    destination = created;
-    store.splitAndMoveSurface(workspaceId, paneId, paneId, created, 'right');
-    const sibling = findSurfaceOwner(useStore.getState().workspaces, created);
-    if (!sibling || sibling.paneId === paneId) {
-      if (sibling) store.closeSurface(workspaceId, paneId, created);
-      throw Error('Cannot split this pane');
-    }
-    onForkPane?.(sibling.paneId);
+    const sibling = createNativeSibling(provider, id, target);
+    destination = sibling.id;
+    onForkPane?.(sibling.pane);
   }
   const dest = piPresentation(destination);
   const keptImages = adjacent ? undefined : source.screenshots;

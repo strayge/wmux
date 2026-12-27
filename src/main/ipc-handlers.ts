@@ -21,7 +21,7 @@ import { PiNativeHost, piNativeProcessDeps } from './pi-native-host';
 import { NativeRpcRejection, type NativeOwner } from './native-host';
 import { modelSettingsKeys, nativeModelSettings } from './native-model-preferences';
 import { CodexNativeHost, codexProcessDeps } from './codex-native-host';
-import type { NativeAgent, NativeBranchRequest, NativeContext, NativeFileLinkAction, NativeStart } from '../shared/native-agent';
+import type { NativeAgent, NativeBranchRequest, NativeBtwRequest, NativeContext, NativeFileLinkAction, NativeStart } from '../shared/native-agent';
 import type { CodexStartOptions } from '../shared/codex-native-state';
 import type { PiNativeStart, PiNativeStartOptions, PiThinkingLevel } from '../shared/pi-native-state';
 import { resolvePiNativeTarget } from './pi-native-target';
@@ -464,6 +464,14 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     nativeHost(provider).commands(id, nativeOwner(e, id, true), context));
   ipcMain.handle(IPC_CHANNELS.NATIVE_COMMAND, (e, provider, id, context, text) =>
     nativeHost(provider).command(id, nativeOwner(e, id, true), context, text));
+  ipcMain.handle(IPC_CHANNELS.NATIVE_BTW, (e, provider: NativeAgent, id: string, context: NativeContext, request: NativeBtwRequest) => {
+    const owner = nativeOwner(e, id, true);
+    if (request?.op === 'move') nativeOwner(e, request.destination, true);
+    return nativeHost(provider).btw(id, owner, context, request, async () => {
+      if (request.op === 'move') await authorizeNative(e, request.destination, provider)();
+      nativeOwner(e, id, true);
+    });
+  });
   ipcMain.handle(IPC_CHANNELS.NATIVE_BRANCH, (e, provider: NativeAgent, id: string, request: NativeBranchRequest) => {
     const owner = nativeOwner(e, id, true);
     nativeOwner(e, request?.destination, true);

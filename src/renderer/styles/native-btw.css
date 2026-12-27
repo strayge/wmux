@@ -1,0 +1,32 @@
+.pi-native { --native-btw-accent:#74d7ce; --native-btw-fill:color-mix(in srgb,var(--native-btw-accent) 5%,var(--wmux-native-fill,var(--wmux-pane-fill,var(--ui-bg-1)))); --native-btw-line:color-mix(in srgb,var(--native-btw-accent) 40%,var(--ui-bg-1)); container-type:inline-size; }
+:root[data-ui-theme='light'] .pi-native { --native-btw-accent:#006d68; }
+.native-btw { min-height:0; max-height:49%; flex:0 1 auto; display:flex; flex-direction:column; background:var(--native-btw-fill); border-top:1px solid var(--native-btw-line); box-shadow:0 -4px 12px #0000000c; }
+.pi-native[data-btw-expanded] > .pi-native__log,.pi-native[data-btw-expanded] > .pi-native__latest-anchor { display:none; }
+.pi-native[data-btw-expanded] > .native-btw { flex:1; max-height:none; }
+.native-btw__rail { flex:none; padding:3px 9px 3px 14px; display:flex; align-items:center; gap:3px; font-size:12px; color:var(--ui-text-muted); border-bottom:1px solid color-mix(in srgb,var(--native-btw-accent) 12%,transparent); }
+.native-btw__rail strong,.native-btw__chip strong { display:flex; align-items:center; flex:none; gap:6px; color:var(--native-btw-accent); letter-spacing:.04em; font-size:13px; }
+.native-btw svg,.native-btw__chip svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.55; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+.native-btw__temporary { margin-left:5px; }
+.pi-native .native-btw__rail button { display:inline-flex; align-items:center; justify-content:center; flex:none; gap:5px; height:25px; min-width:25px; padding:0; border:0; background:none; border-radius:4px; }
+.pi-native .native-btw__rail button:enabled:hover { background:rgba(var(--ui-overlay-rgb),.09); color:var(--ui-text-primary); }
+.pi-native .native-btw__rail .native-btw__discard:enabled:hover { color:var(--pi-error); background:color-mix(in srgb,var(--pi-error) 12%,transparent); }
+.pi-native .native-btw__rail .native-btw__main { margin-left:auto; margin-right:5px; padding:0 6px; font-size:11px; }
+.native-btw__main i { width:6px; height:6px; border-radius:50%; background:var(--ui-text-muted); }
+.native-btw__main[data-busy] i { background:var(--pi-warning); }
+.native-btw__log { flex:0 1 auto; padding-block:0 7px; scrollbar-width:thin; scrollbar-color:var(--ui-border-strong) transparent; overscroll-behavior:contain; }
+.pi-native[data-btw-expanded] .native-btw__log { flex:1; }
+.native-btw__log .pi-native__entry { margin-bottom:10px; }
+.native-btw__log .pi-native__entry--user { background:color-mix(in srgb,var(--native-btw-accent) 8%,transparent); padding-block:7px; }
+.pi-native[data-btw-open] > .pi-native__dock { background:var(--native-btw-fill); --pi-fill:var(--native-btw-fill); }
+.pi-native[data-btw-open] .pi-native__dock [data-thinking] { --pi-level:var(--native-btw-accent); }
+.pi-native[data-btw-open] .pi-native__divider { left:0; justify-content:flex-start; }
+.native-btw__target { background:var(--pi-fill); color:var(--native-btw-accent); padding:0 7px; font-size:12px; font-weight:600; line-height:1.3; white-space:nowrap; }
+.pi-native[data-btw-open] .pi-native__controls { border-color:var(--native-btw-line); }
+.pi-native .native-btw__chip { display:flex; align-items:center; width:100%; min-width:0; gap:9px; padding:3px 7px; background:var(--native-btw-fill); border:1px solid var(--native-btw-line); text-align:left; color:var(--ui-text-secondary); font-size:12px; margin:2px 0 16px; }
+.pi-native .native-btw__chip:enabled:hover { border-color:var(--native-btw-accent); }
+.native-btw__chip > span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.native-btw__chip small { color:var(--native-btw-accent); font-size:11px; white-space:nowrap; }
+.native-btw__hint { color:var(--ui-text-muted); font-size:11px; }
+@container(max-width:415px) { .native-btw__temporary { display:none; } .native-btw__rail { padding-left:10px; } .pi-native .native-btw__rail .native-btw__main { margin-right:0; } }
+@container(max-width:320px) { .native-btw__rail { gap:1px; } .pi-native .native-btw__rail .native-btw__main { padding-inline:3px; white-space:nowrap; } }
+@media(max-height:500px) { .native-btw { max-height:44%; } }

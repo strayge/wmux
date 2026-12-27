@@ -18,6 +18,8 @@ export interface NativeRuntime<S, E> {
   root?: NativeLinuxRoot; writes: Promise<void>;
   launch?: Promise<S>; stop?: Promise<void>; closed: boolean; stopping?: boolean;
   destructive?: boolean; cleanup?: Promise<void>; cleanupDone?: boolean;
+  /** Private child IDs cannot be reattached by a desktop surface. */
+  transient?: boolean;
   writeTimers: Set<ReturnType<typeof setTimeout>>;
   notifications?: { timer?: ReturnType<typeof setTimeout> };
   diagnostics: string; batch: NativeBatch<E>['events']; batchBytes?: number; timer?: ReturnType<typeof setTimeout>;
@@ -58,8 +60,10 @@ export class NativeJsonl {
   private decoder = new TextDecoder('utf-8', { fatal: true });
   private buffer = '';
   private size = 0;
-  constructor(private accept: (record: Record<string, unknown>) => void,
+  private dropping = false;
+  constructor(protected accept: (record: Record<string, unknown>) => void,
     private pending?: ReadonlyMap<string, { command?: string; history?: 'pi' | 'codex' }>) {}
+  protected oversized(_prefix: string): void { throw new Error('RPC record too large'); }
   push(bytes: Uint8Array, final = false): void {
     // Search each incoming byte once, not the entire history prefix on every pipe read.
     let start = 0;
@@ -68,8 +72,16 @@ export class NativeJsonl {
       const part = bytes.subarray(start, at < 0 ? bytes.length : at);
       this.size += part.length;
       const large = this.size > 32 * 1024 * 1024;
-      if (large && (this.size > MAX_NATIVE_HISTORY_BYTES || !this.pending || ![...this.pending.values()].some(p => p.history))) {
-        throw new Error('RPC record too large');
+      if (this.dropping || large && (this.size > MAX_NATIVE_HISTORY_BYTES || !this.pending || ![...this.pending.values()].some(p => p.history))) {
+        if (!this.dropping) {
+          const prefix = this.buffer.slice(0, 192) + Buffer.from(part.subarray(0, 192)).toString();
+          this.oversized(prefix);
+          this.decoder = new TextDecoder('utf-8', { fatal: true });
+          this.buffer = '';
+        }
+        this.size = 0; this.dropping = at < 0;
+        if (at < 0) break;
+        start = at + 1; continue;
       }
       this.buffer += this.decoder.decode(part, { stream: at < 0 && !final });
       if (at < 0) break;
@@ -83,11 +95,11 @@ export class NativeJsonl {
         const reply = pending?.history === 'pi' ? value.type === 'response' && value.command === pending.command
           && (value.command === 'get_messages' || value.command === 'get_entries')
           : pending?.history === 'codex' && !Object.hasOwn(value, 'method') && Object.hasOwn(value, 'result');
-        if (!reply) throw new Error('RPC record too large');
+        if (!reply) { this.oversized(line.slice(0, 192)); continue; }
       }
       this.accept(value);
     }
-    if (final && this.buffer) throw new Error('Truncated RPC record');
+    if (final && (this.buffer || this.dropping)) throw new Error('Truncated RPC record');
   }
 }
 
@@ -344,7 +356,7 @@ export abstract class NativeHost<S extends NativeSnapshot<unknown>, E, R extends
       r.child.removeAllListeners();
       r.child.stdout.removeAllListeners(); r.child.stderr.removeAllListeners(); r.child.stdin.removeAllListeners();
     }
-    this.tombstones.set(r.snapshot.surfaceId, { owner: r.owner, snapshot: { ...r.snapshot, projection: this.empty() } });
+    if (!r.transient) this.tombstones.set(r.snapshot.surfaceId, { owner: r.owner, snapshot: { ...r.snapshot, projection: this.empty() } });
     this.records.delete(r.snapshot.surfaceId);
     r.child = undefined; r.root = undefined; r.diagnostics = ''; r.snapshot.projection = this.empty();
   }

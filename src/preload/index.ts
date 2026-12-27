@@ -33,6 +33,7 @@ function nativeActions(provider: NativeAgent): NativeActions {
     resumeRecent: (id, context, session, destination) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_RESUME_RECENT, provider, id, context, session, destination),
     commands: (id, context) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMANDS, provider, id, context),
     command: (id, context, text) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_COMMAND, provider, id, context, text),
+    btw: (id, context, request) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_BTW, provider, id, context, request),
     branch: (id, request) => ipcRenderer.invoke(IPC_CHANNELS.NATIVE_BRANCH, provider, id, request),
   };
 }
