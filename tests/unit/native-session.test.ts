@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
-import React, { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CodexBridge, CodexSnapshot } from '../../src/shared/codex-native-state';
 import { nativeSurfaceFields, type NativeAgent, type NativeHistoryItem } from '../../src/shared/native-agent';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
 import type { PaneId, SurfaceId, SurfaceRef, WorkspaceId, WorkspaceInfo } from '../../src/shared/types';
-import NativeSessionMenu from '../../src/renderer/components/NativeAgent/NativeSessionMenu';
 import { changeNativeSession, nativeSessionFork, nativeSessionReady } from '../../src/renderer/components/NativeAgent/native-session';
 import { resumeNative } from '../../src/renderer/components/NativeAgent/resume-native';
 import { branchNative } from '../../src/renderer/components/NativeAgent/native-branch';
@@ -22,7 +19,6 @@ const id = 'surf-session' as SurfaceId, workspaceId = 'ws-session' as WorkspaceI
 const target = { host: 'darwin' as const, cwd: '/original' };
 const item: NativeHistoryItem = { id: 'saved-other', title: 'Saved work', cwd: '/other', updatedAt: 12 };
 const entries = [{ id: 'reply', complete: true, message: { role: 'assistant', content: 'Finished reply', stopReason: 'stop' } }];
-let root: Root, host: HTMLDivElement;
 let before: ReturnType<typeof useStore.getState>;
 const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; };
 
@@ -49,43 +45,17 @@ function fixture(provider: NativeAgent) {
   };
   return { provider, surface, bridge: bridge as unknown as PiNativeBridge & CodexBridge, mocks: bridge, current: () => snapshot, replace, fields };
 }
-const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === label || button.getAttribute('aria-label') === label)!;
-const click = (label: string) => act(async () => button(label).click());
 beforeEach(() => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   before = useStore.getState();
-  host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   vi.clearAllMocks();
 });
-afterEach(async () => {
-  await act(async () => root.unmount()); host.remove();
+afterEach(() => {
   disposePiPresentation(id);
   useStore.setState(before, true);
   vi.restoreAllMocks();
 });
 
 describe.each(['pi', 'codex'] as const)('%s session parity', provider => {
-  it('exposes an accessible explicit menu, restores focus on Escape and browses without starting a runtime', async () => {
-    const f = fixture(provider), browse = vi.fn();
-    await act(async () => root.render(React.createElement(NativeSessionMenu, {
-      provider, bridge: f.bridge, snapshot: f.current(), visible: true, onBrowse: browse,
-    })));
-    expect(f.mocks.attach).not.toHaveBeenCalled(); expect(f.mocks.start).not.toHaveBeenCalled();
-    const trigger = button('Session actions');
-    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
-    await click('Session actions');
-    expect(document.querySelector('[role="menu"]')).not.toBeNull();
-    expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['New session', 'Resume conversation', 'Fork current session']);
-    expect(document.activeElement).toBe(button('New session'));
-    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
-    expect(document.activeElement).toBe(button('Resume conversation'));
-    await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-    expect(document.querySelector('[role="menu"]')).toBeNull(); expect(document.activeElement).toBe(trigger);
-    await click('Session actions'); await click('Resume conversation');
-    expect(browse).toHaveBeenCalledOnce(); expect(f.mocks.attach).not.toHaveBeenCalled();
-    expect(f.mocks.command).not.toHaveBeenCalled(); expect(f.mocks.switchThread).not.toHaveBeenCalled();
-  });
-
   it.each(['text', 'image'])('refuses New, Fork and occupied Resume without consuming a %s draft', async kind => {
     const f = fixture(provider), p = piPresentation(id);
     if (kind === 'text') p.draft = 'unsent';

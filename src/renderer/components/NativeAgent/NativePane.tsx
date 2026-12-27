@@ -12,8 +12,7 @@ import NativeSteerList from './NativeSteerList';
 import { Entry, rawPiText, piAnswersText, type BranchAction } from './NativeEntry';
 import { toolExecutionsFor } from './native-tool-executions';
 import { NativeHistory } from './NativeHistory';
-import NativeSessionMenu from './NativeSessionMenu';
-import { nativeSessionReady } from './native-session';
+import { changeNativeSession, nativeSessionReady } from './native-session';
 import { resumeNative } from './resume-native';
 import { branchNative, restoreBranchDraft } from './native-branch';
 import { blocksCodexTurn, type CodexSnapshot } from '../../../shared/codex-native-state';
@@ -291,14 +290,17 @@ function NativeContent(props: ContentProps) {
   const commands = async () => {
     const observed = latestSnapshot.current;
     if (!observed || observed.phase !== 'live') return [];
-    const list = await props.bridge.commands(id, nativeContext(observed));
     const local = [
       { name: 'model', description: t('native.modelCommand'), source: 'wmux' },
       { name: 'copy', description: t('pi.copyMarkdown'), source: 'wmux' },
+      { name: 'new', description: t('codex.newThread'), source: 'wmux' },
+      { name: 'resume', description: t('native.history.title'), source: 'wmux' },
+      { name: 'fork', description: t('codex.forkThread'), source: 'wmux' },
     ];
+    const list = await props.bridge.commands(id, nativeContext(observed)).catch(() => []);
     return [...local, ...list.filter(c => !local.some(item => item.name === c.name))];
   };
-  const changingSession = provider === 'pi' && (presentation.commandPending?.name === 'new' || presentation.commandPending?.name === 'reload');
+  const reloading = provider === 'pi' && presentation.commandPending?.name === 'reload';
   const history = () => presentation.inputHistory ?? (piSnapshot?.projection.skipInputSeed ? [] : resumedInputs(provider, snapshot?.projection.entries ?? []));
   const remember = (draft: string) => {
     if (presentation.inputEpoch === inputEpoch) presentation.inputHistory = appendInput(provider, history(), draft);
@@ -309,10 +311,35 @@ function NativeContent(props: ContentProps) {
       presentation.promptNotice = { key: screenshots?.length ? 'native.commandImages' : 'native.commandBusy' }; refresh(); return;
     }
     if (presentation.commandPending) return;
-    const pending = presentation.commandPending = { name: command, generation: observed.generation, draftEdited: false };
+    const sessionCommand = command === 'new' || command === 'resume' || command === 'fork';
+    if (sessionCommand && draft.trimEnd() !== `/${command}`) {
+      presentation.promptNotice = `Usage: /${command}`; refresh(); return;
+    }
+    if (sessionCommand && (!visible || selectionPending || observed !== latestSnapshot.current
+      || !isCurrentPiPresentation(id, presentation) || !nativeSessionReady(observed, presentation))) {
+      presentation.promptNotice = { key: 'native.branchUnavailable' }; refresh(); return;
+    }
     presentation.draft = '';
     presentation.editorHeight = undefined;
     presentation.promptNotice = '';
+    // Session actions have their own lock. Marking a command pending would block them and close history.
+    if (sessionCommand) {
+      if (command === 'resume') {
+        remember(draft);
+        setHistoryConversation(historyKey);
+        // Empty tabs already have the search field mounted.
+        log.current?.querySelector<HTMLInputElement>('.native-history input')?.focus();
+      } else {
+        const changed = await changeNativeSession(provider, props.bridge, id, observed, command);
+        if (!changed && isCurrentPiPresentation(id, presentation) && !presentation.draft && !presentation.screenshots?.length) {
+          presentation.draft = draft;
+          presentation.editorHeight = previousHeight;
+        }
+      }
+      presentation.onPromptSettled?.();
+      return;
+    }
+    const pending = presentation.commandPending = { name: command, generation: observed.generation, draftEdited: false };
     refresh();
     try {
       if (command === 'model') {
@@ -328,7 +355,7 @@ function NativeContent(props: ContentProps) {
       if (presentation.commandPending !== pending) return;
       remember(draft);
       if (!pending.draftEdited) {
-        presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'new' || command === 'compact')
+        presentation.promptNotice = command === 'model' || provider === 'pi' && (command === 'session' || command === 'compact')
           ? '' : { key: 'native.commandDone' };
       }
     } catch (error) {
@@ -402,7 +429,7 @@ function NativeContent(props: ContentProps) {
     }
   };
   const send = () => {
-    if (presentation.branching || changingSession) return;
+    if (presentation.branching || reloading) return;
     if (steers?.editing) { steers.finishEdit(true); return; }
     if (childSelected || presentation.promptPending || snapshot?.phase !== 'live'
       || (!presentation.draft.trim() && !presentation.screenshots?.length)) return;
@@ -492,8 +519,6 @@ function NativeContent(props: ContentProps) {
     && !snapshot?.projection.entries.length && !projection?.hasCommandOutput;
   const showHistory = visible && !childSelected && sessionReady && !failure && (emptyHistory || historyConversation === historyKey);
   useEffect(() => { if (!sessionReady) setHistoryConversation(undefined); }, [sessionReady]);
-  const sessionMenu = (pending: boolean) => snapshot && <NativeSessionMenu key={historyKey} provider={provider} bridge={props.bridge}
-    snapshot={snapshot} visible={visible && !childSelected} pending={pending} onBrowse={() => setHistoryConversation(historyKey)} />;
   const loadHistory = useCallback((allFolders: boolean) => {
     const current = latestSnapshot.current;
     if (!current || current.phase !== 'live') return Promise.resolve([]);
@@ -611,11 +636,11 @@ function NativeContent(props: ContentProps) {
     <NativeComposer editor={editor} presentation={presentation} label={t(provider === 'pi' ? 'pi.messagePi' : 'codex.message')}
       history={steers?.editing || presentation.branching ? undefined : history}
       commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
-      active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refresh} send={send} />
+      active={visible && !childSelected && !questionPanelFull && !reloading && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
-    {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} stopSlot={stopSlot} noticeSlot={noticeSlot} sessionMenu={sessionMenu} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
-    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge} stopSlot={stopSlot} sessionMenu={sessionMenu}
-      visible={visible && !childSelected} beforeStop={() => steers?.pause()} onNotice={setNotice} pending={selectionPending} onPending={setSelectionPending} />}
+    {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} stopSlot={stopSlot} noticeSlot={noticeSlot} onPending={setSelectionPending} visible={visible && !childSelected} beforeStop={() => steers?.pause()} />}
+    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge} stopSlot={stopSlot}
+      visible={visible && !childSelected} beforeStop={() => steers?.pause()} onNotice={setNotice} onPending={setSelectionPending} />}
     </div>
     </div>
   </section>;

@@ -30,17 +30,14 @@ const deferred = <T,>() => {
   return { promise, resolve, reject };
 };
 let root: Root, container: HTMLDivElement, current: CodexSnapshot, bridge: CodexBridge;
-const sessionAction = vi.fn();
+const onPending = vi.fn();
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(node => node.getAttribute('aria-label') === label || node.textContent === label)!;
 const click = (label: string) => act(async () => button(label).click());
 const render = (visible = true) => act(async () => root.render(React.createElement('section', { className: 'pi-native' },
   React.createElement(CodexRequests, { snapshot: current, bridge, visible }),
   React.createElement('textarea', { 'aria-label': 'composer', defaultValue: 'Retain composer draft' }),
-  React.createElement(CodexControls, { snapshot: current, bridge, visible, stopSlot: document.body,
-    sessionMenu: pending => React.createElement('button', { 'aria-label': 'codex.sessionActions',
-      disabled: pending || !visible || current.phase !== 'live' || !!current.projection.turnId || !!current.projection.requests.length,
-      onClick: sessionAction }, '⋯') }))));
+  React.createElement(CodexControls, { snapshot: current, bridge, visible, stopSlot: document.body, onPending }))));
 async function input(selector: string, value: string) {
   await act(async () => {
     const node = find<HTMLInputElement>(selector);
@@ -51,7 +48,7 @@ async function input(selector: string, value: string) {
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-  current = snapshot(); sessionAction.mockClear();
+  current = snapshot(); onPending.mockClear();
   bridge = {
     start: vi.fn(async () => current), attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}), stop: vi.fn(async () => {}),
     prompt: vi.fn(async () => {}), abort: vi.fn(async () => {}), respond: vi.fn(async () => {}),
@@ -256,7 +253,7 @@ describe('Codex session controls', () => {
     await render();
     const toolbar = find('.pi-native__controls');
     expect(toolbar.firstElementChild?.textContent).toBe('macOS · /fixture');
-    expect([...toolbar.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual(['Open folder: /fixture', 'codex.selectModel', 'codex.selectEffort', 'codex.sessionActions']);
+    expect([...toolbar.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual(['Open folder: /fixture', 'codex.selectModel', 'codex.selectEffort']);
     expect(toolbar.nextElementSibling?.classList.contains('pi-native__statuses')).toBe(true);
     expect(container.querySelector('details')).toBeNull();
     expect(container.textContent).not.toContain('danger-full-access');
@@ -277,7 +274,7 @@ describe('Codex session controls', () => {
   it('keeps only the latest catalog when switching pickers and restores the selected control focus', async () => {
     const old = deferred<Awaited<ReturnType<CodexBridge['models']>>>(); vi.mocked(bridge.models).mockReturnValueOnce(old.promise);
     await render(); await click('codex.selectModel');
-    expect(button('codex.sessionActions').disabled).toBe(true);
+    expect(onPending).toHaveBeenLastCalledWith(true);
     expect(find('[role="dialog"] [role="status"]').textContent).toBe('codex.loading');
     await click('codex.selectEffort');
     await act(async () => old.resolve([{ id: 'model-a', name: 'Stale', efforts: ['unsupported'] }]));
@@ -308,24 +305,22 @@ describe('Codex session controls', () => {
     await act(async () => old.resolve([{ id: 'stale', name: 'Stale', efforts: [] }]));
     expect(document.querySelector('[role="dialog"]')).toBeNull(); await click('codex.selectModel'); expect(document.body.textContent).not.toContain('Stale');
   });
-  it('delegates session actions without opening a picker and locks the menu during configuration', async () => {
-    await render(); await click('codex.sessionActions');
-    expect(sessionAction).toHaveBeenCalledOnce();
-    expect(bridge.models).not.toHaveBeenCalled(); expect(bridge.switchThread).not.toHaveBeenCalled();
+  it('blocks session commands while configuration is pending', async () => {
+    await render();
     const pending = deferred<void>(); vi.mocked(bridge.configure).mockReturnValueOnce(pending.promise);
     await click('codex.selectEffort'); await click('high');
-    expect(button('codex.sessionActions').disabled).toBe(true);
+    expect(onPending).toHaveBeenLastCalledWith(true);
     await act(async () => pending.resolve());
-    expect(button('codex.sessionActions').disabled).toBe(false);
+    expect(onPending).toHaveBeenLastCalledWith(false);
   });
   it('disables idle mutations while working or waiting and stops only the observed active turn', async () => {
     current.projection.turnId = 'turn-1'; await render();
-    for (const label of ['codex.sessionActions', 'codex.selectModel', 'codex.selectEffort']) expect(button(label).disabled).toBe(true);
+    for (const label of ['codex.selectModel', 'codex.selectEffort']) expect(button(label).disabled).toBe(true);
     const abort = deferred<void>(); vi.mocked(bridge.abort).mockReturnValueOnce(abort.promise); await click('codex.stop'); await click('codex.stop');
     expect(bridge.abort).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'turn-1');
     await act(async () => abort.resolve());
     current = { ...current, projection: { ...current.projection, turnId: undefined, requests: [approval()] } }; await render();
-    expect(button('codex.sessionActions').disabled).toBe(true); expect(button('codex.selectModel').disabled).toBe(true);
+    expect(button('codex.selectModel').disabled).toBe(true);
   });
   it('reports mutation failures without replay and never transfers stale feedback to a new thread', async () => {
     vi.mocked(bridge.configure).mockRejectedValueOnce(Error('failed configuration')); await render(); await click('codex.selectEffort'); await click('high');

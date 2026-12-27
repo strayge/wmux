@@ -1028,8 +1028,14 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.command).mockImplementationOnce(() => new Promise((resolve, reject) => {
       finish = () => result === 'handled' ? resolve() : reject(Error('Command rejected'));
     }));
+    const current = snapshot();
+    current.target = { host: 'darwin', cwd: '/fixture' };
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(current);
+    useStore.setState({ workspaces: [{ id: ws, title: 'Test', splitTree: { type: 'leaf', paneId: pane, activeSurfaceIndex: 0, surfaces: [surface()] } }] });
     await mount(); await draft('/new'); await click('Send');
-    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] }));
+    const reset = { surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'conversation_reset' } }] };
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(applyPiNativeBatch(current, reset));
+    await act(async () => rpc.emit(reset));
     await act(async () => finish());
     expect(container.querySelector('textarea')?.value).toBe(result === 'handled' ? '' : '/new');
     if (result === 'handled') {

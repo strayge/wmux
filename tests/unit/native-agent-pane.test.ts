@@ -378,7 +378,7 @@ describe('shared native conversation pane', () => {
     expect(nativeFileLink).toHaveBeenCalledOnce();
   });
 
-  describe('Resume conversation', () => {
+  describe('Session commands and resume history', () => {
     const workspaceId = 'ws-test' as WorkspaceId, paneId = 'pane-test' as PaneId;
     const row = { id: 'existing', title: 'Recent work', cwd: '/other', updatedAt: 30 };
     const context = { generation: 'generation', conversation: 'thread', turnId: undefined };
@@ -397,10 +397,79 @@ describe('shared native conversation pane', () => {
       });
     });
     afterEach(() => useStore.setState({ workspaces: before.workspaces, activeWorkspaceId: before.activeWorkspaceId }));
+    it.each(['pi', 'codex'] as const)('offers one local %s session command per action and opens history only on submit', async provider => {
+      const selected = provider === 'pi' ? { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const } : surface;
+      const api = provider === 'pi' ? pi : bridge;
+      vi.mocked(bridge.attach).mockResolvedValue(initial());
+      const names = ['new', 'resume', 'fork'];
+      if (provider === 'pi') vi.mocked(pi.commands).mockResolvedValue(names.map(name => ({ name, source: 'extension', description: 'shadow' })));
+      else vi.mocked(bridge.commands).mockRejectedValue(Error('Skills unavailable'));
+      await act(async () => root.render(React.createElement(NativePane, { surface: selected, focused: true })));
+      expect(container.querySelector('.pi-native__controls')?.textContent).not.toContain('⋯');
+      await draft('/');
+      const rows = [...container.querySelectorAll<HTMLButtonElement>('.native-commands button')];
+      for (const name of names) expect(rows.filter(row => row.querySelector('strong')?.textContent === `/${name}`)).toHaveLength(1);
+      expect(container.textContent).not.toContain('shadow');
+      await act(async () => rows.find(row => row.querySelector('strong')?.textContent === '/resume')!.click());
+      expect(container.querySelector('textarea')?.value).toBe('/resume ');
+      expect(api.recent).not.toHaveBeenCalled();
+      await act(async () => { enter(); });
+      expect(api.recent).toHaveBeenCalledOnce();
+      expect(document.activeElement).toBe(container.querySelector('.native-history input'));
+      expect(container.querySelector('textarea')?.value).toBe('');
+      await act(async () => container.querySelector<HTMLButtonElement>('.native-history > button')!.click());
+      expect(document.activeElement).toBe(editor());
+      expect(api.command).not.toHaveBeenCalled(); expect(api.prompt).not.toHaveBeenCalled(); expect(api.steer).not.toHaveBeenCalled();
+    });
+    it.each(['new', 'fork'] as const)('routes /%s through the existing Codex thread transition', async command => {
+      const original = { ...initial(), sessionId: 'thread' };
+      vi.mocked(bridge.attach).mockResolvedValue(original);
+      vi.mocked(bridge.switchThread).mockImplementationOnce(async () => {
+        vi.mocked(bridge.attach).mockResolvedValue({ ...original, generation: 'next', sessionId: 'next', projection: { ...original.projection, threadId: 'next' } });
+      });
+      await mount(); await draft(`/${command} `); await act(async () => { enter(); });
+      expect(bridge.switchThread).toHaveBeenCalledExactlyOnceWith(id, 'generation', command, command === 'fork' ? 'thread' : undefined);
+      expect(bridge.command).not.toHaveBeenCalled(); expect(bridge.prompt).not.toHaveBeenCalled();
+      expect(container.querySelector('textarea')?.value).toBe('');
+      expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [{ id, codexSessionId: 'next' }] });
+    });
+    it('routes Pi /fork to the completed reply in the same pane, not to an extension or a sibling', async () => {
+      const selected = { id: 'surf-shared-pi' as SurfaceId, type: 'pi' as const };
+      useStore.setState({ workspaces: [{ id: workspaceId, splitTree: { type: 'leaf', paneId, activeSurfaceIndex: 0, surfaces: [selected] } } as WorkspaceInfo] });
+      const original = (await pi.attach(selected.id))!;
+      original.sessionFile = 'old.jsonl'; original.target = initial().target;
+      original.projection.entries[0].message.stopReason = 'stop';
+      vi.mocked(pi.attach).mockResolvedValue(original);
+      vi.mocked(pi.branch).mockImplementationOnce(async () => {
+        vi.mocked(pi.attach).mockResolvedValue({ ...original, generation: 'next', sessionFile: 'fork.jsonl' });
+        return { generation: 'next', conversation: 'next' };
+      });
+      await act(async () => root.render(React.createElement(NativePane, { surface: selected })));
+      await draft('/fork'); await act(async () => { enter(); });
+      expect(pi.branch).toHaveBeenCalledExactlyOnceWith(selected.id, { generation: 'pi-generation', conversation: 'pi-generation', entryId: 'pi-answer', destination: selected.id });
+      expect(pi.command).not.toHaveBeenCalled(); expect(pi.prompt).not.toHaveBeenCalled();
+      expect(container.querySelector('textarea')?.value).toBe('');
+      expect(useStore.getState().workspaces[0].splitTree).toMatchObject({ surfaces: [{ id: selected.id, piSessionFile: 'fork.jsonl' }] });
+    });
+    it('keeps invalid or stale session commands in the editor without invoking a provider', async () => {
+      await mount();
+      for (const text of ['/resume extra', '/new\nkeep me', '/fork']) {
+        await draft(text); await act(async () => { enter(); });
+        expect(container.querySelector('textarea')?.value).toBe(text);
+        expect(container.textContent).toContain(text === '/fork' ? 'can’t be forked' : 'Usage:');
+      }
+      await draft('/new');
+      await act(async () => { React.startTransition(() => emit({ type: 'state', patch: { turnId: 'busy' } })); enter(); });
+      expect(container.querySelector('textarea')?.value).toBe('/new');
+      expect(bridge.switchThread).not.toHaveBeenCalled(); expect(bridge.command).not.toHaveBeenCalled();
+      expect(bridge.prompt).not.toHaveBeenCalled(); expect(bridge.steer).not.toHaveBeenCalled();
+    });
     it('keeps the composer focused, skips hidden tabs, and pins the confirmed session in the same empty tab', async () => {
       await mount(false); expect(bridge.recent).not.toHaveBeenCalled();
       await act(async () => root.render(React.createElement(NativePane, { surface, visible: true, focused: true })));
       expect(document.activeElement).toBe(editor());
+      await draft('/resume '); await act(async () => { enter(); });
+      expect(document.activeElement).toBe(container.querySelector('.native-history input'));
       expect(bridge.recent).toHaveBeenCalledExactlyOnceWith(id, context, false);
       await pick();
       expect(bridge.resumeRecent).toHaveBeenCalledExactlyOnceWith(id, context, row.id, id);
@@ -1059,7 +1128,10 @@ describe('shared native conversation pane', () => {
     const action = (name: string) => Array.from(document.querySelectorAll('button')).find(b => b.textContent === name)!;
     expect(action('Fork in new pane').disabled).toBe(provider !== 'pi');
     expect(action('Rewind to here…').disabled).toBe(true);
-    expect(container.querySelector<HTMLButtonElement>('[aria-label="Session actions"]')!.disabled).toBe(true);
+    await draft('/new '); await act(async () => { enter(); });
+    expect(container.querySelector('textarea')?.value).toBe('/new ');
+    expect(container.textContent).toContain('Wait for an idle conversation');
+    expect(bridge.switchThread).not.toHaveBeenCalled(); expect(pi.command).not.toHaveBeenCalled();
   });
 
   it('confirms a prompt rewind, keeping the restored draft unsent', async () => {

@@ -5,7 +5,7 @@ import { blocksCodexTurn } from '../../../shared/codex-native-state';
 import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot } from '../../../shared/codex-native-state';
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import NativePopup from '../NativeAgent/NativePopup';
-import { NativePickerButton, useNativePicker } from '../NativeAgent/NativePicker';
+import { NativePickerButton, useNativePicker, useSessionPending } from '../NativeAgent/NativePicker';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
 import NativeQuestions, { NativeDialogActions, QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
@@ -13,7 +13,7 @@ import NativeFooter, { NativeEffortOptions, NativeStop, effortText, numeric } fr
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
-export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean; beforeStop?: () => void; blockSwitch?: boolean }
+export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean; beforeStop?: () => void }
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const scope = (snapshot: CodexSnapshot) => JSON.stringify([snapshot.surfaceId, snapshot.generation, snapshot.projection.threadId ?? null]);
 const requestKey = (snapshot: CodexSnapshot, request: CodexRequest) => JSON.stringify([scope(snapshot), request.kind === 'questions' ? request : request.token]);
@@ -148,7 +148,7 @@ export function CodexRequests(props: RequestProps) {
 }
 
 type Selection = { model?: string; effort?: string };
-type SessionControlsProps = CodexControlProps & { stopSlot: HTMLElement | null; noticeSlot?: HTMLElement | null; sessionMenu?: (pending: boolean) => import('react').ReactNode };
+type SessionControlsProps = CodexControlProps & { stopSlot: HTMLElement | null; noticeSlot?: HTMLElement | null; onPending: (pending: boolean) => void };
 function Controls(props: SessionControlsProps) {
   const { snapshot, bridge, visible } = props;
   const p = snapshot.projection;
@@ -167,6 +167,7 @@ function Controls(props: SessionControlsProps) {
   };
   const controls = useNativePicker<CodexModel, Selection>(current, error => setFailure(errorText(error)));
   const { picker, models, loading, close } = controls;
+  useSessionPending(pending || loading, props.onPending);
   useEffect(() => { close(); }, [visible, p.model, p.effort, canChange, close]);
   const mutate = async (action: () => Promise<void>, abort = false) => {
     if (locked.current || (abort ? !current() || !latest.current.visible || latest.current.snapshot.phase !== 'live' || latest.current.snapshot.projection.turnId !== p.turnId : !mutable())) return;
@@ -209,7 +210,6 @@ function Controls(props: SessionControlsProps) {
       tokens={usage?.tokens} contextWindow={usage?.contextWindow}>
       <NativePickerButton kind="model" active={picker?.kind} open={open} aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} disabled={!canChange || pending}>{p.model ?? t('codex.model')}</NativePickerButton>
       <NativePickerButton kind="effort" active={picker?.kind} open={open} aria-label={t('codex.selectEffort')} title={p.effort ? effortText(p.effort, t) : t('codex.effort')} disabled={!canChange || pending || !p.model}>{p.effort ? effortText(p.effort, t) : t('codex.effort')}</NativePickerButton>
-      {props.sessionMenu?.(pending || loading || !!props.blockSwitch)}
     </NativeFooter>
     {visible && snapshot.phase === 'live' && p.turnId && <NativeStop slot={props.stopSlot} label={t('codex.stop')} disabled={pending} onClick={() => {
       props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true);

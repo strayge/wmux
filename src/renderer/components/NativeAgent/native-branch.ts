@@ -39,7 +39,7 @@ export async function branchNative(
   context: NativeContext, entryId: string, adjacent: boolean, onForkPane?: (pane: PaneId) => void,
 ) {
   const source = piPresentation(id);
-  if (!nativeSessionIdle(source)) return;
+  if (!nativeSessionIdle(source)) return false;
   let destination = id;
   if (adjacent) {
     const store = useStore.getState();
@@ -67,7 +67,7 @@ export async function branchNative(
   source.onPromptSettled?.(); dest.onPromptSettled?.();
   try {
     const result = await bridge.branch(id, { ...context, entryId, destination });
-    if (!isCurrentPiPresentation(destination, dest)) return;
+    if (!isCurrentPiPresentation(destination, dest)) return false;
     const current = await bridge.attach(destination);
     if (!isCurrentPiPresentation(destination, dest) || !current || current.phase !== 'live'
         || !sameNativeConversation(nativeContext(current), result)) throw Error('The forked conversation changed');
@@ -78,9 +78,11 @@ export async function branchNative(
       case 'codex': await refreshCodexMetadata(destination, bridge as CodexBridge); break;
       default: throw Error(`Unsupported native provider: ${provider satisfies never}`);
     }
+    return true;
   } catch (error) {
     if (isCurrentPiPresentation(id, source)) source.promptNotice = String(error);
     if (adjacent && isCurrentPiPresentation(destination, dest)) dest.startError = String(error);
+    return false;
   } finally {
     source.branching = dest.branching = false;
     dest.startRevision = (dest.startRevision ?? 0) + 1;

@@ -1,7 +1,15 @@
-import { useCallback, useRef, useState, type ButtonHTMLAttributes } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes } from 'react';
 
 type Kind = 'model' | 'effort';
 type Picker<Context> = { kind: Kind; x: number; y: number; owner: HTMLElement; context: Context };
+
+/** Session commands must wait for the current controls, never for a previous conversation's picker. */
+export function useSessionPending(pending: boolean, onPending: (pending: boolean) => void) {
+  useLayoutEffect(() => {
+    onPending(pending);
+    return () => onPending(false);
+  }, [onPending, pending]);
+}
 
 /** Providers retain mutation guards and feedback; only the open catalog owns its load result. */
 export function useNativePicker<Model, Context>(current: () => boolean, onError: (error: unknown) => void) {

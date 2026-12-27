@@ -44,7 +44,7 @@ export function nativeSessionHandle(snapshot: SessionSnapshot): string | null | 
 export async function transitionNativeSession(
   provider: NativeAgent, bridge: PiNativeBridge | CodexBridge, id: SurfaceId, workspaceId: WorkspaceId,
   run: () => Promise<void>, expected: { previousConversation: string; target: NativeTarget } | { session: string; previousSession?: string },
-): Promise<void> {
+): Promise<boolean> {
   const p = piPresentation(id), resume = 'session' in expected;
   p.startPending = p.branching = true;
   p.startOwner = workspaceId;
@@ -55,7 +55,7 @@ export async function transitionNativeSession(
     await run();
     const next = await bridge.attach(id);
     const store = useStore.getState(), found = findSurfaceOwner(store.workspaces, id);
-    if (!isCurrentPiPresentation(id, p) || !found || found.workspaceId !== workspaceId || found.surface.type !== provider) return;
+    if (!isCurrentPiPresentation(id, p) || !found || found.workspaceId !== workspaceId || found.surface.type !== provider) return false;
     if (!next || next.surfaceId !== id || next.phase !== 'live' || !next.target
       || (resume ? nativeSessionHandle(next) !== expected.session
         : !sameNativeTarget(next.target, expected.target) || nativeContext(next).conversation === expected.previousConversation)) {
@@ -70,12 +70,14 @@ export async function transitionNativeSession(
       ...(resume ? { cwd: next.target.cwd } : {}),
       [fields.session]: session ?? undefined, [fields.target]: next.target,
     });
+    return true;
   } catch (error) {
     if (resume) {
       // Retry without a pinned handle would silently create a new conversation instead.
       p.startMode = expected.previousSession ? 'restore' : 'history';
       p.promptNotice = { key: 'native.history.unavailable' };
     } else if (isCurrentPiPresentation(id, p)) p.promptNotice = String(error);
+    return false;
   } finally {
     p.startPending = p.branching = false;
     p.startRevision = (p.startRevision ?? 0) + 1;
@@ -86,19 +88,19 @@ export async function transitionNativeSession(
 /** Existing provider APIs retain their own authorization, persistence and wire semantics. */
 export async function changeNativeSession(
   provider: NativeAgent, bridge: PiNativeBridge | CodexBridge, id: SurfaceId, snapshot: SessionSnapshot, action: 'new' | 'fork',
-): Promise<void> {
+): Promise<boolean> {
   const p = piPresentation(id);
-  if (!nativeSessionReady(snapshot, p) || !snapshot.target || !guardNativeSessionDraft(p)) return;
+  if (!nativeSessionReady(snapshot, p) || !snapshot.target || !guardNativeSessionDraft(p)) return false;
   const owner = findSurfaceOwner(useStore.getState().workspaces, id);
-  if (!owner || owner.surface.type !== provider) return;
-  const context = nativeContext(snapshot), fork = nativeSessionFork(snapshot);
-  if (action === 'fork' && !fork) return;
-  if (provider === 'pi' && action === 'fork') {
-    await branchNative(provider, bridge, id, snapshot.target, context, fork!, false);
-    return;
+  if (!owner || owner.surface.type !== provider) return false;
+  const context = nativeContext(snapshot), fork = action === 'fork' ? nativeSessionFork(snapshot) : undefined;
+  if (action === 'fork' && !fork) {
+    p.promptNotice = { key: 'native.forkUnavailable' };
+    return false;
   }
-  await transitionNativeSession(provider, bridge, id, owner.workspaceId,
+  if (provider === 'pi' && fork) return branchNative(provider, bridge, id, snapshot.target, context, fork, false);
+  return transitionNativeSession(provider, bridge, id, owner.workspaceId,
     () => provider === 'pi' ? bridge.command(id, context, '/new')
-      : (bridge as CodexBridge).switchThread(id, snapshot.generation, action, action === 'fork' ? fork : undefined),
+      : (bridge as CodexBridge).switchThread(id, snapshot.generation, action, fork),
     { previousConversation: context.conversation, target: snapshot.target });
 }

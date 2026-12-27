@@ -7,15 +7,15 @@ import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import { nativeContext } from '../NativeAgent/native-context';
 import { plainStatus } from '../NativeAgent/native-text';
 import NativePopup from '../NativeAgent/NativePopup';
-import { NativePickerButton, useNativePicker } from '../NativeAgent/NativePicker';
+import { NativePickerButton, useNativePicker, useSessionPending } from '../NativeAgent/NativePicker';
 
 /** Keyed by conversation so an old model request cannot update the next session's controls. */
-export default function PiControls({ snapshot, target, bridge, visible, stopSlot, beforeStop, onNotice, pending, onPending, sessionMenu }: {
+export default function PiControls({ snapshot, target, bridge, visible, stopSlot, beforeStop, onNotice, onPending }: {
   snapshot?: PiNativeSnapshot; target?: NativeTarget; bridge: PiNativeBridge; visible: boolean;
-  stopSlot: HTMLElement | null; beforeStop: () => void; onNotice: (message: string) => void; pending: boolean; onPending: (pending: boolean) => void;
-  sessionMenu?: (pending: boolean) => import('react').ReactNode;
+  stopSlot: HTMLElement | null; beforeStop: () => void; onNotice: (message: string) => void; onPending: (pending: boolean) => void;
 }) {
   const t = useT();
+  const [pending, setPending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const aborting = useRef(false);
   const current = useRef(true);
@@ -23,16 +23,17 @@ export default function PiControls({ snapshot, target, bridge, visible, stopSlot
   const { picker, models, close } = controls;
   useLayoutEffect(() => {
     current.current = true;
-    return () => { current.current = false; onPending(false); };
-  }, [onPending]);
+    return () => { current.current = false; };
+  }, []);
+  useSessionPending(pending || stopping, onPending);
   useEffect(() => { if (!visible) close(); }, [visible, close]);
   const projection = snapshot?.projection;
   const stats = projection?.stats;
   const live = snapshot?.phase === 'live';
   const mutate = async <T,>(fn: () => Promise<T>) => {
-    onPending(true);
+    setPending(true);
     try { return await fn(); } catch (error) { if (current.current) onNotice(String(error)); }
-    finally { if (current.current) onPending(false); }
+    finally { if (current.current) setPending(false); }
   };
   const open = (kind: 'model' | 'effort', owner: HTMLElement) => {
     if (!live) return;
@@ -52,7 +53,6 @@ export default function PiControls({ snapshot, target, bridge, visible, stopSlot
       <NativePickerButton kind="effort" active={picker?.kind} open={open} aria-label={t('pi.selectThinking')}
         disabled={!live || pending || !projection?.thinkingLevels?.length} title={projection?.thinkingLevel ? effortText(projection.thinkingLevel, t) : t('pi.thinkingUnavailable')}>
         {projection?.thinkingLevel ? effortText(projection.thinkingLevel, t) : t('pi.thinking')}</NativePickerButton>
-      {sessionMenu?.(pending || stopping)}
     </NativeFooter>
     {visible && live && (projection?.busy || !!projection?.dialogs.length) && <NativeStop slot={stopSlot} label={t('pi.stop')} disabled={stopping} onClick={async () => {
       if (aborting.current) return;
