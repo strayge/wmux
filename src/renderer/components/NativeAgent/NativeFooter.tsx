@@ -1,10 +1,20 @@
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { NativeTarget } from '../../../shared/native-agent';
 import { useT } from '../../i18n';
 import { NativeTargetPath } from './NativeLinks';
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
 export const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+/** Keep the provider's abort guards and pending state, but never take space from the model picker. */
+export function NativeStop({ slot, label, disabled, onClick }: {
+  slot: HTMLElement | null; label: string; disabled?: boolean; onClick: () => void;
+}) {
+  return slot && createPortal(<button type="button" className="pi-native__stop" disabled={disabled} onClick={onClick}>
+    <span>{label}</span>
+  </button>, slot);
+}
 
 /** Providers own the actions and status text, not the placement of controls or usage. */
 export default function NativeFooter({ target, live, children, statuses, tokens, percent, cost, contextLabel }: {

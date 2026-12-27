@@ -167,6 +167,7 @@ function NativeContent(props: ContentProps) {
   const subagents = presentation.subagents;
   const childSelected = !!subagents?.selected;
   const tail = useRef<HTMLDivElement>(null);
+  const [stopSlot, setStopSlot] = useState<HTMLDivElement | null>(null);
   const auxiliary = useRef<HTMLDivElement>(null);
   const focusQuestion = useRef(false);
   const [notice, setNotice] = useState('');
@@ -178,7 +179,7 @@ function NativeContent(props: ContentProps) {
   const editor = useRef<HTMLTextAreaElement | HTMLDivElement>(null);
   // Match the inherited line height, vertical padding and top border in pi-native.css.
   const lineHeight = (fontSize || 13) * 1.6;
-  const editorChrome = 2 * 6 + 1;
+  const editorChrome = 9 + 3 + 1;
   const minEditor = Math.ceil(lineHeight) + editorChrome;
   const [editorHeight, setEditorHeight] = useState(minEditor);
   const maxEditor = () => Math.max(minEditor, Math.floor((pane.current?.clientHeight || 600) * .4));
@@ -476,7 +477,7 @@ function NativeContent(props: ContentProps) {
       if (target.closest('dialog, [data-browser-cover]')) return;
       if (document.querySelector(':is([role="menu"], .command-palette-overlay):not([data-hidden-layer] *, .pi-native__markdown *, .markdown-pane__content *, .markdown-body *)')) return;
       if (target !== editor.current && target.closest('input, textarea, select, [contenteditable]')) return;
-      const stop = tail.current?.querySelector<HTMLButtonElement>('.pi-native__controls > button.pi-native__stop:enabled');
+      const stop = stopSlot?.querySelector<HTMLButtonElement>('button.pi-native__stop:enabled');
       if (!stop) return;
       e.preventDefault(); e.stopPropagation(); stop.click();
       return;
@@ -542,7 +543,10 @@ function NativeContent(props: ContentProps) {
     </div>}
     {!!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
     <div className="pi-native__composer" inert={presentation.branching} style={{ height: editorHeight }}>
-      {activity && <div className="pi-native__busy" role="status"><span aria-hidden="true" />{activity}</div>}
+      <div className="pi-native__divider">
+        {activity && <div className="pi-native__busy" role="status"><span aria-hidden="true" />{activity}</div>}
+        <div ref={setStopSlot} className="pi-native__stop-slot" />
+      </div>
       <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={resetEditor} />
       <button className="pi-native__grip" role="separator" aria-label={t('pi.resizeEditor')} aria-orientation="horizontal" aria-valuemin={minEditor} aria-valuemax={maxEditor()} aria-valuenow={Math.round(editorHeight)} title={t('pi.resizeHint')} onPointerDown={startResize} onDoubleClick={resetEditor} onKeyDown={e => {
         if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); if (e.key === 'Home') resetEditor(); else resizeEditor(editorHeight + (e.key === 'ArrowUp' ? 20 : -20)); }
@@ -552,8 +556,8 @@ function NativeContent(props: ContentProps) {
       commands={steers?.editing || presentation.branching ? undefined : commands} commandContext={conversation}
       active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
-    {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
-    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge}
+    {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} stopSlot={stopSlot} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
+    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge} stopSlot={stopSlot}
       visible={visible && !childSelected} beforeStop={() => steers?.pause()} onNotice={setNotice} pending={selectionPending} onPending={setSelectionPending} />}
     </div>
     </div>

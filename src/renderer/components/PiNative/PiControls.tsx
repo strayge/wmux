@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { NativeContext, NativeTarget } from '../../../shared/native-agent';
 import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import { useT, type TranslationKey, type Translator } from '../../i18n';
-import NativeFooter from '../NativeAgent/NativeFooter';
+import NativeFooter, { NativeStop } from '../NativeAgent/NativeFooter';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import { nativeContext } from '../NativeAgent/native-steers';
 import { plainStatus } from '../NativeAgent/native-text';
@@ -19,9 +19,9 @@ function thinkingText(level: string, t: Translator): string {
 type Picker = { kind: 'model' | 'thinking'; x: number; y: number; owner: HTMLElement; context: NativeContext };
 
 /** Keyed by conversation so an old model request cannot update the next session's controls. */
-export default function PiControls({ snapshot, target, bridge, visible, beforeStop, onNotice, pending, onPending }: {
+export default function PiControls({ snapshot, target, bridge, visible, stopSlot, beforeStop, onNotice, pending, onPending }: {
   snapshot?: PiNativeSnapshot; target?: NativeTarget; bridge: PiNativeBridge; visible: boolean;
-  beforeStop: () => void; onNotice: (message: string) => void; pending: boolean; onPending: (pending: boolean) => void;
+  stopSlot: HTMLElement | null; beforeStop: () => void; onNotice: (message: string) => void; pending: boolean; onPending: (pending: boolean) => void;
 }) {
   const t = useT();
   const [models, setModels] = useState<PiModel[]>([]);
@@ -66,10 +66,10 @@ export default function PiControls({ snapshot, target, bridge, visible, beforeSt
       <button className="pi-native__effort" aria-label={t('pi.selectThinking')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'thinking'}
         disabled={!live || pending || !projection?.thinkingLevels?.length} title={projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinkingUnavailable')}
         onClick={e => open('thinking', e.currentTarget)}>{projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinking')}</button>
-      {live && (projection?.busy || !!projection?.dialogs.length) && <button className="pi-native__stop" onClick={() => {
-        beforeStop(); void bridge.abort(snapshot.surfaceId).catch(error => { if (current.current) onNotice(String(error)); });
-      }}>{t('pi.stop')}</button>}
     </NativeFooter>
+    {visible && live && (projection?.busy || !!projection?.dialogs.length) && <NativeStop slot={stopSlot} label={t('pi.stop')} onClick={() => {
+      beforeStop(); void bridge.abort(snapshot.surfaceId).catch(error => { if (current.current) onNotice(String(error)); });
+    }} />}
     {picker && visible && live && <PiPopup anchor={picker} above close={close} role={picker.kind === 'model' ? 'dialog' : 'listbox'} label={picker.kind === 'model' ? t('pi.selectModel') : t('pi.thinkingLevels')}>
       {picker.kind === 'model' ? <NativeModelPicker agent="pi" bridge={bridge} t={t} models={models} loading={pending}
         current={model => projection?.model?.id === model.id && projection.model.provider === model.provider}

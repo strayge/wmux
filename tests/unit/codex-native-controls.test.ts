@@ -35,7 +35,7 @@ const click = (label: string) => act(async () => button(label).click());
 const render = (visible = true) => act(async () => root.render(React.createElement('section', { className: 'pi-native' },
   React.createElement(CodexRequests, { snapshot: current, bridge, visible }),
   React.createElement('textarea', { 'aria-label': 'composer', defaultValue: 'Retain composer draft' }),
-  React.createElement(CodexControls, { snapshot: current, bridge, visible }))));
+  React.createElement(CodexControls, { snapshot: current, bridge, visible, stopSlot: document.body }))));
 async function input(selector: string, value: string) {
   await act(async () => {
     const node = find<HTMLInputElement>(selector);

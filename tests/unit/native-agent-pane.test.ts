@@ -120,6 +120,10 @@ describe('shared native conversation pane', () => {
       React.createElement(NativePane, { surface: piSurface, focused: piFocused }),
       React.createElement(NativePane, { surface, focused: !piFocused }))));
     await render(true); await draft('keep my draft');
+    for (const pane of container.querySelectorAll('.pi-native')) {
+      expect(pane.querySelector('.pi-native__composer .pi-native__divider .pi-native__stop')?.textContent).toBe('Stop');
+      expect(pane.querySelector('.pi-native__controls .pi-native__stop')).toBeNull();
+    }
     const log = container.querySelector('[data-native-codex] .pi-native__log')!;
     expect(log.querySelector('[role="menu"]')).not.toBeNull();
     expect(await escape(log)).toBe(false);

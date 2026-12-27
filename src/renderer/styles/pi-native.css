@@ -154,9 +154,19 @@
 .pi-native [data-thinking="high"] { --pi-level:#9776e5; }
 .pi-native [data-thinking="xhigh"] { --pi-level:#de54c1; }
 .pi-native [data-thinking="max"] { --pi-level:#fe5462; }
-.pi-native__composer .pi-native__busy { position:absolute; top:-.5px; left:2ch; transform:translateY(-50%); max-width:calc(100% - 2ch - 32px); padding:0 1ch; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.2; pointer-events:none; background:var(--pi-fill); color:var(--pi-level); }
+/* Only Stop intercepts the drag edge. The grip keeps the last 28px to itself. */
+.pi-native__divider { position:absolute; z-index:1; top:-.5px; left:2ch; right:36px; transform:translateY(-50%); display:flex; align-items:center; justify-content:flex-end; pointer-events:none; }
+.pi-native__busy { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; line-height:1.2; background:var(--pi-fill); color:var(--pi-level); }
+.pi-native__stop-slot { margin-left:auto; flex:none; max-width:100%; display:flex; }
+.pi-native button.pi-native__stop { --stop:#ff9d9a; pointer-events:auto; display:flex; align-items:center; gap:7px; min-width:0; height:20px; padding:0 8px; border:1px solid transparent; border-radius:5px; background:var(--pi-fill); box-shadow:3px 0 var(--pi-fill),-3px 0 var(--pi-fill); color:var(--stop); font-size:13px; font-weight:600; line-height:1; }
+:root[data-ui-theme='light'] .pi-native button.pi-native__stop { --stop:#b52832; }
+.pi-native__stop::before { content:''; flex:none; width:9px; height:9px; background:currentColor; border-radius:2px; }
+.pi-native__stop span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pi-native button.pi-native__stop:enabled:hover { background:color-mix(in srgb,var(--stop) 16%,var(--pi-fill)); border-color:color-mix(in srgb,var(--stop) 45%,transparent); }
 :root[data-ui-theme='light'] .pi-native__composer .pi-native__busy { color:color-mix(in srgb,var(--pi-level) 70%,black); }
-.pi-native__busy > span { display:inline-block; vertical-align:top; margin-right:1ch; height:1.2em; overflow:hidden; }
+/* Keep spacing inside the clipped content so activity can shrink to zero. */
+.pi-native__busy::after { content:'\a0'; }
+.pi-native__busy > span { display:inline-block; vertical-align:top; margin:0 1ch; height:1.2em; overflow:hidden; }
 .pi-native__busy > span::before { display:block; white-space:pre; content:'⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏'; }
 @media (prefers-reduced-motion:no-preference) {
   .pi-native__busy > span::before { animation:pi-spin .8s steps(10) infinite; }
@@ -171,9 +181,9 @@
 .pi-native .native-screenshot button:last-child { padding:0 5px; font-size:1.13em; line-height:1; border-left:1px solid color-mix(in srgb,var(--chip) 35%,transparent); }
 .pi-native .native-screenshot button:hover { background:color-mix(in srgb,var(--chip) 22%,transparent); }
 .pi-native .native-screenshot button:last-child:hover { background:#983e4b; color:white; }
-.pi-native__composer { position:relative; margin-top:.6em; border-top:1px solid var(--pi-level); }
+.pi-native__composer { position:relative; margin-top:max(13px,.6em); border-top:1px solid var(--pi-level); }
 .pi-native__composer [role="textbox"] { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; user-select:text; cursor:text; }
-.pi-native__composer :is(textarea,[role="textbox"]) { display:block; box-sizing:border-box; width:100%; height:100%; min-height:0; resize:none; margin:0; padding:6px 32px 6px 10px; background:transparent; border:0; outline:none; }
+.pi-native__composer :is(textarea,[role="textbox"]) { display:block; box-sizing:border-box; width:100%; height:100%; min-height:0; resize:none; margin:0; padding:9px 32px 3px 10px; background:transparent; border:0; outline:none; }
 .pi-native__resize-edge { position:absolute; left:0; right:0; top:-5px; height:10px; cursor:ns-resize; touch-action:none; }
 .pi-native button.pi-native__grip { position:absolute; right:0; top:-10px; width:28px; height:19px; padding:0; border:0; background:var(--pi-fill); color:var(--pi-level); cursor:ns-resize; touch-action:none; }
 .pi-native__controls { display:flex; align-items:center; gap:5px; border-top:1px solid var(--pi-level); padding:4px 0 0; min-width:0; }

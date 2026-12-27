@@ -6,7 +6,7 @@ import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
-import NativeFooter, { numeric } from '../NativeAgent/NativeFooter';
+import NativeFooter, { NativeStop, numeric } from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
@@ -114,7 +114,8 @@ export function CodexRequests(props: CodexControlProps) {
 }
 
 type Picker = { kind: 'model' | 'effort' | 'threads'; x: number; y: number; owner: HTMLElement; model?: string; effort?: string };
-function Controls(props: CodexControlProps) {
+type SessionControlsProps = CodexControlProps & { stopSlot: HTMLElement | null };
+function Controls(props: SessionControlsProps) {
   const { snapshot, bridge, visible } = props;
   const p = snapshot.projection;
   const t = useBuiltinT();
@@ -188,9 +189,11 @@ function Controls(props: CodexControlProps) {
       tokens={usage?.tokens} percent={percent} contextLabel={contextLabel || undefined}>
       <button type="button" className="pi-native__model" aria-label={t('codex.selectModel')} title={p.model ?? t('codex.model')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} disabled={!canChange || pending} onClick={event => void open('model', event.currentTarget)}>{p.model ?? t('codex.model')}</button>
       <button type="button" className="pi-native__effort" aria-label={t('codex.selectEffort')} title={p.effort ?? t('codex.effort')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'effort'} disabled={!canChange || pending || !p.model} onClick={event => void open('effort', event.currentTarget)}>{p.effort ?? t('codex.effort')}</button>
-      {snapshot.phase === 'live' && p.turnId && <button type="button" className="pi-native__stop" disabled={!visible || pending} onClick={() => { props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true); }}>{t('codex.stop')}</button>}
       <button type="button" aria-label={t('codex.sessionActions')} title={t('codex.sessionActions')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'threads'} disabled={!canChange || pending || props.blockSwitch} onClick={event => void open('threads', event.currentTarget)}>⋯</button>
     </NativeFooter>
+    {visible && snapshot.phase === 'live' && p.turnId && <NativeStop slot={props.stopSlot} label={t('codex.stop')} disabled={pending} onClick={() => {
+      props.beforeStop?.(); void mutate(() => bridge.abort(snapshot.surfaceId, snapshot.generation, p.turnId!), true);
+    }} />}
     {!!p.plan?.length && <details className="codex-native__plan"><summary>{t('codex.plan').replace('{count}', String(p.plan.length))}</summary><ol>{p.plan.map((step, index) => <li key={index}><span>{step.step}</span><small>{step.status === 'inProgress' ? t('codex.plan.in_progress') : step.status === 'completed' ? t('codex.plan.completed') : t('codex.plan.pending')}</small></li>)}</ol></details>}
     {p.notice && <div className="codex-native__feedback" role="status">{p.notice}</div>}
     {snapshot.error && <div className="codex-native__feedback" role="alert">{snapshot.error}</div>}
@@ -219,6 +222,6 @@ function Controls(props: CodexControlProps) {
   </div>;
 }
 
-export function CodexControls(props: CodexControlProps) {
+export function CodexControls(props: SessionControlsProps) {
   return <Controls key={scope(props.snapshot)} {...props} />;
 }
