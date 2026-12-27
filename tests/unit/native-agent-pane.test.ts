@@ -580,7 +580,7 @@ describe('shared native conversation pane', () => {
       act(() => { paste(image); enter(); });
       await act(async () => vi.advanceTimersByTimeAsync(10000));
       expect(bridge.steer).toHaveBeenCalledOnce();
-      act(() => Array.from(container.querySelectorAll('button')).find(b => b.textContent === 'Edit')!.click());
+      act(() => container.querySelector<HTMLButtonElement>('.native-steers__items button[aria-label="Edit"]')!.click());
       expect(chips()).toHaveLength(1);
       expect(piPresentation(id).screenshots?.[0].file).toBe(image);
     });
@@ -662,7 +662,7 @@ describe('shared native conversation pane', () => {
     const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
     const submit = async (value: string) => { await draft(value); await act(async () => { enter(); }); };
     const click = async (text: string, index = 0) => act(async () => {
-      Array.from(container.querySelectorAll('button')).filter(b => b.textContent === text)[index].click();
+      Array.from(container.querySelectorAll('button')).filter(b => (b.getAttribute('aria-label') ?? b.textContent) === text)[index].click();
     });
     beforeEach(async () => {
       vi.useFakeTimers(); await mount();
@@ -758,6 +758,8 @@ describe('shared native conversation pane', () => {
       expect(container.querySelector('.native-steers__items button')).toBeNull();
       await submit('later'); await act(async () => reject(Error('Lost connection'))); await advance(6000);
       expect(bridge.steer).toHaveBeenCalledOnce(); expect(container.textContent).toContain('Delivery unconfirmed');
+      const actions = container.querySelectorAll('.native-steers__items .native-steers__row:first-child button');
+      expect(Array.from(actions, button => button.getAttribute('aria-label'))).toEqual(['Remove']);
     });
   });
 

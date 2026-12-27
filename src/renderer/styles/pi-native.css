@@ -143,6 +143,12 @@
 .native-steers__row > span { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; user-select:text; }
 .native-steers--queued,.native-steers__row small,.native-steers__row[data-held] { color:var(--ui-text-muted); }
 .native-steers__row button { padding:1px 5px; }
+.pi-native button.native-steers__action { display:grid; place-items:center; flex:none; width:24px; height:24px; padding:0; border:0; border-radius:4px; background:transparent; color:var(--ui-text-muted); outline-offset:-2px; }
+.native-steers__action + .native-steers__action { margin-left:3px; }
+.native-steers__action svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.65; stroke-linecap:round; stroke-linejoin:round; }
+.pi-native button.native-steers__action:is(:hover,:focus-visible) { color:var(--ui-accent); outline-color:currentColor; background:color-mix(in srgb,currentColor 14%,transparent); }
+.pi-native button.native-steers__remove:is(:hover,:focus-visible) { color:#ff9d9a; }
+:root[data-ui-theme='light'] .pi-native button.native-steers__remove:is(:hover,:focus-visible) { color:#b52832; }
 .native-steers__row:first-child > span { color:var(--ui-accent); }
 .native-steers__items .native-steers__row > span { color:inherit; }
 /* Activity shares the effort-colored composer border instead of taking up a row. */

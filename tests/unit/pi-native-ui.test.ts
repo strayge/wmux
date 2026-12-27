@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); killSurfacePty(surface()); });
 const mount = async (id = 'surf-pi') => act(async () => root.render(React.createElement(PiNativePane, { surface: surface(id), bridge: rpc.bridge })));
-const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === text)!;
+const button = (text: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(b => b.textContent === text || b.getAttribute('aria-label') === text)!;
 const enter = async () => act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
 const click = async (text: string) => {
   if (text === 'Send') { await enter(); return; }
@@ -1015,6 +1015,8 @@ describe('native Pi surface', () => {
       await act(async () => vi.advanceTimersByTimeAsync(60_000));
       await act(async () => root.render(null)); await mount();
       expect(container.querySelector('.native-steers small')).toBeNull();
+      const actions = container.querySelectorAll<HTMLButtonElement>('.native-steers__items .native-steers__row:first-child button');
+      expect(Array.from(actions, button => [button.getAttribute('aria-label'), button.title])).toEqual([['Edit', 'Edit'], ['Remove', 'Remove']]);
       expect(rpc.bridge.steer).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
       await draft('unfinished'); await click('Edit'); await draft('corrected');
       await turn('editing');
