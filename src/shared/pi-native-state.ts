@@ -12,7 +12,7 @@ export type PiEntry = NativeEntry;
 export interface PiModel { id: string; provider: string; name?: string; [key: string]: unknown }
 export type PiThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export interface PiSessionStats { cost?: number; contextUsage?: { tokens: number | null; contextWindow: number; percent: number | null } }
-export interface PiProjection { steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
+export interface PiProjection { queuedMessages?: string[]; steerRun?: string; steerFailure?: string; steerSettled?: string; conversation?: string; questions?: PiQuestion[]; subagents?: PiSubagent[]; thinkingLevel?: PiThinkingLevel; thinkingLevels?: PiThinkingLevel[]; stats?: PiSessionStats; entries: PiEntry[]; active?: string; busy: boolean; dialogs: PiRecord[]; notifications?: { id: string; message: string; kind: string; after?: string }[]; statuses?: { key: string; text: string }[]; model?: PiModel }
 export interface PiNativeSnapshot extends NativeSnapshot<PiProjection> {
   /** Undefined preserves saved metadata; null explicitly clears it. */
   sessionFile?: string | null;
@@ -51,12 +51,23 @@ export function applyPiNativeBatch(snapshot: PiNativeSnapshot, batch: PiNativeBa
 
 export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: string): PiProjection {
   if (event.type === 'conversation_reset') return event.keepQuestions
-    ? { ...emptyPiProjection(), conversation: state.conversation, questions: state.questions, subagents: state.subagents }
+    ? { ...emptyPiProjection(), conversation: state.conversation, questions: state.questions, subagents: state.subagents, queuedMessages: state.queuedMessages }
     : { ...emptyPiProjection(), conversation: entryId };
+  if (event.type === 'queue_update') {
+    // Pi publishes complete queues, not deltas. Equal text can represent separate sends.
+    const previews = (items: unknown) => {
+      if (!Array.isArray(items)) return [];
+      const rows = items.slice(0, 32).filter((text): text is string => typeof text === 'string')
+        .map(text => text.length > 4000 ? text.slice(0, 4000) + '…' : text);
+      if (items.length > 32) rows.push(`… +${items.length - 32}`);
+      return rows;
+    };
+    return { ...state, queuedMessages: [...previews(event.steering), ...previews(event.followUp)] };
+  }
   // Only live host events can create questions. Transcript and restored tool results cannot.
   if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
   if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
-  if (event.type === 'questions_reset') return { ...state, questions: [], subagents: undefined, conversation: entryId };
+  if (event.type === 'questions_reset') return { ...state, questions: [], subagents: undefined, queuedMessages: undefined, conversation: entryId };
   if (event.type === 'runtime_phase' && event.phase !== 'live' && state.questions?.length) state = { ...state, questions: [] };
   const subagents = reducePiSubagents(state.subagents, event, state.entries);
   if (subagents !== state.subagents) state = { ...state, subagents };
@@ -108,7 +119,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     return { ...state, statuses: statuses.slice(-20) };
   }
   if (event.type === 'dialog_closed') return { ...state, dialogs: state.dialogs.filter(d => d.id !== event.id) };
-  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], questions: [], statuses: [], active: undefined };
+  if (event.type === 'runtime_closed') return { ...state, busy: false, dialogs: [], questions: [], statuses: [], active: undefined, queuedMessages: undefined };
   if (['tool_execution_start', 'tool_execution_update', 'tool_execution_end'].includes(event.type) && typeof event.toolCallId === 'string') {
     const id = 'tool:' + event.toolCallId;
     const old = state.entries.find(e => e.id === id);

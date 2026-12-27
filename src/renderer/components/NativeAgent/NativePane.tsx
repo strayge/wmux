@@ -98,8 +98,9 @@ function questionNotificationText(message: string, kind: string, t: Translator):
   return kind === 'warning' && message === 'Pi still has queued messages. If you stopped Pi, send a message to resume before switching branches.'
     ? t('pi.questions.error.queuedMessages') : message;
 }
+const answersHeader = /^WMUX answers [\w-]+\n/;
 export function piAnswersText(text: string, t: Translator = makeT('en')): string | undefined {
-  if (!/^WMUX answers [\w-]+\n/.test(text)) return;
+  if (!answersHeader.test(text)) return;
   try {
     const payload = JSON.parse(text.slice(text.indexOf('\n') + 1));
     if (!Array.isArray(payload?.answers) || !payload.answers.length) return;
@@ -735,6 +736,13 @@ function NativeContent(props: ContentProps) {
     {(busy || presentation.promptPending) && <div className="pi-native__busy">{presentation.promptPending ? t('pi.submitting') : t(provider === 'pi' ? 'pi.working' : 'codex.workingSteer')}</div>}
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
+    {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers" role="status">
+      <div className="native-steers__row"><span>Pi · {t('pi.accepted.queued')}</span></div>
+      <div className="native-steers__items">{projection.queuedMessages.map((text, index) => {
+        const preview = answersHeader.test(text) ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧';
+        return <div className="native-steers__row" key={index}><span title={preview}>{preview}</span></div>;
+      })}</div>
+    </div>}
     {!!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
     <div className="pi-native__composer" inert={presentation.branching} style={{ height: editorHeight }}>
       <div className="pi-native__resize-edge" aria-hidden="true" onPointerDown={startResize} onDoubleClick={resetEditor} />

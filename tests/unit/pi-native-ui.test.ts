@@ -621,6 +621,50 @@ describe('native Pi surface', () => {
       expect(rpc.bridge.steer).toHaveBeenCalledExactlyOnceWith('surf-pi', { generation: 'g', conversation: 'g', turnId: 'run' }, 'steer', undefined);
     } finally { vi.useRealTimers(); }
   });
+  it('keeps handed-off steers visible but read-only until Pi drains its queue', async () => {
+    vi.useFakeTimers();
+    try {
+      await mount();
+      const text = 'check the ribbon [Image #1]';
+      const log = container.querySelector('.pi-native__log')!;
+      const queued = () => container.querySelector('.native-steers');
+      await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+        { seq: 1, event: { type: 'agent_start' } },
+        { seq: 2, event: { type: 'tool_execution_start', toolCallId: 'long', toolName: 'bash', args: { command: 'render' } } },
+      ] }));
+      await draft(text); await enter();
+      expect(queued()?.querySelector('button')).toBeTruthy();
+      vi.mocked(rpc.bridge.steer).mockImplementationOnce(async () => {
+        rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+          { seq: 3, event: { type: 'queue_update', steering: [text], followUp: [] } },
+        ] });
+        return { written: true, started: false };
+      });
+      await act(async () => vi.advanceTimersByTimeAsync(180_000));
+      expect(queued()?.textContent).toContain('Accepted: queued');
+      expect(queued()?.textContent).toContain(text);
+      expect(queued()?.querySelector('button')).toBeNull();
+      expect(log.textContent).not.toContain(text);
+      await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+        { seq: 4, event: { type: 'tool_execution_end', toolCallId: 'long', toolName: 'bash', result: { content: [] }, isError: false } },
+        { seq: 5, event: { type: 'queue_update', steering: [], followUp: [] } },
+        { seq: 6, event: { type: 'message_start', message: { role: 'user', content: text } } },
+      ] }));
+      expect(queued()).toBeNull();
+      expect(log.textContent).toContain(text);
+      expect(rpc.bridge.steer).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+  it('shows readable queued answers, never the envelope or partial JSON', async () => {
+    await mount();
+    const answer = `WMUX answers context\n${JSON.stringify({ answers: [{ question: 'Where?', customText: 'Here' }] })}`;
+    await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
+      { seq: 1, event: { type: 'queue_update', steering: [answer, `WMUX answers context\n${'x'.repeat(5000)}`], followUp: [] } },
+    ] }));
+    const previews = Array.from(container.querySelectorAll<HTMLElement>('.native-steers__items span'));
+    expect(previews.map(el => el.title)).toEqual(['Answers\n\nWhere?\nHere', 'Answers']);
+    expect(container.textContent).not.toContain('WMUX answers');
+  });
   it('waits out manual compaction and never treats a confirmed rejection as a lost reply', async () => {
     vi.useFakeTimers();
     try {

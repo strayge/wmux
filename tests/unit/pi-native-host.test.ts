@@ -407,6 +407,21 @@ describe('Native Pi notifications', () => {
     await f.host.stopAll();
   });
 
+  it('reattaches with Pi’s latest queue, preserving duplicates without carrying them into another conversation', async () => {
+    const f = fixture();
+    await f.host.start('s', owner, target, async () => {});
+    const projection = () => f.host.attach('s', owner).projection;
+    f.record({ type: 'queue_update', steering: ['same', 'same'], followUp: ['later'] });
+    expect(projection().queuedMessages).toEqual(['same', 'same', 'later']);
+    f.record({ type: 'queue_update', steering: ['same'], followUp: [] });
+    expect(projection().queuedMessages).toEqual(['same']);
+    expect(reducePiEvent(projection(), { type: 'conversation_reset', keepQuestions: true }, 'confirmed').queuedMessages).toEqual(['same']);
+    for (const type of ['questions_reset', 'conversation_reset', 'runtime_closed']) {
+      expect(reducePiEvent(projection(), { type }, 'reset').queuedMessages).toBeUndefined();
+    }
+    await f.host.stopAll();
+  });
+
   it('suppresses queued follow-ups and cancels a quiet-window finish before a new prompt is consumed', async () => {
     vi.useFakeTimers(); const f = fixture();
     await f.host.start('s', owner, target, async () => {});
