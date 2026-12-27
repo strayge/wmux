@@ -1,5 +1,5 @@
 import type { CodexBridge } from '../../../shared/codex-native-state';
-import type { NativeAgent, NativeBranchResult, NativeContext, NativeTarget } from '../../../shared/native-agent';
+import { nativeSurfaceFields, type NativeAgent, type NativeBranchResult, type NativeContext, type NativeTarget } from '../../../shared/native-agent';
 import type { PiNativeBridge } from '../../../shared/pi-native-state';
 import type { PaneId, SurfaceId } from '../../../shared/types';
 import { useStore } from '../../store';
@@ -43,7 +43,7 @@ export async function branchNative(
     const { workspaceId, paneId } = owner;
     const created = store.addSurface(workspaceId, paneId, provider, {
       background: true, cwd: target.cwd, shell: owner.surface.shell,
-      ...(provider === 'pi' ? { piTarget: target } : { codexTarget: target }),
+      [nativeSurfaceFields[provider].target]: target,
     });
     if (!created) throw Error('Cannot create a fork pane');
     destination = created;
@@ -67,8 +67,11 @@ export async function branchNative(
         || nativeContext(current).conversation !== result.conversation) throw Error('The forked conversation changed');
     dest.branchDraft = { ...result, keptImages: result.draft ? undefined : keptImages };
     dest.promptNotice = ''; dest.startError = ''; dest.follow = true;
-    if (provider === 'pi') await refreshPiMetadata(destination, bridge as PiNativeBridge);
-    else await refreshCodexMetadata(destination, bridge as CodexBridge);
+    switch (provider) {
+      case 'pi': await refreshPiMetadata(destination, bridge as PiNativeBridge); break;
+      case 'codex': await refreshCodexMetadata(destination, bridge as CodexBridge); break;
+      default: throw Error(`Unsupported native provider: ${provider satisfies never}`);
+    }
   } catch (error) {
     if (isCurrentPiPresentation(id, source)) source.promptNotice = String(error);
     if (adjacent && isCurrentPiPresentation(destination, dest)) dest.startError = String(error);

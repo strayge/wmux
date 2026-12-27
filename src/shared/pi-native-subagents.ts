@@ -1,6 +1,6 @@
 /** Parent observations and verified launch-local updates share one row per attempt. */
 import type { PiEntry, PiRecord } from './pi-native-state';
-import { subagentGroup, timedSubagent, type NativeSubagent } from './native-subagents';
+import { subagentGroup, terminal, timedSubagent, type NativeSubagent } from './native-subagents';
 import { agentStatus as status, childStatus, edxethResult, nicoResult } from './pi-child-results';
 
 export type PiChildAction = 'stop' | 'steer' | 'resume';
@@ -18,7 +18,6 @@ export interface PiSubagent extends NativeSubagent {
 const object = (value: unknown): Record<string, unknown> | undefined => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const text = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined;
 const number = (value: unknown): number | undefined => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
-const terminal = (status: PiSubagent['status']): boolean => ['completed', 'failed', 'stopped'].includes(status);
 function contentText(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
   if (!Array.isArray(value)) return undefined;

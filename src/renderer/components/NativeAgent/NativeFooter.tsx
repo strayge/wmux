@@ -4,7 +4,7 @@ import { useT } from '../../i18n';
 import { NativeTargetPath } from './NativeLinks';
 
 const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
-const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+export const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 /** Providers own the actions and status text, not the placement of controls or usage. */
 export default function NativeFooter({ target, live, children, statuses, tokens, percent, cost, contextLabel }: {

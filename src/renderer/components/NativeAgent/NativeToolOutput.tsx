@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { parseDiff } from '../Diff/diff-render';
 import type { NativeAgent, NativeEntry } from '../../../shared/native-agent';
 import type { Translator } from '../../i18n/core';
+import { plain } from './native-text';
 import './native-tool-output.css';
 
 export interface NativeToolOutputOptions {
@@ -23,13 +24,6 @@ const MAX_ROWS = 1500;
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-function plain(text: string): string {
-  // Strip terminal escapes rather than interpreting output as markup or controls.
-  // eslint-disable-next-line no-control-regex -- Tool output can contain terminal control sequences.
-  return text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    // eslint-disable-next-line no-control-regex -- Keep only printable output, tabs and line breaks.
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, '');
 }
 function outputText(entry: NativeEntry): string {
   const content = entry.message.content;
@@ -86,12 +80,14 @@ function codexRows(text: string): Row[] {
   });
 }
 
-/** Unsupported tools retain NativePane's existing fallback and image ownership. */
+/** Unsupported provider/tool pairs retain the transcript's fallback and image ownership. */
 export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expanded: boolean, options: NativeToolOutputOptions): NativeToolOutput | undefined {
   if (entry.message.role !== 'toolResult') return;
   const pi = provider === 'pi';
-  const command = entry.message.toolName === (pi ? 'bash' : 'commandExecution');
-  if (!command && entry.message.toolName !== (pi ? 'edit' : 'fileChange')) return;
+  const { toolName } = entry.message;
+  const command = pi && toolName === 'bash' || provider === 'codex' && toolName === 'commandExecution';
+  const edit = pi && toolName === 'edit' || provider === 'codex' && toolName === 'fileChange';
+  if (!command && !edit) return;
   const args = record(entry.message.args);
   const text = outputText(entry);
   if (command) {

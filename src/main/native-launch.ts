@@ -4,7 +4,7 @@
  * Forced cleanup is bounded best effort, not containment of escaped daemons.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
-import type { NativeTarget } from '../shared/native-agent';
+import type { NativeAgent, NativeTarget } from '../shared/native-agent';
 import { isReservedEnvKey } from './surface-env';
 import { getCliBinPath, getCliPath } from './cli-paths';
 import { getPipePath, readPipeToken } from '../shared/instance';
@@ -12,6 +12,8 @@ import { posixRemoteCommand, loginShellNeutralCommand } from './ssh-command';
 import { wslRemoteCommand } from './ssh-exec';
 import { system32, wslExecutable, wslSystemRoot } from './system32';
 import { isWslDistroName } from '../shared/wsl-distro';
+
+const nativeSurfaceKeys: Record<NativeAgent, string> = { pi: 'WMUX_NATIVE_PI', codex: 'WMUX_NATIVE_CODEX' };
 
 export interface NativeInvocation {
   file: string;
@@ -37,12 +39,12 @@ export function nativeEnv(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /** Bind fresh instance credentials only after main has established surface ownership. */
-export function bindNativeSurface(invocation: NativeInvocation, id: string, host: NativeTarget['host'], provider: 'pi' | 'codex'): NativeInvocation {
+export function bindNativeSurface(invocation: NativeInvocation, id: string, host: NativeTarget['host'], provider: NativeAgent): NativeInvocation {
   const env = invocation.env;
   const bin = getCliBinPath();
   const token = readPipeToken();
   if (!token) throw new Error('Native agent needs an authenticated wmux instance');
-  const surfaceKey = provider === 'pi' ? 'WMUX_NATIVE_PI' : 'WMUX_NATIVE_CODEX';
+  const surfaceKey = nativeSurfaceKeys[provider];
   if (host === 'wsl') {
     const key = Object.keys(env).find(k => k.toUpperCase() === 'WSLENV') ?? 'WSLENV';
     env[key] = [env[key], `${surfaceKey}/u:WMUX_NATIVE_PIPE/u:WMUX_NATIVE_TOKEN/u:WMUX_NATIVE_CLI/up:WMUX_NATIVE_BIN/up`].filter(Boolean).join(':');
@@ -72,8 +74,8 @@ done
 IFS=$oldIFS; export WSLENV=$clean`;
 
 /** The Linux CLI uses Linux Node and the WSL-translated bundled CLI/bin paths. */
-export function nativeLinuxCliEnv(provider: 'pi' | 'codex'): string {
-  const key = provider === 'pi' ? 'WMUX_NATIVE_PI' : 'WMUX_NATIVE_CODEX';
+export function nativeLinuxCliEnv(provider: NativeAgent): string {
+  const key = nativeSurfaceKeys[provider];
   return `test -n "$token" && test -n "$pipe" && test -n "$cli" && test -n "$bin" || exit 76
   export WMUX=1 WMUX_SURFACE_ID="$surface" ${key}="$surface" WMUX_PIPE="$pipe" WMUX_PIPE_TOKEN="$token"
   export WMUX_CLI="$cli" WMUX_CLI_BIN="$bin" WMUX_NODE="$node" PATH="$bin:$PATH"`;

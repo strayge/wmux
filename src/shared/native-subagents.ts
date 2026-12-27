@@ -35,9 +35,11 @@ export function subagentGroup(agents: Iterable<NativeSubagent>): number {
   return latest + 1;
 }
 
+export const terminal = (status: NativeSubagent['status']): boolean => ['completed', 'failed', 'stopped'].includes(status);
+
 /** Later result updates must not restart the dismissal timer. */
 export function timedSubagent<T extends NativeSubagent>(agent: T, group: number, now: number): T {
   const resumed = agent.finishedAt !== undefined && (agent.status === 'active' || agent.status === 'accepted');
   return { ...agent, group: resumed ? group : agent.group ?? group, startedAt: resumed ? now : agent.startedAt ?? now,
-    finishedAt: ['completed', 'failed', 'stopped'].includes(agent.status) ? agent.finishedAt ?? now : undefined };
+    finishedAt: terminal(agent.status) ? agent.finishedAt ?? now : undefined };
 }

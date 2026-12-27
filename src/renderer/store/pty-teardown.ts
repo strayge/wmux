@@ -18,7 +18,7 @@
  * stays testable in Node.
  */
 import { SplitNode, SurfaceRef } from '../../shared/types';
-import { isNativeAgent, sameNativeTarget } from '../../shared/native-agent';
+import { isNativeAgent, nativeSurfaceFields, sameNativeTarget } from '../../shared/native-agent';
 import { disposePiPresentation } from '../utils/pi-native-presentation';
 
 /**
@@ -45,7 +45,7 @@ export function killSurfacePty(surface: Pick<SurfaceRef, 'id' | 'type'>): void {
   if (isNativeAgent(surface.type)) {
     try {
       const wmux = (globalThis as { window?: { wmux?: { piNative?: { stop?: (id: string) => Promise<void> }; codexNative?: { stop?: (id: string) => Promise<void> } } } }).window?.wmux;
-      const bridge = surface.type === 'pi' ? wmux?.piNative : wmux?.codexNative;
+      const bridge = wmux?.[nativeSurfaceFields[surface.type].bridge];
       void bridge?.stop?.(surface.id)?.catch(() => {});
     } catch { /* preload unavailable */ }
     return;
@@ -107,13 +107,10 @@ function collectSurfaces(tree: SplitNode, into: Map<string, SurfaceRef>): void {
 
 /** A retained ID cannot retain another provider's runtime or saved conversation. */
 function nativeIdentityChanged(previous: SurfaceRef, next: SurfaceRef): boolean {
-  if (!isNativeAgent(previous.type) && !isNativeAgent(next.type)) return false;
+  if (!isNativeAgent(previous.type)) return isNativeAgent(next.type);
   if (previous.type !== next.type) return true;
-  const pi = previous.type === 'pi';
-  const before = pi ? previous.piTarget : previous.codexTarget;
-  const after = pi ? next.piTarget : next.codexTarget;
-  return (pi ? previous.piSessionFile !== next.piSessionFile : previous.codexSessionId !== next.codexSessionId)
-    || !sameNativeTarget(before, after);
+  const { target, session } = nativeSurfaceFields[previous.type];
+  return previous[session] !== next[session] || !sameNativeTarget(previous[target], next[target]);
 }
 
 /** Close every surface of `outgoing` that `incoming` does not also hold (#361).

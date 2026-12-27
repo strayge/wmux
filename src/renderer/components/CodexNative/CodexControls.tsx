@@ -5,12 +5,11 @@ import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest,
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
-import NativeFooter from '../NativeAgent/NativeFooter';
+import NativeFooter, { numeric } from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
 
 export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean; beforeStop?: () => void; blockSwitch?: boolean }
-const numeric = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 const scope = (snapshot: CodexSnapshot) => JSON.stringify([snapshot.surfaceId, snapshot.generation, snapshot.projection.threadId ?? null]);
 const requestKey = (snapshot: CodexSnapshot, request: CodexRequest) => JSON.stringify([scope(snapshot), request.kind === 'questions' ? request : request.token]);

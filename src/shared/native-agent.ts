@@ -2,8 +2,13 @@ import type { ExplorerErrorCode, SurfaceType } from './types';
 import type { NativeModelChange, NativeModelPreferences } from './native-model-preferences';
 
 export type NativeAgent = 'pi' | 'codex';
+export const nativeSurfaceFields = {
+  pi: { target: 'piTarget', session: 'piSessionFile', bridge: 'piNative' },
+  codex: { target: 'codexTarget', session: 'codexSessionId', bridge: 'codexNative' },
+} as const satisfies Record<NativeAgent, { target: string; session: string; bridge: string }>;
+
 export function isNativeAgent(type: SurfaceType | undefined): type is NativeAgent {
-  return type === 'pi' || type === 'codex';
+  return type !== undefined && Object.hasOwn(nativeSurfaceFields, type);
 }
 
 export type NativeTarget = { host: 'darwin'; cwd: string } | { host: 'windows'; cwd: string } | { host: 'wsl'; distro: string; cwd: string; user?: string };

@@ -1,28 +1,24 @@
 /** Main owns conversation/lifetime; this document owns only transient presentation. */
-import { Component, Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { Component, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import type { PaneId, SplitNode, SurfaceRef } from '../../../shared/types';
-import type { PiSubagent } from '../../../shared/pi-native-subagents';
-import type { PiModel, PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
-import { isNativeAgent, type NativeAgent, type NativeBlock, type NativeContext, type NativeEntry } from '../../../shared/native-agent';
+import type { NativeSubagent } from '../../../shared/native-subagents';
+import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
+import { isNativeAgent, nativeSurfaceFields, type NativeAgent } from '../../../shared/native-agent';
 import NativeComposer, { promptText } from './NativeComposer';
 import { NativeSteers, nativeContext, slashName } from './native-steers';
 import { answersHeader, appendInput, resumedInputs } from './native-input-history';
 import NativeSteerList from './NativeSteerList';
-import NativeModelPicker from './NativeModelPicker';
+import { Entry, rawPiText, piAnswersText, type BranchAction } from './NativeEntry';
 import { NativeHistory } from './NativeHistory';
 import { resumeNative } from './resume-native';
 import { branchNative, restoreBranchDraft } from './native-branch';
 import type { CodexBridge, CodexSnapshot } from '../../../shared/codex-native-state';
-import { renderPiMarkdown } from '../PiNative/pi-markdown';
 import { useNativeLinks } from './NativeLinks';
-import NativeFooter from './NativeFooter';
-import { nativeToolOutput } from './NativeToolOutput';
 import { useStore } from '../../store';
 import { isCurrentPiPresentation, piNoticeText, piPresentation } from '../../utils/pi-native-presentation';
-import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
-import PiImage from '../PiNative/PiImage';
+import { useT, type TranslationKey, type Translator } from '../../i18n';
+import PiControls from '../PiNative/PiControls';
 import PiSubagents, { ChildActions, PiSubagentDetails } from '../PiNative/PiSubagents';
-import PiPopup from '../PiNative/PiPopup';
 import PiDialogs from '../PiNative/PiDialogs';
 import PiQuestions from '../PiNative/PiQuestions';
 import { attachPi } from '../PiNative/attach-pi';
@@ -31,322 +27,35 @@ import { attachCodex, startNativeCodex } from '../CodexNative/open-codex';
 import { CodexControls, CodexRequests } from '../CodexNative/CodexControls';
 import '../../styles/pi-native.css';
 
-const roleKeys: Record<string, TranslationKey> = {
-  user: 'pi.role.user', assistant: 'pi.role.assistant', toolResult: 'pi.role.toolResult', bashExecution: 'pi.role.bashExecution',
-  compactionSummary: 'pi.role.compactionSummary', branchSummary: 'pi.role.branchSummary', custom: 'pi.role.custom',
-};
 const notificationKeys: Record<string, TranslationKey> = {
   info: 'pi.notification.info', warning: 'pi.notification.warning', error: 'pi.notification.error',
 };
-const thinkingKeys: Record<string, TranslationKey> = {
-  off: 'pi.thinking.off', minimal: 'pi.thinking.minimal', low: 'pi.thinking.low', medium: 'pi.thinking.medium',
-  high: 'pi.thinking.high', xhigh: 'pi.thinking.xhigh', max: 'pi.thinking.max',
-};
-function thinkingText(level: string, t: Translator): string {
-  return Object.hasOwn(thinkingKeys, level) ? t(thinkingKeys[level]) : level;
-}
-
-export function plainStatus(text: string): string {
-  // Strip terminal control sequences, including OSC hyperlinks, without interpreting HTML.
-  // eslint-disable-next-line no-control-regex -- Terminal controls must be removed from extension text.
-  return text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\x00-\x1f\x7f-\x9f]/g, '');
-}
-function displayValue(value: unknown, t: Translator): string {
-  if (value === undefined || value === null) return '';
-  if (typeof value === 'string') return value;
-  try { return JSON.stringify(value, null, 2) ?? String(value); } catch { return t('pi.unreadableContent'); }
-}
-function contentText(value: unknown, t: Translator): string {
-  if (Array.isArray(value)) return value.map(block => contentText(block, t)).filter(Boolean).join('\n');
-  if (!value || typeof value !== 'object') return displayValue(value, t);
-  const block = value as Record<string, unknown>;
-  if (['image', 'thinking', 'toolCall'].includes(String(block.type))) return '';
-  return block.type === 'text' ? displayValue(block.text, t) : displayValue(block, t);
-}
-/** Adjacent prose shares Markdown context, but a disclosure must stay at its original stream index. */
-function entryBlocks(content: NativeBlock[], assistant: boolean, t: Translator) {
-  const parts: { index: number; block: NativeBlock | string }[] = [];
-  content.forEach((block, index) => {
-    if (block?.type === 'thinking' && !String(block.thinking ?? '').trim()) return;
-    if (block?.type === 'thinking' || block?.type === 'image' || block?.type === 'toolCall') {
-      parts.push({ index, block });
-    } else if (assistant) {
-      const text = contentText(block, t);
-      if (!text) return;
-      const previous = parts.at(-1);
-      if (previous && typeof previous.block === 'string') previous.block += '\n' + text;
-      else parts.push({ index, block: text });
-    }
-  });
-  return parts;
-}
-function summaryTitle(role: string, t: Translator) {
-  if (role === 'compactionSummary') return t('pi.compactionSummary');
-  if (role === 'branchSummary') return t('pi.branchSummary');
-}
-
-/** Only fold the Intercom envelope when the actual message body matches the stored suffix. */
-function intercomPreview(text: string, details: unknown) {
-  const data = details as { bodyText?: unknown; from?: { cwd?: unknown }; message?: { replyTo?: unknown } } | undefined;
-  const body = data?.bodyText;
-  if (typeof body !== 'string' || !body.trim() || !text.endsWith('\n\n' + body)) return;
-  const envelope = text.slice(0, -body.length - 2);
-  // Use the display header, not the local relay name: it carries cross-machine warnings.
-  const header = /^\*\*From ([^\r\n]+?)\*\* (?=\(session ID: )/.exec(envelope);
-  if (!header) return;
-  const cwd = data?.from?.cwd, replyTo = data?.message?.replyTo;
-  return { body, sender: header[1], cwd: typeof cwd === 'string' ? cwd : '',
-    replyTo: typeof replyTo === 'string' ? replyTo.slice(0, 8) : '', metadata: envelope.slice(header[0].length) };
-}
-
-export function rawPiText(entry: NativeEntry, t: Translator = makeT('en')): string {
-  const message = entry.message;
-  if (message.role === 'bashExecution') return [
-    typeof message.command === 'string' ? `$ ${message.command}` : '',
-    contentText(message.output, t),
-    typeof message.exitCode === 'number' ? t('pi.exitCode').replace('{code}', String(message.exitCode)) : '',
-    message.cancelled === true ? t('pi.cancelled') : '', message.truncated === true ? t('pi.outputTruncated') : '',
-  ].filter(Boolean).join('\n') || contentText(message.content, t) || t('pi.bashNoOutput');
-  const title = summaryTitle(message.role, t);
-  if (title) return `${title}\n\n${contentText(message.summary, t) || contentText(message.content, t) || t('pi.noSummary')}`;
-  return contentText(message.content, t) || contentText(message.text ?? message.message ?? message.summary, t);
-}
 function questionNotificationText(message: string, kind: string, t: Translator): string {
   // Only the launch-local wmux-ask warning is app-owned; other extension text stays verbatim.
   return kind === 'warning' && message === 'Pi still has queued messages. If you stopped Pi, send a message to resume before switching branches.'
     ? t('pi.questions.error.queuedMessages') : message;
 }
 
-const outputLimit = 2400;
-function parsePiAnswers(text: string, t: Translator, expanded = true) {
-  if (!answersHeader.test(text)) return;
-  try {
-    const payload = JSON.parse(text.slice(text.indexOf('\n') + 1));
-    if (!Array.isArray(payload?.answers) || !payload.answers.length) return;
-    const title = t('pi.questions.answers');
-    const sections: { question: string; selected: string[]; notes: string[] }[] = [];
-    // Derive the visible fields and the plain-text preview from the same character offsets.
-    let plain = title;
-    const append = (separator: string, value: string) => {
-      plain += separator;
-      const start = plain.length;
-      plain += value;
-      return expanded ? value : value.slice(0, Math.max(0, outputLimit - start));
-    };
-    for (const answer of payload.answers) {
-      if (!answer || typeof answer.question !== 'string') return;
-      const selected = (Array.isArray(answer.selected) ? answer.selected : []).flatMap((option: { label?: unknown } | null) => typeof option?.label === 'string' ? [option.label] : []);
-      if (typeof answer.customText === 'string' && answer.customText.trim()) selected.push(answer.customText);
-      const notes = (Array.isArray(answer.optionNotes) ? answer.optionNotes : []).flatMap((option: { label?: unknown; note?: unknown } | null) => typeof option?.label === 'string' && typeof option.note === 'string' ? [t('pi.questions.answerNote').replace(/\{(label|note)\}/g, (_match, field: string) => field === 'label' ? String(option.label) : String(option.note))] : []);
-      const question = append('\n\n', answer.question);
-      const replies = selected.map((value: string, index: number) => append(index ? ' · ' : '\n', value)).filter(Boolean);
-      const comments = notes.map((note: string) => append('\n', note)).filter(Boolean);
-      if (question || replies.length || comments.length) sections.push({ question, selected: replies, notes: comments });
-    }
-    return { title, sections, count: payload.answers.length, text: plain };
-  } catch { return; }
-}
-export function piAnswersText(text: string, t: Translator = makeT('en')): string | undefined {
-  return parsePiAnswers(text, t)?.text;
-}
-
-function AnswerRail({ answers }: { answers: NonNullable<ReturnType<typeof parsePiAnswers>> }) {
-  return <div className="pi-answers">
-    <strong>{answers.title}</strong> <span>{answers.count}</span>
-    <dl>{answers.sections.map(({ question, selected, notes }, index) => <div key={index}>
-      <dt>{question}</dt>
-      <dd>
-        {selected.map((reply, i) => <div key={i}>{reply}</div>)}
-        {notes.map((note, i) => <div className="pi-answers__note" key={i}>{note}</div>)}
-      </dd>
-    </div>)}</dl>
-  </div>;
-}
-export function piImageSource(block: NativeBlock): string | undefined {
-  return /^image\/(png|jpeg|gif|webp)$/.test(String(block.mimeType)) && typeof block.data === 'string'
-    && block.data.length > 0 && block.data.length <= 20_000_000 && block.data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(block.data)
-    ? `data:${block.mimeType};base64,${block.data}` : undefined;
-}
-const Text = memo(function Text({ text, complete, highlight, cwd }: { text: string; complete: boolean; highlight: boolean; cwd?: string }) {
-  const html = useMemo(() => renderPiMarkdown(text, complete && highlight, cwd), [text, complete, highlight, cwd]);
-  return <div className="pi-native__markdown" data-streaming={!complete || undefined} dangerouslySetInnerHTML={{ __html: html }} />;
-});
-const toolGlyph = { pending: '◌', success: '✓', error: '✕', interrupted: '◼', unknown: '?' };
-function toolState({ message, complete }: NativeEntry): keyof typeof toolGlyph | undefined {
-  const shell = message.role === 'bashExecution';
-  if (!shell && message.role !== 'toolResult') return;
-  if (message.cancelled === true || message.status === 'interrupted') return 'interrupted';
-  if (message.status === 'unknown') return 'unknown';
-  if (message.isError || (shell && typeof message.exitCode === 'number' && message.exitCode !== 0)) return 'error';
-  if (!complete) return 'pending';
-  return shell && typeof message.exitCode !== 'number' ? 'unknown' : 'success';
-}
-
-function keepSelection(e: MouseEvent<HTMLElement>) {
-  const selection = window.getSelection();
-  if (e.detail && selection && !selection.isCollapsed && e.currentTarget.contains(selection.anchorNode)) e.preventDefault();
-}
-
-type BranchAction = (entryId: string, adjacent: boolean) => void;
-const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provider, cwd, branch, latestReply }: {
-  entry: NativeEntry; surfaceId: string; visible: boolean; executions: Set<string>; provider: NativeAgent; cwd?: string;
-  branch?: BranchAction; latestReply: boolean;
-}) {
-  const t = useT();
-  const [menu, setMenu] = useState<{ x: number; y: number; owner: HTMLElement; selection: string; text: string; confirm?: boolean }>();
-  const closeMenu = useCallback(() => setMenu(undefined), []);
-  useEffect(() => { if (!visible) closeMenu(); }, [visible, closeMenu]);
-  const state = piPresentation(surfaceId);
-  const [, refresh] = useState(0);
-  const text = rawPiText(entry, t);
-  const outputExpanded = state.expanded.has(`${entry.id}:output`);
-  const answers = useMemo(() => provider === 'pi' && entry.message.role === 'user'
-    ? parsePiAnswers(text, t, outputExpanded) : undefined, [provider, entry.message.role, text, t, outputExpanded]);
-  const summary = provider === 'pi' ? summaryTitle(entry.message.role, t) : undefined;
-  const custom = provider === 'pi' && entry.message.role === 'custom';
-  const customType = typeof entry.message.customType === 'string' ? entry.message.customType.trim() : '';
-  const peer = custom && customType === 'intercom_message' ? intercomPreview(text, entry.message.details) : undefined;
-  const displayedText = summary ? text.slice(summary.length + 2) : peer?.body ?? answers?.text ?? text;
-  const content = Array.isArray(entry.message.content) ? entry.message.content : [];
-  const toggle = (id: string, open: boolean) => { if (open) state.expanded.add(id); else state.expanded.delete(id); };
-  const large = entry.message.role !== 'assistant' && displayedText.length > outputLimit;
-  const expanded = state.expanded.has(entry.id);
-  const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
-  const assistantFailure = entry.message.role === 'assistant' &&
-    (entry.message.stopReason === 'error' || entry.message.stopReason === 'aborted' || !!errorMessage);
-  const blocks = entryBlocks(content, entry.message.role === 'assistant', t).filter(({ block }) =>
-    typeof block === 'string' || block.type !== 'toolCall' || typeof block.id !== 'string' || !executions.has(block.id));
-  const inlineText = blocks.some(({ block }) => typeof block === 'string');
-  const tool = entry.message.role === 'toolResult';
-  const outcome = toolState(entry);
-  const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number' ? entry.message.imageCount : 0;
-  const hasBody = tool || imageCount || text.trim() || assistantFailure || blocks.some(({ block }) => typeof block !== 'string');
-  if (entry.message.role === 'system' || entry.message.display === false || !hasBody) return null;
-  const openMenu = (owner: HTMLElement, x: number, y: number) => {
-    // Chromium omits the body of closed details from innerText.
-    const hiddenSummary = summary && owner.querySelector('.pi-native__summary:not([open]) .pi-native__markdown')?.textContent?.trim();
-    const plain = hiddenSummary ? `${summary}\n\n${hiddenSummary}` : answers?.text ?? owner.innerText ?? owner.textContent ?? '';
-    setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: plain });
-  };
-  const literal = provider === 'codex' && tool;
-  const output = large && !outputExpanded ? displayedText.slice(0, outputLimit) : displayedText;
-  const toggleOutput = () => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); };
-  const formatted = tool ? nativeToolOutput(entry, provider, expanded, { outputExpanded, toggleOutput, t }) : undefined;
-  const read = tool && entry.message.toolName === 'read';
-  // Keep tool images visible outside collapsed details, but preserve assistant block order.
-  const toolImages: ReactNode[] = [];
-  const body = <>
-    {assistantFailure && <pre className="pi-native__failure">
-      {entry.message.stopReason === 'aborted' ? t('pi.aborted') : t('pi.assistantError')}{errorMessage ? `: ${errorMessage}` : ''}
-    </pre>}
-    {formatted ? formatted.body : <>
-      {!read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
-      {imageCount > 0 && <span className="pi-native__args">🖼 × {imageCount}</span>}
-      {answers ? <AnswerRail answers={answers} />
-        : text && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
-      {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
-      {large && <button aria-expanded={outputExpanded} onClick={toggleOutput}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
-    </>}
-    {blocks.map(({ block, index }) => {
-      const key = `${entry.id}:${index}`;
-      if (typeof block === 'string') return <Text key={key} text={block} complete={entry.complete} highlight cwd={cwd} />;
-      if (block.type === 'thinking') {
-        const open = state.expanded.has(key);
-        return <details className="pi-native__thinking" key={key} open={open} onToggle={e => {
-          toggle(key, e.currentTarget.open); refresh(n => n + 1);
-        }}>
-          <summary onClick={keepSelection}>
-            {open ? <Text text={String(block.thinking)} complete={entry.complete} highlight cwd={cwd} /> : `${t('pi.thinking')}…`}
-          </summary>
-        </details>;
-      }
-      if (block.type === 'toolCall') {
-        const args = block.arguments === undefined ? displayValue(block.argumentsText, t) : displayValue(block.arguments, t);
-        const status = entry.message.stopReason === 'aborted' ? 'interrupted' : assistantFailure ? 'unknown' : 'pending';
-        return <details className="pi-native__tool" data-tool={status} key={key} open={state.expanded.has(key)} onToggle={e => toggle(key, e.currentTarget.open)}><summary><span className="pi-native__glyph">{toolGlyph[status]}</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong><span className="pi-native__keyarg">{args.slice(0, 100)}</span><span className="pi-native__chevron">›</span></summary><pre>{args}</pre></details>;
-      }
-      if (block.type === 'image') {
-        const src = piImageSource(block);
-        const image = src ? <PiImage key={key} src={src} visible={visible} /> : <span key={key}>{t('pi.unsupportedImage')}</span>;
-        if (!tool) return image;
-        toolImages.push(image);
-      }
-      return null;
-    })}
-  </>;
-  const args = entry.message.args;
-  const fields = args && typeof args === 'object' ? args as Record<string, unknown> : undefined;
-  const argText = formatted?.summary ?? (read && typeof fields?.path === 'string'
-    ? [fields.path, ...['offset', 'limit'].filter(k => typeof fields[k] === 'number').map(k => `${k}=${fields[k]}`)].join(' ')
-    : fields ? String(Object.values(fields)[0] ?? '') : String(args ?? ''));
-  const backgroundLaunch = provider === 'pi' && entry.message.toolName === 'Agent' && (entry.message.details as NativeBlock | undefined)?.status === 'background';
-  const errorPreview = entry.message.isError ? (text.split(/\r?\n/).find(line => line.trim())?.trim() || errorMessage) : '';
-  const prompt = entry.message.role === 'user';
-  const style = prompt ? 'user' : custom ? 'custom' : summary ? 'summary' : 'plain';
-  const tokens = entry.message.tokensBefore;
-  const canBranch = provider === 'codex' ? !!entry.branch : !answers && (prompt || entry.message.role === 'assistant'
-    && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
-  const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
-  const preview = !expanded && !errorPreview && (formatted ? formatted.preview : tool && !toolImages.length && text && (
-    <pre className="pi-native__tool-tail">{read ? text.slice(0, 480).split('\n', 3).join('\n') : text.slice(-480).trimEnd().split('\n').slice(-3).join('\n')}</pre>
-  ));
-  return <article className={`pi-native__entry pi-native__entry--${style}`} data-entry={entry.id}
-    data-menu-open={!!menu && visible || undefined} data-tool={outcome} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
-    if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
-  }}>
-    {custom && <div className="pi-native__custom-header">
-      <strong>{peer ? `Intercom · ${peer.sender}` : customType || t('pi.role.custom')}</strong>
-      {peer?.cwd && <span>{peer.cwd}</span>}
-    </div>}
-    {summary ? <details className="pi-native__summary" open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}>
-      <summary>{summary}{typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0 && <span> {t('pi.tokens').replace('{count}', tokens.toLocaleString())}</span>}</summary>
-      {body}
-    </details> : tool && outcome ? <details className="pi-native__tool" open={expanded} onToggle={e => {
-      toggle(entry.id, e.currentTarget.open); refresh(n => n + 1);
-    }}>
-      <summary onClick={keepSelection}>
-        <span className="pi-native__glyph">{backgroundLaunch ? '↳' : toolGlyph[outcome]}</span>
-        <strong>{backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong>
-        <span className="pi-native__keyarg" title={argText.slice(0, 2400)}>{argText}</span><span className="pi-native__chevron">›</span>
-        {errorPreview && <span className="pi-native__error-preview" title={errorPreview}>{errorPreview.slice(0, 200)}</span>}
-      </summary>
-      {body}
-    </details> : body}
-    {peer && <details className="pi-native__peer-meta" open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}>
-      <summary>{t('pi.subagents.metadata')}{peer.replyTo && ` · ↩ ${peer.replyTo}`}</summary>
-      <pre>{peer.metadata}</pre>
-    </details>}
-    {preview}
-    {toolImages}
-    {menu && visible && <PiPopup anchor={menu} close={closeMenu} role={menu.confirm ? 'alertdialog' : 'menu'} label={t('pi.messageActions')}>
-      {menu.confirm ? <>
-        <p>{t(prompt ? 'native.rewindPrompt' : 'native.rewindReply')} {t('native.rewindKept')}</p>
-        <button onClick={closeMenu}>{t('pi.dialog.cancel')}</button>
-        <button disabled={!branch || !canBranch || latestReply} onClick={() => choose(false)}>{t('native.rewindConfirm')}</button>
-      </> : <>
-        {[...(menu.selection ? [[t('pi.copySelection'), menu.selection]] : []), [t('pi.copyMarkdown'), text], [t('pi.copyText'), menu.text]].map(([label, value]) => <button key={label} role="menuitem" onClick={() => { void navigator.clipboard.writeText(value).catch(() => {}); closeMenu(); menu.owner.focus({ preventScroll: true }); }}>{label}</button>)}
-        {entry.complete && (prompt || entry.message.role === 'assistant') && <>
-          <hr />
-          <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => choose(true)}>{t('native.fork')}</button>
-          {!latestReply && <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => setMenu({ ...menu, confirm: true })}>{t('native.rewind')}</button>}
-        </>}
-      </>}
-    </PiPopup>}
-  </article>;
-});
-
 export type PiPaneProps = { surface: SurfaceRef; visible?: boolean; bridge?: PiNativeBridge };
 type PaneProps = { surface: SurfaceRef; visible?: boolean; focused?: boolean; onForkPane?: (pane: PaneId) => void };
-type ContentProps = PaneProps & ({ provider: 'pi'; bridge: PiNativeBridge } | { provider: 'codex'; bridge: CodexBridge });
+type Connection = { provider: 'pi'; bridge: PiNativeBridge } | { provider: 'codex'; bridge: CodexBridge };
+type ContentProps = PaneProps & Connection;
+function connection(provider: NativeAgent): Connection {
+  switch (provider) {
+    case 'pi': return { provider, bridge: piBridge() };
+    case 'codex': return { provider, bridge: window.wmux.codexNative };
+  }
+}
+
 class PaneErrorBoundary extends Component<{ children: ReactNode; t: Translator; provider: NativeAgent }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
     const { t, provider } = this.props;
-    return this.state.failed ? <section className="pi-native pi-native__render-error" aria-label={t(provider === 'pi' ? 'pi.title' : 'codex.title')}>
-      <p role="alert">{t(provider === 'pi' ? 'pi.renderError' : 'codex.renderError')}</p>
+    return this.state.failed ? <section className="pi-native pi-native__render-error" aria-label={t(`${provider}.title`)}>
+      <p role="alert">{t(`${provider}.renderError`)}</p>
       <button onClick={() => this.setState({ failed: false })}>{t('pi.retryDisplay')}</button>
-      <p>{t(provider === 'pi' ? 'pi.sessionUnaffected' : 'codex.sessionUnaffected')}</p>
+      <p>{t(`${provider}.sessionUnaffected`)}</p>
     </section> : this.props.children;
   }
 }
@@ -356,9 +65,10 @@ export function PiNativePane({ bridge = piBridge(), ...props }: PiPaneProps) {
 }
 export default function NativePane(props: PaneProps) {
   const t = useT();
-  const provider = props.surface.type === 'codex' ? 'codex' : 'pi';
+  const provider = props.surface.type;
+  if (!isNativeAgent(provider)) return null;
   return <PaneErrorBoundary key={`${provider}:${props.surface.id}`} provider={provider} t={t}>
-    {provider === 'pi' ? <NativeContent {...props} provider="pi" bridge={piBridge()} /> : <NativeContent {...props} provider="codex" bridge={window.wmux.codexNative as CodexBridge} />}
+    <NativeContent {...props} {...connection(provider)} />
   </PaneErrorBoundary>;
 }
 function attachConversation(
@@ -370,7 +80,7 @@ function attachConversation(
   const { setSidebarSubagents } = useStore.getState();
   const p = piPresentation(id);
   const steers = p.steers ??= new NativeSteers(id, p);
-  let previous: PiSubagent[] | undefined;
+  let previous: NativeSubagent[] | undefined;
   const publish = (next: PiNativeSnapshot | CodexSnapshot) => {
     const agents = next.phase === 'live' ? next.projection.subagents : undefined;
     if (agents !== previous) {
@@ -388,9 +98,11 @@ function attachConversation(
     setSidebarSubagents(id, []);
     failure(error);
   };
-  const detach = props.provider === 'pi'
-    ? attachPi(props.bridge, id, publish, failed)
-    : attachCodex(props.bridge, id, publish, failed);
+  let detach: () => void;
+  switch (props.provider) {
+    case 'pi': detach = attachPi(props.bridge, id, publish, failed); break;
+    case 'codex': detach = attachCodex(props.bridge, id, publish, failed); break;
+  }
   return () => { steers.detach(props); detach(); setSidebarSubagents(id, []); };
 }
 
@@ -402,9 +114,9 @@ export function ZoomedOutAgents({ tree, zoomed }: { tree: SplitNode; zoomed: Pan
 }
 
 function BackgroundAgent({ surface }: PaneProps) {
-  useEffect(() => attachConversation(surface.type === 'pi'
-    ? { surface, provider: 'pi', bridge: piBridge() }
-    : { surface, provider: 'codex', bridge: window.wmux.codexNative }, () => {}, () => {}), [surface.id, surface.type]);
+  useEffect(() => {
+    if (isNativeAgent(surface.type)) return attachConversation({ surface, ...connection(surface.type) }, () => {}, () => {});
+  }, [surface.id, surface.type]);
   return null;
 }
 
@@ -460,9 +172,6 @@ function NativeContent(props: ContentProps) {
   const [notice, setNotice] = useState('');
   const [, refreshPresentation] = useState(0);
   const refresh = () => refreshPresentation(n => n + 1);
-  const [models, setModels] = useState<PiModel[]>([]);
-  const [picker, setPicker] = useState<{ kind: 'model' | 'thinking'; x: number; y: number; owner: HTMLElement; context: NativeContext }>();
-  const closePicker = useCallback(() => setPicker(undefined), []);
   const [selectionPending, setSelectionPending] = useState(false);
   const pane = useRef<HTMLElement>(null);
   const [questionPanelFull, setQuestionPanelFull] = useState(false);
@@ -479,8 +188,6 @@ function NativeContent(props: ContentProps) {
     presentation.editorHeight = next;
     setEditorHeight(next);
   };
-  useEffect(() => { if (!visible) closePicker(); }, [visible, closePicker]);
-  useEffect(() => { closePicker(); setSelectionPending(false); setModels([]); }, [snapshot?.generation, conversation, closePicker]);
   const startResize = (e: PointerEvent<HTMLElement>) => {
     e.preventDefault(); const owner = e.currentTarget; const start = e.clientY; const height = editorHeight; owner.setPointerCapture(e.pointerId);
     // A click or a sideways wobble on the resize edge must not pin the auto-fit height.
@@ -553,7 +260,6 @@ function NativeContent(props: ContentProps) {
     if (pane.current) observer.observe(pane.current);
     return () => observer.disconnect();
   }, [id, visible, fontSize, fontFamily]);
-  const action = async (fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { setNotice(String(e)); } };
   const commands = async () => {
     const observed = latestSnapshot.current;
     if (!observed || observed.phase !== 'live') return [];
@@ -646,7 +352,7 @@ function NativeContent(props: ContentProps) {
         if (!acceptsReply()) return;
         presentation.promptNotice = { key: `pi.accepted.${disposition}` };
         if (images && disposition === 'handled') return;
-      } else {
+      } else if (props.provider === 'codex') {
         const observed = codexSnapshot!;
         const latest = latestSnapshot.current as CodexSnapshot | undefined;
         // Never reinterpret an idle submit or an old turn's steer against a newer turn.
@@ -660,7 +366,7 @@ function NativeContent(props: ContentProps) {
         const current = latestSnapshot.current as CodexSnapshot | undefined;
         if (!sameConversation() || current?.generation !== observed.generation || current.projection.threadId !== observed.projection.threadId) return;
         presentation.promptNotice = { key: 'codex.accepted' };
-      }
+      } else throw Error(`Unsupported native connection: ${props satisfies never}`);
       remember();
       const remaining = presentation.screenshots?.filter(s => !files.includes(s.file));
       // A screenshot pasted while a text-only prompt is in flight outlives that text.
@@ -689,7 +395,6 @@ function NativeContent(props: ContentProps) {
     }, 3500);
     return () => clearTimeout(timer);
   }, [presentation, presentation.promptNotice]);
-  const target = snapshot?.target ?? (provider === 'pi' ? surface.piTarget : surface.codexTarget);
   const projection = piSnapshot?.projection;
   const inlineNotices = new Map<string | undefined, ReactNode[]>();
   for (const n of projection?.notifications ?? []) {
@@ -720,16 +425,16 @@ function NativeContent(props: ContentProps) {
     const selected = subagents.selected;
     const ids = new Set(observedSubagents.map(agent => agent.id));
     if (selected.startsWith('child:') && !ids.has(selected)) {
-      subagents.selected = observedSubagents.find(a => a.token === selected.slice(6))?.id ?? selected;
+      subagents.selected = projection?.subagents?.find(a => a.token === selected.slice(6))?.id ?? selected;
     }
     // Preserve reading order, not retired aliases. Only a missing selection needs a Back row.
     const retained = subagents.order.filter(id => ids.delete(id) || id === subagents.selected);
     subagents.order = [...retained, ...ids];
   }
   const selectedChild = childSelected ? observedSubagents.find(a => a.id === subagents?.selected) : undefined;
+  const childControls = selectedChild && projection?.subagents?.find(a => a.id === selectedChild.id);
   const navigateChild = (selected?: string) => {
     if (!subagents) return;
-    closePicker();
     if (selected && !subagents.selected) {
       subagents.order = observedSubagents.map(a => a.id);
       subagents.tailHeight = tail.current?.getBoundingClientRect().height;
@@ -745,27 +450,8 @@ function NativeContent(props: ContentProps) {
     .filter(e => e.message.role === 'toolResult' && typeof e.message.toolCallId === 'string')
     .map(e => e.message.toolCallId)), [snapshot?.projection.entries]);
   const executions = useMemo(() => new Set<string>(JSON.parse(executionIds)), [executionIds]);
-  const currentPicker = () => isCurrentPiPresentation(id, presentation) && snapshot?.generation === currentGeneration.current
-    && presentation.subagents?.generation === conversation;
-  const mutate = async (fn: () => Promise<unknown>) => {
-    setSelectionPending(true);
-    try { await fn(); } catch (e) { if (currentPicker()) setNotice(String(e)); }
-    finally { if (currentPicker()) setSelectionPending(false); }
-  };
-  const openPicker = (kind: 'model' | 'thinking', owner: HTMLElement) => {
-    if (!piSnapshot || piSnapshot.phase !== 'live') return;
-    const rect = owner.getBoundingClientRect();
-    setPicker({ kind, owner, context: nativeContext(piSnapshot), x: rect.right - (kind === 'model' ? 360 : 240), y: rect.top - 4 });
-    if (kind === 'model') {
-      setModels([]);
-      void mutate(async () => {
-        const available = await bridge!.models(id);
-        if (currentPicker()) setModels(available);
-      });
-    }
-  };
   const failure = (presentation.startError || piSnapshot?.error)?.replace(/^(?:Error: )?(?:Error invoking remote method '(?:pi|codex)-native:start': )?(?:Error: )?/, '');
-  const savedSession = provider === 'pi' ? surface.piSessionFile : surface.codexSessionId;
+  const savedSession = surface[nativeSurfaceFields[provider].session];
   const showHistory = visible && !childSelected && branchReady && !presentation.startPending && !failure && !savedSession
     && !piSnapshot?.sessionFile && !codexSnapshot?.sessionId && !snapshot.projection.entries.length && !projection?.hasCommandOutput
     && !observedSubagents.some(child => child.status === 'accepted' || child.status === 'active');
@@ -779,23 +465,24 @@ function NativeContent(props: ContentProps) {
     const active = document.activeElement;
     if (!active || active === document.body || active.closest('[data-hidden-layer]')) editor.current?.focus({ preventScroll: true });
   }, [props.focused, visible, childSelected, presentation.branching, requests, snapshot?.phase]);
-  const start = (mode: 'new' | 'retry') => props.provider === 'pi'
-    ? startNativePi(id, mode, undefined, props.bridge)
-    : startNativeCodex(id, mode, undefined, props.bridge);
-  const stats = projection?.stats;
-  const context = stats?.contextUsage;
+  const start = (mode: 'new' | 'retry'): Promise<void> => {
+    switch (props.provider) {
+      case 'pi': return startNativePi(id, mode, undefined, props.bridge);
+      case 'codex': return startNativeCodex(id, mode, undefined, props.bridge);
+    }
+  };
   const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull);
-  return <section {...links.handlers} ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(provider === 'pi' ? 'pi.title' : 'codex.title')} onKeyDown={e => {
-    if (childSelected && e.altKey && e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !picker && !(e.target as Element).closest('input,textarea,select,[contenteditable="true"],[role="menu"],[role="dialog"]')) {
+  return <section {...links.handlers} ref={pane} className="pi-native" inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onKeyDown={e => {
+    if (childSelected && e.altKey && e.key === 'ArrowLeft' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !(e.target as Element).closest('input,textarea,select,[contenteditable="true"],[role="menu"],[role="dialog"]')) {
       e.preventDefault(); e.stopPropagation(); navigateChild();
     }
   }} onAuxClick={e => { if ((e.target as Element).closest('a')) e.preventDefault(); }}>
     {links.overlays}
     {presentation.branching && <div role="status" className="pi-native__notice">{t('native.branchBusy')}</div>}
-    {!childSelected && !presentation.branching && !snapshot && !savedSession && !presentation.startError && <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(provider === 'pi' ? 'pi.start' : 'codex.start')}</button>}
+    {!childSelected && !presentation.branching && !snapshot && !savedSession && !presentation.startError && <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(`${provider}.start`)}</button>}
     {!childSelected && !presentation.branching && (presentation.startError || snapshot?.phase === 'failed' || snapshot?.phase === 'stopped' || !snapshot && savedSession) && <div className="pi-native__notice">
-      {(savedSession || presentation.startMode !== 'history') && <button disabled={presentation.startPending} onClick={() => void start('retry')}>{t(provider === 'pi' ? 'pi.retry' : 'codex.retry')}</button>}
-      <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(provider === 'pi' ? 'pi.startNew' : 'codex.startNew')}</button>
+      {(savedSession || presentation.startMode !== 'history') && <button disabled={presentation.startPending} onClick={() => void start('retry')}>{t(`${provider}.retry`)}</button>}
+      <button disabled={presentation.startPending} onClick={() => void start('new')}>{t(`${provider}.startNew`)}</button>
     </div>}
     {[failure, notice, presentation.promptNotice].map((notice, index) => {
       if (!notice) return null;
@@ -836,9 +523,9 @@ function NativeContent(props: ContentProps) {
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
-      {requests > 0 && snapshot?.phase === 'live' && <div role="status">{t(provider === 'pi' ? 'pi.parentNeedsYou' : 'codex.parentNeedsYou').replace('{count}', String(requests))}</div>}
-      {selectedChild?.token && selectedChild.provider === 'gotgenes' && bridge && piSnapshot?.phase === 'live' && subagents
-        ? <ChildActions key={selectedChild.token} surface={id} bridge={bridge} generation={piSnapshot.generation} conversation={subagents.generation} agent={selectedChild} />
+      {requests > 0 && snapshot?.phase === 'live' && <div role="status">{t(`${provider}.parentNeedsYou`).replace('{count}', String(requests))}</div>}
+      {childControls?.token && childControls.provider === 'gotgenes' && bridge && piSnapshot?.phase === 'live' && subagents
+        ? <ChildActions key={childControls.token} surface={id} bridge={bridge} generation={piSnapshot.generation} conversation={subagents.generation} agent={childControls} />
         : <div>{t('pi.readOnlyDetails')}</div>}
       <div role="status">{t('pi.parentStatus').replace('{status}', snapshot?.phase && snapshot.phase !== 'live' ? t(`pi.phase.${snapshot.phase}`) : busy ? t('pi.working') : t('pi.idle'))}</div>
     </div>}
@@ -866,20 +553,9 @@ function NativeContent(props: ContentProps) {
       active={visible && !childSelected && !questionPanelFull && !changingSession && snapshot?.phase === 'live'} refresh={refresh} send={send} />
     </div>
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} beforeStop={() => steers?.pause()} blockSwitch={!!steers?.items.length || presentation.branching} />}
-    {provider === 'pi' && <NativeFooter target={target} live={snapshot?.phase === 'live' && !!snapshot.target}
-      tokens={context?.tokens} percent={context?.percent} cost={stats?.cost}
-      statuses={projection?.statuses?.map(s => <span key={s.key} title={`${s.key}: ${plainStatus(s.text)}`} aria-label={`${s.key}: ${plainStatus(s.text)}`}>{plainStatus(s.text)}</span>)}>
-      <button className="pi-native__model" aria-label={t('pi.selectModel')} aria-haspopup="dialog" aria-expanded={picker?.kind === 'model'} title={projection?.model ? `${projection.model.provider}/${projection.model.id}` : t('pi.modelUnavailable')} disabled={snapshot?.phase !== 'live' || selectionPending} onClick={e => openPicker('model', e.currentTarget)}>{projection?.model?.name ?? projection?.model?.id ?? t('pi.model')}</button>
-      <button className="pi-native__effort" aria-label={t('pi.selectThinking')} aria-haspopup="listbox" aria-expanded={picker?.kind === 'thinking'} disabled={snapshot?.phase !== 'live' || selectionPending || !projection?.thinkingLevels?.length} title={projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinkingUnavailable')} onClick={e => openPicker('thinking', e.currentTarget)}>{projection?.thinkingLevel ? thinkingText(projection.thinkingLevel, t) : t('pi.thinking')}</button>
-      {snapshot?.phase === 'live' && (projection?.busy || !!projection?.dialogs.length) && <button className="pi-native__stop" onClick={() => { steers?.pause(); void action(() => bridge!.abort(id)); }}>{t('pi.stop')}</button>}
-    </NativeFooter>}
+    {bridge && <PiControls key={`${piSnapshot?.generation}:${conversation}`} snapshot={piSnapshot} target={surface.piTarget} bridge={bridge}
+      visible={visible && !childSelected} beforeStop={() => steers?.pause()} onNotice={setNotice} pending={selectionPending} onPending={setSelectionPending} />}
     </div>
     </div>
-    {picker && visible && !childSelected && piSnapshot?.phase === 'live' && picker.context.conversation === conversation && <PiPopup anchor={picker} above close={closePicker} role={picker.kind === 'model' ? 'dialog' : 'listbox'} label={picker.kind === 'model' ? t('pi.selectModel') : t('pi.thinkingLevels')}>
-      {picker.kind === 'model' ? <NativeModelPicker agent="pi" bridge={bridge!} t={t} models={models} loading={selectionPending}
-        current={model => projection?.model?.id === model.id && projection.model.provider === model.provider}
-        select={model => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setModel(id, model.provider, model.id, picker.context)); }} />
-      : projection?.thinkingLevels?.slice().reverse().map(level => <button key={level} role="option" aria-selected={projection.thinkingLevel === level} disabled={selectionPending} onClick={() => { closePicker(); picker.owner.focus({ preventScroll: true }); void mutate(() => bridge!.setThinking(id, level, picker.context)); }}>{thinkingText(level, t)}</button>)}
-    </PiPopup>}
   </section>;
 }

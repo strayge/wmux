@@ -1,5 +1,5 @@
 import type { CodexBridge } from '../../../shared/codex-native-state';
-import type { NativeAgent, NativeContext, NativeHistoryItem } from '../../../shared/native-agent';
+import { nativeSurfaceFields, type NativeAgent, type NativeContext, type NativeHistoryItem } from '../../../shared/native-agent';
 import type { PiNativeBridge } from '../../../shared/pi-native-state';
 import type { PaneId, SurfaceId } from '../../../shared/types';
 import { useStore } from '../../store';
@@ -18,7 +18,7 @@ export async function resumeNative(
   const store = useStore.getState();
   const owner = findSurfaceOwner(store.workspaces, id);
   if (!owner || owner.surface.type !== provider) return;
-  const field = provider === 'pi' ? 'piSessionFile' : 'codexSessionId';
+  const { session: field, target } = nativeSurfaceFields[provider];
   if (owner.surface[field]) return;
   if (item.openSurfaceId) {
     const surfaceId = item.openSurfaceId as SurfaceId;
@@ -55,7 +55,7 @@ export async function resumeNative(
     dest.startMode = 'restore';
     dest.follow = true;
     current.updateSurface(found.workspaceId, found.paneId, destination, {
-      cwd: next.target.cwd, ...(provider === 'pi' ? { piTarget: next.target, piSessionFile: session } : { codexTarget: next.target, codexSessionId: session }),
+      cwd: next.target.cwd, [target]: next.target, [field]: session,
     });
   } catch {
     // Retry without a pinned handle would silently create a new conversation instead.

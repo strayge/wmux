@@ -1,5 +1,5 @@
 import type { NativeActions, NativeBatch, NativeEntry, NativePhase, NativeSnapshot, NativeStart, NativeSubscription, NativeTarget } from './native-agent';
-import type { PiSubagent } from './pi-native-subagents';
+import type { NativeSubagent } from './native-subagents';
 
 export interface CodexModel { id: string; name: string; efforts: string[]; defaultEffort?: string }
 export interface CodexThread { id: string; title: string; updatedAt: number }
@@ -13,7 +13,7 @@ export function blocksCodexTurn(request: CodexRequest): boolean {
 }
 export type CodexAnswer = { decision: 'allow' | 'decline' } | { answers: { id: string; value: string }[] };
 export interface CodexProjection {
-  entries: NativeEntry[]; subagents: PiSubagent[]; requests: CodexRequest[];
+  entries: NativeEntry[]; subagents: NativeSubagent[]; requests: CodexRequest[];
   steerFailure?: string; steerSettled?: string; turnId?: string; threadId?: string; model?: string; effort?: string;
   sandbox?: string; approvalPolicy?: string; reviewer?: string;
   usage?: { tokens: number; contextWindow?: number };
