@@ -1,11 +1,12 @@
 /** Codex-only, transient controls. Main remains authoritative for requests and CLI configuration. */
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { blocksCodexTurn } from '../../../shared/codex-native-state';
 import type { CodexAnswer, CodexBridge, CodexModel, CodexQuestion, CodexRequest, CodexSnapshot, CodexThread } from '../../../shared/codex-native-state';
 import { useBuiltinT, type TranslationKey } from '../../i18n';
 import PiPopup from '../PiNative/PiPopup';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
+import NativeQuestions, { QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
 import NativeFooter, { NativeStop, numeric } from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
 import '../../styles/codex-native.css';
@@ -18,30 +19,42 @@ const requestTitles: Record<CodexRequest['kind'], TranslationKey> = {
   mcp: 'pi.toolCall', command: 'codex.request.command', file: 'codex.request.file', permissions: 'codex.request.permissions', questions: 'codex.request.questions',
 };
 
-function Question({ question, value, select, disabled, canDrop }: { canDrop: () => boolean; question: CodexQuestion; value?: { option?: number; text?: string }; select: (value: { option?: number; text?: string }) => void; disabled: boolean }) {
+type RequestProps = CodexControlProps & { quiet?: boolean; positionLog?: () => void };
+type Choice = { option: number; text?: string };
+
+/** Codex labels are literal and scoped to one request, including requests from child threads. */
+function Question({ question, active, single, value, select, disabled, canDrop }: {
+  question: CodexQuestion; active: boolean; single: boolean; value?: Choice; select: (value: Choice) => void; disabled: boolean; canDrop: () => boolean;
+}) {
   const t = useBuiltinT();
   const name = useId();
   const custom = !question.options.length || value?.option === -1;
-  return <fieldset className="codex-native__question" disabled={disabled}>
-    <legend>{question.header}</legend>
-    <p>{question.question}</p>
-    {question.options.map((option, index) => <label className="codex-native__choice" key={index}>
-      <input type="radio" name={name} checked={value?.option === index} onChange={() => select({ option: index })} />
-      <span>{option.label}{option.description && <small>{option.description}</small>}</span>
-    </label>)}
-    {!!question.options.length && question.other && <label className="codex-native__choice">
-      <input type="radio" name={name} checked={value?.option === -1} onChange={() => select({ option: -1 })} />
-      <span>{t('codex.otherAnswer')}</span>
-    </label>}
-    {custom && <NativeAnswerField t={t} type={question.secret ? 'password' : 'text'} aria-label={question.secret ? t('codex.secretAnswer') : t('codex.answer')}
-      value={value?.text ?? ''} autoComplete="off" spellCheck={!question.secret} canDrop={canDrop} onValue={text => select({ option: -1, text })}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} />}
-  </fieldset>;
+  const other = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (custom && question.options.length) other.current?.querySelector<HTMLElement>('[data-custom-text]')?.focus();
+  }, [custom, question.options.length]);
+  return <section className="pi-questions__question" aria-label={question.header} hidden={!active}>
+    {single && <strong>{question.header}</strong>}
+    <div className="pi-questions__prompt" role="heading" aria-level={3}>{question.question}</div>
+    <fieldset className="pi-questions__options" disabled={disabled} aria-label={question.question}>
+      {question.options.map((option, index) => <QuestionOption key={index} index={index} name={name}
+        checked={value?.option === index} select={() => select({ option: index })} label={option.label} description={option.description} />)}
+    </fieldset>
+    {(question.other || !question.options.length) && <div ref={other} className={`pi-questions__option pi-questions__custom${custom ? ' is-selected' : ''}`} data-option-index={question.options.length}>
+      {!!question.options.length && <div className="pi-questions__bar"><label>
+        <input type="radio" name={name} disabled={disabled} checked={custom} onChange={() => select({ option: -1 })} />{t('codex.otherAnswer')}
+      </label></div>}
+      {custom && <NativeAnswerField t={t} data-custom-text disabled={disabled} type={question.secret ? 'password' : 'text'} aria-label={question.secret ? t('codex.secretAnswer') : t('codex.answer')}
+        value={value?.text ?? ''} autoComplete="off" spellCheck={!question.secret} canDrop={canDrop} onValue={text => select({ option: -1, text })}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); } }} />}
+    </div>}
+  </section>;
 }
 
-function RequestCard({ snapshot, bridge, request, current }: CodexControlProps & { request: CodexRequest; current: () => boolean }) {
+function RequestCard({ snapshot, bridge, request, current, quiet, positionLog }: RequestProps & { request: CodexRequest; current: () => boolean }) {
   const t = useBuiltinT();
-  const [values, setValues] = useState<Record<string, { option?: number; text?: string }>>({});
+  const [values, setValues] = useState<Record<string, Choice>>({});
+  const [view, setView] = useState<QuestionView>(() => ({ active: request.kind === 'questions' ? request.questions[0]?.id : undefined, collapsed: !!quiet }));
   const [state, setState] = useState<'idle' | 'pending' | 'sent' | 'failed'>('idle');
   const [error, setError] = useState('');
   const mounted = useRef(true);
@@ -67,8 +80,9 @@ function RequestCard({ snapshot, bridge, request, current }: CodexControlProps &
     } finally { sending.current = false; }
   };
   const child = request.threadId !== snapshot.projection.threadId;
-  return <section className="pi-native__dialog codex-native__request" aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
-    <strong>{request.kind === 'mcp' ? 'MCP · ' : ''}{t(requestTitles[request.kind])}</strong>
+  const asking = request.kind === 'questions';
+  return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
+    {!asking && <strong>{request.kind === 'mcp' ? 'MCP · ' : ''}{t(requestTitles[request.kind])}</strong>}
     {child && <span className="codex-native__source">{t('codex.requestChild')} · {request.threadId}</span>}
     <details className="codex-native__identity">
       <summary>{t('codex.requestDetails')}</summary>
@@ -78,38 +92,45 @@ function RequestCard({ snapshot, bridge, request, current }: CodexControlProps &
       <span>{t('codex.requestTurn').replace('{turn}', request.turnId)}</span>
       {request.kind !== 'questions' && request.summary && <pre>{request.detail}</pre>}
     </details>
-    {request.kind === 'questions' ? request.questions.map(question => <Question key={question.id} question={question} value={values[question.id]} disabled={disabled}
-      canDrop={() => !disabled && !sending.current && current()} select={value => setValues(old => ({ ...old, [question.id]: value }))} />) : <>
+    {asking ? <NativeQuestions t={t} view={view} change={patch => setView(old => ({ ...old, ...patch }))} positionLog={positionLog}
+      tabs={request.questions.map((q, i) => ({ id: q.id, label: q.header, prompt: q.question, answered: state === 'sent' || !!answers[i].value.trim() }))}
+      disabled={disabled} sendLabel={t('codex.sendAnswers')} send={() => void respond({ answers })}>
+      {() => request.questions.map(question => <Question key={question.id} question={question} single={request.questions.length === 1} active={view.active === question.id}
+        value={values[question.id]} disabled={disabled} select={value => setValues(old => ({ ...old, [question.id]: value }))}
+        canDrop={() => !view.collapsed && view.active === question.id && !disabled && !sending.current && current()} />)}
+    </NativeQuestions> : <>
       {request.reason && <div><strong>{t('codex.requestReason')}</strong><pre>{request.reason}</pre></div>}
       <pre>{request.summary ?? request.detail}</pre>
       {!request.canAllow && <p>{t('codex.allowUnavailable')}</p>}
-    </>}
-    <div className="pi-native__dialog-actions codex-native__request-actions">
-      {request.kind === 'questions' ? <button type="button" disabled={disabled || !answers.length || answers.some(answer => !answer.value.trim())} onClick={() => void respond({ answers })}>{t('codex.sendAnswers')}</button> : <>
+      <div className="pi-native__dialog-actions codex-native__request-actions">
         <button type="button" disabled={disabled} onClick={() => void respond({ decision: 'decline' })}>{t('codex.decline')}</button>
         <button type="button" disabled={disabled || !request.canAllow} onClick={() => void respond({ decision: 'allow' })}>{t(request.kind === 'permissions' ? 'codex.allowTurn' : 'codex.allow')}</button>
-      </>}
-    </div>
+      </div>
+    </>}
     {state === 'pending' && <p role="status">{t('codex.responsePending')}</p>}
     {state === 'sent' && <p role="status">{t('codex.responseSent')}</p>}
     {state === 'failed' && <p role="alert">{t('codex.responseFailed').replace('{error}', error)}</p>}
   </section>;
 }
 
-export function CodexRequests(props: CodexControlProps) {
+export function CodexRequests(props: RequestProps) {
   const t = useBuiltinT();
   const latest = useRef(props); latest.current = props;
   // Hiding/unmounting discards answers, including secrets; never write them to a store or session.
   if (!props.visible || !props.snapshot.projection.requests.length) return null;
+  const questions: ReactNode[] = [], approvals: ReactNode[] = [];
+  for (const request of props.snapshot.projection.requests) {
+    const key = requestKey(props.snapshot, request);
+    const cards = request.kind === 'questions' ? questions : approvals;
+    cards.push(<RequestCard {...props} request={request} key={key} current={() => {
+      const now = latest.current;
+      return now.visible && now.bridge === props.bridge && now.snapshot.phase === 'live'
+        && now.snapshot.projection.requests.some(candidate => requestKey(now.snapshot, candidate) === key);
+    }} />);
+  }
   return <div className="codex-native__requests" aria-label={t('codex.requests').replace('{count}', String(props.snapshot.projection.requests.length))}>
-    {props.snapshot.projection.requests.map(request => {
-      const key = requestKey(props.snapshot, request);
-      return <RequestCard {...props} request={request} key={key} current={() => {
-        const now = latest.current;
-        return now.visible && now.bridge === props.bridge && now.snapshot.phase === 'live'
-          && now.snapshot.projection.requests.some(candidate => requestKey(now.snapshot, candidate) === key);
-      }} />;
-    })}
+    {!!questions.length && <div data-question-stack>{questions}</div>}
+    {!!approvals.length && <div className="codex-native__approvals">{approvals}</div>}
   </div>;
 }
 

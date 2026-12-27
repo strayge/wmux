@@ -21,6 +21,7 @@ import PiControls from '../PiNative/PiControls';
 import PiSubagents, { ChildActions, PiSubagentDetails } from '../PiNative/PiSubagents';
 import PiDialogs from '../PiNative/PiDialogs';
 import PiQuestions from '../PiNative/PiQuestions';
+import { quietQuestionArrival } from './NativeQuestions';
 import { attachPi } from '../PiNative/attach-pi';
 import { piBridge, startNativePi } from '../PiNative/open-pi';
 import { attachCodex, startNativeCodex } from '../CodexNative/open-codex';
@@ -227,7 +228,10 @@ function NativeContent(props: ContentProps) {
     if (!childSelected && visible && focusQuestion.current) {
       focusQuestion.current = false;
       const requestRoot = provider === 'pi' ? auxiliary.current : tail.current;
-      const question = requestRoot?.querySelector<HTMLElement>('.pi-native__dialog :is(input,textarea,select,button):not(:disabled)');
+      const question = requestRoot?.querySelector<HTMLElement>(
+        '.pi-native__dialog :is(input,textarea,select,button):not(:disabled), .pi-questions__collapsed:not([hidden]), ' +
+        '.pi-questions__expanded:not([hidden]) .pi-questions__question:not([hidden]) input:not(:disabled)',
+      );
       question?.scrollIntoView({ block: 'nearest' });
       question?.focus({ preventScroll: true });
     }
@@ -534,7 +538,8 @@ function NativeContent(props: ContentProps) {
     <div ref={tail} hidden={childSelected} inert={childSelected} data-thinking={projection?.thinkingLevel ?? codexSnapshot?.projection.effort}>
     {presentation.commandPending && <div role="status" className="pi-native__notice">{t('native.commandRunning').replace('{name}', () => '/' + presentation.commandPending!.name)}</div>}
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} positionLog={position} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
-    {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected} />}
+    {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected}
+      quiet={quietQuestionArrival(pane.current, presentation.draft, presentation.screenshots?.length)} positionLog={position} />}
     {piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers native-steers--queued" role="status" aria-label={t('pi.queuedMessages')}>
       <div className="native-steers__items">{projection.queuedMessages.map((text, index) => {
         const preview = answersHeader.test(text) ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧';

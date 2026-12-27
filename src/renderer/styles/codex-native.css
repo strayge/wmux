@@ -7,18 +7,27 @@
 .codex-native__plan li { padding:2px 0; }
 .codex-native__plan small { display:block; color:var(--ui-accent); }
 .codex-native__feedback { padding:3px 0; font-size:.92em; white-space:pre-wrap; overflow-wrap:anywhere; }
-.codex-native__requests { min-width:0; max-height:35vh; overflow:auto; overflow-anchor:none; scrollbar-width:thin; }
+.codex-native__approvals,.codex-native__requests > [data-question-stack] { min-width:0; overflow:auto; overflow-anchor:none; scrollbar-width:thin; }
+.codex-native__approvals { max-height:35vh; }
 .codex-native__request { margin:4px 0 8px; padding:8px 10px; font-size:.92em; }
 .codex-native__identity { padding:3px 0; color:var(--ui-text-muted); font-size:11px; overflow-wrap:anywhere; user-select:text; }
 .codex-native__identity span,.codex-native__source { display:block; }
 .codex-native__request pre { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
-.codex-native__request .codex-native__question { margin:7px 0 9px; }
-.codex-native__question legend { padding:0; font-weight:600; }
-.codex-native__question > input { padding:5px 6px; }
-.codex-native__choice { display:flex; align-items:flex-start; gap:7px; padding:4px 0; cursor:pointer; }
-.codex-native__request .codex-native__choice > input { flex:none; width:auto; margin:4px 0 0; accent-color:var(--ui-accent); }
-.codex-native__choice > span { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; }
-.codex-native__choice small { display:block; color:var(--ui-text-muted); }
+/* Keep approvals below the scrolling questions so a new panel cannot bury an Allow button. */
+[data-native-codex] .pi-native__dock:has(.pi-questions) { display:flex; flex-direction:column; max-height:85%; }
+.pi-native__dock > :has(> .codex-native__requests .pi-questions) { display:flex; flex-direction:column; min-height:0; }
+.pi-native__dock > :has(> .codex-native__requests .pi-questions) > :not(.codex-native__requests) { flex:none; }
+/* A tall composer in a short split can leave less than both scroll areas' minimums.
+   Scroll the pair in that case, never paint approval controls under the composer. */
+.codex-native__requests:has([data-question-stack]) { display:flex; flex-direction:column; min-height:74px; overflow:auto; scrollbar-width:thin; margin-inline:-13px; }
+.codex-native__requests > [data-question-stack] { min-height:100px; padding-inline:13px; }
+[data-question-stack] + .codex-native__approvals { margin-inline:13px; min-height:min(140px,20vh); }
+.codex-native__question-request { min-width:0; overflow-wrap:anywhere; }
+.codex-native__question-request .codex-native__identity { margin-bottom:3px; }
+.codex-native__question-request .codex-native__source { font-size:.92em; }
+.codex-native__question-request .pi-questions__prompt,.codex-native__question-request .pi-questions__bar label > span { white-space:pre-wrap; overflow-wrap:anywhere; }
+.codex-native__question-request .pi-questions__bar small { color:var(--ui-text-muted); }
+.codex-native__question-request [data-custom-text] { width:100%; min-width:0; padding:6px 8px; background:var(--question-field); border-color:var(--question-edge); }
 .codex-native__request-actions { flex-wrap:wrap; margin-top:7px; }
 .codex-native__request-actions button { min-width:0; white-space:normal; }
 .codex-native__picker-heading { padding:5px 7px; font-size:.85em; font-weight:400; color:var(--ui-text-muted); }
