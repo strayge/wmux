@@ -83,10 +83,10 @@ describe('native Pi surface', () => {
     const initial = snapshot();
     const messages = [
       { role: 'bashExecution', command: 'pwd', output: '/fixture', exitCode: 0 },
-      { role: 'compactionSummary', summary: 'Earlier **context**' },
+      { role: 'compactionSummary', summary: 'Earlier **context**', tokensBefore: 62000 },
       { role: 'branchSummary', summary: 'Branch context' },
       { role: 'custom', content: [null, 'Literal text', { type: 'text', text: 'Extension text' }, { type: 'future', payload: 'Useful data' }] },
-      { role: 'custom', content: { message: 'Object content' } },
+      { role: 'custom', customType: 'build_report', content: { message: 'Object content' } },
       { role: 'assistant', content: null },
     ];
     initial.projection.entries = messages.map((message, i) => ({ id: `variant-${i}`, complete: true, message })) as typeof initial.projection.entries;
@@ -95,6 +95,44 @@ describe('native Pi surface', () => {
     for (const text of ['$ pwd', '/fixture', 'Exit code: 0', 'Compaction summary', 'Earlier context', 'Branch context', 'Literal text', 'Extension text', 'Useful data', 'Object content']) expect(container.textContent).toContain(text);
     expect(container.querySelector('textarea')).not.toBeNull();
     expect(rawPiText({ id: 'empty', complete: true, message: { role: 'assistant' } } as any)).toBe('');
+    const summaries = container.querySelectorAll<HTMLDetailsElement>('.pi-native__entry--summary .pi-native__summary');
+    expect(summaries).toHaveLength(2);
+    expect(summaries[0].open).toBe(false);
+    expect(summaries[0].querySelector('summary')?.textContent).toContain(`${(62000).toLocaleString()} tokens`);
+    await act(async () => summaries[0].dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    await click('Copy text');
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Compaction summary\n\nEarlier context');
+    await act(async () => summaries[0].querySelector('summary')!.click());
+    expect(summaries[0].open).toBe(true);
+    expect(summaries[0].querySelector('.pi-native__markdown strong')?.textContent).toBe('context');
+    const headings = container.querySelectorAll('.pi-native__entry--custom .pi-native__custom-header strong');
+    expect(Array.from(headings, el => el.textContent)).toEqual(['custom', 'build_report']);
+  });
+  it('uses the extension rail for Intercom without losing the source, relay warning or unmatched content', async () => {
+    const initial = snapshot();
+    const bodyText = 'Reviewed **the patch**.';
+    const content = `**From remote · unverified cross-machine** (session ID: s; C:/work)\n\nTo reply: intercom(...)\n\n_id abc_\n\n${bodyText}`;
+    const message = { role: 'custom', customType: 'intercom_message', content, details: {
+      from: { name: 'local relay', cwd: 'C:/work' }, message: { replyTo: 'a19f80ad-rest' }, bodyText,
+    } };
+    initial.projection.entries = [
+      { id: 'peer', complete: true, message },
+      { id: 'fallback', complete: true, message: { ...message, content: 'Different message' } },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
+    await mount();
+    const [peer, fallback] = container.querySelectorAll('.pi-native__entry--custom');
+    expect(peer.querySelector('.pi-native__custom-header strong')?.textContent).toBe('Intercom · remote · unverified cross-machine');
+    expect(peer.querySelector('.pi-native__custom-header span')?.textContent).toBe('C:/work');
+    expect(peer.querySelector('.pi-native__markdown strong')?.textContent).toBe('the patch');
+    const metadata = peer.querySelector('details')!;
+    expect(metadata.open).toBe(false);
+    expect(metadata.querySelector('summary')?.textContent).toContain('a19f80ad');
+    expect(metadata.textContent).toContain('To reply: intercom(...)');
+    expect(fallback.textContent).toContain('Different message');
+    expect(fallback.querySelector('details')).toBeNull();
+    await click('Copy Markdown');
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(content);
   });
   it('distinguishes unsuccessful and cancelled shell commands from successful ones', async () => {
     const initial = snapshot();

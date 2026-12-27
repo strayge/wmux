@@ -110,7 +110,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
     // A notice belongs beside the message it followed, not in Pi's branchable history.
     const kind = ['warning', 'error'].includes(String(event.notifyType)) ? String(event.notifyType) : 'info';
     const notice = { id: entryId, message: event.message.slice(0, 4000), kind, after: state.entries.at(-1)?.id };
-    const hasCommandOutput = state.hasCommandOutput || (kind === 'info' && event.commandOutput === true && !!notice.message.trim());
+    const hasCommandOutput = state.hasCommandOutput || (event.commandOutput === true && !!notice.message.trim());
     return { ...state, hasCommandOutput, notifications: [...(state.notifications ?? []), notice].slice(-20) };
   }
   if (event.type === 'extension_ui_request' && event.method === 'setStatus' && typeof event.statusKey === 'string') {

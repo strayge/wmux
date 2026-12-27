@@ -12,6 +12,19 @@
 .pi-native__entry { margin-bottom:1em; line-height:1.2; overflow-wrap:anywhere; }
 [data-native-pi] .pi-native__log > div > :last-child { margin-bottom:0; }
 .pi-native__entry--user { background:color-mix(in srgb,color-mix(in srgb,var(--ui-accent) 30%,#548caf) 16%,transparent); padding-block:9px; }
+.pi-native__entry--custom { margin-inline:0; border-inline-start:3px solid var(--pi-rail); padding:2px 0; padding-inline-start:12px; }
+.pi-native__custom-header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:4px 10px; margin-bottom:5px; color:var(--pi-label); }
+.pi-native__custom-header span,.pi-native__peer-meta { color:var(--ui-text-muted); font-size:.92em; }
+.pi-native__peer-meta { margin-top:6px; }
+.pi-native .pi-native__peer-meta summary { color:var(--pi-label); padding-bottom:0; }
+.pi-native__entry--summary { background:var(--pi-summary); padding-block:9px; }
+.pi-native .pi-native__summary > summary { color:var(--pi-label); padding:0; }
+.pi-native__summary > summary span { color:var(--ui-text-muted); font-size:.92em; }
+.pi-native__summary[open] > summary { margin-bottom:6px; }
+[data-native-pi] { --pi-summary:#3a3055; --pi-rail:#ad91d8; --pi-label:#c7aff7; --pi-error:#ea7f81; --pi-warning:#e6bc7e; }
+:root[data-ui-theme='light'] [data-native-pi] { --pi-summary:#eee9fa; --pi-rail:#8655ba; --pi-label:#67449f; --pi-error:#ad3035; --pi-warning:#865500; }
+[data-native-pi] .pi-native__failure,.pi-native__info[data-kind="error"] { color:var(--pi-error); }
+.pi-native__info[data-kind="warning"] { color:var(--pi-warning); }
 .pi-native__entry[data-menu-open] { outline:1px solid var(--ui-accent); outline-offset:-1px; box-shadow:inset 0 0 0 100vmax color-mix(in srgb,var(--ui-accent) 10%,transparent); }
 .pi-native pre { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; margin:5px 0; }
 .pi-native__args { color:var(--ui-text-muted); }
@@ -176,7 +189,7 @@
 .pi-native__model-options button { display:block; width:100%; overflow-wrap:anywhere; }
 .pi-native .pi-native__image-preview,.pi-native .pi-native__image-zoom { display:block; width:fit-content; padding:0; border:0; background:transparent; cursor:zoom-in; }
 .pi-native__image-preview img,.pi-native__image-zoom img { display:block; }
-.pi-native__entry > .pi-native__image-preview { max-width:min(100%,48ch); margin-top:.5em; }
+:is(.pi-native__entry,.pi-native__summary) > .pi-native__image-preview { max-width:min(100%,48ch); margin-top:.5em; }
 .pi-native__entry > .pi-native__image-preview img { max-height:55vh; }
 .pi-native__image-dialog { --fit-w:calc(100vw - 32px); --fit-h:calc(100vh - 32px); margin:auto; max-width:var(--fit-w); max-height:var(--fit-h); padding:0; overflow:visible; border:0; background:var(--ui-bg-1); }
 .pi-native__image-dialog::backdrop { background:rgb(0 0 0 / .72); }

@@ -79,6 +79,25 @@ function entryBlocks(content: NativeBlock[], assistant: boolean, t: Translator) 
   });
   return parts;
 }
+function summaryTitle(role: string, t: Translator) {
+  if (role === 'compactionSummary') return t('pi.compactionSummary');
+  if (role === 'branchSummary') return t('pi.branchSummary');
+}
+
+/** Only fold the Intercom envelope when the actual message body matches the stored suffix. */
+function intercomPreview(text: string, details: unknown) {
+  const data = details as { bodyText?: unknown; from?: { cwd?: unknown }; message?: { replyTo?: unknown } } | undefined;
+  const body = data?.bodyText;
+  if (typeof body !== 'string' || !body.trim() || !text.endsWith('\n\n' + body)) return;
+  const envelope = text.slice(0, -body.length - 2);
+  // Use the display header, not the local relay name: it carries cross-machine warnings.
+  const header = /^\*\*From ([^\r\n]+?)\*\* (?=\(session ID: )/.exec(envelope);
+  if (!header) return;
+  const cwd = data?.from?.cwd, replyTo = data?.message?.replyTo;
+  return { body, sender: header[1], cwd: typeof cwd === 'string' ? cwd : '',
+    replyTo: typeof replyTo === 'string' ? replyTo.slice(0, 8) : '', metadata: envelope.slice(header[0].length) };
+}
+
 export function rawPiText(entry: NativeEntry, t: Translator = makeT('en')): string {
   const message = entry.message;
   if (message.role === 'bashExecution') return [
@@ -87,10 +106,8 @@ export function rawPiText(entry: NativeEntry, t: Translator = makeT('en')): stri
     typeof message.exitCode === 'number' ? t('pi.exitCode').replace('{code}', String(message.exitCode)) : '',
     message.cancelled === true ? t('pi.cancelled') : '', message.truncated === true ? t('pi.outputTruncated') : '',
   ].filter(Boolean).join('\n') || contentText(message.content, t) || t('pi.bashNoOutput');
-  if (message.role === 'compactionSummary' || message.role === 'branchSummary') {
-    const title = message.role === 'compactionSummary' ? t('pi.compactionSummary') : t('pi.branchSummary');
-    return `${title}\n\n${contentText(message.summary, t) || contentText(message.content, t) || t('pi.noSummary')}`;
-  }
+  const title = summaryTitle(message.role, t);
+  if (title) return `${title}\n\n${contentText(message.summary, t) || contentText(message.content, t) || t('pi.noSummary')}`;
   return contentText(message.content, t) || contentText(message.text ?? message.message ?? message.summary, t);
 }
 function questionNotificationText(message: string, kind: string, t: Translator): string {
@@ -148,7 +165,11 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const [, refresh] = useState(0);
   const text = rawPiText(entry, t);
   const answerText = useMemo(() => provider === 'pi' && entry.message.role === 'user' ? piAnswersText(text, t) : undefined, [provider, entry.message.role, text, t]);
-  const displayedText = answerText ?? text;
+  const summary = provider === 'pi' ? summaryTitle(entry.message.role, t) : undefined;
+  const custom = provider === 'pi' && entry.message.role === 'custom';
+  const customType = typeof entry.message.customType === 'string' ? entry.message.customType.trim() : '';
+  const peer = custom && customType === 'intercom_message' ? intercomPreview(text, entry.message.details) : undefined;
+  const displayedText = summary ? text.slice(summary.length + 2) : peer?.body ?? answerText ?? text;
   const content = Array.isArray(entry.message.content) ? entry.message.content : [];
   const toggle = (id: string, open: boolean) => { if (open) state.expanded.add(id); else state.expanded.delete(id); };
   const large = entry.message.role !== 'assistant' && displayedText.length > 2400;
@@ -165,7 +186,12 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number' ? entry.message.imageCount : 0;
   const hasBody = tool || imageCount || text.trim() || assistantFailure || blocks.some(({ block }) => typeof block !== 'string');
   if (entry.message.role === 'system' || entry.message.display === false || !hasBody) return null;
-  const openMenu = (owner: HTMLElement, x: number, y: number) => setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: owner.innerText ?? owner.textContent ?? '' });
+  const openMenu = (owner: HTMLElement, x: number, y: number) => {
+    // Chromium omits the body of closed details from innerText.
+    const hiddenSummary = summary && owner.querySelector('.pi-native__summary:not([open]) .pi-native__markdown')?.textContent?.trim();
+    const plain = hiddenSummary ? `${summary}\n\n${hiddenSummary}` : owner.innerText ?? owner.textContent ?? '';
+    setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: plain });
+  };
   const literal = answerText !== undefined || provider === 'codex' && tool;
   const output = large && !outputExpanded ? displayedText.slice(0, 2400) : displayedText;
   const toggleOutput = () => { toggle(`${entry.id}:output`, !outputExpanded); refresh(n => n + 1); };
@@ -215,17 +241,26 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
   const backgroundLaunch = provider === 'pi' && entry.message.toolName === 'Agent' && (entry.message.details as NativeBlock | undefined)?.status === 'background';
   const errorPreview = entry.message.isError ? (text.split(/\r?\n/).find(line => line.trim())?.trim() || errorMessage) : '';
   const prompt = entry.message.role === 'user';
+  const style = prompt ? 'user' : custom ? 'custom' : summary ? 'summary' : 'plain';
+  const tokens = entry.message.tokensBefore;
   const canBranch = provider === 'codex' ? !!entry.branch : !answerText && (prompt || entry.message.role === 'assistant'
     && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
   const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
   const preview = !expanded && !errorPreview && (formatted ? formatted.preview : tool && !toolImages.length && text && (
     <pre className="pi-native__tool-tail">{read ? text.slice(0, 480).split('\n', 3).join('\n') : text.slice(-480).trimEnd().split('\n').slice(-3).join('\n')}</pre>
   ));
-  return <article className={`pi-native__entry pi-native__entry--${prompt ? 'user' : 'plain'}`} data-entry={entry.id}
+  return <article className={`pi-native__entry pi-native__entry--${style}`} data-entry={entry.id}
     data-menu-open={!!menu && visible || undefined} data-tool={outcome} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
   }}>
-    {tool && outcome ? <details className="pi-native__tool" open={expanded} onToggle={e => {
+    {custom && <div className="pi-native__custom-header">
+      <strong>{peer ? `Intercom · ${peer.sender}` : customType || t('pi.role.custom')}</strong>
+      {peer?.cwd && <span>{peer.cwd}</span>}
+    </div>}
+    {summary ? <details className="pi-native__summary" open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}>
+      <summary>{summary}{typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0 && <span> {t('pi.tokens').replace('{count}', tokens.toLocaleString())}</span>}</summary>
+      {body}
+    </details> : tool && outcome ? <details className="pi-native__tool" open={expanded} onToggle={e => {
       toggle(entry.id, e.currentTarget.open); refresh(n => n + 1);
     }}>
       <summary onClick={e => {
@@ -239,6 +274,10 @@ const Entry = memo(function Entry({ entry, surfaceId, visible, executions, provi
       </summary>
       {body}
     </details> : body}
+    {peer && <details className="pi-native__peer-meta" open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}>
+      <summary>{t('pi.subagents.metadata')}{peer.replyTo && ` · ↩ ${peer.replyTo}`}</summary>
+      <pre>{peer.metadata}</pre>
+    </details>}
     {preview}
     {toolImages}
     {menu && visible && <PiPopup anchor={menu} close={closeMenu} role={menu.confirm ? 'alertdialog' : 'menu'} label={t('pi.messageActions')}>
@@ -581,11 +620,12 @@ function NativeContent(props: ContentProps) {
   const target = snapshot?.target ?? (provider === 'pi' ? surface.piTarget : surface.codexTarget);
   const projection = piSnapshot?.projection;
   const inlineNotices = new Map<string | undefined, ReactNode[]>();
-  const alerts = [];
   for (const n of projection?.notifications ?? []) {
-    if (n.kind !== 'info') { alerts.push(n); continue; }
     const rows = inlineNotices.get(n.after) ?? [];
-    rows.push(<div key={n.id} className="pi-native__info">{n.message}</div>);
+    const label = Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind;
+    rows.push(<div key={n.id} className="pi-native__info" data-kind={n.kind}>
+      {n.kind !== 'info' && `${label}: `}{questionNotificationText(n.message, n.kind, t)}
+    </div>);
     inlineNotices.set(n.after, rows);
   }
   const busy = projection?.busy || !!codexSnapshot?.projection.turnId;
@@ -721,7 +761,6 @@ function NativeContent(props: ContentProps) {
     </div>}
     <div ref={auxiliary} className="pi-native__auxiliary" hidden={childSelected} inert={childSelected}>
       {piSnapshot && bridge && <PiDialogs snapshot={piSnapshot} bridge={bridge} />}
-      {!!alerts.length && <details className="pi-native__notice"><summary>{t('pi.notifications').replace('{count}', String(alerts.length))}</summary>{alerts.map(n => <div key={n.id}>{Object.hasOwn(notificationKeys, n.kind) ? t(notificationKeys[n.kind]) : n.kind}: {questionNotificationText(n.message, n.kind, t)}</div>)}</details>}
     </div>
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <PiSubagents agents={observedSubagents} state={subagents} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
