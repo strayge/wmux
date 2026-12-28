@@ -191,9 +191,10 @@ export default function wmuxAsk(pi) {
     pi.registerTool({
       name: 'wmux_ask', label: 'Ask in WMUX', exposure: 'model-only',
       description: 'Post one nonblocking question to the WMUX user. Use a short tab label and Markdown prompt/options; [] options means free text. For attachments, write files under cwd first: image is a relative .png/.jpg/.jpeg/.webp path (1 MiB max); preview is {display:"inline"|"panel",file:"relative.html"} (512 KiB max). Choose inline for small components; for full apps use panel and include a screenshot in image. Use only inline JavaScript/CSS and embedded images, no external resources. Keep arguments short; never inline HTML or image data. Total snapshotted question must be <=3 MiB. Posting is not an answer or permission: do independent work, and wait for later WMUX answers before dependent actions.',
-      promptSnippet: 'Post one nonblocking clarification to the WMUX question panel.',
+      promptSnippet: 'Present choices or ask for clarification in the WMUX question panel without blocking.',
       promptGuidelines: [
-        'Use wmux_ask for user choices or clarification, one prompt per call. Keep arguments short; put visual previews in relative attachment files.',
+        'Use wmux_ask for user choices or clarification, one prompt per call. When suggesting alternative approaches or design variants, present them as selectable options even during brainstorming, not just as a list in chat.',
+        'For visual alternatives, prefer an HTML preview per option over ASCII mockups. Use inline previews for small components. Keep arguments short and reference preview files by relative path.',
         'In Native Pi, RPC manages waiting state. Ignore any terminal instructions to report blocked or unblocked state manually.',
         'A successful wmux_ask only posts an unanswered question. Do independent work, never assume answers or permissions, and wait for later WMUX answers before dependent actions.',
       ],
