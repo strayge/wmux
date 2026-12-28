@@ -9,7 +9,8 @@ import { btwQuestion, NativeBtwChip, NativeBtwDrawer, useNativeBtw } from './Nat
 import { nativeContext, sameNativeConversation, sameNativeTurn, type NativeConnection, type SessionSnapshot } from './native-context';
 import { NativeSteers, slashName } from './native-steers';
 import { answersHeader, appendInput, resumedInputs } from './native-input-history';
-import NativeSteerList from './NativeSteerList';
+import NativeSteerList, { FailedDrafts, SubmittedRows } from './NativeSteerList';
+import { observeSubmissions, previewSubmission, retireSubmission, submittedRows } from './native-submissions';
 import { Entry, rawPiText, piAnswersText, type BranchAction } from './NativeEntry';
 import { toolExecutionsFor } from './native-tool-executions';
 import { NativeHistory } from './NativeHistory';
@@ -94,6 +95,7 @@ function attachConversation(
         status === 'active' || status === 'accepted' ? [{ id, name: name?.trim(), ordinal: index + 1, status }] : []));
     }
     if (p.branchDraft && !sameNativeConversation(p.branchDraft, nativeContext(next))) p.branchDraft = undefined;
+    observeSubmissions(p, next);
     steers.observe(props, next);
     receive(next);
   };
@@ -378,56 +380,65 @@ function NativeContent(props: ContentProps) {
     }
   };
   const sendPrompt = async (observed: SessionSnapshot) => {
-    const { draft, screenshots = [] } = presentation;
-    const files = screenshots.map(s => s.file);
+    if ((presentation.failedDrafts?.length ?? 0) >= 32) {
+      presentation.promptNotice = { key: 'native.queueLimit' }; refresh(); return;
+    }
+    const { draft, screenshots, editorHeight } = presentation;
     const context = nativeContext(observed);
-    const sent = promptText(draft, screenshots);
+    const sent = promptText(draft, screenshots ?? []);
+    const preview = draft + (screenshots?.length ? ` ▧ ×${screenshots.length}` : '');
+    const submission = previewSubmission(presentation, observed, preview, { text: sent.trim() });
     presentation.promptPending = true;
     presentation.promptNotice = '';
+    presentation.draft = '';
+    presentation.screenshots = undefined;
+    presentation.editorHeight = undefined;
+    presentation.recall = undefined;
     refresh();
-    // A Pi text command can itself change the conversation before its reply arrives.
-    const acceptsReply = () => isCurrentPiPresentation(id, presentation)
-      && (provider === 'pi' && !files.length || presentation.subagents?.generation === conversation);
+    const acceptsReply = () => isCurrentPiPresentation(id, presentation) && presentation.subagents?.generation === conversation;
+    const restore = () => {
+      retireSubmission(presentation, submission);
+      if (submission.echoed || !isCurrentPiPresentation(id, presentation)) return;
+      const saved = { draft, screenshots, editorHeight };
+      if (!acceptsReply() || presentation.draft || presentation.screenshots?.length || steers?.editing) {
+        // Never merge two independently composed prompts or feed a failed one to the steer queue.
+        (presentation.failedDrafts ??= []).push(saved);
+      } else Object.assign(presentation, saved);
+    };
     try {
       let images: Uint8Array[] | undefined;
-      if (files.length) {
+      if (screenshots?.length) {
         try { images = await promptImages(screenshots); }
-        catch { if (acceptsReply()) presentation.promptNotice = { key: 'native.screenshotInvalid' }; return; }
-        if (!acceptsReply() || !files.every(file => presentation.screenshots?.some(s => s.file === file))) return;
+        catch { restore(); if (acceptsReply()) presentation.promptNotice = { key: 'native.screenshotInvalid' }; return; }
+        if (!acceptsReply()) { restore(); return; }
       }
       if (props.provider === 'pi') {
         const disposition = images ? await props.bridge.prompt(id, sent, { images, generation: context.generation, conversation: context.conversation })
           : await props.bridge.prompt(id, sent);
-        if (!acceptsReply()) return;
         if (images && disposition === 'handled') {
-          if (!presentation.promptNotice) presentation.promptNotice = { key: 'pi.imagesHandled' };
+          restore();
+          if (acceptsReply()) presentation.promptNotice = { key: 'pi.imagesHandled' };
           return;
+        }
+        if (!acceptsReply()) return;
+        if (disposition === 'handled') {
+          retireSubmission(presentation, submission);
         }
       } else if (props.provider === 'codex') {
         const latest = latestSnapshot.current;
         if (latest?.phase !== 'live' || !sameNativeTurn(nativeContext(latest), context)) {
-          presentation.promptNotice = { key: 'codex.turnChanged' };
+          restore(); presentation.promptNotice = { key: 'codex.turnChanged' };
           return;
         }
         if (images) await props.bridge.prompt(id, context.generation, sent, context.turnId, images);
         else await props.bridge.prompt(id, context.generation, sent, context.turnId);
         const current = latestSnapshot.current;
         if (!acceptsReply() || !current || !sameNativeConversation(nativeContext(current), context)) return;
-        presentation.promptNotice = { key: 'codex.accepted' };
       } else throw Error(`Unsupported native connection: ${props satisfies never}`);
       remember(draft);
-      const remaining = presentation.screenshots?.filter(s => !files.includes(s.file));
-      // A screenshot pasted while a text-only prompt is in flight outlives that text.
-      if (presentation.draft === draft) {
-        presentation.draft = '';
-        presentation.editorHeight = undefined;
-        presentation.screenshots = remaining?.length ? remaining.map(s => ({ ...s, offset: 0 })) : undefined;
-      } else if (files.length) {
-        presentation.screenshots = remaining?.length ? remaining : undefined;
-      }
     } catch (e) {
-      if (!acceptsReply()) return;
-      presentation.promptNotice = String(e);
+      restore();
+      if (acceptsReply()) presentation.promptNotice = String(e);
     } finally {
       if (isCurrentPiPresentation(id, presentation)) {
         presentation.promptPending = false;
@@ -632,12 +643,10 @@ function NativeContent(props: ContentProps) {
     {piSnapshot && bridge && <PiQuestions snapshot={piSnapshot} bridge={bridge} pane={pane} visible={visible && !childSelected} positionLog={position} panelFull={questionPanelFull} covered={setQuestionPanelFull} />}
     {codexSnapshot && codexBridge && <CodexRequests snapshot={codexSnapshot} bridge={codexBridge} visible={visible && !childSelected}
       quiet={quietQuestionArrival(pane.current, presentation.draft, presentation.screenshots?.length)} positionLog={position} />}
-    {!btw.open && piSnapshot?.phase === 'live' && !!projection?.queuedMessages?.length && <div className="native-steers native-steers--queued" role="status" aria-label={t('pi.queuedMessages')}>
-      <div className="native-steers__items">{projection.queuedMessages.map((text, index) => {
-        const preview = answersHeader.test(text) ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧';
-        return <div className="native-steers__row" key={index}><span>{preview}</span></div>;
-      })}</div>
-    </div>}
+    {!btw.open && snapshot?.phase === 'live' && <SubmittedRows label={projection?.queuedMessages?.length ? t('pi.queuedMessages') : undefined}
+      rows={submittedRows(presentation, projection?.queuedMessages ?? []).map(text => answersHeader.test(text)
+        ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧')} />}
+    {!btw.open && !!presentation.failedDrafts?.length && <FailedDrafts presentation={presentation} refresh={refresh} focus={() => editor.current?.focus()} />}
     {!btw.open && !!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
     <NativeBtwChip controller={btw} mainBlocked={!!requests} />
     <div className="pi-native__composer" inert={btw.open ? btw.locked : presentation.branching} style={{ height: editorHeight }}>

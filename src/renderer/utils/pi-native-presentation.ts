@@ -57,6 +57,7 @@ export interface PiQuestionsPresentation {
   collapsed: boolean;
   height?: number;
   pending?: boolean;
+  submittedId?: string;
   notice?: PiNotice;
   pages: Map<string, PiQuestionPage>;
   panel?: { key: string; zoom: boolean };
@@ -147,6 +148,9 @@ export interface PiPresentation extends LogPresentation {
   dialogs: Map<string, { value: string; pending?: boolean }>;
   dialogNotice?: PiNotice;
   commandPending?: { name: string; generation: string; draftEdited: boolean };
+  submitted?: import('../components/NativeAgent/native-submissions').Submission[];
+  failedDrafts?: Pick<PiPresentation, 'draft' | 'screenshots' | 'editorHeight'>[];
+  codexAnswerPreviews?: Map<string, string>;
   promptPending?: boolean;
   promptNotice?: PiNotice;
   onPromptSettled?: () => void;

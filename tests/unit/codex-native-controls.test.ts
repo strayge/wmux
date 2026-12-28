@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
+import { disposePiPresentation } from '../../src/renderer/utils/pi-native-presentation';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodexControls, CodexRequests } from '../../src/renderer/components/CodexNative/CodexControls';
@@ -61,7 +62,7 @@ beforeEach(() => {
   };
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
 });
-afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.restoreAllMocks(); });
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); disposePiPresentation(current.surfaceId); vi.restoreAllMocks(); });
 
 describe('Codex request controls', () => {
   it('arrives without focus changes, requires deliberate answers, masks secrets and never changes the composer', async () => {
@@ -79,8 +80,10 @@ describe('Codex request controls', () => {
     expect(button('codex.sendAnswers').disabled).toBe(false);
     await click('codex.sendAnswers');
     expect(bridge.respond).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'questions-1', { answers: [{ id: 'choice', value: 'One' }, { id: 'secret', value: 'secret-value' }] });
-    expect(find<HTMLInputElement>('[type="password"]').value).toBe('');
-    expect(button('codex.sendAnswers').disabled).toBe(true);
+    expect(find('[type="password"]')).toBeNull();
+    expect(find('.pi-questions')).toBeNull();
+    expect(find('.native-steers--queued').textContent).toBe('One · ••••');
+    expect(container.textContent).not.toContain('secret-value');
     expect(find<HTMLTextAreaElement>('[aria-label="composer"]').value).toBe('Retain composer draft');
   });
   it('shows one request at a time, retaining drafts on failure and advancing when main removes the answer', async () => {
@@ -100,7 +103,12 @@ describe('Codex request controls', () => {
     await click('codex.sendAnswers');
     expect(bridge.respond).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'questions-1', { answers: [{ id: 'choice', value: 'Alternative' }, { id: 'secret', value: 'password' }] });
     expect(container.querySelector('[data-request-token="questions-2"]')).toBeNull();
+    expect(find('.native-steers--queued').textContent).toBe('Alternative · ••••');
+    await render(false); await render();
+    expect(find('.native-steers--queued').textContent).toBe('Alternative · ••••');
+    expect(find('.pi-questions')).toBeNull(); expect(container.textContent).not.toContain('password');
     current = { ...current, projection: { ...current.projection, requests: [next] } }; await render();
+    expect(find('.native-steers--queued')).toBeNull();
     expect(container.querySelectorAll('.pi-questions')).toHaveLength(1);
     expect(find('.codex-native__question-request').dataset.requestToken).toBe('questions-2');
     expect(find<HTMLInputElement>('[type="password"]').value).toBe('');
@@ -197,7 +205,8 @@ describe('Codex request controls', () => {
       expect(bridge.respond).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'questions-1', { answers: [
         { id: 'choice', value: 'Compare /tmp/a.png' }, { id: 'secret', value: 'secret' }, { id: 'free', value: '/tmp/b.png' },
       ] });
-      await drop(find('[type="text"]')); expect(getPathForFile).toHaveBeenCalledTimes(3);
+      expect(find('[type="text"]')).toBeNull(); expect(getPathForFile).toHaveBeenCalledTimes(3);
+      expect(find('.native-steers--queued').textContent).toBe('Compare /tmp/a.png · •••• · /tmp/b.png');
     } finally { vi.unstubAllGlobals(); }
   });
   it('shows full literal details and child identity, with separate explicit allow and decline actions', async () => {

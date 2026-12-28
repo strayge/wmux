@@ -192,9 +192,13 @@ describe('Native Pi application-owned translations', () => {
     await act(async () => choice.click());
     await click('.pi-questions__send');
     expect(bridge.answerQuestions).toHaveBeenCalledWith(id, 'g', 'g', [{ requestId: 'q', selected: ['one'], optionNotes: [{ id: 'one', note: 'Provider feedback $&' }] }]);
-    expect(container.textContent).toContain(localized('pi.questions.queued'));
+    expect(find('.native-steers--queued').textContent).toBe('Provider choice $& · Provider feedback $&');
+    expect(find('.pi-native__notice')).toBeNull();
+    snapshot.projection.questions = [{ id: 'q2', label: 'New', prompt: 'Question', options: [{ id: 'one', label: 'Try again' }] }];
+    await act(async () => root.render(null)); await mount();
     vi.mocked(bridge.answerQuestions).mockRejectedValueOnce(Error('Provider failure $&'));
-    await click('.pi-questions__send');
+    await click('.pi-questions__options input'); await click('.pi-questions__send');
+    expect(find<HTMLInputElement>('.pi-questions__options input').checked).toBe(true);
     expect(container.textContent).toContain('[L] Error: Provider failure $& — no automatic retry.');
   });
 

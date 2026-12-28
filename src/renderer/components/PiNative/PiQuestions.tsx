@@ -1,10 +1,11 @@
 /** Answer drafts are independent of the composer and are submitted only as one ready batch. */
-import { memo, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { PiQuestion, PiQuestionContent, PiQuestionAnswer } from '../../../shared/pi-questions';
 import { isCurrentPiPresentation, piNoticeText, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
+import { previewSubmission, retireSubmission } from '../NativeAgent/native-submissions';
 import NativeQuestions, { QuestionOption, quietQuestionArrival } from '../NativeAgent/NativeQuestions';
 import { renderNativeMarkdown } from '../NativeAgent/native-markdown';
 import { PiQuestionPreview } from './PiQuestionPreview';
@@ -40,20 +41,13 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   const state = piQuestionPresentation(presentation, snapshot.generation, snapshot.projection.conversation ?? snapshot.generation, questions, quiet);
   const [, update] = useState(0);
   const refresh = () => update(n => n + 1);
-  useEffect(() => {
-    const notice = state.notice;
-    if (!notice || typeof notice === 'string' || (notice.key !== 'pi.questions.queued' && notice.key !== 'pi.questions.sent')) return;
-    const timer = setTimeout(() => {
-      if (state.notice === notice) { state.notice = ''; update(n => n + 1); }
-    }, 3500);
-    return () => clearTimeout(timer);
-  }, [state, state.notice]);
+  const submitted = !!state.submittedId && state.submittedId === questions[0]?.id;
   const forms = useRef(new Map<string, HTMLElement>());
   const focusAfter = useRef<(() => void) | undefined>(undefined);
   const opener = useRef<HTMLElement | null>(null);
   const answers = questions.map(q => piQuestionAnswer(q, state.drafts.get(q.id)!));
   const blocked = snapshot.phase !== 'live' || !!snapshot.projection.dialogs.length;
-  const shown = visible && !blocked;
+  const shown = visible && !blocked && !submitted;
   const contentVisible = shown && !state.collapsed && !panelFull;
   const focus = (q: PiQuestion, selector: string) => {
     focusAfter.current = () => {
@@ -97,14 +91,30 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     state.panel = { key, zoom: false }; opener.current = owner; refresh();
   };
   const send = async () => {
-    if (state.pending || blocked || !questions.length || !answers.every(Boolean)) return;
-    state.pending = true; state.notice = ''; refresh();
+    if (state.pending || submitted || blocked || !questions.length || !answers.every(Boolean)) return;
+    const batch = answers as PiQuestionAnswer[];
+    const preview = batch.map(({ selected, customText, optionNotes }, i) => [
+      ...questions[i].options.filter(option => selected.includes(option.id)).map(option => option.label),
+      customText, ...(optionNotes ?? []).map(option => option.note),
+    ].filter(Boolean).join(' · ')).join(' · ');
+    const submission = previewSubmission(presentation, snapshot, preview, { requestId: questions[0].id });
+    state.submittedId = questions[0].id;
+    state.pending = true; state.notice = '';
+    refresh(); presentation.onPromptSettled?.();
     try {
-      const disposition = await bridge.answerQuestions(snapshot.surfaceId, snapshot.generation, state.conversation, answers as PiQuestionAnswer[]);
+      const disposition = await bridge.answerQuestions(snapshot.surfaceId, snapshot.generation, state.conversation, batch);
       if (!isCurrentPiPresentation(snapshot.surfaceId, presentation) || presentation.questions !== state) return;
-      state.notice = { key: disposition === 'handled' ? 'pi.questions.handled' : disposition === 'queued' ? 'pi.questions.queued' : 'pi.questions.sent' };
+      if (disposition === 'handled') {
+        retireSubmission(presentation, submission);
+        state.submittedId = undefined;
+        state.notice = { key: 'pi.questions.handled' };
+      }
     } catch (error) {
-      if (isCurrentPiPresentation(snapshot.surfaceId, presentation) && presentation.questions === state) state.notice = { key: 'pi.questions.sendError', error: String(error) };
+      if (isCurrentPiPresentation(snapshot.surfaceId, presentation) && presentation.questions === state) {
+        retireSubmission(presentation, submission);
+        state.submittedId = undefined;
+        state.notice = { key: 'pi.questions.sendError', error: String(error) };
+      }
     } finally {
       if (isCurrentPiPresentation(snapshot.surfaceId, presentation) && presentation.questions === state) { state.pending = false; presentation.onPromptSettled?.(); update(n => n + 1); }
     }
@@ -118,7 +128,7 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   </>;
 
   return <>
-    {!!questions.length && <NativeQuestions t={t} view={state} unseen={state.unseen} shown={shown} disabled={!!state.pending || blocked}
+    {!!questions.length && !submitted && <NativeQuestions t={t} view={state} unseen={state.unseen} shown={shown} disabled={!!state.pending || blocked}
       tabs={questions.map((q, i) => ({ id: q.id, label: q.label, prompt: q.prompt, answered: !!answers[i] }))}
       change={patch => { Object.assign(state, patch); refresh(); }} positionLog={panelFull ? undefined : positionLog}
       sendLabel={state.pending ? t('pi.submitting') : questions.length > 1 ? t('pi.questions.sendAll') : t('pi.questions.send')} send={send}>

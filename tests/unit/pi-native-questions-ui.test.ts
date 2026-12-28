@@ -6,7 +6,7 @@ import PiQuestions from '../../src/renderer/components/PiNative/PiQuestions';
 import PiNativePane, { piAnswersText } from '../../src/renderer/components/PiNative/PiNativePane';
 import type { SurfaceRef } from '../../src/shared/types';
 import { disposePiPresentation, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../src/renderer/utils/pi-native-presentation';
-import type { PiNativeBridge, PiNativeSnapshot } from '../../src/shared/pi-native-state';
+import type { PiNativeBridge, PiNativeSnapshot, PiRecord } from '../../src/shared/pi-native-state';
 import type { PiQuestion } from '../../src/shared/pi-questions';
 
 vi.mock('../../src/renderer/components/PiNative/PiQuestionPreview', () => ({
@@ -78,7 +78,8 @@ describe('compact Native Pi questions', () => {
       { requestId: 'b', selected: ['one', 'two'], customText: 'Also custom' }, { requestId: 'c', selected: [], customText: 'Free answer' },
     ]);
     expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
-    expect(container.textContent).toContain('Answers queued for Pi.');
+    expect(find('.pi-questions')).toBeNull();
+    expect(piPresentation(current.surfaceId).submitted?.[0].preview).toBe('First · Keep the spacing · First · Second · Also custom · Free answer');
   });
   describe('answer and note file drops', () => {
     const field = () => find<HTMLTextAreaElement>('[data-custom-text]');
@@ -170,8 +171,8 @@ describe('compact Native Pi questions', () => {
       await render();
       vi.mocked(bridge.answerQuestions).mockReturnValueOnce(new Promise(() => {}));
       await act(async () => button('Send').click());
-      await drop('private');
-      expect(paths).not.toHaveBeenCalled(); expect(field().value).toBe('ready');
+      expect(field()).toBeNull(); expect(paths).not.toHaveBeenCalled();
+      expect(piPresentation(current.surfaceId).questions?.drafts.get('a')?.text).toBe('ready');
     });
   });
   it('keeps a cleared note open for replacement until focus leaves and preserves nonblank notes', async () => {
@@ -308,17 +309,29 @@ describe('compact Native Pi questions', () => {
     expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
     expect(find<HTMLElement>('.pi-questions__panel').hidden).toBe(false);
   });
-  it.each(['queued', 'started'] as const)('expires a %s receipt after the answered questions disappear', async disposition => {
-    vi.useFakeTimers();
-    vi.mocked(bridge.answerQuestions).mockResolvedValueOnce(disposition);
-    await render(); await click('[data-option-index="0"] input'); await click('.pi-questions__send');
-    current.projection.questions = [];
-    await render();
-    await act(async () => vi.advanceTimersByTime(3499));
-    expect(find('.pi-native__notice').textContent).toBe(disposition === 'queued' ? 'Answers queued for Pi.' : 'Answers accepted — Pi started.');
-    await act(async () => vi.advanceTimersByTime(1));
-    expect(container.querySelector('.pi-native__notice')).toBeNull();
-    expect(bridge.answerQuestions).toHaveBeenCalledOnce();
+  it.each(['queued', 'started'] as const)('previews a %s Pi answer once until its transcript entry arrives', async disposition => {
+    let emit!: Parameters<PiNativeBridge['onEvents']>[0];
+    let accept!: () => void;
+    bridge = { ...bridge, attach: async () => current, onEvents: callback => { emit = callback; return () => {}; } };
+    vi.mocked(bridge.answerQuestions).mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(disposition); }));
+    await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
+    await click('[data-option-index="0"] input'); await click('.pi-questions__send');
+    expect(find('.pi-questions')).toBeNull();
+    expect(find('.native-steers--queued').textContent).toBe('First');
+    const text = `WMUX answers context\n${JSON.stringify({ answers: [{ requestId: 'a', question: 'Choose', selected: [{ label: 'First' }] }] })}`;
+    const batch = (seq: number, event: PiRecord) => act(async () => emit({ surfaceId: current.surfaceId, generation: 'g', events: [{ seq, event }] }));
+    await act(async () => accept());
+    await batch(1, { type: 'questions_sent', count: 1 });
+    if (disposition === 'queued') {
+      await batch(2, { type: 'queue_update', steering: [text] });
+      expect(container.querySelectorAll('.native-steers__row')).toHaveLength(1);
+      expect(container.textContent).not.toContain('WMUX answers');
+      await batch(3, { type: 'queue_update', steering: [] });
+    }
+    expect(find('.native-steers--queued').textContent).toBe('First');
+    await batch(disposition === 'queued' ? 4 : 2, { type: 'message_end', message: { role: 'user', content: text } });
+    expect(find('.native-steers--queued')).toBeNull(); expect(find('.pi-answers').textContent).toContain('First');
+    expect(find('.pi-native__notice')).toBeNull(); expect(bridge.answerQuestions).toHaveBeenCalledOnce();
   });
   it('retains the correct disposition after host removal and ignores stale settlements', async () => {
     vi.useFakeTimers();

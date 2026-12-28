@@ -8,6 +8,8 @@ import NativePopup from '../NativeAgent/NativePopup';
 import { NativePickerButton, useNativePicker, useSessionPending } from '../NativeAgent/NativePicker';
 import NativeModelPicker from '../NativeAgent/NativeModelPicker';
 import NativeAnswerField from '../NativeAgent/NativeAnswerField';
+import { SubmittedRows } from '../NativeAgent/NativeSteerList';
+import { piPresentation } from '../../utils/pi-native-presentation';
 import NativeQuestions, { NativeDialogActions, QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
 import NativeFooter, { NativeEffortOptions, NativeStop, effortText, numeric } from '../NativeAgent/NativeFooter';
 import '../../styles/pi-native.css';
@@ -58,6 +60,9 @@ function Question({ question, active, single, value, select, disabled, canDrop }
 function RequestCard({ snapshot, bridge, request, current, quiet, positionLog, suspended }: RequestProps & { request: CodexRequest; current: () => boolean; suspended: boolean }) {
   const t = useBuiltinT();
   const [values, setValues] = useState<Record<string, Choice>>({});
+  const presentation = piPresentation(snapshot.surfaceId);
+  const key = requestKey(snapshot, request);
+  const preview = presentation.codexAnswerPreviews?.get(key);
   const [view, setView] = useState<QuestionView>(() => ({ active: request.kind === 'questions' ? request.questions[0]?.id : undefined, collapsed: !!quiet }));
   const [state, setState] = useState<'idle' | 'pending' | 'sent' | 'failed'>('idle');
   const [error, setError] = useState('');
@@ -75,10 +80,15 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog, s
   const respond = async (answer: CodexAnswer) => {
     if (sending.current || disabled || !current()) return;
     sending.current = true; setState('pending'); setError('');
+    if (request.kind === 'questions') {
+      const text = answers.map((answer, i) => request.questions[i].secret ? '••••' : answer.value).join(' · ');
+      (presentation.codexAnswerPreviews ??= new Map()).set(key, text.slice(0, 4000));
+    }
     try {
       await bridge.respond(snapshot.surfaceId, snapshot.generation, request.token, answer);
       if (mounted.current && current()) { setValues({}); setState('sent'); }
     } catch (failure) {
+      if (presentation.codexAnswerPreviews?.delete(key)) presentation.onPromptSettled?.();
       if (mounted.current && current()) {
         const secrets = request.kind === 'questions' ? answers.filter(answer => request.questions.some(question => question.id === answer.id && question.secret)).map(answer => answer.value).filter(Boolean) : [];
         setState('failed'); setError(secrets.reduce((message, secret) => message.split(secret).join('••••'), errorText(failure)));
@@ -87,6 +97,10 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog, s
   };
   const child = request.threadId !== snapshot.projection.threadId;
   const asking = request.kind === 'questions';
+  // Codex consumes an answer as a tool response, not a user entry. Its request owns the preview lifetime.
+  if (asking && preview !== undefined) {
+    return <SubmittedRows rows={[child ? `${t('codex.requestChild')} · ${preview}` : preview]} />;
+  }
   return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
     {!asking && <strong>{request.kind === 'mcp' ? 'MCP · ' : ''}{t(requestTitles[request.kind])}</strong>}
     {child && <span className="codex-native__source">{t('codex.requestChild')} · {request.threadId}</span>}
@@ -99,7 +113,7 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog, s
       {request.kind !== 'questions' && request.summary && <pre>{request.detail}</pre>}
     </details>
     {asking ? <NativeQuestions t={t} view={view} change={patch => setView(old => ({ ...old, ...patch }))} positionLog={positionLog}
-      tabs={request.questions.map((q, i) => ({ id: q.id, label: q.header, prompt: q.question, answered: state === 'sent' || !!answers[i].value.trim() }))}
+      tabs={request.questions.map((q, i) => ({ id: q.id, label: q.header, prompt: q.question, answered: !!answers[i].value.trim() }))}
       disabled={disabled} sendLabel={t('codex.sendAnswers')} send={() => void respond({ answers })}>
       {() => request.questions.map(question => <Question key={question.id} question={question} single={request.questions.length === 1} active={view.active === question.id}
         value={values[question.id]} disabled={disabled} select={value => setValues(old => ({ ...old, [question.id]: value }))}
@@ -125,6 +139,11 @@ export function CodexRequests(props: RequestProps) {
   // Main owns arrival order and removal. A blocking request can interrupt the oldest
   // optional question; keep its keyed draft until main withdraws it or the pane hides.
   const { requests } = props.snapshot.projection;
+  const previews = piPresentation(props.snapshot.surfaceId).codexAnswerPreviews;
+  if (previews?.size) {
+    const live = new Set(requests.map(request => requestKey(props.snapshot, request)));
+    for (const key of previews.keys()) if (!live.has(key)) previews.delete(key);
+  }
   const head = requests[0];
   const active = requests.find(blocksCodexTurn) ?? head;
   const slot = useRef<HTMLDivElement>(null);

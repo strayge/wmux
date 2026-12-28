@@ -750,22 +750,19 @@ describe('shared native conversation pane', () => {
       expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', '', undefined, [new Uint8Array([66])]);
     });
 
-    it('preserves the next draft caret when an acknowledgement removes the last chip', async () => {
+    it('previews the submitted chip immediately and leaves the next draft and caret alone on acknowledgement', async () => {
       let finish!: () => void;
       vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
       await mount();
       act(() => { paste(shot()); });
       await act(async () => { enter(); });
-      act(() => {
-        editor().dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-        editor().append('next');
-        getSelection()!.collapse(editor().lastChild!, 3);
-        editor().dispatchEvent(new Event('input', { bubbles: true }));
-      });
+      expect(chips()).toHaveLength(0);
+      expect(container.querySelector('.native-steers--queued')?.textContent).toContain('▧ ×1');
+      await draft('next');
+      (editor() as HTMLTextAreaElement).setSelectionRange(3, 3);
       await act(async () => finish());
       expect((editor() as HTMLTextAreaElement).value).toBe('next');
       expect((editor() as HTMLTextAreaElement).selectionStart).toBe(3);
-      // The removed editor never receives compositionend.
       await act(async () => { enter(); });
       expect(bridge.prompt).toHaveBeenLastCalledWith(id, 'generation', 'next', undefined);
     });
@@ -873,6 +870,23 @@ describe('shared native conversation pane', () => {
       expect(chips()).toHaveLength(0); expect(bridge.steer).not.toHaveBeenCalled();
     });
 
+    it('keeps a failed caption and image separate from typing ahead and restores them only on demand', async () => {
+      let reject!: (error: Error) => void;
+      vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+      await mount(); await draft('inspect');
+      const image = shot();
+      act(() => { paste(image); }); await act(async () => { enter(); });
+      await draft('next'); await act(async () => reject(Error('Offline')));
+      const edit = () => container.querySelector<HTMLButtonElement>('.native-steers--failed [aria-label="Edit"]')!;
+      expect((editor() as HTMLTextAreaElement).value).toBe('next');
+      expect(edit().disabled).toBe(true); expect(chips()).toHaveLength(0);
+      await draft(''); await act(async () => edit().click());
+      expect(editor().textContent).toContain('inspect');
+      expect(piPresentation(id).screenshots?.[0].file).toBe(image);
+      expect(container.querySelector('.native-steers--failed')).toBeNull();
+      expect(bridge.prompt).toHaveBeenCalledOnce(); expect(bridge.steer).not.toHaveBeenCalled();
+    });
+
     it('does not send a caption alone or deliver a delayed read to a different conversation', async () => {
       await mount(); await draft('look');
       const file = shot();
@@ -883,6 +897,7 @@ describe('shared native conversation pane', () => {
       await act(async () => finish(new ArrayBuffer(3)));
       expect(bridge.prompt).not.toHaveBeenCalled();
       expect(chips()).toHaveLength(0);
+      expect(container.querySelector('.native-steers--failed')?.textContent).toContain('look');
     });
 
     it('rejects an oversized paste as a whole without replacing earlier attachments', async () => {
@@ -892,6 +907,36 @@ describe('shared native conversation pane', () => {
       expect(chips()).toHaveLength(1);
       expect(container.textContent).toContain('8 MiB');
     });
+  });
+
+  it.each([true, false])('keeps one read-only Codex preview until the user entry arrives (ack first: %s)', async ackFirst => {
+    let accept!: () => void;
+    vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise(resolve => { accept = resolve; }));
+    await mount(); await draft('same text'); await act(async () => { enter(); });
+    const preview = () => container.querySelector('.native-steers--queued');
+    expect(preview()?.textContent).toBe('same text'); expect(preview()?.querySelector('button')).toBeNull();
+    expect(container.querySelector('textarea')?.value).toBe('');
+    await draft('same text');
+    if (ackFirst) await act(async () => accept());
+    expect(preview()?.textContent).toBe('same text');
+    await act(async () => emit({ type: 'entry', removed: ackFirst ? ['answer'] : [], entry: { id: 'user', complete: true, message: { role: 'user', content: 'same text' } } }));
+    expect(preview()).toBeNull();
+    if (!ackFirst) await act(async () => accept());
+    expect(preview()).toBeNull(); expect(container.querySelector('.pi-native__notice')).toBeNull();
+    expect(container.querySelector('textarea')?.value).toBe('same text');
+  });
+
+  it('does not restore a confirmed user echo on late IPC failure even when the turn settled in the same batch', async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(bridge.prompt).mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+    await mount(); await draft('delivered'); await act(async () => { enter(); });
+    await act(async () => listeners.forEach(callback => callback({ surfaceId: id, generation: 'generation', events: [
+      { seq: 1, event: { type: 'entry', removed: ['answer'], entry: { id: 'user', complete: true, message: { role: 'user', content: 'delivered' } } } },
+      { seq: 2, event: { type: 'state', patch: { steerSettled: 'turn' } } },
+    ] })));
+    await act(async () => reject(Error('Late error')));
+    expect((editor() as HTMLTextAreaElement).value).toBe('');
+    expect(container.querySelector('.native-steers')).toBeNull();
   });
 
   it('submits idle prompts and deliberately steers only the observed active turn', async () => {
@@ -1185,12 +1230,12 @@ describe('shared native conversation pane', () => {
     const initialHeight = Number(grip.getAttribute('aria-valuenow'));
     await act(async () => { grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true })); enter(); enter(); });
     expect(bridge.prompt).toHaveBeenCalledTimes(1);
-    const height = piPresentation(id).editorHeight;
-    expect(height).toBe(initialHeight + 20);
     await act(async () => root.render(null)); await mount();
-    expect(container.querySelector('textarea')?.value).toBe('pending draft');
-    expect(container.querySelector<HTMLElement>('.pi-native__composer')?.style.height).toBe(`${height}px`);
+    expect(container.querySelector('textarea')?.value).toBe('');
+    expect(container.querySelector('.native-steers--queued')?.textContent).toBe('pending draft');
     await act(async () => reject(Error('Local rejection')));
+    expect(container.querySelector('.native-steers--queued')).toBeNull();
+    expect(container.querySelector<HTMLElement>('.pi-native__composer')?.style.height).toBe(`${initialHeight + 20}px`);
     expect(container.textContent).toContain('Local rejection');
     expect(container.querySelector('textarea')?.value).toBe('pending draft');
     expect(piPresentation(id).promptPending).toBe(false);
@@ -1204,6 +1249,7 @@ describe('shared native conversation pane', () => {
     await draft('new draft'); await act(async () => reject(Error('Stale failure')));
     expect(container.querySelector('textarea')?.value).toBe('new draft');
     expect(container.textContent).not.toContain('Stale failure');
+    expect(container.querySelector('.native-steers--failed')?.textContent).toContain('old prompt');
     expect(piPresentation(id).promptPending).toBe(false);
   });
 
