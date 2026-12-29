@@ -137,6 +137,28 @@ describe('native Pi surface', () => {
     await click('Copy Markdown');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(content);
   });
+  it('folds the recorded Pi write source instead of showing JSON arguments or the success message', async () => {
+    const initial = snapshot();
+    const lines = Array.from({ length: 12 }, (_, i) => `  const x${i} = "<img src=x>";`);
+    const args = { path: 'src/example.ts', content: lines.join('\r\n') + '\r\n' };
+    initial.projection.entries = [
+      { id: 'call', complete: true, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'w', name: 'write', arguments: args }] } },
+      { id: 'written', complete: true, message: { role: 'toolResult', toolCallId: 'w', toolName: 'write', args, content: 'Successfully wrote file' } },
+    ];
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    const article = container.querySelector<HTMLElement>('[data-entry="written"]')!;
+    expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
+    expect(article.querySelector('.pi-native__keyarg')?.textContent).toBe(args.path);
+    expect(article.querySelector('.pi-native__hidden-lines')?.textContent).toBe('+2 lines');
+    expect(article.querySelector('pre')?.textContent).toBe(lines.slice(0, 10).join('\n'));
+    await act(async () => article.querySelector<HTMLElement>('.hljs-keyword')!.click());
+    expect(article.querySelector('pre')?.textContent).toBe(lines.join('\n') + '\n');
+    expect(article.querySelector('img,.pi-native__args,.pi-native__hidden-lines')).toBeNull();
+    expect(article.textContent).not.toContain('Successfully wrote');
+    await act(async () => article.querySelector('pre')!.click());
+    expect(article.querySelector('details')!.open).toBe(false);
+  });
   it('folds persisted shell output from the preview, header and empty space without a second output control', async () => {
     const initial = snapshot();
     initial.projection.entries = [{ id: 'shell', complete: true, message: { role: 'bashExecution', command: 'check',

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { parseDiff } from '../Diff/diff-render';
 import type { NativeAgent, NativeEntry } from '../../../shared/native-agent';
 import type { Translator } from '../../i18n/core';
+import { highlightNativeSource } from './native-markdown';
 import { plain } from './native-text';
 import './native-tool-output.css';
 
@@ -16,6 +17,7 @@ export interface NativeToolOutput {
 type Row = { kind: 'add' | 'remove' | 'context' | 'separator'; text: string; number?: string | number };
 export const MAX_TOOL_CHARS = 120_000;
 const MAX_ROWS = 1500;
+const WRITE_PREVIEW_LINES = 10;
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -39,6 +41,20 @@ function textBody(text: string, t: Translator): ReactNode {
     {text && <pre>{shorten(text, MAX_TOOL_CHARS)}</pre>}
     {text.length > MAX_TOOL_CHARS && <small>{t('pi.outputTruncated')}</small>}
   </div>;
+}
+
+function writeOutput(summary: string, content: string, expanded: boolean, t: Translator): NativeToolOutput {
+  const source = plain(content).replace(/\r\n?/g, '\n');
+  // Bound even a single minified line before highlighting the preview.
+  const head = source.slice(0, expanded ? MAX_TOOL_CHARS : 4000);
+  const shown = expanded ? head : head.split('\n', WRITE_PREVIEW_LINES).join('\n');
+  const html = highlightNativeSource(shown, summary);
+  const view = <div className={`native-tool-output pi-native__markdown${expanded ? '' : ' native-tool-output__preview'}`}>
+    {html === undefined ? <pre><code>{shown}</code></pre> : <pre dangerouslySetInnerHTML={{ __html: html }} />}
+    {shown === head && head.length < source.length && <small>{expanded ? t('pi.outputTruncated') : '…'}</small>}
+  </div>;
+  return { summary, preview: expanded ? null : view, body: expanded ? view : null,
+    hiddenLines: expanded ? undefined : lineCount(source) - Math.min(WRITE_PREVIEW_LINES, lineCount(head)) };
 }
 
 function piRows(diff: string): Row[] {
@@ -81,7 +97,8 @@ export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expa
   const { toolName } = entry.message;
   const command = pi && toolName === 'bash' || provider === 'codex' && toolName === 'commandExecution';
   const edit = pi && toolName === 'edit' || provider === 'codex' && toolName === 'fileChange';
-  if (!command && !edit) return;
+  const write = pi && toolName === 'write';
+  if (!command && !edit && !write) return;
   const args = record(entry.message.args);
   const text = outputText(entry);
   if (command) {
@@ -99,9 +116,13 @@ export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expa
       </>,
     };
   }
-  const path = pi ? args.path : args.paths;
+  const path = write ? args.file_path ?? args.path : pi ? args.path : args.paths;
   const summary = typeof path === 'string' ? plain(path) : '';
   if (entry.message.isError) return { summary, preview: null, body: expanded && textBody(text || (typeof entry.message.errorMessage === 'string' ? plain(entry.message.errorMessage) : ''), t) };
+  if (write) {
+    if (!summary || typeof args.content !== 'string') return;
+    return writeOutput(summary, args.content, expanded, t);
+  }
   const details = record(entry.message.details);
   let rows: Row[] = [];
   const patch = pi && typeof details.patch === 'string' ? details.patch : '';

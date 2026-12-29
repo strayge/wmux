@@ -36,15 +36,26 @@ for (const parser of [plain, md]) parser.use(taskListExtension, {
     }
   },
 });
+function highlightCode(text: string, language?: string) {
+  if (!language || text.length > 32_000 || !hljs.getLanguage(language)) return;
+  try {
+    return hljs.highlight(text, { language, ignoreIllegals: true }).value;
+  } catch {
+    return;
+  }
+}
+
+/** File contents are literal, even when they contain Markdown fences or HTML. */
+export function highlightNativeSource(text: string, path: string) {
+  const extension = /\.([\w-]+)$/.exec(path)?.[1].toLowerCase();
+  const html = highlightCode(text, extension);
+  return html === undefined ? undefined : sanitizeMarkdownHtml(`<code>${html}</code>`);
+}
+
 md.use({ renderer: {
   code({ text, lang }) {
-    const language = lang?.trim().split(/\s+/)[0].toLowerCase();
-    if (!language || text.length > 32_000 || !hljs.getLanguage(language)) return false;
-    try {
-      return `<pre><code>${hljs.highlight(text, { language, ignoreIllegals: true }).value}\n</code></pre>\n`;
-    } catch {
-      return false;
-    }
+    const html = highlightCode(text, lang?.trim().split(/\s+/)[0].toLowerCase());
+    return html === undefined ? false : `<pre><code>${html}\n</code></pre>\n`;
   },
 } });
 

@@ -109,7 +109,7 @@
 :is(.pi-native__entry,.pi-native__tool)[data-tool="pending"] { background:color-mix(in srgb,var(--ui-accent) 9%,transparent); }
 .pi-native__entry[data-tool="error"] { background:color-mix(in srgb,#d76b75 14%,transparent); }
 .pi-native__entry .pi-native__tool-tail { padding-left:21px; color:var(--ui-text-muted); }
-.pi-native__entry :is(.pi-native__tool-tail,.native-tool-output__preview) { max-height:7.2em; overflow:hidden; }
+.pi-native__entry :is(.pi-native__tool-tail,.native-tool-output__preview:not(.pi-native__markdown)) { max-height:7.2em; overflow:hidden; }
 .pi-native__entry[data-tool],.pi-native__thinking,.pi-native__tool { cursor:pointer; }
 .pi-native__tool summary { display:flex; gap:8px; align-items:center; list-style:none; user-select:text; }
 .pi-native__tool summary::-webkit-details-marker { display:none; }
@@ -287,3 +287,5 @@
 :root[data-ui-theme='light'] .pi-native__markdown pre :is(.hljs-comment,.hljs-quote) { color:#52723d; }
 :root[data-ui-theme='light'] .pi-native__markdown pre :is(.hljs-number,.hljs-literal,.hljs-type,.hljs-built_in) { color:#276b61; }
 :root[data-ui-theme='light'] .pi-native__markdown pre :is(.hljs-attr,.hljs-attribute,.hljs-property,.hljs-title) { color:#6b4d83; }
+/* Write results share Markdown syntax colors but sit directly on the tool background. */
+.pi-native__entry .native-tool-output.pi-native__markdown > pre { margin:0; padding:0; border:0; border-radius:0; background:transparent; }

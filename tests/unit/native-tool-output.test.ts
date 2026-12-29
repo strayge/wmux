@@ -60,6 +60,34 @@ describe('native tool output', () => {
     expect(container.textContent).not.toContain('"command":');
   });
 
+  it('keeps written Markdown and HTML literal, including fences, quotes and indentation', async () => {
+    const content = '# Title\n```html\n\t<img src="x">\n```\n[link](https://example.com)\n';
+    const message = entry('write', { file_path: 'notes.md', content }, 'Successfully wrote file');
+    for (const expanded of [false, true]) {
+      expect((await mount(message, expanded)).summary).toBe('notes.md');
+      expect(container.textContent).toBe(content);
+      expect(container.querySelector('img,h1,a')).toBeNull();
+    }
+    expect(nativeToolOutput(message, 'codex', false, t)).toBeUndefined();
+    expect(nativeToolOutput(entry('write', { path: 'notes.md' }), 'pi', true, t)).toBeUndefined();
+  });
+
+  it('shows the error instead of presenting an unsuccessful write as applied', async () => {
+    const message = entry('write', { path: 'denied.ts', content: 'never written' }, 'Denied <b>here</b>', { isError: true });
+    expect((await mount(message, false)).preview).toBeNull();
+    await mount(message, true);
+    expect(container.textContent).toBe('Denied <b>here</b>');
+  });
+
+  it('bounds a single long write line in both preview and expanded source', async () => {
+    const message = entry('write', { path: 'bundle.js', content: 'x'.repeat(150_000) });
+    await mount(message, false);
+    expect(container.querySelector('pre')!.textContent).toHaveLength(4000);
+    await mount(message, true);
+    expect(container.querySelector('pre')!.textContent).toHaveLength(120_000);
+    expect(container.querySelector('small')!.textContent).toBe(t('pi.outputTruncated'));
+  });
+
   it('renders the stored Pi numbered diff, preserving context, source indentation and separators', async () => {
     const message = entry('edit', { path: 'src/sample.ts', oldText: 'wrong old', newText: 'wrong new' }, 'Successfully replaced text.', {
       details: { diff: '  40 before\n- 41   old value\n+ 41   new value\n  42 after\n    ...\n+100 last' },
