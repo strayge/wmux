@@ -170,6 +170,8 @@ export default function NativeComposer({ presentation, editor, label, active, fo
     onKeyDown: (e: React.KeyboardEvent<Editor>) => {
       if (composing.current && e.key === 'Escape') e.stopPropagation();
       if (e.target !== e.currentTarget || composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+      // Holding Enter while submitting an answer must not send the draft when focus returns.
+      if (e.key === 'Enter' && e.repeat && !e.shiftKey && !e.altKey) { e.preventDefault(); return; }
       if (active && history && !screenshots && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
           && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && commandCaretAtEnd(e.currentTarget)
           && (recall || !draft && e.key === 'ArrowUp')) {

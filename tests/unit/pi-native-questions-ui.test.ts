@@ -55,7 +55,7 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); disposePiPresentation(current.surfaceId); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('compact Native Pi questions', () => {
-  it('sends one ready batch with independent notes on unselected choices and never edits the composer', async () => {
+  it('selects the noted answer on Enter, focuses Next, and returns to the intact composer on send', async () => {
     current.projection.questions = [question(), question('b', true), { id: 'c', label: 'Free', prompt: 'Explain', options: [] }];
     await render();
     expect(button('Send all').disabled).toBe(true);
@@ -63,6 +63,10 @@ describe('compact Native Pi questions', () => {
     await click('[aria-label="Note on Second"]');
     await input('[aria-label="Feedback on Second"]', '  Keep the spacing  ');
     expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
+    await key(find('[aria-label="Feedback on Second"]'), 'Enter');
+    expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(true);
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
+    expect(document.activeElement).toBe(button('Next question →'));
     await act(async () => button('Next question →').click());
     await click('section[aria-label="B"] [data-option-index="0"] input');
     await click('section[aria-label="B"] [data-option-index="1"] input');
@@ -74,12 +78,13 @@ describe('compact Native Pi questions', () => {
     expect(button('Send all').disabled).toBe(false);
     await act(async () => button('Send all').click());
     expect(bridge.answerQuestions).toHaveBeenCalledWith('questions-test', 'g', 'g', [
-      { requestId: 'a', selected: ['one'], optionNotes: [{ id: 'two', note: 'Keep the spacing' }] },
+      { requestId: 'a', selected: ['two'], optionNotes: [{ id: 'two', note: 'Keep the spacing' }] },
       { requestId: 'b', selected: ['one', 'two'], customText: 'Also custom' }, { requestId: 'c', selected: [], customText: 'Free answer' },
     ]);
     expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
     expect(find('.pi-questions')).toBeNull();
-    expect(piPresentation(current.surfaceId).submitted?.[0].preview).toBe('First · Keep the spacing · First · Second · Also custom · Free answer');
+    expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
+    expect(piPresentation(current.surfaceId).submitted?.[0].preview).toBe('Second · Keep the spacing · First · Second · Also custom · Free answer');
   });
   it('closes the entire batch without sending and preserves drafts if discard is refused', async () => {
     current.projection.questions = [question(), question('b')];
@@ -94,7 +99,7 @@ describe('compact Native Pi questions', () => {
     expect(bridge.answerQuestions).not.toHaveBeenCalled();
     expect(piPresentation(current.surfaceId).submitted).toBeUndefined();
   });
-  it('pastes removable images into the owning note and custom answer without selecting a choice', async () => {
+  it('keeps note images when switching from a saved option to a custom answer', async () => {
     await render();
     const paste = async (target: string, value: number, text = '') => {
       const file = new File([new Uint8Array([value])], 'paste.png', { type: 'image/png' });
@@ -118,7 +123,8 @@ describe('compact Native Pi questions', () => {
     await click('.pi-questions__note-text');
     expect(document.activeElement).toBe(find(field));
     await key(find(field), 'Enter');
-    expect(button('Send').disabled).toBe(true);
+    expect(document.activeElement).toBe(button('Send'));
+    expect(button('Send').disabled).toBe(false);
     await click('.pi-questions__custom input');
     await paste('[data-custom-text]', 4);
     await click('[data-custom-text] .native-screenshot button:last-child');
@@ -147,7 +153,7 @@ describe('compact Native Pi questions', () => {
       expect(event.defaultPrevented).toBe(true);
     };
     const drop = (...values: string[]) => dropOn(field(), ...values);
-    it('edits only the open note without selecting its option or changing the custom answer', async () => {
+    it('commits the open note on Send without losing a multi-select custom answer', async () => {
       await input('[data-custom-text]', 'My answer');
       const note = find<HTMLTextAreaElement>('[aria-label="Feedback on Second"]');
       await dropOn(note, '/unused');
@@ -159,7 +165,7 @@ describe('compact Native Pi questions', () => {
       expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
       expect(bridge.answerQuestions).not.toHaveBeenCalled();
       await act(async () => button('Send').click());
-      expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: [], customText: 'My answer',
+      expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: ['two'], customText: 'My answer',
         optionNotes: [{ id: 'two', note: 'Compare "/tmp/example photo.png"' }] }]);
     });
     it('keeps an empty note available as a drop target while a drag takes focus', async () => {
@@ -257,7 +263,7 @@ describe('compact Native Pi questions', () => {
     await key(field, 'Enter', { isComposing: true });
     expect(document.activeElement).toBe(field);
     await key(field, 'Enter');
-    expect(document.activeElement).toBe(find(toggle));
+    expect(document.activeElement).toBe(button('Send'));
     expect(find('.pi-questions__note-text').textContent).toBe('one\ntwo');
     expect(bridge.answerQuestions).not.toHaveBeenCalled();
     await click('[aria-label="Delete note on First"]');
@@ -266,7 +272,52 @@ describe('compact Native Pi questions', () => {
     await click('.pi-questions__send');
     expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: ['one'] }]);
   });
-  it('does not count notes or blank selected custom text as an answer', async () => {
+  it('adds a saved note to multi-select once, allowing a later manual deselection', async () => {
+    current.projection.questions = [question('a', true)];
+    await render();
+    await click('[data-option-index="0"] input');
+    const toggle = '[aria-label="Note on Second"]';
+    const field = '[aria-label="Feedback on Second"]';
+    await click(toggle); await input(field, '   '); await key(find(field), 'Enter');
+    const second = find<HTMLInputElement>('[data-option-index="1"] input');
+    expect(second.checked).toBe(false);
+    await click(toggle); await input(field, 'Also this'); await click(toggle);
+    expect(second.checked).toBe(true);
+    await click(toggle); await input(field, 'Revised'); await key(find(field), 'Enter');
+    expect(second.checked).toBe(true);
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
+    await click('[data-option-index="1"] input');
+    await click('.pi-questions__send');
+    expect(bridge.answerQuestions).toHaveBeenCalledWith('questions-test', 'g', 'g', [
+      { requestId: 'a', selected: ['one'], optionNotes: [{ id: 'two', note: 'Revised' }] },
+    ]);
+  });
+  it('finishes a pointer press on Done once and never submits a draft on held Enter after Send', async () => {
+    current.projection.busy = false;
+    current.projection.entries = [{ id: 'm', complete: true, message: { role: 'assistant', content: 'Choose' } }];
+    bridge = { ...bridge, attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}), prompt: vi.fn() } as PiNativeBridge;
+    await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
+    const composer = '[aria-label="Message Pi"]';
+    await input(composer, 'Keep this draft');
+    const toggle = find('[aria-label="Note on First"]');
+    await act(async () => toggle.click());
+    await input('[aria-label="Feedback on First"]', 'Good');
+    await act(async () => {
+      toggle.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      toggle.focus();
+      toggle.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    });
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
+    await click('.pi-questions__send');
+    expect(document.activeElement).toBe(find(composer));
+    await key(find(composer), 'Enter', { repeat: true });
+    expect(bridge.answerQuestions).toHaveBeenCalledOnce();
+    expect(bridge.prompt).not.toHaveBeenCalled();
+    expect(find<HTMLTextAreaElement>(composer).value).toBe('Keep this draft');
+  });
+  it('does not count unsaved notes or blank selected custom text as an answer', async () => {
     await render();
     await click('[aria-label="Note on First"]'); await input('[aria-label="Feedback on First"]', 'A note');
     expect(button('Send').disabled).toBe(true);
@@ -326,6 +377,11 @@ describe('compact Native Pi questions', () => {
   it('scopes keyboard selection, note editing and Escape, and ignores IME input', async () => {
     await render();
     const first = find<HTMLInputElement>('[data-option-index="0"] input'); first.focus();
+    for (const key of ['ArrowDown', 'ArrowRight']) {
+      const arrow = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      await act(async () => { first.dispatchEvent(arrow); });
+      expect(arrow.defaultPrevented).toBe(false);
+    }
     await key(first, '2', { isComposing: true }); expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(false);
     await key(first, '2'); expect(find<HTMLInputElement>('[data-option-index="1"] input').checked).toBe(true);
     await key(find<HTMLInputElement>('[data-option-index="1"] input'), 'n');

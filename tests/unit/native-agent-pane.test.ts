@@ -282,6 +282,36 @@ describe('shared native conversation pane', () => {
     expect(bridge.stop).not.toHaveBeenCalled(); expect(pi.stop).not.toHaveBeenCalled();
   });
 
+  it('returns ordinary transcript clicks to the owning composer, but ignores a late preview after switching panes', async () => {
+    const current = initial();
+    current.projection.entries[0].message.content = '**Shared** [readme](README.md)';
+    vi.mocked(bridge.attach).mockResolvedValue(current);
+    let resolve!: (value: { kind: string; content: string }) => void;
+    const nativeFileLink = vi.fn(() => new Promise(done => { resolve = done; }));
+    Object.assign(window.wmux, { explorer: { nativeFileLink } });
+    const render = (focused: boolean) => act(async () => root.render(React.createElement(React.Fragment, null,
+      React.createElement(NativePane, { surface, focused }),
+      React.createElement(NativePane, { surface: { id: 'surf-shared-pi' as SurfaceId, type: 'pi' }, focused: !focused }))));
+    await render(true);
+    const pointer = (selector: string) => act(async () => {
+      const target = container.querySelector<HTMLElement>(selector)!;
+      target.closest<HTMLElement>('a, article, [role="log"]')!.focus();
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    });
+    await pointer('[data-native-codex] strong');
+    expect(document.activeElement).toBe(editor());
+    await pointer('[data-native-codex] a');
+    expect(document.activeElement).toBe(container.querySelector('a'));
+    expect(nativeFileLink).toHaveBeenCalledOnce();
+    await render(false);
+    await pointer('[data-native-pi] [role="log"]');
+    const other = container.querySelector('[aria-label="Message Pi"]');
+    expect(document.activeElement).toBe(other);
+    await act(async () => resolve({ kind: 'markdown', content: 'late' }));
+    expect(container.querySelector('dialog')).toBeNull();
+    expect(document.activeElement).toBe(other);
+  });
+
   it('folds a Codex diff from any row, keeping the visible header fixed or recovering it above the viewport', async () => {
     const current = initial();
     const content = Array.from({ length: 48 }, (_, index) => `+line ${index}`).join('\n');
@@ -332,6 +362,7 @@ describe('shared native conversation pane', () => {
       mouse('mousedown', 10); selection.selectAllChildren(sample); mouse('click', 55);
     });
     expect(block.open).toBe(false);
+    expect(document.activeElement).not.toBe(editor());
     await act(async () => mouse('contextmenu', 55));
     await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(b => b.textContent === 'Copy selection')!.click());
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('select me');
@@ -342,6 +373,7 @@ describe('shared native conversation pane', () => {
     expect(block.open).toBe(false);
     await act(async () => { mouse('mousedown', 10); mouse('click', 10); });
     expect(block.open).toBe(true);
+    expect(document.activeElement).toBe(editor());
   });
 
   it('replaces the thinking label in place for both Pi and Codex', async () => {
@@ -1087,6 +1119,7 @@ describe('shared native conversation pane', () => {
     it.each(['Save', 'Cancel'])('holds the edited suffix until %s and restores the unrelated composer', async action => {
       await submit('first'); await submit('second'); await submit('last'); await draft('current');
       await click('Edit', 1); expect(container.querySelector('textarea')?.value).toBe('second');
+      expect(document.activeElement).toBe(editor());
       await draft('revised'); await advance(6500);
       expect(vi.mocked(bridge.steer).mock.calls.map(call => call[2])).toEqual(['first']);
       await click(action); expect(container.querySelector('textarea')?.value).toBe('current');

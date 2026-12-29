@@ -3,7 +3,7 @@ import { memo, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { PiPreviewThumbnail } from '../../../shared/types';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { PiQuestion, PiQuestionContent, PiQuestionAnswer } from '../../../shared/pi-questions';
-import { isCurrentPiPresentation, piNoticeText, piPresentation, piAnswerBytes, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
+import { isCurrentPiPresentation, piNoticeText, piPresentation, piAnswerBytes, piQuestionAnswer, piQuestionPresentation, type PiQuestionDraft } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
 import { withImageReferences, type NativeScreenshot } from '../../../shared/native-agent';
 import { NativeDraftEditor } from '../NativeAgent/NativeComposer';
@@ -61,6 +61,17 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderNativeMarkdown(text, true) }} />;
 });
 
+function selectOption(q: PiQuestion, draft: PiQuestionDraft, id: string) {
+  if (!q.multi) { draft.selected = [id]; draft.custom = false; }
+  else if (!draft.selected.includes(id)) draft.selected.push(id);
+}
+
+function finishNote(q: PiQuestion, draft: PiQuestionDraft) {
+  const id = draft.editingNote;
+  draft.editingNote = undefined;
+  if (id && (draft.notes[id]?.trim() || draft.images.get(id)?.length)) selectOption(q, draft, id);
+}
+
 export default function PiQuestions({ snapshot, bridge, pane, visible, covered, positionLog, panelFull = false }: {
   snapshot: PiNativeSnapshot; bridge: PiNativeBridge; pane: RefObject<HTMLElement | null>; visible: boolean;
   covered: (full: boolean) => void; positionLog?: () => void; panelFull?: boolean;
@@ -75,12 +86,15 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   const submitted = !!state.submittedId && state.submittedId === questions[0]?.id;
   const forms = useRef(new Map<string, HTMLElement>());
   const focusAfter = useRef<(() => void) | undefined>(undefined);
+  const pressing = useRef(false);
   const opener = useRef<HTMLElement | null>(null);
-  const answers = questions.map(q => piQuestionAnswer(q, state.drafts.get(q.id)!));
-  const files = questions.flatMap(q => {
+  const answers = () => questions.map(q => piQuestionAnswer(q, state.drafts.get(q.id)!));
+  const batchFiles = () => questions.flatMap(q => {
     const draft = state.drafts.get(q.id)!;
     return [...(draft.custom ? draft.images.get(undefined) ?? [] : []), ...q.options.flatMap(o => draft.images.get(o.id) ?? [])];
   }).map(image => image.file);
+  const files = batchFiles();
+  const ready = answers();
   const blocked = snapshot.phase !== 'live' || !!snapshot.projection.dialogs.length;
   const shown = visible && !blocked && !submitted;
   const contentVisible = shown && !state.collapsed && !panelFull;
@@ -94,6 +108,7 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   useLayoutEffect(() => { const fn = focusAfter.current; focusAfter.current = undefined; fn?.(); });
   const custom = (q: PiQuestion) => {
     const draft = state.drafts.get(q.id)!;
+    finishNote(q, draft);
     draft.custom = q.multi ? !draft.custom : true;
     if (!q.multi) draft.selected = [];
     if (draft.custom) focus(q, '[data-custom-text]');
@@ -101,27 +116,56 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   };
   const select = (q: PiQuestion, option: string) => {
     const draft = state.drafts.get(q.id)!;
-    draft.selected = q.multi ? draft.selected.includes(option) ? draft.selected.filter(id => id !== option) : [...draft.selected, option] : [option];
-    if (!q.multi) draft.custom = false;
+    const checked = draft.selected.includes(option);
+    finishNote(q, draft);
+    if (q.multi && checked) draft.selected = draft.selected.filter(id => id !== option);
+    else selectOption(q, draft, option);
     refresh();
   };
-  const active = contentVisible && state.active ? state.drafts.get(state.active) : undefined;
+  const currentQuestion = questions.find(q => q.id === state.active);
+  const active = contentVisible && currentQuestion ? state.drafts.get(currentQuestion.id) : undefined;
   useLayoutEffect(() => {
-    if (!active?.editingNote || !state.active) return;
-    const form = forms.current.get(state.active);
+    if (!active?.editingNote || !currentQuestion) return;
+    const form = forms.current.get(currentQuestion.id);
     const outside = (e: MouseEvent) => {
       const target = e.target;
-      if (target instanceof Element && form?.contains(target) && target.closest('.pi-questions__note,[data-note]')) return;
-      active.editingNote = undefined;
+      // Let the choice's own change handler finish the note. Re-rendering a
+      // controlled input during click capture can undo the browser's checked state.
+      if (target instanceof Element && form?.contains(target)) {
+        if (target.closest('.pi-questions__note,[data-note]')) return;
+        if (target.closest('label')) {
+          // Reaffirming the current radio produces no change event.
+          if (target.matches('.is-selected input[type="radio"]')) { active.editingNote = undefined; refresh(); }
+          return;
+        }
+      }
+      finishNote(currentQuestion, active);
       refresh();
     };
+    // Chromium can blur the field before :active matches. Closing on that blur
+    // moves the pointer target and turns a Done click into another Edit click.
+    const down = () => { pressing.current = true; };
+    const up = () => { pressing.current = false; };
+    document.addEventListener('pointerdown', down, true);
+    document.addEventListener('pointerup', up, true);
+    document.addEventListener('pointercancel', up, true);
     document.addEventListener('click', outside, true);
-    return () => document.removeEventListener('click', outside, true);
-  }, [active, active?.editingNote]);
+    return () => {
+      up();
+      document.removeEventListener('pointerdown', down, true);
+      document.removeEventListener('pointerup', up, true);
+      document.removeEventListener('pointercancel', up, true);
+      document.removeEventListener('click', outside, true);
+    };
+  }, [active, active?.editingNote, currentQuestion]);
   const note = (q: PiQuestion, optionId: string, index: number) => {
     const draft = state.drafts.get(q.id)!;
-    draft.editingNote = draft.editingNote === optionId ? undefined : optionId;
-    if (draft.editingNote) focus(q, `[data-option-index="${index}"] :is(textarea,[role="textbox"])`);
+    const opening = draft.editingNote !== optionId;
+    finishNote(q, draft);
+    if (opening) {
+      draft.editingNote = optionId;
+      focus(q, `[data-option-index="${index}"] :is(textarea,[role="textbox"])`);
+    }
     refresh();
   };
   const closePanel = () => {
@@ -138,15 +182,14 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     state.pages.set(key, { key, questionId: q.id, optionId, html: content.preview.html, title });
     state.panel = { key, maximized }; opener.current = owner; refresh();
   };
-  const currentQuestion = questions.find(q => q.id === state.active);
   const selectedPreview = currentQuestion?.options.find(o => o.preview && active?.selected.includes(o.id));
   const previewOption = selectedPreview ?? (currentQuestion?.preview ? undefined : currentQuestion?.options.find(o => o.preview));
   const openCurrent = (owner: HTMLElement, maximized = false) => {
     if (currentQuestion) openPanel(currentQuestion, previewOption ?? currentQuestion,
       previewOption?.label ?? currentQuestion.label, owner, previewOption?.id, maximized);
   };
-  const fieldText = (text: string, images?: NativeScreenshot<File>[]) => images?.length
-    ? withImageReferences(text, images, files.indexOf(images[0].file)) : text;
+  const fieldText = (text: string, images?: NativeScreenshot<File>[], order = files) => images?.length
+    ? withImageReferences(text, images, order.indexOf(images[0].file)) : text;
   const discard = async () => {
     if (!shown || state.pending || !questions.length) return;
     state.submittedId = questions[0].id;
@@ -162,13 +205,16 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     }
   };
   const send = async () => {
-    if (state.pending || submitted || blocked || !questions.length || !answers.every(Boolean)) return;
-    const error = screenshotError(files);
+    if (state.pending || submitted || blocked || !questions.length) return;
+    // The same click can finish a note during capture and send before React re-renders.
+    const batch = answers();
+    if (!batch.every((answer): answer is PiQuestionAnswer<File> => !!answer)) return;
+    const order = batchFiles();
+    const error = screenshotError(order);
     if (error) { state.notice = { key: error }; refresh(); return; }
-    const batch = answers as PiQuestionAnswer<File>[];
     const preview = batch.map(({ selected, customText, images, optionNotes }, i) => [
       ...questions[i].options.filter(option => selected.includes(option.id)).map(option => option.label),
-      fieldText(customText ?? '', images), ...(optionNotes ?? []).map(option => fieldText(option.note, option.images)),
+      fieldText(customText ?? '', images, order), ...(optionNotes ?? []).map(option => fieldText(option.note, option.images, order)),
     ].filter(Boolean).join(' · ')).join(' · ');
     const submission = previewSubmission(presentation, snapshot, preview, { requestId: questions[0].id });
     state.submittedId = questions[0].id;
@@ -208,10 +254,10 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
           onClick={e => openCurrent(e.currentTarget)}>{t('pi.questions.preview')} ↗</button>
         <PreviewSizeButton disabled={!!state.pending || blocked} onClick={e => openCurrent(e.currentTarget, true)} />
       </>}
-      discard={discard} tabs={questions.map((q, i) => ({ id: q.id, label: q.label, prompt: q.prompt, answered: !!answers[i] }))}
+      discard={discard} tabs={questions.map((q, i) => ({ id: q.id, label: q.label, prompt: q.prompt, answered: !!ready[i] }))}
       change={patch => { Object.assign(state, patch); refresh(); }} positionLog={panelFull ? undefined : positionLog}
       sendLabel={state.pending ? t('pi.submitting') : questions.length > 1 ? t('pi.questions.sendAll') : t('pi.questions.send')} send={send}>
-      {() => questions.map(q => {
+      {focusContinue => questions.map(q => {
         if (!state.visited.has(q.id)) return null;
         const draft = state.drafts.get(q.id)!;
         const isActive = q.id === state.active;
@@ -250,8 +296,8 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
               </>}>
               <div className="pi-questions__note" hidden={!editing} onBlur={e => {
                 // Wait for click during a press: shrinking here can move its target or interrupt a file drop.
-                if (e.currentTarget.contains(e.relatedTarget) || document.documentElement.matches(':active') || draft.editingNote !== option.id) return;
-                draft.editingNote = undefined;
+                if (e.currentTarget.contains(e.relatedTarget) || pressing.current || document.documentElement.matches(':active') || draft.editingNote !== option.id) return;
+                finishNote(q, draft);
                 refresh();
               }}>
                 <NativeDraftEditor {...feedback} rows={1} aria-label={t('pi.questions.feedbackOn').replace('{label}', () => option.label)} maxLength={16000}
@@ -269,8 +315,9 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
                       el.setRangeText('\n', el.selectionStart, el.selectionEnd, 'end');
                       draft.notes[option.id] = el.value;
                     } else {
-                      draft.editingNote = undefined;
-                      focusNoteButton();
+                      finishNote(q, draft);
+                      if (piQuestionAnswer(q, draft)) focusContinue();
+                      else focus(q, `[data-option-index="${index}"] input`);
                     }
                     refresh();
                   }} />

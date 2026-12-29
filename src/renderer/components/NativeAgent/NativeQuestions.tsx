@@ -35,7 +35,7 @@ export function QuestionOption({ index, name, checked, select, label, descriptio
 export default function NativeQuestions({ t, tabs, view, change, unseen, shown = true, disabled, positionLog, headerAction, discard, sendLabel, send, children }: {
   t: Translator; tabs: Tab[]; view: QuestionView; change: (patch: Partial<QuestionView>) => void;
   unseen?: ReadonlySet<string>; shown?: boolean; disabled: boolean; positionLog?: () => void;
-  headerAction?: ReactNode; discard?: () => void; sendLabel: string; send: () => void; children: () => ReactNode;
+  headerAction?: ReactNode; discard?: () => void; sendLabel: string; send: () => void; children: (focusContinue: () => void) => ReactNode;
 }) {
   const tray = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -50,6 +50,16 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
   const progress = t('pi.questions.progress').replace('{answered}', String(answered)).replace('{total}', String(tabs.length));
   const next = tabs.slice(activeIndex).find(q => !q.answered) ?? tabs.find(q => !q.answered);
   const form = () => body.current?.querySelector<HTMLElement>('.pi-questions__question:not([hidden])');
+  const focusContinue = () => {
+    // Note completion can enable Send in the same commit, so check the updated controls.
+    focusAfter.current = () => {
+      const el = tray.current;
+      const target = el?.querySelector<HTMLButtonElement>('.pi-questions__send:enabled')
+        ?? el?.querySelector<HTMLButtonElement>('[data-next-question]:enabled')
+        ?? el?.querySelector<HTMLButtonElement>('[data-question-tab]:not(.is-answered)');
+      target?.focus({ preventScroll: true });
+    };
+  };
   const show = (tab: Tab) => {
     focusAfter.current = () => {
       if (body.current) body.current.scrollTop = 0;
@@ -108,7 +118,14 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
       (back || tray.current?.closest('.pi-native')?.querySelector<HTMLElement>(editor))?.focus();
       return;
     }
-    if (editing || e.repeat || disabled) return;
+    if (editing || disabled) return;
+    if (e.repeat) {
+      if (key === 'enter') e.preventDefault();
+      return;
+    }
+    // Native radio arrows update both focus and the checked answer. Only use
+    // the tray navigation shortcuts outside a radio group.
+    if (target.matches('input[type="radio"]') && key.startsWith('arrow')) return;
     const choices = Array.from(section.querySelectorAll<HTMLInputElement>('input[type="radio"],input[type="checkbox"]'));
     const index = Number(option?.dataset.optionIndex ?? -1);
     if (key === 'arrowleft' || key === 'arrowright') show(tabs[(activeIndex + (key === 'arrowright' ? 1 : -1) + tabs.length) % tabs.length]);
@@ -160,11 +177,15 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
         {discard && <button data-discard disabled={disabled} title={discardLabel} aria-label={discardLabel}
           onClick={e => { if (e.detail <= 1) discard(); }}>×</button>}
       </header>
-      <div ref={body} className="pi-questions__body">{children()}</div>
+      <div ref={body} className="pi-questions__body">{children(focusContinue)}</div>
       <footer className="pi-questions__bottom"><span>{progress}</span>
         {!!unseen?.size && <button className="pi-questions__new" onClick={() => { const q = tabs.find(item => unseen.has(item.id)); if (q) show(q); }}>{t('pi.questions.reviewNew').replace('{count}', String(unseen.size))}</button>}
-        {tabs.length > 1 && <><button aria-label={t('pi.questions.previous')} disabled={activeIndex <= 0} onClick={() => show(tabs[activeIndex - 1])}>←</button><button disabled={activeIndex >= tabs.length - 1} onClick={() => show(tabs[activeIndex + 1])}>{t('pi.questions.next')}</button></>}
-        <button className="pi-questions__send" disabled={disabled || answered !== tabs.length} onClick={send}>{sendLabel}</button>
+        {tabs.length > 1 && <><button aria-label={t('pi.questions.previous')} disabled={activeIndex <= 0} onClick={() => show(tabs[activeIndex - 1])}>←</button><button data-next-question disabled={activeIndex >= tabs.length - 1} onClick={() => show(tabs[activeIndex + 1])}>{t('pi.questions.next')}</button></>}
+        <button className="pi-questions__send" disabled={disabled || answered !== tabs.length} onClick={e => {
+          const composer = e.currentTarget.closest('.pi-native')?.querySelector<HTMLElement>(editor);
+          send();
+          composer?.focus({ preventScroll: true });
+        }}>{sendLabel}</button>
       </footer>
     </div>
   </div>

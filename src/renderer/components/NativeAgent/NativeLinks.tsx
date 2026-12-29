@@ -44,7 +44,7 @@ function FilePreview({ preview: { title, result }, close }: { preview: Preview; 
 }
 
 /** A link owns its own context menu, before the surrounding message can claim it. */
-export function useNativeLinks(id: string, provider: NativeAgent, context: NativeContext | undefined, visible: boolean) {
+export function useNativeLinks(id: string, provider: NativeAgent, context: NativeContext | undefined, visible: boolean, focused = true) {
   const t = useT();
   const [menu, setMenu] = useState<Link & { x: number; y: number }>();
   const [preview, setPreview] = useState<Preview>();
@@ -55,6 +55,9 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
     setPreview(undefined);
     return () => { request.current++; };
   }, [id, provider, context?.generation, context?.conversation, visible]);
+
+  // Split panes stay visible when focus moves. A late modal would interrupt typing in the new pane.
+  useLayoutEffect(() => { if (!focused) request.current++; }, [focused]);
 
   const file = async (link: Link, action: NativeFileLinkAction) => {
     if (!context || !visible || link.path === undefined) return;

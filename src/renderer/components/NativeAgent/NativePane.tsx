@@ -177,6 +177,7 @@ function NativeContent(props: ContentProps) {
   const [stopSlot, setStopSlot] = useState<HTMLDivElement | null>(null);
   const [noticeSlot, setNoticeSlot] = useState<HTMLDivElement | null>(null);
   const focusQuestion = useRef(false);
+  const focusQueueEdit = useRef(false);
   const [notice, setNotice] = useState('');
   const [, refreshPresentation] = useState(0);
   const refresh = () => refreshPresentation(n => n + 1);
@@ -548,6 +549,13 @@ function NativeContent(props: ContentProps) {
     return props.bridge.recent(id, nativeContext(current), allFolders);
   }, [props.bridge, id]);
   useLayoutEffect(() => {
+    // Queue edits can replace the textarea with an attachment editor. Focus the
+    // committed editor now, not a frame later when another pane may own input.
+    if (!focusQueueEdit.current) return;
+    focusQueueEdit.current = false;
+    if (props.focused !== false && visible && !childSelected && !btw.open && !questionPanelFull) editor.current?.focus({ preventScroll: true });
+  });
+  useLayoutEffect(() => {
     if (!props.focused || !visible || childSelected || presentation.branching || requests || snapshot?.phase !== 'live') return;
     const active = document.activeElement;
     if (!active || active === document.body || active.closest('[data-hidden-layer]')) editor.current?.focus({ preventScroll: true });
@@ -558,8 +566,18 @@ function NativeContent(props: ContentProps) {
       case 'codex': return startNativeCodex(id, mode, undefined, props.bridge);
     }
   };
-  const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull);
-  return <section {...links.handlers} ref={pane} className="pi-native" data-btw-open={btw.open || undefined} data-btw-expanded={btw.open && btw.state?.expanded || undefined} inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onKeyDown={e => {
+  const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull, props.focused);
+  return <section {...links.handlers} ref={pane} className="pi-native" data-btw-open={btw.open || undefined} data-btw-expanded={btw.open && btw.state?.expanded || undefined} inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onClick={e => {
+    links.handlers.onClick(e);
+    // A pointer click may also fold a disclosure. Keyboard activation stays on
+    // the summary, and selecting transcript text must leave it available to copy.
+    const target = e.target as Element;
+    if (e.detail !== 1 || e.button !== 0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey
+      || !visible || childSelected || questionPanelFull || snapshot?.phase !== 'live'
+      || !e.currentTarget.contains(target) || !target.closest('.pi-native__log[role="log"]')
+      || target.closest('a,button,input,textarea,select,dialog,[contenteditable]') || window.getSelection()?.isCollapsed === false) return;
+    editor.current?.focus({ preventScroll: true });
+  }} onKeyDown={e => {
     if (e.key === 'Escape') {
       if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
       if (!visible || props.focused === false || childSelected || questionPanelFull || requests) return;
@@ -647,7 +665,7 @@ function NativeContent(props: ContentProps) {
       rows={submittedRows(presentation, projection?.queuedMessages ?? []).map(text => answersHeader.test(text)
         ? piAnswersText(text, t) ?? t('pi.questions.answers') : text.trim() || '▧')} />}
     {!btw.open && !!presentation.failedDrafts?.length && <FailedDrafts presentation={presentation} refresh={refresh} focus={() => editor.current?.focus()} />}
-    {!btw.open && !!steers?.items.length && <NativeSteerList queue={steers} focus={() => requestAnimationFrame(() => editor.current?.focus())} />}
+    {!btw.open && !!steers?.items.length && <NativeSteerList queue={steers} focus={() => { focusQueueEdit.current = true; }} />}
     <NativeBtwChip controller={btw} mainBlocked={!!requests} />
     <div className="pi-native__composer" inert={btw.open ? btw.locked : presentation.branching} style={{ height: editorHeight }}>
       <div className="pi-native__divider">
