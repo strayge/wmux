@@ -5,6 +5,7 @@ release/
 *.log
 .env
 *.asar
+.DS_Store
 
 # Local Netlify folder
 .netlify
