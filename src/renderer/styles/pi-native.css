@@ -197,9 +197,13 @@
 /* Keep spacing inside the clipped content so activity can shrink to zero. */
 .pi-native__busy::after { content:'\a0'; }
 .pi-native__busy > span { display:inline-block; vertical-align:top; margin:0 1ch; height:1.2em; overflow:hidden; }
-.pi-native__busy > span::before { display:block; white-space:pre; content:'⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏'; }
-@media (prefers-reduced-motion:no-preference) {
-  .pi-native__busy > span::before { animation:pi-spin .8s steps(10) infinite; }
+.pi-native__busy > span::before {
+  display:block; white-space:pre; content:'⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏';
+  animation-name:pi-spin;
+  animation-timing-function:steps(10);
+  /* Keep the activity indicator live under Reduce Motion, but let hidden tabs pause it. */
+  animation-duration:.8s !important;
+  animation-iteration-count:infinite !important;
 }
 @keyframes pi-spin { to { transform:translateY(-100%); } }
 .native-screenshot { --chip:var(--ui-accent); display:inline-flex; vertical-align:middle; margin:1px 3px; white-space:nowrap; border-radius:6px; overflow:hidden; background:color-mix(in srgb,var(--chip) 13%,var(--ui-bg-1)); border:1px solid color-mix(in srgb,var(--chip) 45%,transparent); color:color-mix(in srgb,var(--chip) 65%,var(--ui-text-primary)); }
