@@ -7,7 +7,7 @@
 .pi-native__notice { padding:4px 12px; color:var(--ui-text-primary); font-size:.92em; overflow-wrap:anywhere; flex-shrink:0; white-space:pre-wrap; }
 .pi-native__notice > button + button { margin-left:8px; }
 .pi-native__info { color:var(--ui-text-muted); white-space:pre-wrap; overflow-wrap:anywhere; margin-bottom:17px; }
-.pi-native__log { --log-gutter:17px; user-select:text; flex:1; min-height:0; overflow:auto; overflow-anchor:none; padding:16px var(--log-gutter) 20px; }
+.pi-native__log { --log-gutter:17px; user-select:text; flex:1; min-height:0; overflow:auto; overflow-anchor:none; padding:16px var(--log-gutter) .8em; }
 /* An inline call shares its entry with prose until a separate tool result arrives. */
 .pi-native__entry,.pi-native__tool[data-tool] { margin-inline:calc(-1 * var(--log-gutter)); padding-inline:var(--log-gutter); }
 .pi-native__entry { margin-bottom:1em; line-height:1.2; overflow-wrap:anywhere; }
