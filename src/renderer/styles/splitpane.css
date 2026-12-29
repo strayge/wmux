@@ -155,9 +155,9 @@ html.wmux-window-inactive .pane-wrapper--focused .pane-wrapper__unfocused-overla
 .workspace-drop-edge { position: absolute; z-index: 50; background: color-mix(in srgb, var(--ui-accent) 18%, transparent); }
 .workspace-drop-edge:hover { background: color-mix(in srgb, var(--ui-accent) 45%, transparent); }
 .workspace-drop-edge span { position: absolute; white-space: nowrap; font-size: 10px; pointer-events: none; color: var(--ui-text); }
-.workspace-drop-edge--left { left: 0; top: 20px; bottom: 20px; width: 18px; }
-.workspace-drop-edge--right { right: 0; top: 20px; bottom: 20px; width: 18px; }
-.workspace-drop-edge--up { left: 0; right: 0; top: 0; height: 18px; }
+.workspace-drop-edge--left { left: 0; top: calc(var(--wmux-tab-bar-h) + 20px); bottom: 20px; width: 18px; }
+.workspace-drop-edge--right { right: 0; top: calc(var(--wmux-tab-bar-h) + 20px); bottom: 20px; width: 18px; }
+.workspace-drop-edge--up { left: 0; right: 0; top: var(--wmux-tab-bar-h); height: 18px; }
 .workspace-drop-edge--down { left: 0; right: 0; bottom: 0; height: 18px; }
 .workspace-drop-edge--up span, .workspace-drop-edge--down span { left: 50%; transform: translateX(-50%); }
 .workspace-drop-edge--left span, .workspace-drop-edge--right span { top: 50%; writing-mode: vertical-rl; }
@@ -505,6 +505,12 @@ body.wmux-dragging,
 body.wmux-dragging * {
   cursor: grabbing !important;
 }
+
+/* Chromium cancels a drag if a new hit target covers the press point during
+   dragstart. Keep the workspace edges below the top strip and behind tabs
+   in stacked panes. The preview paints its own tabs, but must not take hits. */
+.pane-wrapper--drag-active .surface-tab-bar { z-index: 51; }
+.workspace-panes:has(> .split-preview-overlay) .pane-wrapper--drag-active .surface-tab-bar { opacity: 0; }
 
 /* Live Layout Preview */
 
