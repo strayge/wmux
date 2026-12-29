@@ -1,34 +1,65 @@
 /** Answer drafts are independent of the composer and are submitted only as one ready batch. */
 import { memo, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { PiPreviewThumbnail } from '../../../shared/types';
 import type { PiNativeBridge, PiNativeSnapshot } from '../../../shared/pi-native-state';
 import type { PiQuestion, PiQuestionContent, PiQuestionAnswer } from '../../../shared/pi-questions';
-import { isCurrentPiPresentation, piNoticeText, piPresentation, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
+import { isCurrentPiPresentation, piNoticeText, piPresentation, piAnswerBytes, piQuestionAnswer, piQuestionPresentation } from '../../utils/pi-native-presentation';
 import { useT } from '../../i18n';
-import NativeAnswerField from '../NativeAgent/NativeAnswerField';
+import { withImageReferences, type NativeScreenshot } from '../../../shared/native-agent';
+import { NativeDraftEditor } from '../NativeAgent/NativeComposer';
+import { nativeContext } from '../NativeAgent/native-context';
 import { previewSubmission, retireSubmission } from '../NativeAgent/native-submissions';
 import NativeQuestions, { QuestionOption, quietQuestionArrival } from '../NativeAgent/NativeQuestions';
 import { renderNativeMarkdown } from '../NativeAgent/native-markdown';
-import { PiQuestionPreview } from './PiQuestionPreview';
-import PiQuestionPanel from './PiQuestionPanel';
+import PiQuestionPanel, { PreviewSizeButton } from './PiQuestionPanel';
 import NativeImage from '../NativeAgent/NativeImage';
+import { screenshotError } from '../NativeAgent/native-file-drop';
+
+function Thumbnail({ html, visible, label, open }: { html: string; visible: boolean; label: string; open: (owner: HTMLElement) => void }) {
+  const t = useT();
+  const ref = useRef<HTMLButtonElement>(null);
+  const [image, setImage] = useState<PiPreviewThumbnail | null>();
+  const lastWidth = useRef(0);
+  useLayoutEffect(() => {
+    const button = ref.current;
+    if (!button || !visible || typeof ResizeObserver === 'undefined') return;
+    let timer: ReturnType<typeof setTimeout>;
+    let slot: string | undefined;
+    const cancel = () => {
+      clearTimeout(timer);
+      if (slot) void window.wmux.piQuestionPreview.release(slot).catch(() => {});
+      slot = undefined;
+    };
+    let observedWidth = 0;
+    const observer = new ResizeObserver(() => {
+      // Loading an image changes the row height, not the capture width.
+      const width = Math.min(button.clientWidth, 4096);
+      if (width === observedWidth) return;
+      observedWidth = width;
+      cancel();
+      if (!width || lastWidth.current === width) return;
+      timer = setTimeout(async () => {
+        const id = slot = crypto.randomUUID();
+        try {
+          const result = await window.wmux.piQuestionPreview.mount(id, html, { width });
+          if (slot !== id || !result) return;
+          lastWidth.current = width;
+          setImage(result);
+        } catch { if (slot === id) { lastWidth.current = 0; setImage(null); } }
+        finally { if (slot === id) slot = undefined; }
+      }, 100);
+    });
+    observer.observe(button);
+    return () => { observer.disconnect(); cancel(); };
+  }, [html, visible]);
+  return <button ref={ref} type="button" className="pi-questions__thumbnail" data-cropped={image?.cropped || undefined} aria-label={label} title={label} onClick={e => open(e.currentTarget)}>
+    {image ? <img src={image.src} alt="" draggable={false} /> : t(image === null ? 'pi.questions.previewUnavailable' : 'pi.questions.loadingPreview')}
+  </button>;
+}
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
   return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderNativeMarkdown(text, true) }} />;
 });
-
-/** Shrinking the tray on mousedown can move the click target or hide a field mid-drag. */
-function afterPress(close: () => void) {
-  if (!document.documentElement.matches(':active')) return close();
-  const controller = new AbortController();
-  const { signal } = controller;
-  const finish = () => {
-    controller.abort();
-    setTimeout(close, 0);
-  };
-  window.addEventListener('mouseup', finish, { capture: true, signal });
-  window.addEventListener('dragend', finish, { capture: true, signal });
-  window.addEventListener('blur', finish, { signal });
-}
 
 export default function PiQuestions({ snapshot, bridge, pane, visible, covered, positionLog, panelFull = false }: {
   snapshot: PiNativeSnapshot; bridge: PiNativeBridge; pane: RefObject<HTMLElement | null>; visible: boolean;
@@ -46,6 +77,10 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   const focusAfter = useRef<(() => void) | undefined>(undefined);
   const opener = useRef<HTMLElement | null>(null);
   const answers = questions.map(q => piQuestionAnswer(q, state.drafts.get(q.id)!));
+  const files = questions.flatMap(q => {
+    const draft = state.drafts.get(q.id)!;
+    return [...(draft.custom ? draft.images.get(undefined) ?? [] : []), ...q.options.flatMap(o => draft.images.get(o.id) ?? [])];
+  }).map(image => image.file);
   const blocked = snapshot.phase !== 'live' || !!snapshot.projection.dialogs.length;
   const shown = visible && !blocked && !submitted;
   const contentVisible = shown && !state.collapsed && !panelFull;
@@ -70,10 +105,23 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     if (!q.multi) draft.custom = false;
     refresh();
   };
+  const active = contentVisible && state.active ? state.drafts.get(state.active) : undefined;
+  useLayoutEffect(() => {
+    if (!active?.editingNote || !state.active) return;
+    const form = forms.current.get(state.active);
+    const outside = (e: MouseEvent) => {
+      const target = e.target;
+      if (target instanceof Element && form?.contains(target) && target.closest('.pi-questions__note,[data-note]')) return;
+      active.editingNote = undefined;
+      refresh();
+    };
+    document.addEventListener('click', outside, true);
+    return () => document.removeEventListener('click', outside, true);
+  }, [active, active?.editingNote]);
   const note = (q: PiQuestion, optionId: string, index: number) => {
     const draft = state.drafts.get(q.id)!;
-    if (draft.openNotes.has(optionId)) draft.openNotes.delete(optionId);
-    else { draft.openNotes.add(optionId); focus(q, `[data-option-index="${index}"] textarea`); }
+    draft.editingNote = draft.editingNote === optionId ? undefined : optionId;
+    if (draft.editingNote) focus(q, `[data-option-index="${index}"] :is(textarea,[role="textbox"])`);
     refresh();
   };
   const closePanel = () => {
@@ -84,25 +132,52 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
     };
     refresh();
   };
-  const openPanel = (q: PiQuestion, content: PiQuestionContent, title: string, owner: HTMLElement, optionId?: string) => {
+  const openPanel = (q: PiQuestion, content: PiQuestionContent, title: string, owner: HTMLElement, optionId?: string, maximized = false) => {
     if (!content.preview) return;
     const key = JSON.stringify([q.id, optionId]);
     state.pages.set(key, { key, questionId: q.id, optionId, html: content.preview.html, title });
-    state.panel = { key, zoom: false }; opener.current = owner; refresh();
+    state.panel = { key, maximized }; opener.current = owner; refresh();
+  };
+  const currentQuestion = questions.find(q => q.id === state.active);
+  const selectedPreview = currentQuestion?.options.find(o => o.preview && active?.selected.includes(o.id));
+  const previewOption = selectedPreview ?? (currentQuestion?.preview ? undefined : currentQuestion?.options.find(o => o.preview));
+  const openCurrent = (owner: HTMLElement, maximized = false) => {
+    if (currentQuestion) openPanel(currentQuestion, previewOption ?? currentQuestion,
+      previewOption?.label ?? currentQuestion.label, owner, previewOption?.id, maximized);
+  };
+  const fieldText = (text: string, images?: NativeScreenshot<File>[]) => images?.length
+    ? withImageReferences(text, images, files.indexOf(images[0].file)) : text;
+  const discard = async () => {
+    if (!shown || state.pending || !questions.length) return;
+    state.submittedId = questions[0].id;
+    state.notice = '';
+    refresh();
+    try {
+      await bridge.discardQuestions(snapshot.surfaceId, nativeContext(snapshot), questions.map(q => q.id));
+    } catch (error) {
+      if (!isCurrentPiPresentation(snapshot.surfaceId, presentation) || presentation.questions !== state || state.submittedId !== questions[0].id) return;
+      state.submittedId = undefined;
+      state.notice = { key: 'pi.questions.sendError', error: String(error) };
+      refresh();
+    }
   };
   const send = async () => {
     if (state.pending || submitted || blocked || !questions.length || !answers.every(Boolean)) return;
-    const batch = answers as PiQuestionAnswer[];
-    const preview = batch.map(({ selected, customText, optionNotes }, i) => [
+    const error = screenshotError(files);
+    if (error) { state.notice = { key: error }; refresh(); return; }
+    const batch = answers as PiQuestionAnswer<File>[];
+    const preview = batch.map(({ selected, customText, images, optionNotes }, i) => [
       ...questions[i].options.filter(option => selected.includes(option.id)).map(option => option.label),
-      customText, ...(optionNotes ?? []).map(option => option.note),
+      fieldText(customText ?? '', images), ...(optionNotes ?? []).map(option => fieldText(option.note, option.images)),
     ].filter(Boolean).join(' · ')).join(' · ');
     const submission = previewSubmission(presentation, snapshot, preview, { requestId: questions[0].id });
     state.submittedId = questions[0].id;
     state.pending = true; state.notice = '';
     refresh(); presentation.onPromptSettled?.();
     try {
-      const disposition = await bridge.answerQuestions(snapshot.surfaceId, snapshot.generation, state.conversation, batch);
+      const payload = await Promise.all(batch.map(piAnswerBytes));
+      if (!isCurrentPiPresentation(snapshot.surfaceId, presentation) || presentation.questions !== state) return;
+      const disposition = await bridge.answerQuestions(snapshot.surfaceId, snapshot.generation, state.conversation, payload);
       if (!isCurrentPiPresentation(snapshot.surfaceId, presentation) || presentation.questions !== state) return;
       if (disposition === 'handled') {
         retireSubmission(presentation, submission);
@@ -121,63 +196,102 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   };
   const content = (q: PiQuestion, item: PiQuestionContent, title: string, activeContent: boolean, optionId?: string) => <>
     {item.image && <div className="pi-questions__image"><NativeImage src={item.image} visible={activeContent} /></div>}
-    {item.preview?.display === 'inline' && <div className="pi-questions__embed"><PiQuestionPreview html={item.preview.html} title={title} visible={activeContent} onEscape={() => {
-      const index = q.options.findIndex(o => o.id === optionId);
-      forms.current.get(q.id)?.querySelector<HTMLElement>(index < 0 ? '[data-question-preview]' : `[data-option-index="${index}"] input`)?.focus({ preventScroll: true });
-    }} /></div>}
+    {item.preview?.display === 'inline' && <div className="pi-questions__embed"><Thumbnail key={item.preview.html} html={item.preview.html} visible={activeContent}
+      label={optionId ? t('pi.questions.openInPanel').replace('{label}', () => title) : t('pi.questions.openQuestionPreview')}
+      open={owner => openPanel(q, item, title, owner, optionId)} /></div>}
   </>;
 
   return <>
     {!!questions.length && !submitted && <NativeQuestions t={t} view={state} unseen={state.unseen} shown={shown} disabled={!!state.pending || blocked}
-      tabs={questions.map((q, i) => ({ id: q.id, label: q.label, prompt: q.prompt, answered: !!answers[i] }))}
+      headerAction={currentQuestion && (currentQuestion.preview || previewOption) && <>
+        <button data-question-preview disabled={!!state.pending || blocked} aria-label={t('pi.questions.openQuestionPreview')}
+          onClick={e => openCurrent(e.currentTarget)}>{t('pi.questions.preview')} ↗</button>
+        <PreviewSizeButton disabled={!!state.pending || blocked} onClick={e => openCurrent(e.currentTarget, true)} />
+      </>}
+      discard={discard} tabs={questions.map((q, i) => ({ id: q.id, label: q.label, prompt: q.prompt, answered: !!answers[i] }))}
       change={patch => { Object.assign(state, patch); refresh(); }} positionLog={panelFull ? undefined : positionLog}
       sendLabel={state.pending ? t('pi.submitting') : questions.length > 1 ? t('pi.questions.sendAll') : t('pi.questions.send')} send={send}>
-      {narrow => questions.map(q => {
+      {() => questions.map(q => {
         if (!state.visited.has(q.id)) return null;
         const draft = state.drafts.get(q.id)!;
         const isActive = q.id === state.active;
-        const canDrop = () => contentVisible && q.id === state.active && !state.pending;
+        const field = (id?: string) => ({
+          active: contentVisible && isActive && !state.pending && (id === undefined ? draft.custom : draft.editingNote === id),
+          disabled: !!state.pending || blocked,
+          draft: id === undefined ? draft.text : draft.notes[id] ?? '',
+          screenshots: draft.images.get(id), batchFiles: files,
+          onEdit: (text: string, images?: NativeScreenshot<File>[]) => {
+            if (id === undefined) draft.text = text;
+            else draft.notes[id] = text;
+            if (images) draft.images.set(id, images);
+            else draft.images.delete(id);
+            refresh();
+          },
+        });
         const visual = q.options.some(o => o.image || o.preview?.display === 'inline');
         return <section key={q.id} ref={el => { if (el) forms.current.set(q.id, el); else forms.current.delete(q.id); }} hidden={!isActive} aria-label={q.label} className="pi-questions__question">
           <div className="pi-questions__prompt" role="heading" aria-level={3}><Markdown text={q.prompt} /></div>
-          {(q.preview || q.image) && <div className="pi-questions__question-content">
-            {q.preview && <button data-question-preview onClick={e => openPanel(q, q, q.label, e.currentTarget)}>{t('pi.questions.openQuestionPreview')}</button>}
+          {(q.preview?.display === 'inline' || q.image) && <div className="pi-questions__question-content">
             {content(q, q, q.label, contentVisible && isActive)}
           </div>}
           <fieldset disabled={state.pending || blocked} className={`pi-questions__options ${visual ? 'is-visual' : ''}`} aria-label={q.prompt}>{q.options.map((option, index) => {
-            const viewing = !narrow || draft.viewed === option.id;
+            const editing = draft.editingNote === option.id;
+            const feedback = field(option.id);
+            const text = fieldText(feedback.draft, feedback.screenshots);
+            const hasNote = !!text.trim();
+            const deleteLabel = t('pi.questions.deleteNote').replace('{label}', () => option.label);
+            const focusNoteButton = () => focus(q, `[data-option-index="${index}"] [data-note]`);
             return <QuestionOption key={option.id} index={index} name={`${snapshot.surfaceId}-${q.id}`} multi={q.multi}
-              checked={draft.selected.includes(option.id)} select={() => select(q, option.id)} viewing={draft.viewed === option.id}
+              checked={draft.selected.includes(option.id)} select={() => select(q, option.id)}
               label={<Markdown text={option.label} />} description={option.description && <Markdown text={option.description} />}
               actions={<>
-                <button data-note className={draft.notes[option.id]?.trim() ? 'has-note' : ''} aria-label={t('pi.questions.noteOn').replace('{label}', () => option.label)} aria-expanded={draft.openNotes.has(option.id)} onClick={() => note(q, option.id, index)}>{draft.openNotes.has(option.id) ? t('pi.questions.hideNote') : draft.notes[option.id]?.trim() ? t('pi.questions.editNote') : t('pi.questions.addNote')}</button>
-                {(option.image || option.preview?.display === 'inline') && <button className="pi-questions__view" aria-pressed={draft.viewed === option.id} onClick={() => { draft.viewed = option.id; refresh(); }}>{draft.viewed === option.id ? t('pi.questions.viewing') : t('pi.questions.view')}</button>}
-                {option.preview && <button className="pi-questions__open" aria-label={t('pi.questions.openInPanel').replace('{label}', () => option.label)} aria-pressed={state.panel?.key === JSON.stringify([q.id, option.id])} onClick={e => openPanel(q, option, option.label, e.currentTarget, option.id)}>{t('pi.questions.open')}</button>}
+                <button data-note className={hasNote ? 'has-note' : ''} aria-label={t('pi.questions.noteOn').replace('{label}', () => option.label)} aria-expanded={editing} onClick={() => note(q, option.id, index)}>{editing ? t('pi.questions.doneNote') : hasNote ? t('pi.questions.editNote') : t('pi.questions.addNote')}</button>
+                {option.preview?.display === 'panel' && <button className="pi-questions__open" aria-label={t('pi.questions.openInPanel').replace('{label}', () => option.label)} aria-pressed={state.panel?.key === JSON.stringify([q.id, option.id])} onClick={e => openPanel(q, option, option.label, e.currentTarget, option.id)}>{t('pi.questions.open')}</button>}
               </>}>
-              <label className="pi-questions__note" hidden={!draft.openNotes.has(option.id)} onBlur={e => {
-                if (draft.notes[option.id]?.trim()) return;
-                const field = e.target;
-                afterPress(() => {
-                  if (!field.isConnected || field === document.activeElement || draft.notes[option.id]?.trim()) return;
-                  if (draft.openNotes.delete(option.id)) refresh();
-                });
+              <div className="pi-questions__note" hidden={!editing} onBlur={e => {
+                // Wait for click during a press: shrinking here can move its target or interrupt a file drop.
+                if (e.currentTarget.contains(e.relatedTarget) || document.documentElement.matches(':active') || draft.editingNote !== option.id) return;
+                draft.editingNote = undefined;
+                refresh();
               }}>
-                {t('pi.questions.noteLabel').replace('{label}', () => option.label)} <small>{t('pi.questions.noteHint')}</small>
-                <NativeAnswerField t={t} multiline aria-label={t('pi.questions.feedbackOn').replace('{label}', () => option.label)} maxLength={16000}
-                  placeholder={t('pi.questions.feedbackPlaceholder')} value={draft.notes[option.id] ?? ''} canDrop={() => canDrop() && draft.openNotes.has(option.id)}
-                  onValue={text => { draft.notes[option.id] = text; refresh(); }} />
-              </label>
-              {(option.image || option.preview?.display === 'inline') && <div className="pi-questions__demo" hidden={!viewing} data-viewing={draft.viewed === option.id || undefined}>
-                <div className="pi-questions__preview-caption">{t('pi.questions.previewLabel').replace('{label}', () => option.label)}{option.preview && <button aria-label={t('pi.questions.openPreview').replace('{label}', () => option.label)} onClick={e => openPanel(q, option, option.label, e.currentTarget, option.id)}>{t('pi.questions.open')}</button>}</div>
-                {content(q, option, option.label, contentVisible && isActive && viewing, option.id)}
+                <NativeDraftEditor {...feedback} rows={1} aria-label={t('pi.questions.feedbackOn').replace('{label}', () => option.label)} maxLength={16000}
+                  placeholder={t('pi.questions.feedbackPlaceholder')} onKeyDown={e => {
+                    if (e.target !== e.currentTarget || e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.metaKey || e.shiftKey) return;
+                    e.preventDefault(); e.stopPropagation();
+                    if (e.repeat) return;
+                    if (e.ctrlKey) {
+                      const el = e.currentTarget;
+                      if (el instanceof HTMLDivElement) {
+                        document.execCommand('insertText', false, '\n');
+                        return;
+                      }
+                      if (el.value.length >= el.maxLength && el.selectionStart === el.selectionEnd) return;
+                      el.setRangeText('\n', el.selectionStart, el.selectionEnd, 'end');
+                      draft.notes[option.id] = el.value;
+                    } else {
+                      draft.editingNote = undefined;
+                      focusNoteButton();
+                    }
+                    refresh();
+                  }} />
+              </div>
+              {!editing && hasNote && <div className="pi-questions__saved-note">
+                <button className="pi-questions__note-text" onClick={() => note(q, option.id, index)}>{text}</button>
+                <button className="pi-questions__delete-note" aria-label={deleteLabel} title={deleteLabel} onClick={() => {
+                  delete draft.notes[option.id]; draft.images.delete(option.id); state.notice = ''; focusNoteButton(); refresh();
+                }}>
+                  <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />
+                  </svg>
+                </button>
               </div>}
+              {content(q, option, option.label, contentVisible && isActive, option.id)}
             </QuestionOption>;
           })}</fieldset>
           <div className={`pi-questions__option pi-questions__custom ${draft.custom ? 'is-selected' : ''}`} data-option-index={q.options.length}>
             {!!q.options.length && <div className="pi-questions__bar"><label><input type={q.multi ? 'checkbox' : 'radio'} name={`${snapshot.surfaceId}-${q.id}`} disabled={state.pending || blocked} checked={draft.custom} onChange={() => custom(q)} />{q.multi ? t('pi.questions.addOwnAnswer') : t('pi.questions.ownAnswer')}</label></div>}
-            <NativeAnswerField t={t} multiline data-custom-text maxLength={32000} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')} disabled={state.pending || blocked}
-              placeholder={q.options.length ? t('pi.questions.anotherApproach') : t('pi.questions.yourAnswer')} value={draft.text}
-              canDrop={() => canDrop() && draft.custom} onValue={text => { draft.text = text; refresh(); }} />
+            <NativeDraftEditor {...field()} data-custom-text maxLength={32000} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')}
+              placeholder={q.options.length ? t('pi.questions.anotherApproach') : t('pi.questions.yourAnswer')} />
           </div>
         </section>;
       })}

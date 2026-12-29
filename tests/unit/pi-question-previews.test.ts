@@ -40,11 +40,13 @@ function fixture() {
   vi.mocked(WebContentsView).mockImplementation(function (options: any) {
     const guest = Object.assign(new EventEmitter(), {
       session: options.webPreferences.session, isDestroyed: vi.fn(() => false), isFocused: vi.fn(() => false),
+      mainFrame: { frames: [{ executeJavaScript: vi.fn() }] },
+      capturePage: vi.fn().mockResolvedValue({ isEmpty: () => false, toDataURL: () => 'data:image/png;base64,abc' }),
       loadURL: vi.fn().mockResolvedValue(undefined), executeJavaScript: vi.fn().mockResolvedValue(undefined), close: vi.fn(), focus: vi.fn(),
       setWindowOpenHandler: vi.fn(), setWebRTCIPHandlingPolicy: vi.fn(), setAudioMuted: vi.fn(), setIgnoreMenuShortcuts: vi.fn(), setZoomFactor: vi.fn(),
     });
     guest.close.mockImplementation(() => { guest.isDestroyed.mockReturnValue(true); guest.emit('destroyed'); });
-    const view = { webContents: guest, setVisible: vi.fn(), setBounds: vi.fn() };
+    const view = { webContents: guest, setVisible: vi.fn(), setBounds: vi.fn(), setBackgroundColor: vi.fn() };
     guests.push(guest);
     views.push(view);
     expect(previews.isCreating(guest as any)).toBe(true);
@@ -93,6 +95,8 @@ describe('isolated Native Pi previews', () => {
     profile.emit('will-download', download);
     expect(download.preventDefault).toHaveBeenCalledOnce();
     expect(guest.setWindowOpenHandler.mock.calls[0][0]({ url: 'https://example.com' })).toEqual({ action: 'deny' });
+    expect(f.views[0].setBackgroundColor).toHaveBeenCalledWith('#00000000');
+    expect(f.views[0].setBackgroundColor).toHaveBeenCalledBefore(guest.loadURL);
     expect(guest.loadURL.mock.calls[0][0]).toMatch(/^data:text\/html/);
     expect(f.views[0].setVisible).toHaveBeenLastCalledWith(false);
     expect(f.previews.isCreating(guest)).toBe(false);
@@ -107,6 +111,18 @@ describe('isolated Native Pi previews', () => {
     expect(bootstrap).toHaveBeenCalledWith({ cancel: false });
     expect(guest.setWebRTCIPHandlingPolicy).toHaveBeenCalledWith('disable_non_proxied_udp');
     expect(profile.setProxy).toHaveBeenCalledWith({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<-loopback>' });
+  });
+
+  it.each([[96.2, 97, false], [280, 280, false], [491, 280, true], [NaN, 280, false]])('bounds a %s px thumbnail without showing the guest', async (measured, height, cropped) => {
+    const f = fixture();
+    await expect(f.previews.mount(f.host, slot, 'preview', { width: 99999 })).rejects.toThrow('pi_preview_invalid');
+    const capture = f.previews.mount(f.host, slot, 'preview', { width: 430 });
+    f.guests[0].mainFrame.frames[0].executeJavaScript.mockResolvedValue(measured);
+    await expect(capture).resolves.toEqual({ src: 'data:image/png;base64,abc', cropped });
+    expect(vi.mocked(WebContentsView).mock.calls[0][0]!.webPreferences).toMatchObject({ offscreen: true, sandbox: true });
+    expect(f.guests[0].capturePage).toHaveBeenCalledWith({ x: 0, y: 0, width: 430, height });
+    expect(f.views[0].setVisible).not.toHaveBeenCalledWith(true);
+    expect(f.guests[0].close).toHaveBeenCalledOnce();
   });
 
   it('denies navigation, redirects, popups and webview attachment without opening external links', async () => {
@@ -150,30 +166,58 @@ describe('isolated Native Pi previews', () => {
     expect(validPreviewLayout({ ...layout, clip: { ...layout.clip, x: -1 } })).toBe(false);
   });
 
-  it('requires a first activation click, revokes activation on hide, and owns Escape in main', async () => {
+  it('moves visible previews without toggling visibility or waiting for the guest to adjust clipping', async () => {
+    const f = fixture();
+    await f.previews.mount(f.host, slot, 'preview');
+    await f.previews.layout(f.host, slot, layout);
+    const view = f.views[0];
+    view.setVisible.mockClear();
+    await f.previews.layout(f.host, slot, { ...layout, y: 30, clip: { ...layout.clip, y: 60 } });
+    expect(view.setBounds).toHaveBeenLastCalledWith({ x: 20, y: 120, width: 600, height: 300 });
+    expect(f.guests[0].executeJavaScript).toHaveBeenCalledOnce();
+    expect(f.guests[0].setZoomFactor).toHaveBeenCalledOnce();
+    const moving = f.previews.layout(f.host, slot, { ...layout, clip: { ...layout.clip, height: 130, y: 70 } });
+    expect(view.setBounds).toHaveBeenLastCalledWith({ x: 20, y: 140, width: 600, height: 260 });
+    await moving;
+    expect(view.setVisible).not.toHaveBeenCalled();
+  });
+
+  it('admits hover and the first click without giving the guest keyboard access on hover', async () => {
     const f = fixture();
     await f.previews.mount(f.host, slot, 'preview');
     const guest = f.guests[0];
     await f.previews.layout(f.host, slot, layout);
     guest.emit('focus');
     expect(f.host.focus).toHaveBeenCalledOnce();
-    const first = { preventDefault: vi.fn() };
-    guest.emit('before-mouse-event', first, { type: 'mouseDown', button: 'left' });
-    expect(first.preventDefault).toHaveBeenCalledOnce();
-    expect(guest.executeJavaScript).not.toHaveBeenCalledWith("document.querySelector('iframe').inert=false");
-    const release = { preventDefault: vi.fn() };
-    guest.emit('before-mouse-event', release, { type: 'mouseUp', button: 'left' });
-    expect(release.preventDefault).toHaveBeenCalledOnce();
-    await Promise.resolve();
-    expect(guest.executeJavaScript).toHaveBeenCalledWith("document.querySelector('iframe').inert=false");
+    expect(guest.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('.inert=false'));
+    const pointer = { preventDefault: vi.fn() };
+    const typing = { preventDefault: vi.fn() };
+    guest.emit('before-mouse-event', pointer, { type: 'mouseMove' });
+    guest.emit('before-input-event', typing, { type: 'keyDown', key: 'a' });
+    expect(typing.preventDefault).toHaveBeenCalledOnce();
+    expect(guest.focus).not.toHaveBeenCalled();
+    guest.emit('before-mouse-event', pointer, { type: 'mouseDown', button: 'left' });
+    guest.emit('before-mouse-event', pointer, { type: 'mouseUp', button: 'left' });
+    expect(pointer.preventDefault).not.toHaveBeenCalled();
     expect(guest.focus).toHaveBeenCalledOnce();
     guest.emit('focus');
     expect(f.host.focus).toHaveBeenCalledOnce();
+    guest.emit('before-input-event', typing, { type: 'keyDown', key: 'a' });
+    expect(typing.preventDefault).toHaveBeenCalledOnce();
+    guest.emit('blur');
+    guest.emit('before-input-event', typing, { type: 'keyDown', key: 'a' });
+    expect(typing.preventDefault).toHaveBeenCalledTimes(2);
+    guest.emit('before-mouse-event', pointer, { type: 'mouseDown', button: 'left' });
+    expect(pointer.preventDefault).not.toHaveBeenCalled();
+    expect(guest.focus).toHaveBeenCalledTimes(2);
     const escape = { preventDefault: vi.fn() };
     guest.emit('before-input-event', escape, { type: 'keyDown', key: 'Escape' });
     expect(escape.preventDefault).toHaveBeenCalledOnce();
     expect(f.host.send).toHaveBeenCalledWith(IPC_CHANNELS.PI_PREVIEW_ESCAPE, slot);
     await f.previews.layout(f.host, slot, { mode: 'hidden' });
+    guest.emit('before-mouse-event', pointer, { type: 'mouseDown', button: 'left' });
+    expect(pointer.preventDefault).toHaveBeenCalledOnce();
+    expect(guest.focus).toHaveBeenCalledTimes(2);
     guest.emit('before-input-event', escape, { type: 'keyDown', key: 'Escape' });
     expect(f.host.send).toHaveBeenCalledOnce();
   });

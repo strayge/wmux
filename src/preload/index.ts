@@ -108,7 +108,7 @@ contextBridge.exposeInMainWorld('wmux', {
   } satisfies DictationBridge,
   terminalHistory,
   piQuestionPreview: {
-    mount: (slot, html) => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_MOUNT, slot, html),
+    mount: (slot, html, thumbnail) => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_MOUNT, slot, html, thumbnail),
     layout: (slot, layout) => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_LAYOUT, slot, layout),
     release: slot => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_RELEASE, slot),
     activate: slot => ipcRenderer.invoke(IPC_CHANNELS.PI_PREVIEW_ACTIVATE, slot),
@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('wmux', {
     steerTurn: (id, context, token, draft) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_STEER_TURN, id, context, token, draft),
     answerQuestions: (id, generation, conversation, answers) =>
       ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, id, generation, conversation, answers),
+    discardQuestions: (id, context, requestIds) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_DISCARD_QUESTIONS, id, context, requestIds),
     abort: id => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_ABORT, id),
     childAction: (id, context, token, op, message) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_CHILD_ACTION, id, context, token, op, message),
     inspectChild: (id, context, token, imageId) => ipcRenderer.invoke(IPC_CHANNELS.PI_NATIVE_INSPECT_CHILD, id, context, token, imageId),

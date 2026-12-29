@@ -574,10 +574,48 @@ describe('native Pi surface', () => {
       expect(editor.value).toBe('line one\nline two');
       const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }); editor.dispatchEvent(event); expect(event.defaultPrevented).toBe(false);
     }
-    await click(method === 'confirm' ? 'Yes' : 'Submit');
-    expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'question', method === 'confirm' ? { confirmed: true } : { value: method === 'select' ? 'First' : method === 'editor' ? 'line one\nline two' : '' });
+    await click(method === 'confirm' ? 'Yes' : method === 'select' ? 'Second' : 'Submit');
+    expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'question', method === 'confirm' ? { confirmed: true } : { value: method === 'select' ? 'Second' : method === 'editor' ? 'line one\nline two' : '' });
     expect(container.textContent).toContain('consumption is not acknowledged');
     focus.remove(); killSurfacePty(surface('surf-other'));
+  });
+  it('keeps multiline select prompts intact and answers only from the focused list', async () => {
+    const initial = snapshot();
+    const title = 'Choose a destination\n\n  left   right\n  a      b';
+    initial.projection.dialogs = [{ id: 'choose', method: 'select', title, options: ['First', 'Second'] }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    const prompt = container.querySelector('.pi-native__select-title')!;
+    expect(prompt.textContent).toBe(title);
+    expect(prompt.querySelector('strong')?.textContent).toBe('Choose a destination');
+    expect(button('Submit')).toBeUndefined();
+    const rows = container.querySelectorAll<HTMLButtonElement>('.pi-native__dialog [role="option"]');
+    const press = (key: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+    await act(async () => container.querySelector<HTMLElement>('.pi-native__log')!.focus());
+    await press('ArrowDown'); await press('Enter'); await press('Escape');
+    expect(rows[0].tabIndex).toBe(0);
+    expect(rpc.bridge.dialog).not.toHaveBeenCalled();
+    await act(async () => rows[0].focus());
+    await press('ArrowDown');
+    expect(document.activeElement).toBe(rows[1]);
+    expect(rows[1].getAttribute('aria-selected')).toBe('true');
+    await press('ArrowUp');
+    expect(document.activeElement).toBe(rows[0]);
+    await press('ArrowUp');
+    expect(rpc.bridge.dialog).not.toHaveBeenCalled();
+    await press('Enter');
+    await act(async () => rows[0].click());
+    expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'choose', { value: 'Second' });
+  });
+  it('ignores a second click on a replacement select and lets Escape cancel it', async () => {
+    const initial = snapshot();
+    initial.projection.dialogs = [{ id: 'choose', method: 'select', options: ['First'] }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
+    const row = button('First');
+    await act(async () => row.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })));
+    expect(rpc.bridge.dialog).not.toHaveBeenCalled();
+    await act(async () => { row.focus(); row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    expect(rpc.bridge.dialog).toHaveBeenCalledExactlyOnceWith('surf-pi', 'g', 'choose', { cancelled: true });
+    expect(rpc.bridge.abort).not.toHaveBeenCalled();
   });
   it.each(['input', 'editor'])('inserts quoted paths into Pi %s dialogs only before submission', async method => {
     const initial = snapshot();
@@ -1056,6 +1094,20 @@ describe('native Pi surface', () => {
     const turn = (token: string) => emit({ type: 'steer_boundary', token });
     return { send, turn, emit };
   }
+  it('delivers ordinary steers at the next poll while a question remains open', async () => {
+    const { send, turn, emit } = await turnQueue();
+    await emit({ type: 'question_posted', question: { id: 'a', label: 'Question', prompt: 'Choose', options: [] } });
+    const editor = container.querySelector<HTMLTextAreaElement>('.pi-native__composer textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'keep going');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await turn('next');
+    expect(send.mock.calls[0][3]).toMatchObject({ text: 'keep going' });
+    expect(container.querySelector('.pi-questions')).not.toBeNull();
+    expect(container.querySelector('.native-steers__items')).toBeNull();
+  });
   it('hides pending counts but shows held status when a preview is double-clicked', async () => {
     const { send } = await turnQueue();
     const summary = () => container.querySelector('.native-steers > .native-steers__row')?.textContent;

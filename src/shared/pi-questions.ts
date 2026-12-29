@@ -1,3 +1,5 @@
+import type { NativeScreenshot } from './native-agent';
+
 /** File references are resolved by the Native Pi tool, never by desktop IPC. */
 export interface PiQuestionContent {
   image?: string;
@@ -13,9 +15,10 @@ export interface PiQuestion extends PiQuestionContent {
 }
 
 /** Notes describe alternatives, not necessarily the user's selection. */
-export interface PiQuestionAnswer {
+export interface PiQuestionAnswer<Image = Uint8Array> {
   requestId: string;
   selected: string[];
   customText?: string;
-  optionNotes?: { id: string; note: string }[];
+  images?: NativeScreenshot<Image>[];
+  optionNotes?: { id: string; note: string; images?: NativeScreenshot<Image>[] }[];
 }

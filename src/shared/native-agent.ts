@@ -39,6 +39,22 @@ export const MAX_NATIVE_HISTORY_BYTES = 128 * 1024 * 1024;
 export const MAX_SCREENSHOTS = 4;
 export const MAX_SCREENSHOT_BYTES = 8 * 1024 * 1024;
 
+/** Offsets count only plain text; adjacent images can share an offset. */
+export interface NativeScreenshot<T> { file: T; offset: number }
+
+export function withImageReferences(text: string, screenshots: readonly { offset: number }[], preceding = 0): string {
+  let result = '', start = 0;
+  for (const [i, { offset }] of screenshots.entries()) {
+    if (!Number.isInteger(offset) || offset < start || offset > text.length) throw new Error('Invalid screenshot offset');
+    result += text.slice(start, offset);
+    if (/\S$/.test(result)) result += ' ';
+    result += `[Image #${preceding + i + 1}]`;
+    if (/\S/.test(text.charAt(offset))) result += ' ';
+    start = offset;
+  }
+  return result + text.slice(start);
+}
+
 export type NativePhase = 'starting' | 'live' | 'stopping' | 'failed' | 'stopped';
 export interface NativeSnapshot<P> {
   surfaceId: string; generation: string; seq: number; target?: NativeTarget;

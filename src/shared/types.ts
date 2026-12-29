@@ -12,8 +12,9 @@ export interface PiPreviewRect { x: number; y: number; width: number; height: nu
 export type PiPreviewLayout =
   | { mode: 'hidden' }
   | ({ mode: 'visible'; clip: PiPreviewRect; paneZoom: number } & PiPreviewRect);
+export interface PiPreviewThumbnail { src: string; cropped: boolean }
 export interface PiQuestionPreviewApi {
-  mount(slot: string, html: string): Promise<void>;
+  mount(slot: string, html: string, thumbnail?: { width: number }): Promise<PiPreviewThumbnail | void>;
   layout(slot: string, layout: PiPreviewLayout): Promise<void>;
   release(slot: string): Promise<void>;
   activate(slot: string): Promise<void>;
@@ -804,6 +805,7 @@ export const IPC_CHANNELS = {
   PI_NATIVE_PROMPT: 'pi-native:prompt',
   PI_NATIVE_STEER_TURN: 'pi-native:steer-turn',
   PI_NATIVE_ANSWER_QUESTIONS: 'pi-native:answer-questions',
+  PI_NATIVE_DISCARD_QUESTIONS: 'pi-native:discard-questions',
   PI_NATIVE_ABORT: 'pi-native:abort',
   PI_NATIVE_CHILD_ACTION: 'pi-native:child-action',
   PI_NATIVE_INSPECT_CHILD: 'pi-native:inspect-child',

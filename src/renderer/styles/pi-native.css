@@ -124,7 +124,17 @@
 .pi-native__error-preview { flex-basis:100%; min-width:0; padding-left:21px; white-space:normal; overflow-wrap:anywhere; color:var(--ui-text-primary); }
 .pi-native__auxiliary,.codex-native__requests { margin-inline:-13px; overflow:auto; overflow-anchor:none; scrollbar-width:thin; }
 .pi-native__dialog { margin:0 0 8px; padding:10px 13px; border-block:1px solid var(--question-edge); border-top:3px solid var(--ui-agent-question); background:var(--ui-bg-1); overflow-wrap:anywhere; }
-.pi-native__dialog > strong { color:light-dark(var(--ui-agent-question),#8ce0fc); }
+.pi-native__dialog > strong,.pi-native__select-title strong { color:light-dark(var(--ui-agent-question),#8ce0fc); }
+.pi-native__select-title { white-space:pre-wrap; user-select:text; }
+.pi-native__select .pi-native__dialog-actions { display:block; }
+.pi-native__select button[role="option"] { display:flex; align-items:baseline; width:100%; padding:2px 6px; border:0; background:transparent; text-align:start; white-space:pre-wrap; }
+.pi-native__select button[role="option"]::before { content:''; flex:none; width:2ch; color:var(--ui-accent); font-weight:700; }
+.pi-native__select button[aria-selected="false"]:enabled:hover { background:var(--ui-bg-2); }
+.pi-native__select button[aria-selected="true"] { background:var(--question-selected); }
+.pi-native__select button[aria-selected="true"]::before { content:'❯'; }
+.pi-native__select-hints { display:flex; flex-wrap:wrap; gap:0 2ch; margin-top:7px; color:var(--ui-text-muted); font-size:.9em; }
+.pi-native__select-hints button { border:0; background:transparent; padding:0; }
+.pi-native__select-hints button:enabled:hover { color:var(--ui-text-primary); text-decoration:underline; }
 .pi-native__dialog :is(input,textarea,select) { background:var(--question-field); border-color:var(--question-edge); padding:6px 8px; }
 .pi-native__dialog p { margin:4px 0; white-space:pre-wrap; }
 .pi-native__dialog fieldset { border:0; padding:0; margin:4px 0 0; min-width:0; }

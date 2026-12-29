@@ -16,11 +16,11 @@ export function NativeDialogActions({ children }: { children: ReactNode }) {
 export interface QuestionView { active?: string; collapsed: boolean; height?: number }
 interface Tab { id: string; label: string; prompt: string; answered: boolean }
 
-export function QuestionOption({ index, name, checked, select, label, description, multi, viewing, actions, children }: {
+export function QuestionOption({ index, name, checked, select, label, description, multi, actions, children }: {
   index: number; name: string; checked: boolean; select: () => void; label: ReactNode; description?: ReactNode;
-  multi?: boolean; viewing?: boolean; actions?: ReactNode; children?: ReactNode;
+  multi?: boolean; actions?: ReactNode; children?: ReactNode;
 }) {
-  return <div data-option-index={index} className={`pi-questions__option${checked ? ' is-selected' : ''}${viewing ? ' is-viewing' : ''}`}>
+  return <div data-option-index={index} className={`pi-questions__option${checked ? ' is-selected' : ''}`}>
     <div className="pi-questions__bar">
       <label><input type={multi ? 'checkbox' : 'radio'} name={name} checked={checked} onChange={select} />
         <span>{label}{description && <small>{description}</small>}</span>
@@ -32,20 +32,21 @@ export function QuestionOption({ index, name, checked, select, label, descriptio
 }
 
 /** Only navigation and layout are shared. Answer drafts and permission to send belong to the request owner. */
-export default function NativeQuestions({ t, tabs, view, change, unseen, shown = true, disabled, positionLog, sendLabel, send, children }: {
+export default function NativeQuestions({ t, tabs, view, change, unseen, shown = true, disabled, positionLog, headerAction, discard, sendLabel, send, children }: {
   t: Translator; tabs: Tab[]; view: QuestionView; change: (patch: Partial<QuestionView>) => void;
   unseen?: ReadonlySet<string>; shown?: boolean; disabled: boolean; positionLog?: () => void;
-  sendLabel: string; send: () => void; children: (narrow: boolean) => ReactNode;
+  headerAction?: ReactNode; discard?: () => void; sendLabel: string; send: () => void; children: () => ReactNode;
 }) {
   const tray = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const collapsed = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<(() => void) | undefined>(undefined);
-  const [size, setSize] = useState({ max: 500, auto: 360, narrow: false });
+  const [size, setSize] = useState({ max: 500, auto: 360 });
   const dragging = useRef<{ y: number; height: number } | undefined>(undefined);
   const [isDragging, setDragging] = useState(false);
   const activeIndex = tabs.findIndex(q => q.id === view.active);
   const answered = tabs.filter(q => q.answered).length;
+  const discardLabel = `${t('pi.questions.title')}: ${t('markdown.discardAndClose')}`;
   const progress = t('pi.questions.progress').replace('{answered}', String(answered)).replace('{total}', String(tabs.length));
   const next = tabs.slice(activeIndex).find(q => !q.answered) ?? tabs.find(q => !q.answered);
   const form = () => body.current?.querySelector<HTMLElement>('.pi-questions__question:not([hidden])');
@@ -53,7 +54,7 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
     focusAfter.current = () => {
       if (body.current) body.current.scrollTop = 0;
       const target = tabs.length > 1 ? tray.current?.querySelector<HTMLElement>('[aria-pressed="true"][data-question-tab]')
-        : form()?.querySelector<HTMLElement>('input:not(:disabled), textarea:not([hidden]):not(:disabled)') ?? form()?.querySelector<HTMLElement>('button:not(:disabled)');
+        : form()?.querySelector<HTMLElement>('input:not(:disabled), textarea:not([hidden]):not(:disabled), [role="textbox"]:not([hidden])') ?? form()?.querySelector<HTMLElement>('button:not(:disabled)');
       target?.focus({ preventScroll: true });
       target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
@@ -74,8 +75,8 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
       const reserved = dock.offsetHeight + overflow - (expanded?.offsetHeight ?? 0);
       const max = slot ? Math.max(180, Math.floor(parent.clientHeight * .85) - reserved - other)
         : Math.max(100, parent.clientHeight - reserved - other);
-      const next = { max, auto: Math.min(max, Math.max(210, Math.round(parent.clientHeight * .59))), narrow: el.clientWidth <= 590 };
-      setSize(old => old.max === next.max && old.auto === next.auto && old.narrow === next.narrow ? old : next);
+      const next = { max, auto: Math.min(max, Math.max(210, Math.round(parent.clientHeight * .59))) };
+      setSize(old => old.max === next.max && old.auto === next.auto ? old : next);
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
@@ -96,7 +97,7 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
     if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || !shown || view.collapsed) return;
     const target = e.target as HTMLElement;
     if (target.closest('dialog, [role="separator"]')) return;
-    const editing = !!target.closest('textarea,input:not([type="radio"]):not([type="checkbox"]),[contenteditable="true"]');
+    const editing = !!target.closest('textarea,input:not([type="radio"]):not([type="checkbox"]),[role="textbox"],[contenteditable="true"]');
     const key = e.key.toLowerCase();
     const section = form();
     if (!section) return;
@@ -126,7 +127,7 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
       const button = option?.querySelector<HTMLButtonElement>('[data-note]')
         ?? section.querySelector<HTMLButtonElement>('.is-selected [data-note]') ?? section.querySelector<HTMLButtonElement>('[data-note]');
       if (!button) return;
-      if (button.getAttribute('aria-expanded') === 'true') button.closest('[data-option-index]')?.querySelector('textarea')?.focus();
+      if (button.getAttribute('aria-expanded') === 'true') button.closest('[data-option-index]')?.querySelector<HTMLElement>('textarea,[role="textbox"]')?.focus();
       else button.click();
     } else return;
     e.preventDefault(); e.stopPropagation();
@@ -153,10 +154,13 @@ export default function NativeQuestions({ t, tabs, view, change, unseen, shown =
         }} />
       <header className="pi-questions__head"><strong>{t('pi.questions.title')}</strong>
         <nav className="pi-questions__tabs" aria-label={t('pi.questions.title')} hidden={tabs.length < 2}>{tabs.map(q => <button key={q.id} data-question-tab aria-pressed={q.id === view.active} className={q.answered ? 'is-answered' : unseen?.has(q.id) ? 'is-new' : ''} onClick={() => show(q)}><span>{q.answered ? '✓' : unseen?.has(q.id) ? '●' : ''}</span>{q.label}</button>)}</nav>
+        {headerAction}
         {view.height !== undefined && <button className="pi-questions__auto" onClick={() => change({ height: undefined })}>{t('pi.questions.auto')}</button>}
         <button data-fold aria-label={t('pi.questions.collapse')} onClick={() => { focusAfter.current = () => collapsed.current?.focus(); change({ collapsed: true }); }}>−</button>
+        {discard && <button data-discard disabled={disabled} title={discardLabel} aria-label={discardLabel}
+          onClick={e => { if (e.detail <= 1) discard(); }}>×</button>}
       </header>
-      <div ref={body} className="pi-questions__body">{children(size.narrow)}</div>
+      <div ref={body} className="pi-questions__body">{children()}</div>
       <footer className="pi-questions__bottom"><span>{progress}</span>
         {!!unseen?.size && <button className="pi-questions__new" onClick={() => { const q = tabs.find(item => unseen.has(item.id)); if (q) show(q); }}>{t('pi.questions.reviewNew').replace('{count}', String(unseen.size))}</button>}
         {tabs.length > 1 && <><button aria-label={t('pi.questions.previous')} disabled={activeIndex <= 0} onClick={() => show(tabs[activeIndex - 1])}>←</button><button disabled={activeIndex >= tabs.length - 1} onClick={() => show(tabs[activeIndex + 1])}>{t('pi.questions.next')}</button></>}

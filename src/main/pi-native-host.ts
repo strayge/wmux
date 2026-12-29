@@ -883,7 +883,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
         this.checkContext(r, owner, context);
         const p = r.snapshot.projection;
         if (r.boundary !== boundary || r.abortingRun === boundary.run || Date.now() >= boundary.deadline || context.turnId !== boundary.run || p.steerRun !== boundary.run
-          || r.action || r.ask?.rebinding || r.ask?.sending || p.dialogs.length || p.questions?.length) throw missed;
+          || r.action || r.ask?.rebinding || r.ask?.sending || p.dialogs.length) throw missed;
         authorize();
       };
       check();
@@ -1223,6 +1223,15 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       if (adjacent) this.branchDestinations.delete(request.destination);
     }
   }
+  /** Retire only the observed questions. Dismissing a nonblocking form never writes to Pi. */
+  discardQuestions(id: string, owner: PiNativeOwner, context: NativeContext, requestIds: string[]): void {
+    const r = this.live(id, owner);
+    this.checkContext(r, owner, context);
+    const questions = r.snapshot.projection.questions;
+    if (!r.ask || r.ask.sending || r.ask.rebinding || !questions?.length || !Array.isArray(requestIds)
+      || questions.length !== requestIds.length || questions.some((q, i) => q.id !== requestIds[i])) throw new Error('Stale Pi question batch');
+    this.emit(r, { type: 'questions_discarded' });
+  }
   async answerQuestions(id: string, owner: PiNativeOwner, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition> {
     const r = this.live(id, owner);
     const ask = r.ask;
@@ -1230,7 +1239,8 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       && conversation === (r.snapshot.projection.conversation ?? generation);
     if (!ask || ask.sending || !current()) throw new Error('Stale Pi question batch');
     const questions = r.snapshot.projection.questions ?? [];
-    const message = questionPrompt(questions, answers, ask.context);
+    const { message, images } = questionPrompt(questions, answers, ask.context);
+    const attachments = images.length ? promptScreenshots(images).map(image => ({ type: 'image', ...image })) : undefined;
     // Claim synchronously. An arrival after this click belongs to the next batch.
     ask.sending = true;
     ask.claimedQuestions = questions.length;
@@ -1239,7 +1249,7 @@ export class PiNativeHost extends NativeHost<PiNativeSnapshot, PiRecord, Runtime
       const disposition = await this.sendPrompt(r, message, () => {
         if (!current()) throw new Error('Stale Pi question batch');
         written = true;
-      });
+      }, attachments);
       if (disposition === 'handled') written = false;
       return disposition;
     } catch (error) {

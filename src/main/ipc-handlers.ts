@@ -498,6 +498,8 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_PROMPT, (e, id: string, text: string, screenshots) => piNativeHost.prompt(id, nativeOwner(e, id, true), text, screenshots));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ANSWER_QUESTIONS, (e, id: string, generation: string, conversation: string, answers) =>
     piNativeHost.answerQuestions(id, nativeOwner(e, id), generation, conversation, answers));
+  ipcMain.handle(IPC_CHANNELS.PI_NATIVE_DISCARD_QUESTIONS, (e, id: string, context: NativeContext, requestIds: string[]) =>
+    piNativeHost.discardQuestions(id, nativeOwner(e, id, true), context, requestIds));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_STEER_TURN, (e, id: string, context, token, draft) =>
     piNativeHost.steerTurn(id, nativeOwner(e, id), context, token, draft, () => { nativeOwner(e, id, true); }));
   ipcMain.handle(IPC_CHANNELS.PI_NATIVE_ABORT, (e, id: string) => piNativeHost.abort(id, nativeOwner(e, id)));
@@ -972,10 +974,10 @@ export function registerIpcHandlers(windowManager: WindowManager): void {
     if (!isAgentDesktopSender(event, windowManager)) throw new Error('Unauthorized Pi preview owner');
     return event.sender;
   };
-  ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_MOUNT, (event, slot, html) => {
+  ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_MOUNT, (event, slot, html, thumbnail) => {
     const host = previewOwner(event);
     if (getAppLock().isLocked()) throw new Error('Pi preview is locked');
-    return piQuestionPreviews.mount(host, slot, html);
+    return piQuestionPreviews.mount(host, slot, html, thumbnail);
   });
   ipcMain.handle(IPC_CHANNELS.PI_PREVIEW_LAYOUT, (event, slot, layout) =>
     piQuestionPreviews.layout(previewOwner(event), slot, getAppLock().isLocked() ? { mode: 'hidden' } : layout));

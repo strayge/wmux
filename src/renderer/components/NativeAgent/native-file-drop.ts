@@ -1,3 +1,16 @@
+import { MAX_SCREENSHOTS, MAX_SCREENSHOT_BYTES } from '../../../shared/native-agent';
+
+/** A dropped file can lack an OS MIME association. Main validates the actual bytes. */
+export function isImage(file: File) {
+  if (!file.type || file.type === 'application/octet-stream') return /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+  return /^image\/(png|jpeg|webp|gif)$/.test(file.type);
+}
+
+export function screenshotError(files: File[]) {
+  if (files.some(file => !file.size || !isImage(file))) return 'native.screenshotInvalid';
+  if (files.length > MAX_SCREENSHOTS || files.reduce((sum, file) => sum + file.size, 0) > MAX_SCREENSHOT_BYTES) return 'native.screenshotLimit';
+}
+
 /** Chromium maps the entire top padding to offset zero, even to the right of the text. */
 export function dropPoint(el: HTMLElement, event: { clientX: number; clientY: number }) {
   const top = el.getBoundingClientRect().top + (parseFloat(getComputedStyle(el).paddingTop) || 0);

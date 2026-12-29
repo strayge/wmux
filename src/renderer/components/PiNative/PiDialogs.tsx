@@ -24,7 +24,7 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
     {(snapshot.phase === 'live' || snapshot.phase === 'starting') && snapshot.projection.dialogs.slice(0, 1).map(d => {
       const key = `${snapshot.generation}:${String(d.id)}`;
       let draft = state.dialogs.get(key);
-      if (!draft) { draft = { value: d.method === 'editor' ? String(d.prefill ?? '') : d.method === 'select' ? String((d.options as string[])?.[0] ?? '') : '' }; state.dialogs.set(key, draft); }
+      if (!draft) { draft = { value: d.method === 'editor' ? String(d.prefill ?? '') : '' }; state.dialogs.set(key, draft); }
       const edit = draft;
       const answer = async (value: Parameters<PiNativeBridge['dialog']>[3]) => {
         if (edit.pending || !visible) return;
@@ -39,17 +39,47 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
           state.onPromptSettled?.();
         }
       };
-      return <section className="pi-native__dialog" key={key} aria-label={String(d.title ?? t('pi.dialog.question'))} onKeyDown={e => {
+      const title = String(d.title ?? t('pi.dialog.question'));
+      if (d.method === 'select') {
+        const heading = title.split(/[\r\n]/, 1)[0];
+        const options = Array.isArray(d.options) ? d.options.map(String) : [];
+        const active = edit.selected !== undefined && edit.selected < options.length ? edit.selected : 0;
+        return <section className="pi-native__dialog pi-native__select" key={key} aria-label={title}>
+          <div className="pi-native__select-title"><strong>{heading}</strong>{title.slice(heading.length)}</div>
+          <fieldset disabled={edit.pending} onKeyDown={e => {
+            if (!visible || edit.pending || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+            const target = e.target as HTMLElement;
+            if (e.key === 'Escape') {
+              if (!e.repeat) void answer({ cancelled: true });
+            } else if (e.key === 'Enter') {
+              if (!e.repeat) target.click();
+            } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && options.length) {
+              const next = (active + (e.key === 'ArrowUp' ? -1 : 1) + options.length) % options.length;
+              e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]')[next].focus();
+            } else return;
+            e.preventDefault(); e.stopPropagation();
+          }}>
+            <NativeDialogActions>
+              <div role="listbox" aria-label={t('pi.dialog.chooseOption')}>
+                {options.map((option, i) => <button key={i} type="button" role="option" aria-selected={i === active} tabIndex={i === active ? 0 : -1}
+                  onFocus={() => { edit.selected = i; refresh(n => n + 1); }} onClick={() => void answer({ value: option })}>{option}</button>)}
+              </div>
+              <div className="pi-native__select-hints">
+                <span>↑↓ · Enter {t('pi.dialog.chooseOption')}</span>
+                <button type="button" onClick={() => void answer({ cancelled: true })}>Esc {t('pi.dialog.cancel')}</button>
+              </div>
+            </NativeDialogActions>
+          </fieldset>
+        </section>;
+      }
+      return <section className="pi-native__dialog" key={key} aria-label={title} onKeyDown={e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.repeat && !e.nativeEvent.isComposing && d.method !== 'confirm') {
           e.preventDefault(); e.stopPropagation(); void answer({ value: edit.value });
         }
       }}>
-        <strong>{String(d.title ?? t('pi.dialog.question'))}</strong>
+        <strong>{title}</strong>
         {d.method === 'confirm' && <p>{String(d.message ?? '')}</p>}
         <fieldset disabled={edit.pending}>
-          {d.method === 'select' && <select aria-label={t('pi.dialog.chooseOption')} value={edit.value} onChange={e => { edit.value = e.target.value; refresh(n => n + 1); }}>
-            {(Array.isArray(d.options) ? d.options : []).map((option, i) => <option key={i} value={String(option)}>{String(option)}</option>)}
-          </select>}
           {(d.method === 'input' || d.method === 'editor') && <NativeAnswerField t={t} multiline={d.method === 'editor'}
             aria-label={t(d.method === 'editor' ? 'pi.dialog.editAnswer' : 'pi.dialog.answer')}
             title={d.method === 'editor' ? t('pi.dialog.submitHint') : undefined} placeholder={d.method === 'input' ? String(d.placeholder ?? '') : undefined}

@@ -42,8 +42,9 @@ export class NativeSteers {
     if (this.p.commandPending && this.p.commandPending.generation !== next.generation) this.p.commandPending = undefined;
     this.context = next;
     this.byTurn = 'busy' in projection && !!projection.steerByTurn && !!connection.bridge.steerTurn;
+    // wmux_ask is nonblocking. Only an actual Pi extension dialog holds the poll.
     this.blocked = snapshot.phase !== 'live' || ('busy' in projection
-      ? !!(projection.dialogs.length || projection.questions?.length || projection.busy && !projection.steerRun) : !!projection.requests.length);
+      ? !!(projection.dialogs.length || projection.busy && !projection.steerRun) : !!projection.requests.length);
     // The start acknowledgement may precede the batched turn ID, or a very
     // short run may already have settled by the time the batch arrives.
     if (next.turnId || this.settled !== projection.steerSettled) this.starting = false;

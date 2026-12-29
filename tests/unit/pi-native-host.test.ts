@@ -968,6 +968,58 @@ describe('nonblocking Native Pi questions', () => {
     expect(reducePiEvent(emptyPiProjection(), { type: 'initial_history', messages: current.entries.map(e => e.message) }, 'old').questions).toBeUndefined();
     await f.host.stopAll();
   });
+  it('admits a turn steer without answering or discarding an open wmux_ask batch', async () => {
+    const f = await live();
+    const invocation = await f.invocation.mock.results[0].value;
+    const key = `wmux:steer:${invocation.env.WMUX_NATIVE_STEER}`;
+    f.record({ type: 'extension_ui_request', method: 'setStatus', statusKey: key, statusText: context });
+    f.record({ type: 'agent_start' });
+    f.record(update('chart')); f.record(finish('chart'));
+    f.record({ type: 'extension_ui_request', method: 'input', title: key, placeholder: context, id: crypto.randomUUID() });
+    const { steerBoundary, steerRun } = f.snapshot().projection;
+    f.rpcData.set('steer', { disposition: 'queued' });
+    const observed = { generation: f.generation, conversation: f.generation, turnId: steerRun };
+    expect(await f.host.steerTurn('s', owner, observed, steerBoundary!, { text: 'change direction' }, () => {})).toEqual({ written: true });
+    expect(f.snapshot().projection.questions?.map(q => q.id)).toEqual(['chart']);
+    await f.host.stopAll();
+  });
+  it('discards only the exact current question batch without prompting Pi or clearing later questions', async () => {
+    const f = await live();
+    const observed = { generation: f.generation, conversation: f.generation };
+    f.record(update('chart')); f.record(finish('chart'));
+    f.record(update('metrics')); f.record(finish('metrics'));
+    expect(() => f.host.discardQuestions('s', owner, observed, ['chart'])).toThrow(/Stale/);
+    expect(() => f.host.discardQuestions('s', owner, { ...observed, conversation: 'old' }, ['chart', 'metrics'])).toThrow(/Stale/);
+    expect(f.snapshot().projection.questions).toHaveLength(2);
+    f.host.discardQuestions('s', owner, observed, ['chart', 'metrics']);
+    expect(f.snapshot().projection.questions).toEqual([]);
+    f.record(update('new')); f.record(finish('new'));
+    expect(() => f.host.discardQuestions('s', owner, observed, ['chart', 'metrics'])).toThrow(/Stale/);
+    expect(f.snapshot().projection.questions?.map(q => q.id)).toEqual(['new']);
+    expect(f.sent.some(m => m.type === 'prompt' || m.type === 'steer')).toBe(false);
+    await f.host.stopAll();
+  });
+  it('binds image-only answers and illustrated notes to validated prompt images in field order', async () => {
+    const f = await live();
+    f.record(update('chart')); f.record(finish('chart'));
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+    const image = { file: gif, offset: 0 };
+    const custom = { requestId: 'chart', selected: [], images: [image] };
+    await expect(f.reply([{ ...custom, images: [{ file: new Uint8Array([0]), offset: 0 }] }])).rejects.toThrow(/screenshot/i);
+    await expect(f.reply([{ ...custom, images: [{ file: png, offset: 1 }] }])).rejects.toThrow(/offset/i);
+    await expect(f.reply([{ ...custom, optionNotes: [{ id: 'a', note: '', images: [image, image, image, image] }] }])).rejects.toThrow(/screenshots/i);
+    await expect(f.reply([{ ...answer, images: [image] }])).rejects.toThrow(/Invalid Pi answer/);
+    expect(f.sent.filter(m => m.type === 'prompt')).toHaveLength(0);
+    await f.reply([{ ...custom, optionNotes: [{ id: 'b', note: 'Compare here', images: [{ file: png, offset: 7 }] }, { id: 'a', note: '', images: [image] }] }]);
+    const prompt = f.sent.find(m => m.type === 'prompt')!;
+    expect(JSON.parse(String(prompt.message).split('\n')[1]).answers[0]).toEqual({ requestId: 'chart', question: q.prompt,
+      selected: [], customText: '[Image #1]', optionNotes: [
+        { id: 'b', label: 'Bars', note: 'Compare [Image #2] here' }, { id: 'a', label: 'Line', note: '[Image #3]' },
+      ] });
+    expect(prompt.images).toEqual([gif, png, gif].map(bytes => ({ type: 'image', data: bytes.toString('base64'), mimeType: bytes === gif ? 'image/gif' : 'image/png' })));
+    await f.host.stopAll();
+  });
   it('alerts only the first posted question in each batch, including arrivals during an answer write', async () => {
     const f = await live();
     f.record(update('chart')); f.record(finish('chart'));

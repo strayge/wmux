@@ -1,7 +1,8 @@
 import type { PiQuestion, PiQuestionAnswer, PiQuestionContent } from '../shared/pi-questions';
+import { MAX_SCREENSHOTS, withImageReferences, type NativeScreenshot } from '../shared/native-agent';
 
-const text = (value: unknown, limit: number): value is string =>
-  typeof value === 'string' && value.length <= limit && !!value.trim();
+const text = (value: unknown, limit: number, allowBlank = false): value is string =>
+  typeof value === 'string' && value.length <= limit && (allowBlank || !!value.trim());
 const object = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
@@ -28,14 +29,26 @@ export function readPiQuestion(id: string, value: unknown): PiQuestion | undefin
 }
 
 /** Bind the complete observed batch, rebuilding labels from the host, never from IPC. */
-export function questionPrompt(questions: PiQuestion[], answers: PiQuestionAnswer[], context: string): string {
+export function questionPrompt(questions: PiQuestion[], answers: PiQuestionAnswer[], context: string) {
+  const images: Uint8Array[] = [];
+  // Pi takes a single ordered image list. Generate the references here so each
+  // image stays with the answer or option note that supplied it.
+  const withImages = (value: string | undefined, files?: NativeScreenshot<Uint8Array>[]) => {
+    if (files === undefined) return value;
+    if (!Array.isArray(files) || !files.length || images.length + files.length > MAX_SCREENSHOTS) throw new Error('Invalid screenshots');
+    const result = withImageReferences(value ?? '', files, images.length);
+    images.push(...files.map(image => image.file));
+    return result.trim();
+  };
   if (!questions.length || !Array.isArray(answers) || answers.length !== questions.length) throw new Error('Pending Pi questions changed. Review them before sending.');
   const batch = questions.map((question, index) => {
     const answer = answers[index];
     if (!answer || answer.requestId !== question.id) throw new Error('Stale Pi question');
-    const { selected, customText, optionNotes = [] } = answer;
+    const { selected, optionNotes = [] } = answer;
+    if (answer.customText !== undefined && !text(answer.customText, 32000, !!answer.images)) throw new Error('Invalid Pi answer');
+    const customText = withImages(answer.customText, answer.images);
     if (!Array.isArray(selected) || selected.length > question.options.length || new Set(selected).size !== selected.length
-      || (customText !== undefined && !text(customText, 32000)) || (!selected.length && !customText)
+      || (!selected.length && !customText)
       || (!question.multi && selected.length + Number(!!customText) !== 1)
       || !Array.isArray(optionNotes) || optionNotes.length > question.options.length
       || new Set(optionNotes.map(n => n?.id)).size !== optionNotes.length) throw new Error('Invalid Pi answer');
@@ -47,12 +60,12 @@ export function questionPrompt(questions: PiQuestion[], answers: PiQuestionAnswe
     return {
       requestId: question.id, question: question.prompt, selected: selected.map(choice), customText,
       optionNotes: optionNotes.map(n => {
-        if (!text(n?.note, 16000)) throw new Error('Invalid Pi option note');
-        return { ...choice(n.id), note: n.note };
+        if (!text(n?.note, 16000, !!n?.images)) throw new Error('Invalid Pi option note');
+        return { ...choice(n.id), note: withImages(n.note, n.images) };
       }),
     };
   });
   const message = `WMUX answers ${context}\n${JSON.stringify({ answers: batch })}`;
   if (message.length > 1_000_000) throw new Error('Pi answer batch is too large');
-  return message;
+  return { message, images };
 }

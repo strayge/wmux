@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { BrowserWindow, WebContentsView, session, type Session, type WebContents } from 'electron';
-import { IPC_CHANNELS, type PiPreviewLayout, type PiPreviewRect } from '../shared/types';
+import { IPC_CHANNELS, type PiPreviewLayout, type PiPreviewRect, type PiPreviewThumbnail } from '../shared/types';
 
 export const MAX_PREVIEW_BYTES = 512 * 1024;
+const THUMBNAIL_HEIGHT = 280;
 const MAX_PER_HOST = 10;
 const MAX_TOTAL = 32;
 const SLOT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,10 +44,11 @@ interface Preview {
   profile: Session;
   visible: boolean;
   activated: boolean;
-  consumingClick: boolean;
   loading: boolean;
   hiddenAt?: number;
   revision: number;
+  zoom?: number;
+  frameStyle?: string;
   disposeHost: () => void;
 }
 
@@ -73,7 +75,9 @@ export class PiQuestionPreviews {
     return preview?.host === host ? preview : undefined;
   }
 
-  async mount(host: WebContents, slot: unknown, html: unknown): Promise<void> {
+  async mount(host: WebContents, slot: unknown, html: unknown, thumbnail?: { width: number }): Promise<PiPreviewThumbnail | void> {
+    if (thumbnail !== undefined && (!thumbnail || !Number.isInteger(thumbnail.width)
+      || thumbnail.width < 1 || thumbnail.width > 4096)) throw new Error('pi_preview_invalid');
     if (typeof slot !== 'string' || !SLOT.test(slot) || typeof html !== 'string') throw new Error('pi_preview_invalid');
     const document = previewDocument(html);
     const window = this.windowForHost(host);
@@ -107,7 +111,7 @@ export class PiQuestionPreviews {
     let view: WebContentsView;
     try {
       view = new WebContentsView({ webPreferences: {
-        session: profile, sandbox: true, contextIsolation: true,
+        session: profile, sandbox: true, contextIsolation: true, offscreen: !!thumbnail,
         nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
         webSecurity: true, webviewTag: false, devTools: false, disableDialogs: true,
         focusOnNavigation: false, navigateOnDragDrop: false, safeDialogs: true,
@@ -125,7 +129,7 @@ export class PiQuestionPreviews {
     const navigationHost = (event: { isMainFrame: boolean; isSameDocument: boolean }) => {
       if (event.isMainFrame && !event.isSameDocument) cleanupHost();
     };
-    const preview: Preview = { host, window, view, profile, visible: false, activated: false, consumingClick: false, loading: true, revision: 0,
+    const preview: Preview = { host, window, view, profile, visible: false, activated: false, loading: true, revision: 0,
       disposeHost: () => {
         bootstrap = undefined;
         host.removeListener('destroyed', cleanupHost);
@@ -153,31 +157,21 @@ export class PiQuestionPreviews {
     guest.on('select-bluetooth-device', (event, _devices, callback) => { event.preventDefault(); callback(''); });
     guest.on('before-mouse-event', (event, mouse) => {
       if (!preview.visible || this.locked.has(host) || !this.foreground(preview)) {
-        preview.consumingClick = false;
         event.preventDefault();
         return;
       }
-      if (preview.consumingClick) {
-        event.preventDefault();
-        if (mouse.type === 'mouseUp' && mouse.button === 'left') {
-          preview.consumingClick = false;
-          // Both halves belong to activation, never to the untrusted document.
-          void this.activate(host, slot).catch(() => {});
-        }
-      } else if (!preview.activated) {
-        event.preventDefault();
-        if (mouse.type === 'mouseDown' && mouse.button === 'left') preview.consumingClick = true;
+      // Only explicitly opened panels are visible. Let Chromium hit-test hover and
+      // deliver the original click, but never grant keyboard focus on hover alone.
+      if (!preview.activated && mouse.type === 'mouseDown' && mouse.button === 'left') {
+        preview.activated = true;
+        guest.focus();
       }
     });
     guest.on('focus', () => {
-      if (((!preview.activated && !preview.consumingClick) || !preview.visible || this.locked.has(host))
+      if ((!preview.activated || !preview.visible || this.locked.has(host))
         && !host.isDestroyed() && this.foreground(preview)) host.focus();
     });
-    guest.on('blur', () => {
-      preview.activated = false;
-      preview.consumingClick = false;
-      if (!guest.isDestroyed()) void guest.executeJavaScript("document.querySelector('iframe')?.setAttribute('inert','')").catch(() => {});
-    });
+    guest.on('blur', () => { preview.activated = false; });
     guest.on('before-input-event', (event, input) => {
       if (input.key === 'Escape') {
         event.preventDefault();
@@ -185,21 +179,39 @@ export class PiQuestionPreviews {
           host.focus();
           host.send(IPC_CHANNELS.PI_PREVIEW_ESCAPE, slot);
         }
-      } else if (!preview.activated || !preview.visible || this.locked.has(host)) event.preventDefault();
+      } else if (!preview.activated || !preview.visible || this.locked.has(host) || !this.foreground(preview)) event.preventDefault();
     });
     guest.once('destroyed', cleanupHost);
     guest.once('render-process-gone', cleanupHost);
     try {
       view.setVisible(false);
+      view.setBackgroundColor('#00000000');
       view.setBounds({ x: 0, y: 0, width: 1, height: 1 });
       window.contentView.addChildView(view);
       await proxyReady;
       if (this.owned(host, slot) !== preview) return;
       await guest.loadURL(bootstrap);
+      if (thumbnail) {
+        // A native child cannot scroll in sync with the desktop compositor. Only
+        // pixels leave this isolated, never-visible guest, not its HTML or events.
+        const { width } = thumbnail;
+        await guest.executeJavaScript(`Object.assign(document.querySelector('iframe').style,{width:'${width}px',height:'${THUMBNAIL_HEIGHT}px'});
+          new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+        // scrollHeight includes the viewport even for short content. Measure the
+        // root box in the opaque frame itself, treating its result as untrusted.
+        const measured = await guest.mainFrame.frames[0]?.executeJavaScript(`(() => {
+          const root = document.documentElement;
+          return root.scrollHeight > innerHeight ? root.scrollHeight : root.getBoundingClientRect().bottom;
+        })()`);
+        const natural = typeof measured === 'number' && Number.isFinite(measured) && measured > 0 ? Math.ceil(measured) : THUMBNAIL_HEIGHT;
+        const height = Math.min(THUMBNAIL_HEIGHT, natural);
+        const image = await guest.capturePage({ x: 0, y: 0, width, height });
+        if (image.isEmpty() || this.owned(host, slot) !== preview || this.locked.has(host)) throw new Error('pi_preview_unavailable');
+        return { src: image.toDataURL(), cropped: natural > height };
+      }
       preview.loading = false;
-    } catch (error) {
-      if (this.owned(host, slot) === preview) this.release(host, slot);
-      throw error;
+    } finally {
+      if (preview.loading && this.owned(host, slot) === preview) this.release(host, slot);
     }
   }
 
@@ -207,7 +219,6 @@ export class PiQuestionPreviews {
     preview.revision++;
     preview.visible = false;
     preview.activated = false;
-    preview.consumingClick = false;
     preview.hiddenAt ??= ++this.hiddenSequence;
     preview.view.setVisible(false);
     const guest = preview.view.webContents;
@@ -229,13 +240,8 @@ export class PiQuestionPreviews {
     const guest = preview.view.webContents;
     if (guest.isDestroyed()) return;
     preview.activated = true;
-    const revision = preview.revision;
-    try { await guest.executeJavaScript("document.querySelector('iframe').inert=false"); }
-    catch { preview.activated = false; return; }
-    if (this.owned(host, slot) !== preview || revision !== preview.revision || !preview.activated
-      || !preview.visible || this.locked.has(host) || !this.foreground(preview) || guest.isDestroyed()) return;
     guest.focus();
-    void guest.executeJavaScript("if(document.hasFocus())document.querySelector('iframe').focus()").catch(() => {});
+    await guest.executeJavaScript("if(document.hasFocus())document.querySelector('iframe').focus()").catch(() => {});
   }
 
   async layout(host: WebContents, slot: unknown, layout: unknown): Promise<void> {
@@ -243,6 +249,7 @@ export class PiQuestionPreviews {
     if (!preview) return;
     if (!validPreviewLayout(layout)) { this.hide(preview); return; }
     if (layout.mode === 'hidden' || this.locked.has(host)) { this.hide(preview); return; }
+    if (preview.loading) return;
     const zoom = host.getZoomFactor();
     const size = preview.window.getContentBounds();
     const x = Math.max(0, Math.ceil(layout.clip.x * zoom));
@@ -254,20 +261,29 @@ export class PiQuestionPreviews {
     preview.hiddenAt = undefined;
     const guest = preview.view.webContents;
     if (guest.isDestroyed()) return;
-    preview.visible = false;
-    preview.view.setVisible(false);
-    guest.setZoomFactor(zoom * layout.paneZoom);
-    const style = {
+    // Move the clipped viewport immediately. Hiding and reattaching it on every
+    // scroll tick makes it flicker and trail the host by a guest round trip.
+    preview.view.setBounds({ x, y, width: right - x, height: bottom - y });
+    const guestZoom = zoom * layout.paneZoom;
+    if (preview.zoom !== guestZoom) {
+      guest.setZoomFactor(guestZoom);
+      preview.zoom = guestZoom;
+    }
+    const style = JSON.stringify({
       left: `${(layout.x - x / zoom) / layout.paneZoom}px`,
       top: `${(layout.y - y / zoom) / layout.paneZoom}px`,
       width: `${layout.width / layout.paneZoom}px`, height: `${layout.height / layout.paneZoom}px`,
-    };
-    // Clipping the native viewport, not merely shrinking the untrusted document,
-    // keeps tray content from painting over adjacent controls while scrolling.
-    try { await guest.executeJavaScript(`Object.assign(document.querySelector('iframe').style,${JSON.stringify(style)})`); }
-    catch { return; }
+    });
+    if (preview.visible && preview.frameStyle === style) return;
+    preview.frameStyle = undefined;
+    try { await guest.executeJavaScript(`Object.assign(document.querySelector('iframe').style,${style});document.querySelector('iframe').inert=false`); }
+    catch {
+      if (this.owned(host, slot) === preview && revision === preview.revision) this.hide(preview);
+      return;
+    }
     if (this.owned(host, slot) !== preview || revision !== preview.revision || this.locked.has(host) || guest.isDestroyed()) return;
-    preview.view.setBounds({ x, y, width: right - x, height: bottom - y });
+    preview.frameStyle = style;
+    if (preview.visible) return;
     preview.view.setVisible(true);
     preview.visible = true;
   }

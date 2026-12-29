@@ -1,4 +1,5 @@
 /** Transient document state survives reparenting, never session serialization. */
+import type { NativeScreenshot } from '../../shared/native-agent';
 import type { PiQuestion, PiQuestionAnswer } from '../../shared/pi-questions';
 import type { TranslationKey, Translator } from '../i18n/core';
 
@@ -43,8 +44,9 @@ export interface PiQuestionDraft {
   custom: boolean;
   text: string;
   notes: Record<string, string>;
-  openNotes: Set<string>;
-  viewed?: string;
+  /** Option ID for a note, undefined for the custom answer. */
+  images: Map<string | undefined, NativeScreenshot<File>[]>;
+  editingNote?: string;
 }
 export interface PiQuestionPage { key: string; questionId: string; optionId?: string; html: string; title: string }
 export interface PiQuestionsPresentation {
@@ -60,7 +62,7 @@ export interface PiQuestionsPresentation {
   submittedId?: string;
   notice?: PiNotice;
   pages: Map<string, PiQuestionPage>;
-  panel?: { key: string; zoom: boolean };
+  panel?: { key: string; maximized: boolean };
 }
 export interface LogPresentation {
   follow: boolean;
@@ -123,7 +125,7 @@ export interface PiPresentation extends LogPresentation {
   branching?: boolean;
   branchDraft?: import('../../shared/native-agent').NativeBranchResult & { keptImages?: PiPresentation['screenshots'] };
   /** Offsets into the plain draft, in document order. Typed labels never become attachments. */
-  screenshots?: { file: File; offset: number }[];
+  screenshots?: NativeScreenshot<File>[];
   questions?: PiQuestionsPresentation;
   subagents?: {
     generation: string;
@@ -145,7 +147,7 @@ export interface PiPresentation extends LogPresentation {
   metadataToken?: number;
   metadataSnapshot?: { generation: string; seq: number; retired: Set<string> };
   startRevision?: number;
-  dialogs: Map<string, { value: string; pending?: boolean }>;
+  dialogs: Map<string, { value: string; selected?: number; pending?: boolean }>;
   dialogNotice?: PiNotice;
   commandPending?: { name: string; generation: string; draftEdited: boolean };
   submitted?: import('../components/NativeAgent/native-submissions').Submission[];
@@ -170,19 +172,40 @@ export function piQuestionPresentation(presentation: PiPresentation, generation:
   for (const q of questions) {
     if (state.drafts.has(q.id)) continue;
     if (!initial || quiet) state.unseen.add(q.id);
-    state.drafts.set(q.id, { selected: [], custom: q.options.length === 0, text: '', notes: Object.create(null), openNotes: new Set(), viewed: q.options.find(o => o.image || o.preview?.display === 'inline')?.id });
+    state.drafts.set(q.id, { selected: [], custom: q.options.length === 0, text: '', notes: Object.create(null), images: new Map() });
   }
   if (!state.active || !ids.has(state.active)) state.active = questions[0]?.id;
   if (!state.collapsed && state.active) { state.visited.add(state.active); state.unseen.delete(state.active); }
   return state;
 }
 
-export function piQuestionAnswer(question: PiQuestion, draft: PiQuestionDraft): PiQuestionAnswer | undefined {
+export function piQuestionAnswer(question: PiQuestion, draft: PiQuestionDraft): PiQuestionAnswer<File> | undefined {
   const selected = question.options.filter(o => draft.selected.includes(o.id)).map(o => o.id);
-  const customText = draft.custom ? draft.text.trim() : '';
-  if (draft.custom && !customText || !selected.length && !customText) return undefined;
-  const optionNotes = question.options.flatMap(o => draft.notes[o.id]?.trim() ? [{ id: o.id, note: draft.notes[o.id].trim() }] : []);
-  return { requestId: question.id, selected, ...(customText ? { customText } : {}), ...(optionNotes.length ? { optionNotes } : {}) };
+  // Preserve whitespace until image offsets have been resolved in main.
+  const images = draft.custom ? draft.images.get(undefined) : undefined;
+  const customText = !draft.custom ? '' : images?.length ? draft.text : draft.text.trim();
+  if ((draft.custom || !selected.length) && !customText && !images?.length) return undefined;
+  const optionNotes = question.options.flatMap(({ id }) => {
+    const images = draft.images.get(id);
+    const text = draft.notes[id] ?? '';
+    const note = images?.length ? text : text.trim();
+    return note || images?.length ? [{ id, note, ...(images?.length && { images }) }] : [];
+  });
+  return { requestId: question.id, selected, ...(customText && { customText }), ...(images?.length && { images }), ...(optionNotes.length && { optionNotes }) };
+}
+
+/** Read files only for the submitted snapshot. No File objects or paths cross IPC. */
+export async function piAnswerBytes({ images, optionNotes, ...answer }: PiQuestionAnswer<File>): Promise<PiQuestionAnswer> {
+  const bytes = (files: NativeScreenshot<File>[]) => Promise.all(files.map(async ({ file, offset }) => ({
+    file: new Uint8Array(await file.arrayBuffer()), offset,
+  })));
+  return {
+    ...answer,
+    ...(images && { images: await bytes(images) }),
+    ...(optionNotes && { optionNotes: await Promise.all(optionNotes.map(async ({ images, ...note }) => ({
+      ...note, ...(images && { images: await bytes(images) }),
+    }))) }),
+  };
 }
 
 const states = new Map<string, PiPresentation>();

@@ -29,6 +29,7 @@ export interface PiNativeBridge extends NativeSubscription<PiNativeSnapshot, PiN
   start(id: string, target: PiNativeStart, options?: PiNativeStartOptions): Promise<PiNativeSnapshot>;
   prompt(id: string, message: string, screenshots?: PiScreenshots): Promise<PiPromptDisposition>;
   answerQuestions(id: string, generation: string, conversation: string, answers: PiQuestionAnswer[]): Promise<PiPromptDisposition>;
+  discardQuestions(id: string, context: NativeContext, requestIds: string[]): Promise<void>;
   abort(id: string): Promise<void>;
   childAction(id: string, context: NativeContext, token: string, op: PiChildAction, message?: string): Promise<boolean>;
   inspectChild(id: string, context: NativeContext, token: string, imageId?: string): Promise<PiChildTranscript>;
@@ -87,6 +88,7 @@ export function reducePiEvent(state: PiProjection, event: PiRecord, entryId: str
   }
   // Only live host events can create questions. Transcript and restored tool results cannot.
   if (event.type === 'question_posted') return { ...state, questions: [...(state.questions ?? []), event.question as PiQuestion] };
+  if (event.type === 'questions_discarded') return { ...state, questions: [] };
   if (event.type === 'questions_sent') return { ...state, questions: state.questions?.slice(event.count as number) };
   // Reload rotates the extension context, but unlike a branch switch it keeps typed history.
   if (event.type === 'questions_reset') return { ...state, btw: undefined, compaction: undefined, steerByTurn: false, steerBoundary: undefined, questions: [], subagents: undefined, queuedMessages: undefined,
