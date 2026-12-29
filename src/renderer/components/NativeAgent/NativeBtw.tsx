@@ -172,7 +172,8 @@ function BtwIcon({ kind }: { kind: 'btw' | 'move' | 'expand' | 'restore' | 'mini
     minimize: 'M3 11h10', discard: 'M3.5 3.5l9 9m0-9l-9 9', up: 'M4 10l4-4 4 4',
   }[kind]} />{kind === 'move' && <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />}</svg>;
 }
-export function NativeBtwDrawer({ controller, provider, mainBusy, visible, cwd }: {
+export function NativeBtwDrawer({ controller, provider, mainBusy, visible, cwd, onQuote }: {
+  onQuote?: (selection: string) => void;
   controller: BtwController; provider: NativeConnection['provider']; mainBusy: boolean; visible: boolean; cwd?: string;
 }) {
   const t = useT();
@@ -201,7 +202,7 @@ export function NativeBtwDrawer({ controller, provider, mainBusy, visible, cwd }
       <button className="native-btw__discard" aria-label={t('native.btw.discard')} title={t('native.btw.discard')} disabled={!!state.pending} onClick={() => void controller.action('discard')}><BtwIcon kind="discard" /></button>
     </header>
     <div ref={log} className="pi-native__log native-btw__log" role="log" tabIndex={0} aria-label={t('native.btw.conversation')} onScroll={() => { if (log.current?.clientHeight) rememberLog(log.current, state.chat); }}><div ref={content}>
-      {state.value?.messages.map((message, index) => <Entry key={index} entry={{ id: `btw-${index}`, complete: !state.value?.busy || index !== state.value.messages.length - 1 || message.role === 'user', message: { role: message.role, content: message.text } }} state={state.chat} visible={visible} provider={provider} executions={noExecutions} readOnly cwd={cwd} />)}
+      {state.value?.messages.map((message, index) => <Entry key={index} entry={{ id: `btw-${index}`, complete: !state.value?.busy || index !== state.value.messages.length - 1 || message.role === 'user', message: { role: message.role, content: message.text } }} state={state.chat} visible={visible} provider={provider} onQuote={onQuote} executions={noExecutions} readOnly cwd={cwd} />)}
       {(state.notice || state.chat.promptNotice || state.value?.error) && <div className="pi-native__notice" role="status">{piNoticeText(state.chat.promptNotice || state.notice || state.value!.error!, t)}</div>}
     </div></div>
   </section>;

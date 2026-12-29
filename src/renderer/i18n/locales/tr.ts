@@ -118,6 +118,7 @@ export const tr: Translation = {
   'pi.agentLaunch': 'Aracı başlatma',
   'pi.messageActions': 'Mesaj işlemleri',
   'pi.copySelection': 'Seçimi kopyala',
+  'native.quote': 'Alıntıla',
   'pi.copyMarkdown': 'Markdown kopyala',
   'pi.copyText': 'Metni kopyala',
   'pi.targetResolving': 'Hedef çözümleniyor / başlatılmadı',

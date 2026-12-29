@@ -122,6 +122,7 @@ export const ko: Translation = {
   'pi.agentLaunch': '에이전트 실행',
   'pi.messageActions': '메시지 작업',
   'pi.copySelection': '선택 영역 복사',
+  'native.quote': '인용',
   'pi.copyMarkdown': 'Markdown 복사',
   'pi.copyText': '텍스트 복사',
   'pi.targetResolving': '대상 확인 중 / 시작되지 않음',

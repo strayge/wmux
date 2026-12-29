@@ -73,6 +73,15 @@ async function draft(text: string) {
 const editor = () => container.querySelector<HTMLElement>('.pi-native__composer :is(textarea,[role="textbox"])')!;
 const enter = () => editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 
+async function quoteSelection(target: Element) {
+  getSelection()!.selectAllChildren(target);
+  await act(async () => target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  const quote = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(button => button.textContent === 'Quote');
+  expect(quote).toBeDefined();
+  getSelection()!.removeAllRanges();
+  await act(async () => quote!.click());
+}
+
 function measureLog(log: HTMLElement) {
   Object.defineProperties(log, { clientHeight: { value: 100 }, scrollHeight: { get: () => log.querySelectorAll('[data-entry]').length * 20 + (log.querySelector('.pi-native__load-earlier') ? 20 : 0) } });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -347,6 +356,37 @@ describe('shared native conversation pane', () => {
     await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__latest')!.click());
     expect(rows.style.minHeight).toBe('');
     expect(piPresentation(id).follow).toBe(true);
+  });
+
+  it('appends multiline selections as separate Markdown quotes and sends only on Enter', async () => {
+    const piId = 'surf-shared-pi' as SurfaceId;
+    vi.mocked(pi.attach).mockResolvedValueOnce({ surfaceId: piId, generation: 'g', seq: 0, phase: 'live',
+      projection: { busy: false, dialogs: [], entries: [{ id: 'answer', complete: true, message: { role: 'assistant', content: '```\nfirst\n\n  second\n```' } }] } });
+    await act(async () => root.render(React.createElement(NativePane, { surface: { id: piId, type: 'pi' } })));
+    await draft('Existing draft');
+    const textarea = editor() as HTMLTextAreaElement;
+    textarea.setSelectionRange(0, 3);
+    const code = container.querySelector('.pi-native__entry pre code')!;
+    await quoteSelection(code);
+    const quote = '> first\n>\n>   second\n\n';
+    expect(textarea.value).toBe(`Existing draft\n\n${quote}`);
+    await quoteSelection(code);
+    expect(textarea.value).toBe(`Existing draft\n\n${quote}${quote}`);
+    expect(document.activeElement).toBe(textarea);
+    expect(textarea.selectionStart).toBe(textarea.value.length);
+    expect(textarea.selectionEnd).toBe(textarea.value.length);
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(pi.prompt).not.toHaveBeenCalled();
+    await draft(textarea.value + 'My reply');
+    await act(async () => { enter(); });
+    expect(pi.prompt).toHaveBeenCalledExactlyOnceWith(piId, `Existing draft\n\n${quote}${quote}My reply`);
+  });
+
+  it('does not offer Quote for a selection outside the transcript', async () => {
+    await mount();
+    getSelection()!.selectAllChildren(container.querySelector('.pi-native__controls')!);
+    await act(async () => container.querySelector('[data-entry]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })));
+    expect(document.querySelector('[role="menu"]')!.textContent).not.toContain('Quote');
   });
 
   it('ignores selection drags, selection-clearing clicks, context menus and copying inside tool output', async () => {
@@ -797,6 +837,22 @@ describe('shared native conversation pane', () => {
       expect((editor() as HTMLTextAreaElement).value).toBe('keep');
       expect(container.textContent).toContain('No file path provided');
       expect(bridge.prompt).not.toHaveBeenCalled();
+    });
+
+    it('quotes selected link text after a Codex image without replacing the attachment', async () => {
+      await mount();
+      act(() => { paste(shot('A')); });
+      await quoteSelection(container.querySelector('.pi-native__entry a')!);
+      expect(chips()).toHaveLength(1);
+      expect(document.activeElement).toBe(editor());
+      expect(editor().lastChild).toBeInstanceOf(HTMLBRElement);
+      const end = editor().lastChild!.previousSibling as Text;
+      expect(end.data).toBe('\n\n> link\n\n');
+      expect(getSelection()!.focusNode).toBe(end);
+      expect(getSelection()!.focusOffset).toBe(end.length);
+      expect(bridge.prompt).not.toHaveBeenCalled();
+      await act(async () => { end.appendData('Reply'); editor().dispatchEvent(new Event('input', { bubbles: true })); enter(); });
+      expect(bridge.prompt).toHaveBeenCalledExactlyOnceWith(id, 'generation', '[Image #1]\n\n> link\n\nReply', undefined, [new Uint8Array([65])]);
     });
 
     it('replaces selections at the caret and sends matching references and bytes in document order', async () => {

@@ -118,6 +118,7 @@ export const de: Translation = {
   'pi.agentLaunch': 'Agentenstart',
   'pi.messageActions': 'Nachrichtenaktionen',
   'pi.copySelection': 'Auswahl kopieren',
+  'native.quote': 'Zitieren',
   'pi.copyMarkdown': 'Markdown kopieren',
   'pi.copyText': 'Text kopieren',
   'pi.targetResolving': 'Ziel wird ermittelt / nicht gestartet',

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type ClipboardEvent, type HTMLAttributes, type RefObject } from 'react';
+import { useCallback, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type HTMLAttributes, type RefObject } from 'react';
 import { withImageReferences, type NativeCommand } from '../../../shared/native-agent';
 import { useT, type TranslationKey } from '../../i18n';
 import type { PiPresentation } from '../../utils/pi-native-presentation';
@@ -8,6 +8,7 @@ import { dropPoint, droppedParts, isImage, screenshotError } from './native-file
 
 type Screenshots = NonNullable<PiPresentation['screenshots']>;
 type Editor = HTMLTextAreaElement | HTMLDivElement;
+type QuoteRef = RefObject<((selection: string) => void) | null>;
 
 export function promptImages(screenshots: Screenshots): Promise<Uint8Array[]> {
   return Promise.all(screenshots.map(async ({ file }) => new Uint8Array(await file.arrayBuffer())));
@@ -90,8 +91,8 @@ function copyText(event: ClipboardEvent<HTMLDivElement>) {
   if (event.type === 'copy') event.clipboardData.setData('text/plain', prose(range.cloneContents()));
 }
 
-export default function NativeComposer({ presentation, editor, label, active, focused, refresh, send, history, commands, commandContext, localCommands, textOnly = false, placeholder }: {
-  presentation: PiPresentation; editor: RefObject<Editor | null>; label: string;
+export default function NativeComposer({ presentation, editor, quoteRef, label, active, focused, refresh, send, history, commands, commandContext, localCommands, textOnly = false, placeholder }: {
+  presentation: PiPresentation; editor: RefObject<Editor | null>; quoteRef?: QuoteRef; label: string;
   active: boolean; focused?: boolean; refresh: () => void; send: () => void;
   history?: () => string[]; commands?: () => Promise<NativeCommand[]>; commandContext?: string; localCommands?: NativeCommand[]; textOnly?: boolean; placeholder?: string;
 }) {
@@ -191,15 +192,15 @@ export default function NativeComposer({ presentation, editor, label, active, fo
       }
     },
   };
-  return <><NativeDraftEditor {...input} editor={editor} detach={detach} draft={draft} screenshots={screenshots}
+  return <><NativeDraftEditor {...input} editor={editor} quoteRef={quoteRef} detach={detach} draft={draft} screenshots={screenshots}
     active={active} textOnly={textOnly} placeholder={placeholder} onNotice={key => { presentation.promptNotice = key ? { key } : ''; refresh(); }}
     onEdit={(text, images) => { presentation.draft = text; presentation.screenshots = images; changed(); }} />{commandMenu.popup}</>;
 }
 
 /** A textarea until the first paste; only drafts with attachments need Chromium's editable DOM. */
-export function NativeDraftEditor({ editor: external, detach, draft, screenshots, active, textOnly, onNotice, onEdit,
+export function NativeDraftEditor({ editor: external, quoteRef, detach, draft, screenshots, active, textOnly, onNotice, onEdit,
   batchFiles, maxLength, rows, disabled, ...input }: HTMLAttributes<Editor> & {
-  editor?: RefObject<Editor | null>; detach?: (previous: Editor) => void; draft: string; screenshots?: Screenshots;
+  editor?: RefObject<Editor | null>; quoteRef?: QuoteRef; detach?: (previous: Editor) => void; draft: string; screenshots?: Screenshots;
   active: boolean; textOnly?: boolean; batchFiles?: File[]; maxLength?: number; rows?: number; disabled?: boolean; placeholder?: string;
   onNotice?: (key?: TranslationKey) => void; onEdit: (text: string, screenshots?: Screenshots) => void;
 }) {
@@ -209,6 +210,17 @@ export function NativeDraftEditor({ editor: external, detach, draft, screenshots
   const composing = useRef(false);
   const rendered = useRef<Screenshots | undefined>(undefined);
   const focusAfter = useRef<File | number | undefined>(undefined);
+  useImperativeHandle(quoteRef, () => (selection: string) => {
+    if (!active || composing.current) return;
+    const tail = draft.slice(screenshots?.at(-1)?.offset ?? 0);
+    const gap = (!draft && !screenshots?.length) || tail.endsWith('\n\n') ? '' : tail.endsWith('\n') ? '\n' : '\n\n';
+    const quote = selection.replace(/\r\n?/g, '\n').trimEnd().split('\n').map(line => line ? `> ${line}` : '>').join('\n');
+    // A blank line ends Markdown's lazy continuation before the user types a reply.
+    const next = `${draft}${gap}${quote}\n\n`;
+    focusAfter.current = next.length;
+    rendered.current = undefined;
+    onEdit(next, screenshots);
+  });
   const setEditor = useCallback((el: Editor | null) => {
     const previous = editor.current;
     if (!el && previous) {
@@ -238,6 +250,7 @@ export function NativeDraftEditor({ editor: external, detach, draft, screenshots
       if (active && typeof focus === 'number') {
         el.focus();
         el.setSelectionRange(focus, focus);
+        if (focus === draft.length) el.scrollTop = el.scrollHeight;
       }
       return;
     }
@@ -252,11 +265,15 @@ export function NativeDraftEditor({ editor: external, detach, draft, screenshots
         nodes.push(document.createTextNode(draft.slice(start, offset)), chip(file));
         start = offset;
       }
-      nodes.push(document.createTextNode(draft.slice(start)));
+      const tail = draft.slice(start);
+      nodes.push(document.createTextNode(tail));
+      // Chromium otherwise consumes the final newline as the editable caret's placeholder.
+      if (tail.endsWith('\n')) nodes.push(document.createElement('br'));
       el.replaceChildren(...nodes);
       if (caret !== undefined) {
         const index = screenshots.filter(s => s.offset <= caret).length;
         getSelection()?.collapse(nodes[index * 2], caret - (screenshots[index - 1]?.offset ?? 0));
+        if (focus === draft.length) el.scrollTop = el.scrollHeight;
       }
       rendered.current = screenshots;
     }

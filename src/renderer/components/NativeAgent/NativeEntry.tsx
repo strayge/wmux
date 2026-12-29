@@ -202,7 +202,8 @@ function useFolding(state: LogPresentation, onFollowChange?: (following: boolean
 }
 
 export type BranchAction = (entryId: string, adjacent: boolean) => void;
-export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, forkOnly, latestReply, readOnly, loadImage, onFollowChange }: {
+export const Entry = memo(function Entry({ entry, state, visible, executions, provider, cwd, branch, forkOnly, latestReply, readOnly, loadImage, onFollowChange, onQuote }: {
+  onQuote?: (selection: string) => void;
   entry: NativeEntry; state: LogPresentation; visible: boolean; executions: ReadonlySet<string>; provider: NativeAgent; cwd?: string;
   onFollowChange?: (following: boolean) => void;
   branch?: BranchAction; forkOnly?: boolean; latestReply?: boolean; readOnly?: boolean; loadImage?: ChildImageLoader;
@@ -242,7 +243,11 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     // Chromium omits the body of closed details from innerText.
     const hiddenSummary = summary && owner.querySelector('.pi-native__summary:not([open]) .pi-native__markdown')?.textContent?.trim();
     const plain = hiddenSummary ? `${summary}\n\n${hiddenSummary}` : answers?.text ?? owner.innerText ?? owner.textContent ?? '';
-    setMenu({ owner, x, y, selection: window.getSelection()?.toString() ?? '', text: plain });
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : undefined;
+    const selected = selection && range && !range.collapsed && range.intersectsNode(owner)
+      && owner.closest('.pi-native__log')?.contains(range.commonAncestorContainer) ? selection.toString() : '';
+    setMenu({ owner, x, y, selection: selected, text: plain });
   };
   const literal = shell || provider === 'codex' && tool;
   const clipped = outcome && displayedText.length > MAX_TOOL_CHARS;
@@ -314,6 +319,11 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     && entry.message.stopReason === 'stop' && !content.some(b => b?.type === 'toolCall'));
   const canRewind = branch && canBranch && !forkOnly && !latestReply;
   const choose = (adjacent: boolean) => { closeMenu(); branch?.(entry.id, adjacent); };
+  const copy = (value: string) => {
+    void navigator.clipboard.writeText(value).catch(() => {});
+    closeMenu();
+    menu?.owner.focus({ preventScroll: true });
+  };
   const sample = outcome && !expanded && !formatted && !toolImages.length && !errorPreview
     ? read ? displayedText.slice(0, 480).split('\n', 3).join('\n') : displayedText.slice(-480).trimEnd().split('\n').slice(-3).join('\n') : '';
   const preview = !errorPreview && (formatted ? formatted.preview : sample && <pre className="pi-native__tool-tail">{sample}</pre>);
@@ -351,7 +361,10 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
         <button onClick={closeMenu}>{t('pi.dialog.cancel')}</button>
         <button disabled={!canRewind} onClick={() => choose(false)}>{t('native.rewindConfirm')}</button>
       </> : <>
-        {[...(menu.selection ? [[t('pi.copySelection'), menu.selection]] : []), [t('pi.copyMarkdown'), text], [t('pi.copyText'), menu.text]].map(([label, value]) => <button key={label} role="menuitem" onClick={() => { void navigator.clipboard.writeText(value).catch(() => {}); closeMenu(); menu.owner.focus({ preventScroll: true }); }}>{label}</button>)}
+        {menu.selection && <button role="menuitem" onClick={() => copy(menu.selection)}>{t('pi.copySelection')}</button>}
+        {onQuote && menu.selection.trim() && <button role="menuitem" onClick={() => { closeMenu(); onQuote(menu.selection); }}>{t('native.quote')}</button>}
+        <button role="menuitem" onClick={() => copy(text)}>{t('pi.copyMarkdown')}</button>
+        <button role="menuitem" onClick={() => copy(menu.text)}>{t('pi.copyText')}</button>
         {!readOnly && entry.complete && (prompt || entry.message.role === 'assistant') && <>
           <hr />
           <button role="menuitem" disabled={!branch || !canBranch} title={!canBranch ? t('native.branchBoundary') : !branch ? t('native.branchUnavailable') : undefined} onClick={() => choose(true)}>{t('native.fork')}</button>

@@ -121,6 +121,7 @@ export const zhTW: Translation = {
   'pi.agentLaunch': 'agent 啟動',
   'pi.messageActions': '訊息操作',
   'pi.copySelection': '複製所選內容',
+  'native.quote': '引用',
   'pi.copyMarkdown': '複製 Markdown',
   'pi.copyText': '複製文字',
   'pi.targetResolving': '正在解析目標 / 尚未啟動',

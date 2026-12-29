@@ -118,6 +118,7 @@ export const sv: Translation = {
   'pi.agentLaunch': 'Agentstart',
   'pi.messageActions': 'Meddelandeåtgärder',
   'pi.copySelection': 'Kopiera markering',
+  'native.quote': 'Citera',
   'pi.copyMarkdown': 'Kopiera Markdown',
   'pi.copyText': 'Kopiera text',
   'pi.targetResolving': 'Mål identifieras / inte startat',

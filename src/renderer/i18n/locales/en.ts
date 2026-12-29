@@ -123,6 +123,7 @@ export const en = {
   'pi.agentLaunch': 'Agent launch',
   'pi.messageActions': 'Message actions',
   'pi.copySelection': 'Copy selection',
+  'native.quote': 'Quote',
   'pi.copyMarkdown': 'Copy Markdown',
   'pi.copyText': 'Copy text',
   'pi.targetResolving': 'Target resolving / not started',

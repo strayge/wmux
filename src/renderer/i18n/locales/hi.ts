@@ -118,6 +118,7 @@ export const hi: Translation = {
   'pi.agentLaunch': 'एजेंट प्रारंभ',
   'pi.messageActions': 'संदेश कार्रवाइयाँ',
   'pi.copySelection': 'चयन कॉपी करें',
+  'native.quote': 'उद्धृत करें',
   'pi.copyMarkdown': 'Markdown कॉपी करें',
   'pi.copyText': 'टेक्स्ट कॉपी करें',
   'pi.targetResolving': 'लक्ष्य निर्धारित हो रहा है / शुरू नहीं हुआ',

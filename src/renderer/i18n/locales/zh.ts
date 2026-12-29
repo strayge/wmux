@@ -118,6 +118,7 @@ export const zh: Translation = {
   'pi.agentLaunch': '代理启动',
   'pi.messageActions': '消息操作',
   'pi.copySelection': '复制所选内容',
+  'native.quote': '引用',
   'pi.copyMarkdown': '复制 Markdown',
   'pi.copyText': '复制文本',
   'pi.targetResolving': '正在解析目标 / 尚未启动',

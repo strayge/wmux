@@ -118,6 +118,7 @@ export const ja: Translation = {
   'pi.agentLaunch': 'エージェント起動',
   'pi.messageActions': 'メッセージ操作',
   'pi.copySelection': '選択範囲をコピー',
+  'native.quote': '引用',
   'pi.copyMarkdown': 'Markdown をコピー',
   'pi.copyText': 'テキストをコピー',
   'pi.targetResolving': 'ターゲットを解決中 / 未起動',

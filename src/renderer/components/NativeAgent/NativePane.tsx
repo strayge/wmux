@@ -186,6 +186,8 @@ function NativeContent(props: ContentProps) {
   const pane = useRef<HTMLElement>(null);
   const [questionPanelFull, setQuestionPanelFull] = useState(false);
   const editor = useRef<HTMLTextAreaElement | HTMLDivElement>(null);
+  const quoteRef = useRef<((selection: string) => void) | null>(null);
+  const quote = useCallback((selection: string) => quoteRef.current?.(selection), []);
   const requests = provider === 'pi' ? (piSnapshot?.projection.dialogs.length ?? 0) + (piSnapshot?.projection.questions?.length ?? 0) : codexSnapshot?.projection.requests.length ?? 0;
   const btw = useNativeBtw({ id, connection: props, snapshot, presentation, blocked: !!requests || childSelected || questionPanelFull,
     visible, editor, refresh, onForkPane: props.onForkPane });
@@ -566,6 +568,8 @@ function NativeContent(props: ContentProps) {
       case 'codex': return startNativeCodex(id, mode, undefined, props.bridge);
     }
   };
+  const composerActive = visible && !childSelected && !questionPanelFull && !reloading && !btw.locked && snapshot?.phase === 'live';
+  const onQuote = composerActive && !presentation.branching ? quote : undefined;
   const links = useNativeLinks(id, provider, snapshot?.phase === 'live' ? nativeContext(snapshot) : undefined, visible && !childSelected && !questionPanelFull, props.focused);
   return <section {...links.handlers} ref={pane} className="pi-native" data-btw-open={btw.open || undefined} data-btw-expanded={btw.open && btw.state?.expanded || undefined} inert={questionPanelFull} style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} data-native-pi={provider === 'pi' ? '' : undefined} data-native-codex={provider === 'codex' ? '' : undefined} data-child-view={childSelected || undefined} aria-label={t(`${provider}.title`)} onClick={e => {
     links.handlers.onClick(e);
@@ -636,14 +640,14 @@ function NativeContent(props: ContentProps) {
         }} />}
       {!showHistory && firstEntry > 0 && <button type="button" className="pi-native__load-earlier" onClick={loadEarlier}>{t('pi.subagents.earlier')}</button>}
       {!showHistory && displayedEntries.map(entry => <Fragment key={entry.id}>
-        <Entry entry={entry} state={presentation} onFollowChange={setFollowing} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider}
+        <Entry entry={entry} state={presentation} onQuote={onQuote} onFollowChange={setFollowing} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider}
           branch={canFork ? branch : undefined} forkOnly={!sessionReady} latestReply={canFork && entry === lastMessage && entry.message.role === 'assistant'} />
         {inlineNotices.get(entry.id)}
       </Fragment>)}</div></div>
     {!childSelected && !showHistory && !following && <div className="pi-native__latest-anchor">
       <button className="pi-native__latest" onClick={() => { presentation.follow = true; setFollowing(true); position(); }}>{t('pi.jumpLatest')}</button>
     </div>}
-    {!childSelected && <NativeBtwDrawer controller={btw} provider={provider} mainBusy={!!busy || !!requests} visible={visible} cwd={snapshot?.target?.cwd} />}
+    {!childSelected && <NativeBtwDrawer controller={btw} provider={provider} onQuote={onQuote} mainBusy={!!busy || !!requests} visible={visible} cwd={snapshot?.target?.cwd} />}
     <div className="pi-native__dock">
     {subagents && (!!snapshot?.projection.subagents?.length || childSelected) && <NativeSubagents agents={observedSubagents} state={subagents} visible={visible} refresh={() => refreshPresentation(n => n + 1)} navigate={navigateChild} />}
     {childSelected && <div className="pi-native__child-tail" style={{ height: Math.min(subagents?.tailHeight || editorHeight + 40, maxEditor() + (subagents?.nonEditorTailHeight ?? 40)) }}>
@@ -684,7 +688,7 @@ function NativeContent(props: ContentProps) {
       label={t(btw.open ? 'native.btw.reply' : provider === 'pi' ? 'pi.messagePi' : 'codex.message')} placeholder={btw.open ? t('native.btw.placeholder') : undefined}
       history={btw.open || steers?.editing || presentation.branching ? undefined : history}
       commands={btw.open || steers?.editing || presentation.branching ? undefined : commands} localCommands={btwCommand} commandContext={conversation}
-      active={visible && !childSelected && !questionPanelFull && !reloading && !btw.locked && snapshot?.phase === 'live'} refresh={refresh} send={send} />
+      active={composerActive} quoteRef={quoteRef} refresh={refresh} send={send} />
     </div>
     {btw.state && <div className="native-btw__hint">{t(btw.open ? 'native.btw.minimizeHint' : 'native.btw.reopenHint')}</div>}
     {codexSnapshot && codexBridge && <CodexControls snapshot={codexSnapshot} bridge={codexBridge} stopSlot={btw.open ? null : stopSlot} noticeSlot={noticeSlot} onPending={setSelectionPending} visible={visible && !childSelected} beforeStop={() => steers?.pause()} />}

@@ -118,6 +118,7 @@ export const cs: Translation = {
   'pi.agentLaunch': 'Spuštění agenta',
   'pi.messageActions': 'Akce zprávy',
   'pi.copySelection': 'Kopírovat výběr',
+  'native.quote': 'Citovat',
   'pi.copyMarkdown': 'Kopírovat Markdown',
   'pi.copyText': 'Kopírovat text',
   'pi.targetResolving': 'Určování cíle / nespuštěno',

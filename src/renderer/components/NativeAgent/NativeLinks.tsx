@@ -43,7 +43,7 @@ function FilePreview({ preview: { title, result }, close }: { preview: Preview; 
   </NativePreviewDialog>;
 }
 
-/** A link owns its own context menu, before the surrounding message can claim it. */
+/** A selected link is part of the text being copied or quoted, not a navigation target. */
 export function useNativeLinks(id: string, provider: NativeAgent, context: NativeContext | undefined, visible: boolean, focused = true) {
   const t = useT();
   const [menu, setMenu] = useState<Link & { x: number; y: number }>();
@@ -78,6 +78,8 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
     }
   };
   const popup = (e: MouseEvent | KeyboardEvent, link: Link) => {
+    const selection = window.getSelection();
+    if (link.owner.closest('.pi-native__entry') && selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(link.owner)) return;
     e.preventDefault(); e.stopPropagation();
     const rect = link.owner.getBoundingClientRect();
     setMenu({ ...link, x: 'clientX' in e ? e.clientX : rect.left, y: 'clientY' in e ? e.clientY : rect.bottom });
