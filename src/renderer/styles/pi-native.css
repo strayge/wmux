@@ -126,6 +126,20 @@
 .pi-native__tool > pre,.pi-native__tool > .pi-native__markdown { padding-left:21px; }
 .pi-native__tool > summary:has(.pi-native__error-preview) { flex-wrap:wrap; }
 .pi-native__error-preview { flex-basis:100%; min-width:0; padding-left:21px; white-space:normal; overflow-wrap:anywhere; color:var(--ui-text-primary); }
+/* Pending inline calls and completed entries occupy the same row height. */
+.pi-native__entry[data-compact-tools]:has(> .pi-native__tool:only-child),
+.pi-native__entry[data-compact-tools][data-tool],
+[data-compact-tools] .pi-native__tool[data-tool] { margin-block:0; padding-block:0; }
+.pi-native__entry[data-compact-tools]:has(> .pi-native__tool) + .pi-native__entry:not(:has(> .pi-native__tool)) { margin-top:.7em; }
+[data-compact-tools][data-tool="success"] { background:transparent; }
+[data-compact-tools][data-tool="success"] .pi-native__glyph { color:light-dark(#217341,#82cda0); }
+[data-compact-tools][data-tool="error"] :is(.pi-native__glyph,.pi-native__tool-info) { color:var(--pi-error); }
+[data-compact-tools] .pi-native__tool:not([open]) > summary { gap:6px; min-height:25px; white-space:nowrap; }
+[data-compact-tools] .pi-native__tool:not([open]) > summary:hover { background:rgba(var(--ui-overlay-rgb),.05); }
+[data-compact-tools] .pi-native__tool:not([open]) strong { min-width:5ch; max-width:32%; overflow:hidden; text-overflow:ellipsis; }
+[data-compact-tools] .pi-native__glyph { width:1.5ch; text-align:center; }
+.pi-native__tool-info { flex:none; max-width:32%; overflow:hidden; text-overflow:ellipsis; color:var(--ui-text-muted); font-size:.88em; }
+.pi-native__tool-info + .pi-native__chevron { margin-left:0; }
 .pi-native__auxiliary,.codex-native__requests { margin-inline:-13px; overflow:auto; overflow-anchor:none; scrollbar-width:thin; }
 .pi-native__dialog { margin:0 0 8px; padding:10px 13px; border-block:1px solid var(--question-edge); border-top:3px solid var(--ui-agent-question); background:var(--ui-bg-1); overflow-wrap:anywhere; }
 .pi-native__dialog > strong,.pi-native__select-title strong { color:light-dark(var(--ui-agent-question),#8ce0fc); }

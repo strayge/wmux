@@ -12,6 +12,7 @@ export interface NativeToolOutput {
   body: ReactNode;
   summary: string;
   hiddenLines?: number;
+  changes?: string;
 }
 
 type Row = { kind: 'add' | 'remove' | 'context' | 'separator'; text: string; number?: string | number };
@@ -91,7 +92,7 @@ function codexRows(text: string): Row[] {
 }
 
 /** Unsupported provider/tool pairs retain the transcript's fallback and image ownership. */
-export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expanded: boolean, t: Translator): NativeToolOutput | undefined {
+export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expanded: boolean, t: Translator, compact = false): NativeToolOutput | undefined {
   if (entry.message.role !== 'toolResult') return;
   const pi = provider === 'pi';
   const { toolName } = entry.message;
@@ -100,29 +101,35 @@ export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expa
   const write = pi && toolName === 'write';
   if (!command && !edit && !write) return;
   const args = record(entry.message.args);
-  const text = outputText(entry);
+  const collapsedRow = compact && !expanded;
+  const error = entry.message.isError && typeof entry.message.errorMessage === 'string' ? plain(entry.message.errorMessage) : '';
   if (command) {
     if (typeof args.command !== 'string') return;
     const timeout = typeof args.timeout === 'number' && Number.isFinite(args.timeout) ? ` (timeout: ${args.timeout}s)` : '';
+    const summary = `$ ${plain(args.command)}${timeout}`;
+    if (collapsedRow) return { summary, preview: null, body: null };
+    const text = outputText(entry);
     const tail = expanded ? '' : text.trimEnd().slice(-600).split(/\r?\n/).slice(-4).join('\n');
     return {
-      summary: `$ ${plain(args.command)}${timeout}`,
+      summary,
       preview: tail ? <pre className="native-tool-output native-tool-output__preview">{tail}</pre> : null,
       hiddenLines: expanded ? undefined : lineCount(text) - lineCount(tail),
       body: expanded && <>
         {!pi && typeof args.cwd === 'string' && <pre>{args.cwd}</pre>}
-        {textBody(text, t)}
+        {textBody(text || error, t)}
         {!pi && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
       </>,
     };
   }
   const path = write ? args.file_path ?? args.path : pi ? args.path : args.paths;
   const summary = typeof path === 'string' ? plain(path) : '';
-  if (entry.message.isError) return { summary, preview: null, body: expanded && textBody(text || (typeof entry.message.errorMessage === 'string' ? plain(entry.message.errorMessage) : ''), t) };
+  if (entry.message.isError) return { summary, preview: null, body: expanded && textBody(outputText(entry) || error, t) };
   if (write) {
     if (!summary || typeof args.content !== 'string') return;
+    if (collapsedRow) return { summary, preview: null, body: null, hiddenLines: lineCount(args.content.replace(/\r\n?/g, '\n')) };
     return writeOutput(summary, args.content, expanded, t);
   }
+  const text = outputText(entry);
   const details = record(entry.message.details);
   let rows: Row[] = [];
   const patch = pi && typeof details.patch === 'string' ? details.patch : '';
@@ -130,6 +137,15 @@ export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expa
   const diff = !pi ? text : typeof details.diff === 'string' ? details.diff : '';
   const sourceClipped = (rows.length ? patch : diff).length > MAX_TOOL_CHARS;
   if (!rows.length && diff.trim()) rows = pi ? piRows(plain(diff.slice(0, MAX_TOOL_CHARS))) : codexRows(diff.slice(0, MAX_TOOL_CHARS));
+  if (collapsedRow) {
+    let added = 0, removed = 0;
+    for (const row of rows) {
+      if (row.kind === 'add') added++;
+      if (row.kind === 'remove') removed++;
+    }
+    const changes = !sourceClipped && (added || removed) ? `+${added} −${removed}` : undefined;
+    return { summary, preview: null, body: null, changes };
+  }
   if (!rows.length) {
     const head = expanded ? '' : text.slice(0, 600).split(/\r?\n/, 4).join('\n');
     return { summary, hiddenLines: expanded ? undefined : lineCount(text) - lineCount(head),

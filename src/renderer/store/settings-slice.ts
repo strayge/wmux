@@ -45,6 +45,7 @@ const STORAGE_KEYS = {
   appearancePrefs:   'wmux-appearance-prefs',
   keyboardPrefs:     'wmux-keyboard-prefs',
   promptPrefs:       'wmux-prompt-prefs',
+  nativeDisplayPrefs: 'wmux-native-display-prefs',
 } as const;
 
 // Read the whole settings file once at module load (synchronous IPC). The
@@ -1477,6 +1478,8 @@ export interface SettingsSlice {
   importUndo: ImportUndo | null;
 
   agentPreferences: AgentPreferences;
+  nativeDisplayPrefs: NativeDisplayPrefs;
+  setNativeDisplayPrefs(prefs: Partial<NativeDisplayPrefs>): void;
   updatePrefs: UpdatePrefs;
   setUpdatePrefs(prefs: Partial<UpdatePrefs>): void;
   setShortcut(action: ShortcutAction, binding: ShortcutBinding): void;
@@ -1524,6 +1527,19 @@ export interface ImportUndo {
   label: string;
 }
 
+export interface NativeDisplayPrefs {
+  toolDisplay: 'standard' | 'compact';
+  thinkingVisibility: 'collapsed' | 'expanded' | 'hidden';
+}
+
+function nativeDisplayPrefs(value: Partial<NativeDisplayPrefs>): NativeDisplayPrefs {
+  return {
+    toolDisplay: value.toolDisplay === 'compact' ? 'compact' : 'standard',
+    thinkingVisibility: value.thinkingVisibility === 'expanded' || value.thinkingVisibility === 'hidden'
+      ? value.thinkingVisibility : 'collapsed',
+  };
+}
+
 // ─── Slice creator ────────────────────────────────────────────────────────────
 
 export const createSettingsSlice: StateCreator<SettingsSlice> = (set) => ({
@@ -1531,6 +1547,14 @@ export const createSettingsSlice: StateCreator<SettingsSlice> = (set) => ({
   shortcuts:         loadShortcuts(),
   sidebarVisible:    true,
   agentPreferences: normalizeAgentPreferences(FILE_SETTINGS[AGENT_PREFERENCES_KEY]),
+  nativeDisplayPrefs: nativeDisplayPrefs(loadPersisted<NativeDisplayPrefs>(STORAGE_KEYS.nativeDisplayPrefs)),
+  setNativeDisplayPrefs(prefs) {
+    set(state => {
+      const merged = nativeDisplayPrefs({ ...state.nativeDisplayPrefs, ...prefs });
+      persist(STORAGE_KEYS.nativeDisplayPrefs, merged);
+      return { nativeDisplayPrefs: merged };
+    });
+  },
   updatePrefs: normalizeUpdatePrefs(loadPersisted<UpdatePrefs>(STORAGE_KEYS.updatePrefs)),
   setUpdatePrefs(prefs) {
     set((state) => {

@@ -2,9 +2,11 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { NativeAgent, NativeBlock, NativeEntry } from '../../../shared/native-agent';
 import { makeT, useT, type TranslationKey, type Translator } from '../../i18n';
 import { positionFold, type LogPresentation } from '../../utils/pi-native-presentation';
+import { useStore } from '../../store';
 import NativeImage, { type ChildImageLoader } from './NativeImage';
 import NativePopup from './NativePopup';
 import { renderNativeMarkdown } from './native-markdown';
+import { plain } from './native-text';
 import { answersHeader } from './native-input-history';
 import { lineCount, MAX_TOOL_CHARS, nativeToolOutput } from './NativeToolOutput';
 
@@ -137,6 +139,27 @@ function toolState({ message, complete }: NativeEntry): keyof typeof toolGlyph |
   return shell && typeof message.exitCode !== 'number' ? 'unknown' : 'success';
 }
 
+function CompactToolHeader({ name, args, summary, outcome, detail, background }: {
+  name: string; args: unknown; summary: string; outcome: keyof typeof toolGlyph; detail?: string; background?: boolean;
+}) {
+  const t = useT();
+  const fields = args && typeof args === 'object' ? args as Record<string, unknown> : undefined;
+  const path = fields?.path ?? fields?.file_path ?? fields?.paths ?? fields?.savedPath;
+  const target = fields?.command ?? fields?.pattern ?? fields?.query ?? path ?? fields?.description;
+  const full = plain(typeof target === 'string' ? target : summary);
+  const label = target === path && typeof path === 'string'
+    ? full.split(/\r?\n/).map(file => file.split(/[\\/]/).pop() || file).join(', ') : full;
+  const shortName = name === 'commandExecution' ? 'shell' : name === 'fileChange' ? 'edit' : name;
+  const info = outcome === 'pending' ? t('native.toolRunning') : detail || (outcome === 'error' ? t('native.toolFailed') : '');
+  return <>
+    <span className="pi-native__glyph">{background ? '↳' : toolGlyph[outcome]}</span>
+    <strong title={name}>{shortName}</strong>
+    <span className="pi-native__keyarg" title={full}>{label}</span>
+    {info && <span className="pi-native__tool-info">{info}</span>}
+    <FoldHint open={false} />
+  </>;
+}
+
 function FoldHint({ open, lines = 0 }: { open: boolean; lines?: number }) {
   const t = useT();
   return <>
@@ -165,14 +188,15 @@ function useFolding(state: LogPresentation, onFollowChange?: (following: boolean
     if (open) state.expanded.add(id); else state.expanded.delete(id);
     refresh(n => n + 1);
   };
-  const disclosure = (id: string) => {
-    const open = state.expanded.has(id);
+  // For initially open blocks the stored toggle means a manual collapse.
+  const disclosure = (id: string, defaultOpen = false) => {
+    const open = state.expanded.has(id) !== defaultOpen;
     return { open, onToggle: (e: React.SyntheticEvent<HTMLDetailsElement>) => {
       // A native reveal (e.g. find-in-page) can change the DOM independently.
-      if (e.currentTarget.open !== open) toggle(id, e.currentTarget.open);
+      if (e.currentTarget.open !== open) toggle(id, e.currentTarget.open !== defaultOpen);
     } };
   };
-  const fold = (id: string) => ({
+  const fold = (id: string, open = state.expanded.has(id)) => ({
     onMouseDownCapture(e: MouseEvent<HTMLElement>) {
       // Chromium clears the previous selection before dispatching click.
       press.current = { x: e.clientX, y: e.clientY, selection: window.getSelection()?.isCollapsed === false };
@@ -190,12 +214,11 @@ function useFolding(state: LogPresentation, onFollowChange?: (following: boolean
         || down && (down.selection || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4))) return;
       const header = e.currentTarget.querySelector('summary');
       const log = header?.closest<HTMLElement>('.pi-native__log');
-      const open = state.expanded.has(id);
       if (header && log?.clientHeight) {
         const offset = header.getBoundingClientRect().top - log.getBoundingClientRect().top;
         anchor.current = { log, header, offset: open ? Math.max(0, offset) : offset };
       }
-      toggle(id, !open);
+      toggle(id, !state.expanded.has(id));
     },
   });
   return { fold, disclosure, toggle };
@@ -213,6 +236,8 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const closeMenu = useCallback(() => setMenu(undefined), []);
   useEffect(() => { if (!visible) closeMenu(); }, [visible, closeMenu]);
   const { fold, disclosure, toggle } = useFolding(state, onFollowChange);
+  const { toolDisplay, thinkingVisibility } = useStore(s => s.nativeDisplayPrefs);
+  const compact = toolDisplay === 'compact';
   const text = rawPiText(entry, t);
   const outputExpanded = state.expanded.has(`${entry.id}:output`);
   const answers = useMemo(() => provider === 'pi' && entry.message.role === 'user'
@@ -232,8 +257,11 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
   const assistantFailure = entry.message.role === 'assistant' &&
     (entry.message.stopReason === 'error' || entry.message.stopReason === 'aborted' || !!errorMessage);
-  const blocks = entryBlocks(content, entry.message.role === 'assistant', t).filter(({ block }) =>
-    typeof block === 'string' || block.type !== 'toolCall' || typeof block.id !== 'string' || !executions.has(block.id));
+  const blocks = entryBlocks(content, entry.message.role === 'assistant', t).filter(({ block }) => {
+    if (typeof block === 'string') return true;
+    if (block.type === 'thinking') return thinkingVisibility !== 'hidden';
+    return block.type !== 'toolCall' || typeof block.id !== 'string' || !executions.has(block.id);
+  });
   const inlineText = blocks.some(({ block }) => typeof block === 'string');
   const imageCount = provider === 'codex' && entry.message.role === 'user' && typeof entry.message.imageCount === 'number'
     ? Math.max(0, entry.message.imageCount - content.filter(block => block?.type === 'image').length) : 0;
@@ -252,17 +280,19 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const literal = shell || provider === 'codex' && tool;
   const clipped = outcome && displayedText.length > MAX_TOOL_CHARS;
   const output = clipped ? displayedText.slice(0, MAX_TOOL_CHARS) : large && !outputExpanded ? displayedText.slice(0, outputLimit) : displayedText;
+  const toolError = outcome === 'error' && !output && errorMessage;
   const toggleOutput = () => toggle(`${entry.id}:output`, !outputExpanded);
-  const formatted = tool ? nativeToolOutput(entry, provider, expanded, t) : undefined;
+  const formatted = tool ? nativeToolOutput(entry, provider, expanded, t, compact) : undefined;
   const read = tool && entry.message.toolName === 'read';
-  // Keep tool images visible outside collapsed details, but preserve assistant block order.
+  // Standard mode shows tool images even while folded; compact rows defer them until opened.
   const toolImages: ReactNode[] = [];
   const body = <>
     {assistantFailure && <pre className="pi-native__failure">
       {entry.message.stopReason === 'aborted' ? t('pi.aborted') : t('pi.assistantError')}{errorMessage ? `: ${errorMessage}` : ''}
     </pre>}
     {formatted ? formatted.body : <>
-      {!read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
+      {(!outcome || expanded) && !read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
+      {toolError && <pre>{toolError}</pre>}
       {imageCount > 0 && <span className="pi-native__args">{t('pi.unsupportedImage')} × {imageCount}</span>}
       {answers ? <AnswerRail answers={answers} />
         : output && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
@@ -274,9 +304,11 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       const key = `${entry.id}:${index}`;
       if (typeof block === 'string') return <Text key={key} text={block} complete={entry.complete} highlight cwd={cwd} />;
       if (block.type === 'thinking') {
-        const thought = disclosure(key);
+        const initiallyOpen = thinkingVisibility === 'expanded';
+        const thoughtId = initiallyOpen ? `${key}:collapsed` : key;
+        const thought = disclosure(thoughtId, initiallyOpen);
         const thinking = String(block.thinking);
-        return <details className="pi-native__thinking" key={key} {...thought} {...fold(key)}>
+        return <details className="pi-native__thinking" key={key} {...thought} {...fold(thoughtId, thought.open)}>
           <summary>
             {thought.open ? <Text text={thinking} complete={entry.complete} highlight cwd={cwd} /> : `${t('pi.thinking')}…`}
             <FoldHint open={thought.open} lines={!thought.open && thinking.includes('\n') ? lineCount(thinking) : 0} />
@@ -284,17 +316,21 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
         </details>;
       }
       if (block.type === 'toolCall') {
-        const args = block.arguments === undefined ? displayValue(block.argumentsText, t) : displayValue(block.arguments, t);
         const status = entry.message.stopReason === 'aborted' ? 'interrupted' : assistantFailure ? 'unknown' : 'pending';
         const call = disclosure(key);
+        const args = displayValue(block.arguments ?? block.argumentsText, t);
+        const name = String(block.name ?? t('pi.toolCall'));
         return <details className="pi-native__tool" data-tool={status} key={key} {...call} {...fold(key)}>
-          <summary><span className="pi-native__glyph">{toolGlyph[status]}</span><strong>{String(block.name ?? t('pi.toolCall'))}</strong>
-            <span className="pi-native__keyarg">{args.slice(0, 100)}</span><FoldHint open={call.open} lines={call.open ? 0 : lineCount(args) - 1} />
+          <summary>{compact && !call.open
+            ? <CompactToolHeader name={name} args={block.arguments} summary={args.slice(0, 100)} outcome={status} />
+            : <><span className="pi-native__glyph">{toolGlyph[status]}</span><strong>{name}</strong>
+              <span className="pi-native__keyarg">{args.slice(0, 100)}</span><FoldHint open={call.open} lines={call.open ? 0 : lineCount(args) - 1} /></>}
           </summary>
           {call.open && <pre>{args}</pre>}
         </details>;
       }
       if (block.type === 'image') {
+        if (tool && compact && !expanded) return null;
         const src = piImageSource(block);
         const image = loadImage && typeof block.imageId === 'string'
           ? <NativeImage key={block.imageId} imageId={block.imageId} load={loadImage} visible={visible} />
@@ -311,7 +347,7 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     ? [fields.path, ...['offset', 'limit'].filter(k => typeof fields[k] === 'number').map(k => `${k}=${fields[k]}`)].join(' ')
     : fields ? String(Object.values(fields)[0] ?? '') : String(args ?? ''));
   const backgroundLaunch = provider === 'pi' && entry.message.toolName === 'Agent' && (entry.message.details as NativeBlock | undefined)?.status === 'background';
-  const errorPreview = entry.message.isError ? (text.split(/\r?\n/).find(line => line.trim())?.trim() || errorMessage) : '';
+  const errorPreview = !compact && entry.message.isError ? (text.split(/\r?\n/).find(line => line.trim())?.trim() || errorMessage) : '';
   const prompt = entry.message.role === 'user';
   const style = prompt ? 'user' : custom ? 'custom' : summary ? 'summary' : 'plain';
   const tokens = entry.message.tokensBefore;
@@ -324,12 +360,25 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     closeMenu();
     menu?.owner.focus({ preventScroll: true });
   };
-  const sample = outcome && !expanded && !formatted && !toolImages.length && !errorPreview
+  const sample = !compact && outcome && !expanded && !formatted && !toolImages.length && !errorPreview
     ? read ? displayedText.slice(0, 480).split('\n', 3).join('\n') : displayedText.slice(-480).trimEnd().split('\n').slice(-3).join('\n') : '';
   const preview = !errorPreview && (formatted ? formatted.preview : sample && <pre className="pi-native__tool-tail">{sample}</pre>);
   const hiddenLines = !outcome || expanded || entry.message.truncated ? undefined : errorPreview ? lineCount(text) - 1
     : formatted ? formatted.hiddenLines : lineCount(displayedText) - lineCount(sample);
-  return <article className={`pi-native__entry pi-native__entry--${style}`} data-entry={entry.id} {...(outcome && fold(entry.id))}
+  const name = shell ? t('pi.role.bashExecution') : backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'));
+  const compactDetail = () => {
+    if (typeof entry.message.exitCode === 'number') return t('pi.exitCode').replace('{code}', String(entry.message.exitCode));
+    if (outcome !== 'success') return;
+    if (formatted?.changes && !entry.message.truncated) return formatted.changes;
+    if (!hiddenLines || hiddenLines < 1) return;
+    const offset = fields?.offset;
+    if (read && typeof offset === 'number' && Number.isSafeInteger(offset) && offset > 0
+      && !(entry.message.details as NativeBlock | undefined)?.truncation && (typeof fields?.limit !== 'number' || hiddenLines <= fields.limit)) {
+      return hiddenLines === 1 ? String(offset) : `${offset}–${offset + hiddenLines - 1}`;
+    }
+    return t(hiddenLines === 1 ? 'native.toolLine' : 'native.toolLines').replace('{count}', String(hiddenLines));
+  };
+  return <article className={`pi-native__entry pi-native__entry--${style}`} data-compact-tools={compact || undefined} data-entry={entry.id} {...(outcome && fold(entry.id))}
     data-menu-open={!!menu && visible || undefined} data-tool={outcome} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
   }}>
@@ -342,10 +391,15 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       {body}
     </details> : outcome ? <details className="pi-native__tool" {...disclosure(entry.id)}>
       <summary>
-        <span className="pi-native__glyph">{backgroundLaunch ? '↳' : toolGlyph[outcome]}</span>
-        <strong>{shell ? t('pi.role.bashExecution') : backgroundLaunch ? t('pi.agentLaunch') : String(entry.message.toolName ?? t('pi.tool'))}</strong>
-        <span className="pi-native__keyarg">{argText}</span><FoldHint open={expanded} lines={hiddenLines} />
-        {!expanded && errorPreview && <span className="pi-native__error-preview">{errorPreview.slice(0, 200)}</span>}
+        {compact && !expanded
+          ? <CompactToolHeader name={shell ? 'bash' : name} args={args} summary={argText || (name === 'webSearch' ? text : '')}
+              outcome={outcome} detail={compactDetail()} background={backgroundLaunch} />
+          : <>
+            <span className="pi-native__glyph">{backgroundLaunch ? '↳' : toolGlyph[outcome]}</span>
+            <strong>{name}</strong>
+            <span className="pi-native__keyarg">{argText}</span><FoldHint open={expanded} lines={hiddenLines} />
+            {!expanded && errorPreview && <span className="pi-native__error-preview">{errorPreview.slice(0, 200)}</span>}
+          </>}
       </summary>
       {expanded && body}
     </details> : body}

@@ -24,6 +24,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('persists shared native display choices independently of agent installations', async () => {
+  integration.inspect.mockResolvedValueOnce([]);
+  const settings = { set: vi.fn() };
+  vi.stubGlobal('wmux', { integration, settings });
+  const initial = useStore.getState().nativeDisplayPrefs;
+  try {
+    await act(async () => root.render(createElement(AgentIntegrationSettings)));
+    const [tools, thinking] = host.querySelectorAll('select');
+    expect([tools.value, thinking.value]).toEqual(['standard', 'collapsed']);
+    for (const [select, value] of [[tools, 'compact'], [thinking, 'hidden']] as const) {
+      select.value = value;
+      act(() => { select.dispatchEvent(new Event('change', { bubbles: true })); });
+    }
+    const expected = { toolDisplay: 'compact', thinkingVisibility: 'hidden' };
+    expect(useStore.getState().nativeDisplayPrefs).toEqual(expected);
+    expect(settings.set).toHaveBeenLastCalledWith('wmux-native-display-prefs', expected);
+    expect(integration.configure).not.toHaveBeenCalled();
+    expect(integration.change).not.toHaveBeenCalled();
+  } finally {
+    act(() => useStore.setState({ nativeDisplayPrefs: initial }));
+    localStorage.removeItem('wmux-native-display-prefs');
+  }
+});
+
 it('shows wmux-only defaults and file actions together without listing ordinary paths', async () => {
   integration.inspect.mockResolvedValueOnce([
     { id: 'pi', name: 'Pi', available: true, status: { state: 'absent', paths: ['/pi/extension.js'] }, instructions: { state: 'absent', paths: ['/pi/AGENTS.md'] } },

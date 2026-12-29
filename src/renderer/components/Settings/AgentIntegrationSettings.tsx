@@ -15,6 +15,8 @@ const resumeAgents = {
 export default function AgentIntegrationSettings() {
   const t = useT();
   const prefs = useStore(s => s.agentPreferences);
+  const display = useStore(s => s.nativeDisplayPrefs);
+  const setDisplay = useStore(s => s.setNativeDisplayPrefs);
   const workspacePrefs = useStore(s => s.workspacePrefs);
   const setWorkspacePrefs = useStore(s => s.setWorkspacePrefs);
   const [targets, setTargets] = useState<IntegrationTarget[]>([]);
@@ -139,6 +141,26 @@ export default function AgentIntegrationSettings() {
 
   return (
     <div className="settings-section agent-config" aria-busy={busy || loading}>
+      <h3 className="settings-section-title">{t('settings.agents.native')}</h3>
+      <p className="settings-hint">{t('settings.agents.nativeHint')}</p>
+      <label className="settings-row">
+        <span className="settings-label">{t('settings.agents.toolDisplay')}</span>
+        <select className="settings-select" value={display.toolDisplay}
+          onChange={e => setDisplay({ toolDisplay: e.target.value as typeof display.toolDisplay })}>
+          <option value="standard">{t('settings.agents.standard')}</option>
+          <option value="compact">{t('settings.agents.compact')}</option>
+        </select>
+      </label>
+      <label className="settings-row">
+        <span className="settings-label">{t('settings.agents.thinkingVisibility')}</span>
+        <select className="settings-select" value={display.thinkingVisibility}
+          onChange={e => setDisplay({ thinkingVisibility: e.target.value as typeof display.thinkingVisibility })}>
+          <option value="collapsed">{t('settings.agents.collapsed')}</option>
+          <option value="expanded">{t('settings.agents.expanded')}</option>
+          <option value="hidden">{t('settings.agents.hidden')}</option>
+        </select>
+      </label>
+      <div className="settings-divider" />
       {localSwitch('automaticStatus')}
       <div className="settings-row">
         <h3 className="settings-section-title">{t('settings.tab.agents')}</h3>

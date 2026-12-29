@@ -15,6 +15,7 @@ import { disposePiPresentation, piPresentation } from '../../src/renderer/utils/
 
 const id = 'surf-shared-codex' as SurfaceId;
 const surface: SurfaceRef = { id, type: 'codex' };
+const initialDisplay = useStore.getState().nativeDisplayPrefs;
 const initial = (): CodexSnapshot => ({ surfaceId: id, generation: 'generation', seq: 0, phase: 'live', target: { host: 'darwin', cwd: '/fixture' }, projection: { entries: [{ id: 'answer', complete: true, message: { role: 'assistant', content: '**Shared** [link](https://example.com)' } }], subagents: [], requests: [], threadId: 'thread', model: 'model', effort: 'high' } });
 let root: Root;
 let container: HTMLDivElement;
@@ -55,6 +56,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount()); container.remove();
+  useStore.setState({ nativeDisplayPrefs: initialDisplay });
   vi.useRealTimers(); vi.unstubAllGlobals();
   disposePiPresentation(id); disposePiPresentation('surf-shared-pi');
 });
@@ -414,6 +416,77 @@ describe('shared native conversation pane', () => {
     await act(async () => { mouse('mousedown', 10); mouse('click', 10); });
     expect(block.open).toBe(true);
     expect(document.activeElement).toBe(editor());
+  });
+
+  it('changes thinking visibility live without hiding adjacent content or changing effort', async () => {
+    const snapshot = initial();
+    const thinking = { type: 'thinking', thinking: 'Checking' };
+    snapshot.projection.entries = [
+      { id: 'only', complete: true, message: { role: 'assistant', content: [thinking] } },
+      { id: 'mixed', complete: true, message: { role: 'assistant', content: [thinking, { type: 'text', text: 'Reply' }] } },
+    ];
+    vi.mocked(bridge.attach).mockResolvedValueOnce(snapshot);
+    await mount();
+    await draft('keep this');
+    const visibility = (thinkingVisibility: typeof initialDisplay.thinkingVisibility) => act(async () => {
+      useStore.setState({ nativeDisplayPrefs: { ...initialDisplay, thinkingVisibility } });
+    });
+    await visibility('expanded');
+    expect(container.querySelectorAll('.pi-native__thinking[open]')).toHaveLength(2);
+    await act(async () => container.querySelector('summary')!.click());
+    expect(container.querySelectorAll('.pi-native__thinking[open]')).toHaveLength(1);
+    await visibility('hidden');
+    expect(container.querySelector('[data-entry="only"]')).toBeNull();
+    expect(container.querySelector('[data-entry="mixed"]')!.textContent?.trim()).toBe('Reply');
+    await visibility('collapsed');
+    expect(container.querySelectorAll('.pi-native__thinking:not([open])')).toHaveLength(2);
+    expect((editor() as HTMLTextAreaElement).value).toBe('keep this');
+    expect(bridge.configure).not.toHaveBeenCalled();
+  });
+
+  it('summarizes Pi reads and writes without showing the source until expanded', async () => {
+    const path = 'C:\\repo\\src\\sample.ts';
+    const entries = [
+      { id: 'read', complete: true, message: { role: 'toolResult', toolName: 'read', args: { path, offset: 41, limit: 2 }, content: 'first\nsecond\n' } },
+      { id: 'write', complete: true, message: { role: 'toolResult', toolName: 'write', args: { path, content: 'const changed = true;\n' }, content: 'Written' } },
+      { id: 'shell', complete: true, message: { role: 'bashExecution', command: 'pwd', output: '/repo', exitCode: 0, content: [] } },
+    ];
+    vi.mocked(pi.attach).mockResolvedValueOnce({ surfaceId: 'surf-shared-pi', generation: 'g', seq: 0, phase: 'live', projection: { busy: false, dialogs: [], entries } });
+    useStore.setState({ nativeDisplayPrefs: { ...initialDisplay, toolDisplay: 'compact' } });
+    await act(async () => root.render(React.createElement(NativePane, { surface: { id: 'surf-shared-pi' as SurfaceId, type: 'pi' } })));
+    const log = container.querySelector('.pi-native__log')!;
+    expect([...log.querySelectorAll('.pi-native__keyarg')].map(el => el.textContent)).toEqual(['sample.ts', 'sample.ts', '$ pwd']);
+    expect([...log.querySelectorAll('.pi-native__tool-info')].map(el => el.textContent)).toEqual(['41–42', '1 line', 'Exit code: 0']);
+    expect(log.querySelector('pre')).toBeNull();
+    await act(async () => log.querySelector('[data-entry="write"] summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })));
+    expect(log.textContent).toContain(path);
+    expect(log.textContent).toContain('const changed = true;');
+  });
+
+  it('keeps calls, failed commands and tool images behind independently expandable compact rows', async () => {
+    const snapshot = initial();
+    snapshot.projection.entries = [
+      { id: 'call', complete: false, message: { role: 'assistant', content: [{ type: 'toolCall', name: 'read', arguments: { path: '/src/file.ts' } }] } },
+      { id: 'command', complete: true, message: { role: 'toolResult', toolName: 'commandExecution', args: { command: 'npm test' },
+        content: [{ type: 'text', text: 'test failed' }, { type: 'image' }], isError: true, exitCode: 1 } },
+      { id: 'patch', complete: true, message: { role: 'toolResult', toolName: 'fileChange', args: { paths: 'src/main.ts' }, content: '@@ -1 +1 @@\n-old\n+new' } },
+    ];
+    vi.mocked(bridge.attach).mockResolvedValueOnce(snapshot);
+    await mount();
+    const log = container.querySelector('.pi-native__log')!;
+    expect(log.querySelector('.pi-native__error-preview')).not.toBeNull();
+    await act(async () => useStore.setState({ nativeDisplayPrefs: { ...initialDisplay, toolDisplay: 'compact' } }));
+    expect(log.querySelector('.pi-native__error-preview, .native-tool-output__preview, pre')).toBeNull();
+    expect(log.textContent).not.toMatch(/test failed|Unsupported image/);
+    expect([...log.querySelectorAll('.pi-native__keyarg')].map(el => el.textContent)).toEqual(['file.ts', 'npm test', 'main.ts']);
+    expect([...log.querySelectorAll('.pi-native__tool-info')].map(el => el.textContent)).toEqual(['Running', 'Exit code: 1', '+1 −1']);
+    const command = log.querySelector('[data-entry="command"]')!;
+    await act(async () => command.querySelector('summary')!.click());
+    expect(command.textContent).toContain('test failed');
+    expect(command.textContent).toContain('Unsupported image');
+    await act(async () => useStore.setState({ nativeDisplayPrefs: initialDisplay }));
+    expect(command.querySelector('details')!.open).toBe(true);
+    expect(log.querySelector('.native-tool-output__preview')).not.toBeNull();
   });
 
   it('replaces the thinking label in place for both Pi and Codex', async () => {
