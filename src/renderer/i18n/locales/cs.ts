@@ -100,6 +100,8 @@ export const cs: Translation = {
   'pi.assistantError': 'Chyba asistenta',
   'pi.collapseOutput': 'Sbalit výstup',
   'pi.expandOutput': 'Rozbalit výstup',
+  'pi.hiddenLine': '+1 řádek',
+  'pi.hiddenLines': '+{count} ř.',
   'pi.thinking': 'Uvažování',
   'pi.toolCall': 'Volání nástroje',
   'pi.tool': 'Nástroj',

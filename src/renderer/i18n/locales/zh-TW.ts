@@ -103,6 +103,8 @@ export const zhTW: Translation = {
   'pi.assistantError': '助理錯誤',
   'pi.collapseOutput': '收合輸出',
   'pi.expandOutput': '展開輸出',
+  'pi.hiddenLine': '+1 行',
+  'pi.hiddenLines': '+{count} 行',
   'pi.thinking': '思考中',
   'pi.toolCall': '工具呼叫',
   'pi.tool': '工具',

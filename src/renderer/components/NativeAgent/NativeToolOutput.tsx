@@ -6,20 +6,15 @@ import type { Translator } from '../../i18n/core';
 import { plain } from './native-text';
 import './native-tool-output.css';
 
-export interface NativeToolOutputOptions {
-  outputExpanded: boolean;
-  toggleOutput: () => void;
-  t: Translator;
-}
 export interface NativeToolOutput {
   preview: ReactNode;
   body: ReactNode;
   summary: string;
+  hiddenLines?: number;
 }
 
 type Row = { kind: 'add' | 'remove' | 'context' | 'separator'; text: string; number?: string | number };
-const COLLAPSED_CHARS = 2400;
-const MAX_CHARS = 120_000;
+export const MAX_TOOL_CHARS = 120_000;
 const MAX_ROWS = 1500;
 
 function record(value: unknown): Record<string, unknown> {
@@ -33,17 +28,16 @@ function outputText(entry: NativeEntry): string {
 function shorten(text: string, limit: number): string {
   return text.length > limit ? `${text.slice(0, limit)}\n…` : text;
 }
-function outputButton(large: boolean, options: NativeToolOutputOptions): ReactNode {
-  return large ? <button type="button" aria-expanded={options.outputExpanded} onClick={options.toggleOutput}>
-    {options.t(options.outputExpanded ? 'pi.collapseOutput' : 'pi.expandOutput')}
-  </button> : null;
+/** Count source lines, not soft wraps or the empty row after a trailing newline. */
+export function lineCount(text: string): number {
+  let count = text && !text.endsWith('\n') ? 1 : 0;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) count++;
+  return count;
 }
-function textBody(text: string, options: NativeToolOutputOptions): ReactNode {
-  const limit = options.outputExpanded ? MAX_CHARS : COLLAPSED_CHARS;
+function textBody(text: string, t: Translator): ReactNode {
   return <div className="native-tool-output">
-    {text && <pre>{shorten(text, limit)}</pre>}
-    {text.length > MAX_CHARS && options.outputExpanded && <small>{options.t('pi.outputTruncated')}</small>}
-    {outputButton(text.length > COLLAPSED_CHARS, options)}
+    {text && <pre>{shorten(text, MAX_TOOL_CHARS)}</pre>}
+    {text.length > MAX_TOOL_CHARS && <small>{t('pi.outputTruncated')}</small>}
   </div>;
 }
 
@@ -81,7 +75,7 @@ function codexRows(text: string): Row[] {
 }
 
 /** Unsupported provider/tool pairs retain the transcript's fallback and image ownership. */
-export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expanded: boolean, options: NativeToolOutputOptions): NativeToolOutput | undefined {
+export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expanded: boolean, t: Translator): NativeToolOutput | undefined {
   if (entry.message.role !== 'toolResult') return;
   const pi = provider === 'pi';
   const { toolName } = entry.message;
@@ -93,54 +87,50 @@ export function nativeToolOutput(entry: NativeEntry, provider: NativeAgent, expa
   if (command) {
     if (typeof args.command !== 'string') return;
     const timeout = typeof args.timeout === 'number' && Number.isFinite(args.timeout) ? ` (timeout: ${args.timeout}s)` : '';
+    const tail = expanded ? '' : text.trimEnd().slice(-600).split(/\r?\n/).slice(-4).join('\n');
     return {
       summary: `$ ${plain(args.command)}${timeout}`,
-      preview: !expanded && text ? <pre className="native-tool-output native-tool-output__preview">{text.trimEnd().slice(-600).split(/\r?\n/).slice(-4).join('\n')}</pre> : null,
-      body: <>
+      preview: tail ? <pre className="native-tool-output native-tool-output__preview">{tail}</pre> : null,
+      hiddenLines: expanded ? undefined : lineCount(text) - lineCount(tail),
+      body: expanded && <>
         {!pi && typeof args.cwd === 'string' && <pre>{args.cwd}</pre>}
-        {textBody(text, options)}
-        {!pi && typeof entry.message.exitCode === 'number' && <small>{options.t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
+        {textBody(text, t)}
+        {!pi && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
       </>,
     };
   }
   const path = pi ? args.path : args.paths;
   const summary = typeof path === 'string' ? plain(path) : '';
-  if (entry.message.isError) return { summary, preview: null, body: textBody(text || (typeof entry.message.errorMessage === 'string' ? plain(entry.message.errorMessage) : ''), options) };
+  if (entry.message.isError) return { summary, preview: null, body: expanded && textBody(text || (typeof entry.message.errorMessage === 'string' ? plain(entry.message.errorMessage) : ''), t) };
   const details = record(entry.message.details);
   let rows: Row[] = [];
   const patch = pi && typeof details.patch === 'string' ? details.patch : '';
-  if (patch) rows = patchRows(plain(patch.slice(0, MAX_CHARS)));
+  if (patch) rows = patchRows(plain(patch.slice(0, MAX_TOOL_CHARS)));
   const diff = !pi ? text : typeof details.diff === 'string' ? details.diff : '';
-  const sourceClipped = (rows.length ? patch : diff).length > MAX_CHARS;
-  if (!rows.length && diff.trim()) rows = pi ? piRows(plain(diff.slice(0, MAX_CHARS))) : codexRows(diff.slice(0, MAX_CHARS));
-  if (!rows.length) return {
-    summary,
-    preview: !expanded && text ? <pre className="native-tool-output native-tool-output__preview">{shorten(text.split(/\r?\n/, 4).join('\n'), 600)}</pre> : null,
-    body: textBody(text, options),
-  };
-  const large = sourceClipped || rows.length > 30 || rows.reduce((count, row) => count + row.text.length, 0) > COLLAPSED_CHARS || text.length > COLLAPSED_CHARS;
-  const maxRows = options.outputExpanded ? MAX_ROWS : 30;
-  const displayed: Row[] = [];
-  let chars = 0;
-  const maxChars = options.outputExpanded ? MAX_CHARS : COLLAPSED_CHARS;
-  for (const row of rows.slice(0, maxRows)) {
-    if (chars >= maxChars) break;
-    displayed.push({ ...row, text: shorten(row.text, maxChars - chars) });
-    chars += row.text.length;
+  const sourceClipped = (rows.length ? patch : diff).length > MAX_TOOL_CHARS;
+  if (!rows.length && diff.trim()) rows = pi ? piRows(plain(diff.slice(0, MAX_TOOL_CHARS))) : codexRows(diff.slice(0, MAX_TOOL_CHARS));
+  if (!rows.length) {
+    const head = expanded ? '' : text.slice(0, 600).split(/\r?\n/, 4).join('\n');
+    return { summary, hiddenLines: expanded ? undefined : lineCount(text) - lineCount(head),
+      preview: head ? <pre className="native-tool-output native-tool-output__preview">{head}</pre> : null,
+      body: expanded && textBody(text, t) };
   }
-  const truncated = sourceClipped || displayed.length < rows.length || chars > maxChars;
+  const label = t('surfaceLabel.diff');
+  if (!expanded) {
+    const start = Math.max(0, rows.findIndex(row => row.kind === 'add' || row.kind === 'remove'));
+    const sample = rows.slice(start, start + 6).map(row => ({ ...row, text: shorten(row.text, 200) }));
+    return { summary, preview: diffView(sample, label, true), body: null,
+      hiddenLines: sourceClipped ? undefined : rows.length - sample.length };
+  }
+  const displayed = rows.slice(0, MAX_ROWS);
+  const truncated = sourceClipped || displayed.length < rows.length;
   if (truncated) displayed.push({ kind: 'separator', text: '…' });
-  const firstChange = rows.findIndex(row => row.kind === 'add' || row.kind === 'remove');
-  const start = Math.max(0, firstChange);
-  const label = options.t('surfaceLabel.diff');
   return {
-    summary,
-    preview: expanded ? null : diffView(rows.slice(start, start + 6).map(row => ({ ...row, text: shorten(row.text, 200) })), label, true),
+    summary, preview: null,
     body: <div className="native-tool-output">
       {diffView(displayed, label)}
-      {pi && text && <pre className="native-tool-output__status">{shorten(text, maxChars)}</pre>}
-      {(truncated || text.length > MAX_CHARS) && options.outputExpanded && <small>{options.t('pi.outputTruncated')}</small>}
-      {outputButton(large, options)}
+      {pi && text && <pre className="native-tool-output__status">{shorten(text, MAX_TOOL_CHARS)}</pre>}
+      {(truncated || text.length > MAX_TOOL_CHARS) && <small>{t('pi.outputTruncated')}</small>}
     </div>,
   };
 }

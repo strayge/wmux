@@ -71,7 +71,26 @@ export interface LogPresentation {
   expanded: Set<string>;
 }
 
+/** Preserve the clicked header even when collapsing the last block removes the scroll range beneath it. */
+export function positionFold(log: HTMLElement, state: LogPresentation, header: HTMLElement, offset: number) {
+  const content = log.firstElementChild as HTMLElement;
+  content.style.minHeight = '';
+  const zoom = log.currentCSSZoom || 1;
+  const top = log.scrollTop + (header.getBoundingClientRect().top - log.getBoundingClientRect().top - offset) / zoom;
+  const bottom = Math.ceil(top + log.clientHeight);
+  if (bottom > log.scrollHeight + 1) {
+    // Leave room for a downward scroll to resume following. Incoming entries
+    // fill this space naturally rather than pushing a spacer further down.
+    content.style.minHeight = `${bottom + 2}px`;
+  }
+  log.scrollTop = top;
+  state.top = log.scrollTop;
+  rememberLog(log, state, state.follow && log.scrollHeight - log.clientHeight - log.scrollTop <= 1);
+}
+
 export function rememberLog(el: HTMLElement, state: LogPresentation, allowFollow = true) {
+  const content = el.firstElementChild as HTMLElement | null;
+  if (content?.style.minHeight && el.scrollHeight - el.clientHeight - el.scrollTop <= 1) content.style.minHeight = '';
   const scrollTop = el.scrollTop;
   // Only allow for subpixel scrollTop rounding. Following sooner fights thumb drags during streaming.
   const atEnd = el.scrollHeight - scrollTop - el.clientHeight <= 1;
@@ -89,6 +108,8 @@ export function rememberLog(el: HTMLElement, state: LogPresentation, allowFollow
 
 export function positionLog(el: HTMLElement, state: LogPresentation) {
   if (state.follow) {
+    const content = el.firstElementChild as HTMLElement | null;
+    if (content?.style.minHeight) content.style.minHeight = '';
     el.scrollTop = el.scrollHeight;
     state.top = el.scrollTop;
     return;

@@ -100,6 +100,8 @@ export const zh: Translation = {
   'pi.assistantError': '助手错误',
   'pi.collapseOutput': '收起输出',
   'pi.expandOutput': '展开输出',
+  'pi.hiddenLine': '+1 行',
+  'pi.hiddenLines': '+{count} 行',
   'pi.thinking': '思考中',
   'pi.toolCall': '工具调用',
   'pi.tool': '工具',

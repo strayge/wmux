@@ -100,6 +100,8 @@ export const ja: Translation = {
   'pi.assistantError': 'アシスタントエラー',
   'pi.collapseOutput': '出力を折りたたむ',
   'pi.expandOutput': '出力を展開',
+  'pi.hiddenLine': '+1 行',
+  'pi.hiddenLines': '+{count} 行',
   'pi.thinking': '思考中',
   'pi.toolCall': 'ツール呼び出し',
   'pi.tool': 'ツール',

@@ -137,6 +137,25 @@ describe('native Pi surface', () => {
     await click('Copy Markdown');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(content);
   });
+  it('folds persisted shell output from the preview, header and empty space without a second output control', async () => {
+    const initial = snapshot();
+    initial.projection.entries = [{ id: 'shell', complete: true, message: { role: 'bashExecution', command: 'check',
+      output: Array.from({ length: 26 }, (_, i) => `row-${i}`).join('\n'), exitCode: 0 } }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    const article = container.querySelector<HTMLElement>('[data-entry="shell"]')!;
+    const details = article.querySelector('details')!;
+    expect(article.querySelector('.pi-native__hidden-lines')?.textContent).toBe('+24 lines');
+    expect(article.textContent).not.toContain('row-0');
+    await act(async () => article.querySelector('pre')!.click());
+    expect(details.open).toBe(true);
+    expect(article.textContent).toContain('row-0');
+    expect(article.querySelector('button,.pi-native__hidden-lines')).toBeNull();
+    await act(async () => article.click());
+    expect(details.open).toBe(false);
+    await act(async () => details.querySelector('summary')!.click());
+    expect(details.open).toBe(true);
+  });
   it('distinguishes unsuccessful and cancelled shell commands from successful ones', async () => {
     const initial = snapshot();
     initial.projection.entries = [
@@ -849,10 +868,11 @@ describe('native Pi surface', () => {
     }
     const tool = container.querySelector('[data-entry="tool"]')!;
     expect(tool.textContent).not.toContain('Conclusion');
-    const expand = tool.querySelector('button')!;
-    expect(expand.textContent).toBe('Expand output');
-    act(() => expand.click());
+    expect(tool.querySelector('button')).toBeNull();
+    await act(async () => tool.querySelector<HTMLElement>('.pi-native__tool-tail')!.click());
     expect(tool.textContent).toContain('Conclusion');
+    await act(async () => tool.querySelector<HTMLElement>('.pi-native__markdown strong')!.click());
+    expect(tool.querySelector('details')!.open).toBe(false);
   });
   it('highlights only complete prose, memoizes history and copies untouched Markdown', async () => {
     const raw = '```ts\r\n\tconst x = "hello";\r\n```';
@@ -869,6 +889,7 @@ describe('native Pi surface', () => {
       expect(container.querySelector('[data-entry="m"] .hljs-keyword')?.textContent).toBe('const');
       expect(container.querySelector('[data-entry="stream"] .pi-native__markdown')).not.toBeNull();
       expect(container.querySelector('[data-entry="stream"] [class*="hljs-"]')).toBeNull();
+      await act(async () => container.querySelector<HTMLElement>('[data-entry="tool"]')!.click());
       expect(container.querySelector('[data-entry="tool"] .pi-native__markdown')).not.toBeNull();
       expect(container.querySelector('[data-entry="tool"] [class*="hljs-"]')).toBeNull();
       expect(highlight).toHaveBeenCalledTimes(1);

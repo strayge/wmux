@@ -618,7 +618,7 @@ function NativeContent(props: ContentProps) {
         }} />}
       {!showHistory && firstEntry > 0 && <button type="button" className="pi-native__load-earlier" onClick={loadEarlier}>{t('pi.subagents.earlier')}</button>}
       {!showHistory && displayedEntries.map(entry => <Fragment key={entry.id}>
-        <Entry entry={entry} state={presentation} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider}
+        <Entry entry={entry} state={presentation} onFollowChange={setFollowing} cwd={snapshot?.phase === 'live' ? snapshot.target?.cwd : undefined} visible={visible && !childSelected} executions={executions} provider={provider}
           branch={canFork ? branch : undefined} forkOnly={!sessionReady} latestReply={canFork && entry === lastMessage && entry.message.role === 'assistant'} />
         {inlineNotices.get(entry.id)}
       </Fragment>)}</div></div>

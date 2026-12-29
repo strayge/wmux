@@ -100,6 +100,8 @@ export const hi: Translation = {
   'pi.assistantError': 'सहायक त्रुटि',
   'pi.collapseOutput': 'आउटपुट समेटें',
   'pi.expandOutput': 'आउटपुट फैलाएँ',
+  'pi.hiddenLine': '+1 पंक्ति',
+  'pi.hiddenLines': '+{count} पंक्तियाँ',
   'pi.thinking': 'विचार कर रहा है',
   'pi.toolCall': 'टूल कॉल',
   'pi.tool': 'टूल',

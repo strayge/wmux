@@ -105,6 +105,8 @@ export const en = {
   'pi.assistantError': 'Assistant error',
   'pi.collapseOutput': 'Collapse output',
   'pi.expandOutput': 'Expand output',
+  'pi.hiddenLine': '+1 line',
+  'pi.hiddenLines': '+{count} lines',
   'pi.thinking': 'Thinking',
   'pi.toolCall': 'Tool call',
   'pi.tool': 'Tool',

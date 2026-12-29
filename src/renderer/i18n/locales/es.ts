@@ -100,6 +100,8 @@ export const es: Translation = {
   'pi.assistantError': 'Error del asistente',
   'pi.collapseOutput': 'Contraer salida',
   'pi.expandOutput': 'Expandir salida',
+  'pi.hiddenLine': '+1 línea',
+  'pi.hiddenLines': '+{count} líneas',
   'pi.thinking': 'Razonamiento',
   'pi.toolCall': 'Llamada a herramienta',
   'pi.tool': 'Herramienta',

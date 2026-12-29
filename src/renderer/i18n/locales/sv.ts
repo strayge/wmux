@@ -100,6 +100,8 @@ export const sv: Translation = {
   'pi.assistantError': 'Assistentfel',
   'pi.collapseOutput': 'Fäll ihop utdata',
   'pi.expandOutput': 'Visa utdata',
+  'pi.hiddenLine': '+1 rad',
+  'pi.hiddenLines': '+{count} rader',
   'pi.thinking': 'Tänker',
   'pi.toolCall': 'Verktygsanrop',
   'pi.tool': 'Verktyg',

@@ -100,6 +100,8 @@ export const uk: Translation = {
   'pi.assistantError': 'Помилка асистента',
   'pi.collapseOutput': 'Згорнути вивід',
   'pi.expandOutput': 'Розгорнути вивід',
+  'pi.hiddenLine': '+1 рядок',
+  'pi.hiddenLines': '+{count} ряд.',
   'pi.thinking': 'Міркування',
   'pi.toolCall': 'Виклик інструмента',
   'pi.tool': 'Інструмент',

@@ -282,6 +282,68 @@ describe('shared native conversation pane', () => {
     expect(bridge.stop).not.toHaveBeenCalled(); expect(pi.stop).not.toHaveBeenCalled();
   });
 
+  it('folds a Codex diff from any row, keeping the visible header fixed or recovering it above the viewport', async () => {
+    const current = initial();
+    const content = Array.from({ length: 48 }, (_, index) => `+line ${index}`).join('\n');
+    current.projection.entries = [{ id: 'patch', complete: true, message: { role: 'toolResult', toolName: 'fileChange', args: { paths: 'example' }, content } }];
+    vi.mocked(bridge.attach).mockResolvedValue(current);
+    await mount();
+    const log = container.querySelector<HTMLElement>('.pi-native__log')!;
+    const article = log.querySelector<HTMLElement>('[data-entry="patch"]')!;
+    const header = article.querySelector('summary')!;
+    const details = article.querySelector('details')!;
+    const rows = log.firstElementChild as HTMLElement;
+    let top = 200;
+    Object.defineProperties(log, {
+      clientHeight: { value: 300 },
+      scrollHeight: { get: () => Math.max(details.open ? 1800 : 500, parseFloat(rows.style.minHeight) || 0) },
+      scrollTop: { get: () => Math.min(top, log.scrollHeight - 300), set: (value: number) => { top = Math.min(value, log.scrollHeight - 300); } },
+    });
+    header.getBoundingClientRect = () => ({ top: 245 - log.scrollTop }) as DOMRect;
+    article.getBoundingClientRect = () => ({ top: 240 - log.scrollTop, bottom: log.scrollHeight - log.scrollTop }) as DOMRect;
+    expect(header.textContent).toContain('+42 lines');
+    await act(async () => article.querySelector('pre')!.click());
+    expect(article.querySelectorAll('.native-tool-output__line')).toHaveLength(48);
+    expect(header.getBoundingClientRect().top).toBe(45);
+    expect(piPresentation(id).follow).toBe(false);
+    expect(container.querySelector('.pi-native__latest')).not.toBeNull();
+    await act(async () => { log.scrollTop = 620; log.dispatchEvent(new Event('scroll')); });
+    await act(async () => article.querySelector<HTMLElement>('.native-tool-output__line:last-child pre')!.click());
+    expect(details.open).toBe(false);
+    expect(header.getBoundingClientRect().top).toBe(0);
+    expect(piPresentation(id).anchor).toEqual({ id: 'patch', offset: -5 });
+    await act(async () => emit({ type: 'entry', entry: { id: 'next', complete: true, message: { role: 'assistant', content: 'next' } } }));
+    expect(header.getBoundingClientRect().top).toBe(0);
+    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__latest')!.click());
+    expect(rows.style.minHeight).toBe('');
+    expect(piPresentation(id).follow).toBe(true);
+  });
+
+  it('ignores selection drags, selection-clearing clicks, context menus and copying inside tool output', async () => {
+    const current = initial();
+    current.projection.entries = [{ id: 'cmd', complete: true, message: { role: 'toolResult', toolName: 'commandExecution', args: { command: 'list' }, content: 'select me' } }];
+    vi.mocked(bridge.attach).mockResolvedValue(current);
+    await mount();
+    const block = container.querySelector('details')!;
+    const sample = container.querySelector('pre')!;
+    const mouse = (type: string, x: number) => sample.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, clientX: x }));
+    const selection = window.getSelection()!;
+    await act(async () => {
+      mouse('mousedown', 10); selection.selectAllChildren(sample); mouse('click', 55);
+    });
+    expect(block.open).toBe(false);
+    await act(async () => mouse('contextmenu', 55));
+    await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(b => b.textContent === 'Copy selection')!.click());
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith('select me');
+    expect(block.open).toBe(false);
+    await act(async () => {
+      selection.selectAllChildren(sample); mouse('mousedown', 10); selection.removeAllRanges(); mouse('click', 10);
+    });
+    expect(block.open).toBe(false);
+    await act(async () => { mouse('mousedown', 10); mouse('click', 10); });
+    expect(block.open).toBe(true);
+  });
+
   it('replaces the thinking label in place for both Pi and Codex', async () => {
     const entries = [{ id: 'thought', complete: true, message: { role: 'assistant', content: [{ type: 'thinking', thinking: '**Checking**' }] } }];
     const codexSnapshot = initial();

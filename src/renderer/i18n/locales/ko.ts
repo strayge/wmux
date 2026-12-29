@@ -104,6 +104,8 @@ export const ko: Translation = {
   'pi.assistantError': '어시스턴트 오류',
   'pi.collapseOutput': '출력 접기',
   'pi.expandOutput': '출력 펼치기',
+  'pi.hiddenLine': '+1줄',
+  'pi.hiddenLines': '+{count}줄',
   'pi.thinking': '생각 중',
   'pi.toolCall': '도구 호출',
   'pi.tool': '도구',

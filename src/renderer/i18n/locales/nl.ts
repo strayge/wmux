@@ -100,6 +100,8 @@ export const nl: Translation = {
   'pi.assistantError': 'Assistentfout',
   'pi.collapseOutput': 'Uitvoer inklappen',
   'pi.expandOutput': 'Uitvoer uitklappen',
+  'pi.hiddenLine': '+1 regel',
+  'pi.hiddenLines': '+{count} regels',
   'pi.thinking': 'Nadenken',
   'pi.toolCall': 'Toolaanroep',
   'pi.tool': 'Tool',

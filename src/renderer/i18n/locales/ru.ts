@@ -100,6 +100,8 @@ export const ru: Translation = {
   'pi.assistantError': 'Ошибка ассистента',
   'pi.collapseOutput': 'Свернуть вывод',
   'pi.expandOutput': 'Развернуть вывод',
+  'pi.hiddenLine': '+1 строка',
+  'pi.hiddenLines': '+{count} стр.',
   'pi.thinking': 'Размышление',
   'pi.toolCall': 'Вызов инструмента',
   'pi.tool': 'Инструмент',

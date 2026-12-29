@@ -118,6 +118,7 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
     return saved;
   }, [state, key, token]);
   const [, refreshView] = useState(0);
+  const followChanged = useCallback(() => refreshView(n => n + 1), []);
   const previousHeight = useRef(0);
   const position = () => {
     const el = body.current;
@@ -177,7 +178,7 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
       {token && <section className="pi-native__transcript">
         <h4>{t('pi.subagents.transcript')}</h4>
         {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !snapshot && <p>{t('pi.subagents.loading')}</p>}
-        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} visible={visible} executions={executions} provider={props.connection.provider} readOnly loadImage={props.connection.provider === 'codex' ? undefined : loadImage} />)}
+        {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} onFollowChange={followChanged} visible={visible} executions={executions} provider={props.connection.provider} readOnly loadImage={props.connection.provider === 'codex' ? undefined : loadImage} />)}
         {typeof snapshot === 'string' && <>
           {snapshot.length > view.limit && <button onClick={() => {
             previousHeight.current = body.current?.scrollHeight ?? 0;

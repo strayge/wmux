@@ -100,6 +100,8 @@ export const tr: Translation = {
   'pi.assistantError': 'Asistan hatası',
   'pi.collapseOutput': 'Çıktıyı daralt',
   'pi.expandOutput': 'Çıktıyı genişlet',
+  'pi.hiddenLine': '+1 satır',
+  'pi.hiddenLines': '+{count} satır',
   'pi.thinking': 'Düşünüyor',
   'pi.toolCall': 'Araç çağrısı',
   'pi.tool': 'Araç',
