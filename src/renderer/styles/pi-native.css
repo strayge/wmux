@@ -213,7 +213,7 @@
 .pi-native .native-screenshot button:last-child:hover { background:#983e4b; color:white; }
 .pi-native__composer { position:relative; margin-top:max(13px,.6em); border-top:1px solid var(--pi-level); }
 .pi-native__composer [role="textbox"] { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; user-select:text; cursor:text; }
-.pi-native__composer :is(textarea,[role="textbox"]) { display:block; box-sizing:border-box; width:100%; height:100%; min-height:0; resize:none; margin:0; padding:9px 32px 3px 4px; background:transparent; border:0; outline:none; }
+.pi-native__composer :is(textarea,[role="textbox"]) { display:block; box-sizing:border-box; width:100%; height:100%; min-height:0; resize:none; margin:0; padding:9px 32px 9px 4px; background:transparent; border:0; outline:none; }
 .pi-native__resize-edge { position:absolute; left:0; right:0; top:-5px; height:10px; cursor:ns-resize; touch-action:none; }
 .pi-native button.pi-native__grip { position:absolute; right:0; top:-10px; width:28px; height:19px; padding:0; border:0; background:var(--pi-fill); color:var(--pi-level); cursor:ns-resize; touch-action:none; }
 .pi-native__controls { display:flex; align-items:center; gap:5px; border-top:1px solid var(--pi-level); padding:4px 0 0; min-width:0; }

@@ -192,7 +192,7 @@ function NativeContent(props: ContentProps) {
   const composer = btw.composer;
   // Match the inherited line height, vertical padding and top border in pi-native.css.
   const lineHeight = (fontSize || 13) * 1.6;
-  const editorChrome = 9 + 3 + 1;
+  const editorChrome = 9 + 9 + 1;
   const minEditor = Math.ceil(lineHeight) + editorChrome;
   const [editorHeight, setEditorHeight] = useState(minEditor);
   const maxEditor = () => Math.max(minEditor, Math.floor((pane.current?.clientHeight || 600) * .4));
