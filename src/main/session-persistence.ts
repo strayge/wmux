@@ -8,7 +8,7 @@ import { createHash } from 'crypto';
 import path from 'path';
 import { getAppDataDir } from '../shared/instance';
 import type { BrowserHistory } from '../shared/browser-history';
-import type { SurfaceId, WorktreeMetadata } from '../shared/types';
+import type { SurfaceId, WorkspaceInfo, WorktreeMetadata } from '../shared/types';
 import type { TerminalHistoryReference } from '../shared/terminal-history';
 import { terminalSurfaceIds, withoutTerminalHistory } from './session-windows';
 import { isTerminalHistoryReference } from './terminal-history';
@@ -52,6 +52,7 @@ export interface SessionData {
       browserWidth?: number;
       browserOpen?: boolean;
       browserPanelDocked?: boolean;
+      gitPanel?: WorkspaceInfo['gitPanel'];
       // Same lifecycle as browserWidth: written by the renderer, and dropped
       // by backupAutoSession until the interface named it (#145).
       explorerOpen?: boolean;
@@ -87,6 +88,7 @@ function namedWorkspace(w: SessionData['windows'][number]['workspaces'][number])
     browserWidth: w.browserWidth,
     browserOpen: w.browserOpen,
     browserPanelDocked: w.browserPanelDocked,
+    gitPanel: w.gitPanel,
     explorerOpen: w.explorerOpen,
     explorerDismissed: w.explorerDismissed,
     explorerWidth: w.explorerWidth,

@@ -28,6 +28,8 @@ export interface GitQueryScope {
    * so main can run a workspace that lives on a remote host over ssh; with no ssh target main ignores it.
    */
   surfaceId?: string;
+  /** A hidden panel keeps its selection and scroll position without fetching. */
+  paused?: boolean;
   /**
    * Whether the pane's last refresh was its own timer. A ref rather than state
    * because it is read inside the effect that is already running for the tick it
@@ -60,13 +62,14 @@ export function useGitQuery<T>(
   own?: GitQueryScope,
 ): GitQuery<T> {
   const inherited = useContext(GitQueryContext);
-  const { surfaceId, polled } = own ?? inherited ?? {};
+  const { surfaceId, polled, paused } = own ?? inherited ?? {};
   const key = request ? JSON.stringify(surfaceId && !request.surfaceId ? { ...request, surfaceId } : request) : '';
   const [state, setState] = useState<GitQuery<T>>({ data: null, error: null, loading: !!request });
   const lastJson = useRef('');
   const lastKey = useRef('');
 
   useEffect(() => {
+    if (paused) return;
     if (!key) {
       lastJson.current = '';
       setState({ data: null, error: null, loading: false });
@@ -103,7 +106,7 @@ export function useGitQuery<T>(
       },
     );
     return () => { cancelled = true; };
-  }, [key, refresh]);
+  }, [key, refresh, paused]);
 
   return state;
 }

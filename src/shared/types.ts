@@ -506,6 +506,8 @@ export interface QuickLaunchProfile {
 }
 
 // Workspace
+export type GitReview = Pick<SurfaceRef, 'cwd' | 'gitWorktree' | 'gitBase' | 'gitMode' | 'gitGraphScope'>;
+
 export interface WorkspaceInfo {
   id: WorkspaceId;
   title: string;
@@ -569,6 +571,8 @@ export interface WorkspaceInfo {
   browserPanelStartBlank?: boolean;
   /** The side browser was promoted to a tile; startup must not duplicate it. */
   browserPanelDocked?: boolean;
+  /** Independent of Git tabs. The height is a fraction of the workspace stage. */
+  gitPanel?: GitReview & { open: boolean; height?: number; maximized?: boolean };
   explorerOpen?: boolean;
   /**
    * The user closed the explorer while `explorerOpenByDefault` was on (#320).
@@ -725,6 +729,7 @@ export interface SavedSession {
     browserWidth?: number;
     browserOpen?: boolean;
     browserPanelDocked?: boolean;
+    gitPanel?: WorkspaceInfo['gitPanel'];
     // Declared here for the same reason browserWidth is: #145 was a save path
     // quietly dropping fields the type never mentioned.
     explorerOpen?: boolean;

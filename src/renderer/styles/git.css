@@ -2,6 +2,43 @@
    Hunks reuse diff.css (`.diff-hunk`, `.diff-line`), so a diff looks the same
    here as in the Diff tab. Everything else is prefixed `git-`. */
 
+.git-panel {
+  position: relative;
+  flex: none;
+  min-height: min(160px, 45%);
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-pane-radius);
+}
+
+.git-panel__actions {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  right: 6px;
+  display: flex;
+  gap: 2px;
+}
+
+.git-panel__actions button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text-secondary);
+  cursor: pointer;
+}
+
+.git-panel__actions button:hover {
+  background: rgba(var(--ui-overlay-rgb), 0.08);
+  color: var(--ui-text-primary);
+}
+
+.git-panel .git-toolbar { padding-right: 64px; }
+
 .git-pane {
   display: flex;
   width: 100%;
@@ -392,6 +429,8 @@
 
 /* Narrow panes (a split beside an agent): stack everything top to bottom. */
 @container (max-width: 560px) {
+  .git-panel .git-sidebar__header { padding-right: 64px; }
+  .git-panel .git-toolbar { padding-right: 8px; }
   .git-pane__body,
   .git-split { flex-direction: column; }
   .git-sidebar {

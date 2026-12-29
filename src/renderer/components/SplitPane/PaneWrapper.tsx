@@ -232,7 +232,7 @@ export default function PaneWrapper({
     setFindBarVisible(false);
   }, []);
 
-  const isWorkspaceActive = workspaceId === activeWorkspaceId;
+  const isWorkspaceActive = workspaceId === activeWorkspaceId && !(workspace?.gitPanel?.open && workspace.gitPanel.maximized);
 
   // Safety net: reset stale drag state when this workspace becomes active.
   // If a drop on an edge/center zone detaches the source element before dragend

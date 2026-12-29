@@ -393,6 +393,7 @@ export const createWorkspaceSlice: StateCreator<WorkspaceSlice> = (set, get) => 
       browserWidth: config.browserWidth,
       browserOpen: config.browserOpen ?? (get() as SettingsReach).browserPrefs?.openOnStartup ?? true,
       browserPanelDocked: config.browserPanelDocked,
+      gitPanel: config.gitPanel,
       explorerOpen: config.explorerOpen,
       explorerDismissed: config.explorerDismissed,
       explorerWidth: config.explorerWidth,

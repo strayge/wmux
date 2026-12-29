@@ -1,78 +1,84 @@
-import { describe, it, expect } from 'vitest';
-import { gitSurfacesIn, toggleGitView, type ToggleGitOps } from '../../src/renderer/components/Git/open-git';
-import { findLeaf, getAllPaneIds, removeLeaf } from '../../src/renderer/store/split-utils';
-import type { PaneId, SplitNode, SurfaceId, WorkspaceId, WorkspaceInfo } from '../../src/shared/types';
+// @vitest-environment jsdom
+import { act, createElement as h } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import GitPanel from '../../src/renderer/components/Git/GitPanel';
+import { toggledGitPanel } from '../../src/renderer/components/Git/open-git';
+import { useStore } from '../../src/renderer/store';
+import type { PaneId, WorkspaceInfo } from '../../src/shared/types';
 
-const WS = 'ws-1' as WorkspaceId;
-const PANE = 'pane-term' as PaneId;
-const NEW_PANE = 'pane-git' as PaneId;
-
-function terminalLeaf(cwd: string): SplitNode {
+const paneId = 'pane-term' as PaneId;
+function workspace(): WorkspaceInfo {
   return {
-    type: 'leaf',
-    paneId: PANE,
-    surfaces: [{ id: 'surf-term' as SurfaceId, type: 'terminal', currentCwd: cwd }],
-    activeSurfaceIndex: 0,
-  } as SplitNode;
-}
-
-/** A tiny store: the two actions the toggle uses, applied to one workspace. */
-function makeOps(tree: SplitNode): ToggleGitOps & { tree: () => SplitNode } {
-  const ws = { id: WS, title: 'w', splitTree: tree, cwd: 'C:\\fallback' } as unknown as WorkspaceInfo;
-  const ops = {
-    workspaces: [ws],
-    tree: () => ws.splitTree,
-    updateSplitTree: (_id: WorkspaceId, next: SplitNode) => { ws.splitTree = next; },
-    closeSurface: (_id: WorkspaceId, paneId: PaneId, surfaceId: SurfaceId) => {
-      const leaf = findLeaf(ws.splitTree, paneId)!;
-      const rest = leaf.surfaces.filter((s) => s.id !== surfaceId);
-      ws.splitTree = rest.length
-        ? { ...leaf, surfaces: rest, activeSurfaceIndex: 0 } as SplitNode
-        : removeLeaf(ws.splitTree, paneId)!;
+    id: 'ws-1', title: 'project', cwd: '/fallback', shell: '', pinned: false, unreadCount: 0,
+    splitTree: {
+      type: 'leaf', paneId, activeSurfaceIndex: 0,
+      surfaces: [
+        { id: 'surf-term', type: 'terminal', currentCwd: '/project' },
+        { id: 'surf-git', type: 'git', cwd: '/other' },
+      ],
     },
-  };
-  return ops;
+  } as WorkspaceInfo;
 }
 
-describe('titlebar Git toggle', () => {
-  it('opens the Git view in a pane split to the RIGHT, pinned to the focused terminal folder', () => {
-    const ops = makeOps(terminalLeaf('X:\\Dev\\Repo\\Tickr'));
-    expect(toggleGitView(ops, WS, PANE, NEW_PANE)).toBe('opened');
-    const tree = ops.tree();
-    expect(tree.type).toBe('branch');
-    expect(tree.type === 'branch' && tree.direction).toBe('horizontal');
-    expect(getAllPaneIds(tree)).toEqual([PANE, NEW_PANE]);
-    // The terminal the user came from is untouched, still visible on the left.
-    expect(findLeaf(tree, PANE)!.surfaces.map((s) => s.type)).toEqual(['terminal']);
-    const git = findLeaf(tree, NEW_PANE)!.surfaces[0];
-    expect(git.type).toBe('git');
-    expect(git.cwd).toBe('X:\\Dev\\Repo\\Tickr');
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  useStore.setState({ workspaces: [] });
+});
+
+describe('titlebar Git panel', () => {
+  it('pins once and restores the review without touching the split tree or explicit Git tabs', () => {
+    const ws = workspace();
+    const tree = structuredClone(ws.splitTree);
+    expect(toggledGitPanel(ws, null).cwd).toBe('/fallback');
+    ws.gitPanel = { ...toggledGitPanel(ws, paneId), gitMode: 'graph', height: 0.48, maximized: true };
+    ws.gitPanel = toggledGitPanel(ws, paneId);
+    expect(ws.gitPanel.open).toBe(false);
+    ws.gitPanel = toggledGitPanel(ws, null);
+    expect(ws.gitPanel).toEqual({ open: true, cwd: '/project', gitMode: 'graph', height: 0.48, maximized: false });
+    expect(ws.splitTree).toEqual(tree);
+    useStore.getState().replaceAllWorkspaces([ws]);
+    expect(useStore.getState().workspaces[0].gitPanel).toEqual(ws.gitPanel);
   });
 
-  it('closes it on the second click and gives the layout back', () => {
-    const ops = makeOps(terminalLeaf('X:\\repo'));
-    toggleGitView(ops, WS, PANE, NEW_PANE);
-    expect(toggleGitView(ops, WS, PANE, 'pane-unused' as PaneId)).toBe('closed');
-    expect(getAllPaneIds(ops.tree())).toEqual([PANE]);
-    expect(gitSurfacesIn(ops.workspaces[0])).toEqual([]);
-  });
-
-  it('closes every Git tab in the workspace, including one opened as a tab with Ctrl+Alt+G', () => {
-    const tree = terminalLeaf('X:\\repo');
-    if (tree.type === 'leaf') tree.surfaces.push({ id: 'surf-gittab' as SurfaceId, type: 'git' } as never);
-    const ops = makeOps(tree);
-    expect(gitSurfacesIn(ops.workspaces[0])).toHaveLength(1);
-    expect(toggleGitView(ops, WS, PANE, NEW_PANE)).toBe('closed');
-    // Only the Git tab went; the terminal sharing its pane stayed.
-    expect(findLeaf(ops.tree(), PANE)!.surfaces.map((s) => s.type)).toEqual(['terminal']);
-  });
-
-  it('falls back to the workspace folder, and does nothing for an unknown workspace', () => {
-    const leaf = terminalLeaf('');
-    if (leaf.type === 'leaf') leaf.surfaces[0] = { id: 'surf-term' as SurfaceId, type: 'terminal' } as never;
-    const ops = makeOps(leaf);
-    toggleGitView(ops, WS, null, NEW_PANE);
-    expect(findLeaf(ops.tree(), NEW_PANE)!.surfaces[0].cwd).toBe('C:\\fallback');
-    expect(toggleGitView(ops, 'ws-nope' as WorkspaceId, PANE, NEW_PANE)).toBeNull();
+  it('routes through a live surface, pauses when hidden and refreshes on reopen', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const view = vi.fn().mockResolvedValue({ ok: false, code: 'not_repo', error: 'not a repository' });
+    vi.stubGlobal('wmux', { git: { view } });
+    const ws = workspace();
+    ws.gitPanel = toggledGitPanel(ws, paneId);
+    useStore.setState({ workspaces: [ws] });
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const onClose = vi.fn();
+    const render = (active = true) => act(async () => {
+      root.render(h(GitPanel, { workspace: ws, active, querySurfaceId: 'surf-term', onClose }));
+    });
+    try {
+      await render(false);
+      expect(view).not.toHaveBeenCalled();
+      await render();
+      expect(view).toHaveBeenCalledWith({ op: 'repo', cwd: '/project', surfaceId: 'surf-term' });
+      const panel = container.querySelector<HTMLElement>('.git-panel')!;
+      expect(panel.style.height).toBe('35%');
+      expect(container.querySelector('.split-divider--vertical')).not.toBeNull();
+      act(() => panel.querySelector('button')!.click());
+      expect(useStore.getState().workspaces[0].gitPanel?.maximized).toBe(true);
+      ws.gitPanel = toggledGitPanel(ws, paneId);
+      await render();
+      expect(panel.hidden).toBe(true);
+      expect(container.querySelector('.split-divider')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(view).toHaveBeenCalledTimes(1);
+      ws.gitPanel = toggledGitPanel(ws, paneId);
+      await render();
+      expect(panel.hidden).toBe(false);
+      expect(view).toHaveBeenCalledTimes(2);
+      expect(view.mock.lastCall?.[0]).not.toHaveProperty('poll');
+    } finally {
+      act(() => root.unmount());
+    }
   });
 });

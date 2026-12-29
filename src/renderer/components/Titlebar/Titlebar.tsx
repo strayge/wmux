@@ -43,8 +43,7 @@ interface TitlebarProps {
   onToggleExplorer?: () => void;
   browserOpen?: boolean;
   onToggleBrowser?: () => void;
-  /** Project Git view (#362) of the active workspace: open beside the focused
-   *  pane, or close. Lit while the workspace shows one. */
+  /** Only the workspace's bottom panel lights this button, not separate Git tabs. */
   gitOpen?: boolean;
   onToggleGit?: () => void;
 }

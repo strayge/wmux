@@ -4,12 +4,12 @@
  * committed since a base, and where that sits in the repository's graph.
  *
  * Read-only. The review context (worktree, base, mode, graph scope) lives on
- * the surface, never on focus: clicking into another agent's terminal does
+ * the tab or workspace panel, never on focus: clicking into another terminal does
  * not move it, which is the whole point of reviewing one agent's work while
  * others keep running.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { SurfaceRef } from '../../../shared/types';
+import type { GitReview } from '../../../shared/types';
 import type { GitGraphScope, GitRepoInfo, GitWorktreeEntry } from '../../../shared/git-view';
 import { useT } from '../../i18n';
 import { useStore } from '../../store';
@@ -22,8 +22,7 @@ import { pathKey, terminalsByWorktree, worktreeForCwd, type TerminalLocation } f
 import '../../styles/diff.css';
 import '../../styles/git.css';
 
-type GitMode = NonNullable<SurfaceRef['gitMode']>;
-type GitPatch = Partial<Pick<SurfaceRef, 'cwd' | 'gitWorktree' | 'gitBase' | 'gitMode' | 'gitGraphScope'>>;
+type GitMode = NonNullable<GitReview['gitMode']>;
 
 const POLL_MS = 4000;
 
@@ -42,11 +41,15 @@ function isSurfaceVisible(surfaceId: string): boolean {
  * third value says whether the last tick was the timer's (a poll) or someone's
  * (an agent's edit, the Refresh button): see `GitQueryScope`.
  */
-function usePollTick(surfaceId: string): [number, () => void, { current: boolean }] {
+function usePollTick(surfaceId: string, paused: boolean): [number, () => void, { current: boolean }] {
   const [tick, setTick] = useState(0);
   const polled = useRef(false);
   const bump = useCallback(() => { polled.current = false; setTick((n) => n + 1); }, []);
   useEffect(() => {
+    if (paused) {
+      polled.current = false;
+      return;
+    }
     // A pane that was hidden and is shown again asks as a person would: its
     // first look must not be answered from a long-quiet background cycle.
     let wasVisible = true;
@@ -68,7 +71,7 @@ function usePollTick(surfaceId: string): [number, () => void, { current: boolean
       clearTimeout(debounce);
       unsub?.();
     };
-  }, [surfaceId, bump]);
+  }, [surfaceId, bump, paused]);
   return [tick, bump, polled];
 }
 
@@ -112,15 +115,17 @@ function WorktreeItem({ wt, selected, terminals, onSelect }: Readonly<{
 
 interface Props {
   surfaceId: string;
-  /** The folder the tab is pinned to; any folder inside the repository. */
+  /** A panel routes SSH queries through a live workspace surface, not its DOM identity. */
+  querySurfaceId?: string;
+  paused?: boolean;
   cwd: string | undefined;
-  surface: SurfaceRef;
-  onPatch: (patch: GitPatch) => void;
+  surface: GitReview;
+  onPatch: (patch: GitReview) => void;
 }
 
-export default function GitPane({ surfaceId, cwd, surface, onPatch }: Readonly<Props>) {
+export default function GitPane({ surfaceId, querySurfaceId = surfaceId, paused = false, cwd, surface, onPatch }: Readonly<Props>) {
   const t = useT();
-  const [tick, bump, polled] = usePollTick(surfaceId);
+  const [tick, bump, polled] = usePollTick(surfaceId, paused);
   // Branch and graph refetch on a new HEAD (from the poll) or on this button;
   // a plain poll tick must not re-run `git log` over the whole history.
   const [manual, setManual] = useState(0);
@@ -136,7 +141,7 @@ export default function GitPane({ surfaceId, cwd, surface, onPatch }: Readonly<P
   // Always asked, even with no local folder: a workspace on a remote host has
   // none, and main answers from its ssh target. Without a target, no folder is
   // still "No folder to inspect yet" below, whatever the answer.
-  const scope = useMemo(() => ({ surfaceId, polled }), [surfaceId, polled]);
+  const scope = useMemo(() => ({ surfaceId: querySurfaceId, polled, paused }), [querySurfaceId, polled, paused]);
   const repoQuery = useGitQuery<GitRepoInfo>({ op: 'repo', cwd: cwd ?? '' }, tick, scope);
   const repo = repoQuery.data;
   const mode: GitMode = surface.gitMode ?? 'working';

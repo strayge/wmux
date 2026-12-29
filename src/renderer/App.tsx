@@ -85,7 +85,8 @@ import { installRemoteRendererHandler } from './utils/remote-snapshot';
 import { formatRemoteNotice } from './utils/remote-notice';
 import { SESSION_SAVE_NOW_EVENT } from './utils/session-save-now';
 import { v4 as uuid } from 'uuid';
-import { FOCUS_SURFACE_EVENT, gitSurfacesIn, toggleGitView } from './components/Git/open-git';
+import { FOCUS_SURFACE_EVENT, toggledGitPanel } from './components/Git/open-git';
+import GitPanel from './components/Git/GitPanel';
 import { useT } from './i18n';
 import type { TranslationKey } from './i18n';
 
@@ -1338,6 +1339,7 @@ export default function App() {
             browserWidth: ws.browserWidth,
             browserOpen: ws.browserOpen,
             browserPanelDocked: ws.browserPanelDocked,
+            gitPanel: ws.gitPanel,
             explorerOpen: ws.explorerOpen,
             explorerDismissed: ws.explorerDismissed,
             explorerWidth: ws.explorerWidth,
@@ -1381,13 +1383,11 @@ export default function App() {
       browserPanelDocked: false,
     });
   };
-  // The titlebar Git button's lit state: derived from the tree, so a Git tab
-  // closed with its own × turns the button off as well.
-  const gitViewOpen = !!activeWorkspace && gitSurfacesIn(activeWorkspace).length > 0;
-  const handleToggleGit = useCallback(() => {
-    if (!activeWorkspaceId) return;
-    toggleGitView(useStore.getState(), activeWorkspaceId, focusedPaneId, `pane-${uuid()}` as PaneId);
-  }, [activeWorkspaceId, focusedPaneId]);
+  const gitMaximized = activeWorkspace?.gitPanel?.open && activeWorkspace.gitPanel.maximized;
+  const handleToggleGit = () => {
+    if (!activeWorkspace) return;
+    updateWorkspaceMetadata(activeWorkspace.id, { gitPanel: toggledGitPanel(activeWorkspace, focusedPaneId) });
+  };
   // During drag use live browserWidth state; otherwise use the persisted value from the
   // workspace (falls back to browserWidth for workspaces that have never been resized).
   //
@@ -1492,11 +1492,11 @@ export default function App() {
     const surface = leaf?.surfaces[leaf.activeSurfaceIndex];
     const terminalId = surface?.type === 'terminal' ? surface.id : null;
     // Keyboard navigation can select a pane that zoom keeps off-screen.
-    const visible = !zoomedPaneId || zoomedPaneId === focusedPaneId;
+    const visible = !gitMaximized && (!zoomedPaneId || zoomedPaneId === focusedPaneId);
     useStore.getState().setNotificationFocusedSurface(visible ? terminalId : null);
     if (terminalId) useStore.getState().setPromptSourceSurface(terminalId);
     return () => useStore.getState().setNotificationFocusedSurface(null);
-  }, [activeWorkspace?.id, activeWorkspace?.splitTree, focusedPaneId, zoomedPaneId]);
+  }, [activeWorkspace?.id, activeWorkspace?.splitTree, focusedPaneId, zoomedPaneId, gitMaximized]);
 
   const handleRatioChange = useCallback(
     (leftPaneId: PaneId, rightPaneId: PaneId, ratio: number) => {
@@ -1556,6 +1556,7 @@ export default function App() {
         browserWidth: ws.browserWidth,
         browserOpen: ws.browserOpen,
         browserPanelDocked: ws.browserPanelDocked,
+        gitPanel: ws.gitPanel,
         explorerOpen: ws.explorerOpen,
         explorerDismissed: ws.explorerDismissed,
         explorerWidth: ws.explorerWidth,
@@ -1654,8 +1655,10 @@ export default function App() {
       for (const paneId of getAllPaneIds(ws.splitTree)) {
         const index = findLeaf(ws.splitTree, paneId)?.surfaces.findIndex((s) => s.id === surfaceId) ?? -1;
         if (index < 0) continue;
+        if (ws.gitPanel?.maximized) state.updateWorkspaceMetadata(workspaceId, { gitPanel: { ...ws.gitPanel, maximized: false } });
         state.selectWorkspace(workspaceId);
         state.selectSurface(workspaceId, paneId, index);
+        setZoomedPaneId(zoomed => zoomed === paneId ? zoomed : null);
         setFocusedPaneId(paneId);
         return;
       }
@@ -1876,7 +1879,7 @@ export default function App() {
         onToggleExplorer={() => handleToggleExplorer()}
         browserOpen={sideBrowserVisible}
         onToggleBrowser={toggleSideBrowser}
-        gitOpen={gitViewOpen}
+        gitOpen={activeWorkspace?.gitPanel?.open}
         onToggleGit={handleToggleGit}
       />
 
@@ -1962,44 +1965,56 @@ export default function App() {
               data-hidden-layer={ws.id === activeWorkspaceId ? undefined : ''}
               data-browser-cover={surfaceDrag?.workspaceId === ws.id ? '' : undefined}
               style={{
+                display: 'flex',
+                flexDirection: 'column',
                 position: 'absolute',
                 inset: 0,
                 visibility: ws.id === activeWorkspaceId ? 'visible' : 'hidden',
                 pointerEvents: ws.id === activeWorkspaceId ? 'auto' : 'none',
               }}
             >
-              {ws.id === activeWorkspaceId && zoomedPaneId && findLeaf(ws.splitTree, zoomedPaneId) && (
-                <ZoomedOutAgents tree={ws.splitTree} zoomed={zoomedPaneId} />
-              )}
-              <SplitContainer
-                node={
-                  ws.id === activeWorkspaceId && zoomedPaneId
-                    ? (findLeaf(ws.splitTree, zoomedPaneId) ?? ws.splitTree)
-                    : ws.splitTree
-                }
-                workspaceId={ws.id}
-                focusedPaneId={ws.id === activeWorkspaceId ? focusedPaneId : null}
-                onRatioChange={ws.id === activeWorkspaceId ? handleRatioChange : undefined}
-                onPaneFocus={handlePaneFocus}
-                paneZooms={paneZooms}
-                surfaceDrag={ws.id === activeWorkspaceId ? surfaceDrag : null}
-                onSurfaceDragStart={handleSurfaceDragStart}
-                onSurfaceDragEnd={handleSurfaceDragEnd}
-                onSurfaceDragPreviewTarget={handleSurfaceDragPreviewTarget}
-                onClearSurfaceDragPreview={handleClearSurfaceDragPreview}
-                onSurfaceDragCommit={handleSurfaceDragCommit}
-              />
-              {surfaceDrag?.workspaceId === ws.id && ws.id === activeWorkspaceId && (
-                <WorkspaceDropZones workspace={ws} drag={surfaceDrag}
-                  onEnd={handleSurfaceDragEnd} onClearPreview={handleClearSurfaceDragPreview}
-                  onCommit={() => handleSurfaceDragCommit({ clearZoom: true })} />
-              )}
-              {surfaceDragPreview?.workspaceId === ws.id && ws.id === activeWorkspaceId && (
-                <SplitPreviewOverlay
-                  tree={surfaceDragPreview.previewTree}
-                  destinationPaneId={surfaceDragPreview.destinationPaneId}
-                  draggedSurfaceId={surfaceDragPreview.surfaceId}
-                  workspaceShell={ws.shell}
+              <div className="workspace-panes" hidden={ws.gitPanel?.open && ws.gitPanel.maximized}>
+                {ws.id === activeWorkspaceId && zoomedPaneId && findLeaf(ws.splitTree, zoomedPaneId) && (
+                  <ZoomedOutAgents tree={ws.splitTree} zoomed={zoomedPaneId} />
+                )}
+                <SplitContainer
+                  node={
+                    ws.id === activeWorkspaceId && zoomedPaneId
+                      ? (findLeaf(ws.splitTree, zoomedPaneId) ?? ws.splitTree)
+                      : ws.splitTree
+                  }
+                  workspaceId={ws.id}
+                  focusedPaneId={ws.id === activeWorkspaceId && !gitMaximized ? focusedPaneId : null}
+                  onRatioChange={ws.id === activeWorkspaceId ? handleRatioChange : undefined}
+                  onPaneFocus={handlePaneFocus}
+                  paneZooms={paneZooms}
+                  surfaceDrag={ws.id === activeWorkspaceId ? surfaceDrag : null}
+                  onSurfaceDragStart={handleSurfaceDragStart}
+                  onSurfaceDragEnd={handleSurfaceDragEnd}
+                  onSurfaceDragPreviewTarget={handleSurfaceDragPreviewTarget}
+                  onClearSurfaceDragPreview={handleClearSurfaceDragPreview}
+                  onSurfaceDragCommit={handleSurfaceDragCommit}
+                />
+                {surfaceDrag?.workspaceId === ws.id && ws.id === activeWorkspaceId && (
+                  <WorkspaceDropZones workspace={ws} drag={surfaceDrag}
+                    onEnd={handleSurfaceDragEnd} onClearPreview={handleClearSurfaceDragPreview}
+                    onCommit={() => handleSurfaceDragCommit({ clearZoom: true })} />
+                )}
+                {surfaceDragPreview?.workspaceId === ws.id && ws.id === activeWorkspaceId && (
+                  <SplitPreviewOverlay
+                    tree={surfaceDragPreview.previewTree}
+                    destinationPaneId={surfaceDragPreview.destinationPaneId}
+                    draggedSurfaceId={surfaceDragPreview.surfaceId}
+                    workspaceShell={ws.shell}
+                  />
+                )}
+              </div>
+              {ws.gitPanel && (
+                <GitPanel
+                  workspace={ws}
+                  active={ws.id === activeWorkspaceId}
+                  querySurfaceId={getAllSurfaces(ws.splitTree)[0]}
+                  onClose={handleToggleGit}
                 />
               )}
             </div>

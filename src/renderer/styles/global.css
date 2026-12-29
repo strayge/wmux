@@ -27,6 +27,12 @@ button:focus-visible, [role='tab']:focus-visible {
   padding: var(--ui-workspace-inset);
 }
 
+.workspace-panes {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
 /* An inactive workspace or a background tab is hidden with visibility: hidden,
    which stops paint but not CSS animations: an infinite one (an agent tab's
    pulsing dot, an indeterminate progress stripe) still recalculates style on

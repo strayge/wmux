@@ -11,9 +11,8 @@
  * Opened by Ctrl+Alt+G (`openGitPanel`), the tab bar `+` menu, the explorer
  * header's ⑂ button, or `wmux new-surface --type git`.
  */
-import type { PaneId, SplitNode, SurfaceId, WorkspaceId, WorkspaceInfo } from '../../../shared/types';
-import { findLeaf, getAllPaneIds, patchLeafPrimarySurface, splitNode } from '../../store/split-utils';
-import { resizablePaneIds } from '../../store/pane-lock';
+import type { PaneId, SurfaceId, WorkspaceId, WorkspaceInfo } from '../../../shared/types';
+import { findLeaf, getAllPaneIds } from '../../store/split-utils';
 
 export interface OpenGitOps {
   workspaces: WorkspaceInfo[];
@@ -57,52 +56,11 @@ export function openGitView(ops: OpenGitOps, workspaceId: WorkspaceId, paneId: P
   return ops.addSurface(workspaceId, target, 'git', root ? { cwd: root } : undefined);
 }
 
-/** Every Git tab in a workspace, with the pane that holds it. */
-export function gitSurfacesIn(workspace: WorkspaceInfo): Array<{ paneId: PaneId; surfaceId: SurfaceId }> {
-  const found: Array<{ paneId: PaneId; surfaceId: SurfaceId }> = [];
-  for (const paneId of getAllPaneIds(workspace.splitTree)) {
-    const leaf = findLeaf(workspace.splitTree, paneId);
-    for (const s of leaf?.surfaces ?? []) if (s.type === 'git') found.push({ paneId, surfaceId: s.id });
-  }
-  return found;
-}
-
-export interface ToggleGitOps {
-  workspaces: WorkspaceInfo[];
-  updateSplitTree: (workspaceId: WorkspaceId, tree: SplitNode) => void;
-  closeSurface: (workspaceId: WorkspaceId, paneId: PaneId, surfaceId: SurfaceId) => void;
-}
-
-/**
- * The titlebar's Git button: a panel toggle, not a tab opener. With no Git
- * view in the workspace it splits one to the RIGHT of the focused pane, so the
- * terminal it was opened from stays visible (Ctrl+Alt+G, by contrast, opens a
- * tab IN the focused pane). With one or more open, it closes them all. The
- * button's lit state is derived from the tree, never stored beside it, so a
- * Git tab closed by its own × turns the button off too.
- */
-export function toggleGitView(
-  ops: ToggleGitOps,
-  workspaceId: WorkspaceId,
-  paneId: PaneId | null,
-  newPaneId: PaneId,
-): 'opened' | 'closed' | null {
-  const workspace = ops.workspaces.find((w) => w.id === workspaceId);
-  if (!workspace) return null;
-  const open = gitSurfacesIn(workspace);
-  if (open.length > 0) {
-    for (const { paneId: p, surfaceId } of open) ops.closeSurface(workspaceId, p, surfaceId);
-    return 'closed';
-  }
-  // Splitting halves the target, so a size-locked pane (#481) never is one.
-  const panes = resizablePaneIds(workspace.splitTree);
-  const target = paneId && panes.includes(paneId) ? paneId : panes[0];
-  if (!target) return null;
-  const root = gitRootFor(workspace, target);
-  let tree = splitNode(workspace.splitTree, target, newPaneId, 'git', 'horizontal');
-  if (root) tree = patchLeafPrimarySurface(tree, newPaneId, { cwd: root });
-  ops.updateSplitTree(workspaceId, tree);
-  return 'opened';
+/** Hiding the panel keeps its review pinned, even if another pane gains focus. */
+export function toggledGitPanel(workspace: WorkspaceInfo, paneId: PaneId | null): NonNullable<WorkspaceInfo['gitPanel']> {
+  const panel = workspace.gitPanel;
+  if (panel?.open) return { ...panel, open: false, maximized: false };
+  return { ...panel, open: true, cwd: panel?.cwd ?? gitRootFor(workspace, paneId) };
 }
 
 export const FOCUS_SURFACE_EVENT = 'wmux:focus-surface';
