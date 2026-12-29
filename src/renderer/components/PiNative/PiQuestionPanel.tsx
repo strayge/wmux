@@ -18,6 +18,19 @@ export function PreviewSizeButton({ maximized, disabled, onClick }: {
   </button>;
 }
 
+/** Keep the current run of tabs stable until the active preview would fall outside it. */
+function fitPreviewTabs(strip: HTMLElement, buttons: HTMLButtonElement[], active: number) {
+  const widths = buttons.map(button => button.getBoundingClientRect().width);
+  let remaining = strip.getBoundingClientRect().width - widths[active];
+  const previousStart = buttons.findIndex(button => !button.hasAttribute('data-overflow'));
+  let first = active, last = active;
+  // Retain visible neighbors, then use space freed by a resize or a shorter label.
+  while (first > previousStart && remaining >= widths[first - 1]) remaining -= widths[--first];
+  while (last + 1 < buttons.length && remaining >= widths[last + 1]) remaining -= widths[++last];
+  while (first > 0 && remaining >= widths[first - 1]) remaining -= widths[--first];
+  buttons.forEach((button, i) => button.toggleAttribute('data-overflow', i < first || i > last));
+}
+
 /** Portal outside the inert Pi surface. Only an explicit maximize spans other panes. */
 export default function PiQuestionPanel({ state, questions, anchor, visible, refresh, close, covered }: {
   state: PiQuestionsPresentation; questions: PiQuestion[]; anchor: RefObject<HTMLElement | null>;
@@ -38,6 +51,13 @@ export default function PiQuestionPanel({ state, questions, anchor, visible, ref
       return { id: o.id, label: template.content.textContent?.trim() || o.label, preview: o.preview! };
     }),
   ] : [], [question]);
+  const activeIndex = variants.findIndex(v => v.id === page?.optionId);
+  const captions = variants.map(({ label }) => {
+    const prefix = label.match(/^.+? · /)?.[0];
+    if (!prefix || !variants.some(v => v.label !== label && v.label.startsWith(prefix))) return label;
+    const short = label.slice(prefix.length);
+    return variants.some(v => v.label === short || (v.label !== label && v.label.endsWith(` · ${short}`))) ? label : short;
+  });
   useLayoutEffect(() => {
     if (!visible || !panel || !anchor.current) return;
     const position = () => {
@@ -61,11 +81,24 @@ export default function PiQuestionPanel({ state, questions, anchor, visible, ref
   useLayoutEffect(() => { covered(visible && !!panel); }, [visible, !!panel, covered]);
   useLayoutEffect(() => () => covered(false), [covered]);
   useLayoutEffect(() => {
-    if (!visible || !panel) return;
-    const tab = tabs.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
-    tab?.focus({ preventScroll: true });
-    tab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const strip = tabs.current;
+    if (!visible || !strip || activeIndex < 0) return;
+    const buttons = Array.from(strip.querySelectorAll('button'));
+    const fit = () => fitPreviewTabs(strip, buttons, activeIndex);
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(strip);
+    buttons.forEach(button => observer.observe(button));
+    return () => observer.disconnect();
+  }, [visible, variants, activeIndex]);
+  useLayoutEffect(() => {
+    if (!visible || !panel || tabs.current?.parentElement?.querySelector('.pi-questions__steps :focus')) return;
+    tabs.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
   }, [visible, panel?.key]);
+  const step = (direction: number) => open((activeIndex + direction + variants.length) % variants.length);
+  const previous = `${t('pi.questions.preview')}: ${t('tutorial.previous')}`;
+  const next = `${t('pi.questions.preview')}: ${t('tutorial.next')}`;
   const toggleSize = () => {
     if (!state.panel) return;
     state.panel.maximized = !state.panel.maximized;
@@ -85,15 +118,27 @@ export default function PiQuestionPanel({ state, questions, anchor, visible, ref
       e.stopPropagation();
       if (e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key === 'Escape') { e.preventDefault(); escape(); }
-      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (e.target as Element).closest('.pi-questions__variants')) {
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && (e.target as Element).closest('.pi-questions__variants, .pi-questions__steps button')) {
         e.preventDefault();
-        const index = variants.findIndex(v => v.id === page?.optionId);
-        open((index + (e.key === 'ArrowRight' ? 1 : -1) + variants.length) % variants.length);
+        step(e.key === 'ArrowRight' ? 1 : -1);
       }
     }}>
     <header className="pi-questions__panel-head">
-      <span>{t('pi.questions.preview')}</span>
-      <div ref={tabs} className="pi-questions__variants">{variants.map((v, index) => <button key={JSON.stringify([v.id])} aria-pressed={v.id === page?.optionId} onClick={() => open(index)}>{v.label}</button>)}</div>
+      {variants.length > 1 && <div className="pi-questions__steps">
+        <button type="button" title={previous} aria-label={previous} onClick={() => step(-1)}>‹</button>
+        <label className="pi-questions__counter">
+          <span aria-hidden="true">{activeIndex + 1} / {variants.length} ▾</span>
+          {/* A native picker opens above the isolated preview, unlike a DOM menu. */}
+          <select aria-label={t('pi.questions.preview')} value={activeIndex} onChange={e => open(Number(e.currentTarget.value))}>
+            {variants.map((v, i) => <option key={i} value={i}>{i + 1}. {v.label}</option>)}
+          </select>
+        </label>
+        <button type="button" title={next} aria-label={next} onClick={() => step(1)}>›</button>
+      </div>}
+      <div ref={tabs} className="pi-questions__variants">
+        {variants.map((v, index) => <button type="button" key={JSON.stringify([v.id])} title={v.label} aria-label={v.label}
+          aria-pressed={index === activeIndex} onClick={() => open(index)}>{captions[index]}</button>)}
+      </div>
       <PreviewSizeButton maximized={panel?.maximized} onClick={toggleSize} />
       <button aria-label={t('pi.questions.closePanel')} onClick={close}>×</button>
     </header>

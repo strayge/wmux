@@ -419,6 +419,30 @@ describe('compact Native Pi questions', () => {
     await click('[aria-label="Open First in preview panel"]'); expect(find('.pi-questions__panel [data-preview="first-inline"]')).toBe(firstPage);
     await render(false); expect(firstPage.getAttribute('data-visible')).toBe('false');
   });
+  it('keeps the active preview in a narrow strip and jumps by full label without answering', async () => {
+    const q = question();
+    q.preview = { display: 'panel', html: 'overview' };
+    q.options = ['Text size', 'Failed calls'].map((name, i) => ({
+      id: String(i), label: `Transcript · **${name}**`, preview: { display: 'panel', html: name },
+    }));
+    current.projection.questions = [q]; await render();
+    await click('[data-question-preview]');
+    const picker = find<HTMLSelectElement>('.pi-questions__counter select');
+    expect(Array.from(picker.options, o => o.text)).toEqual(['1. A', '2. Transcript · Text size', '3. Transcript · Failed calls']);
+    const active = () => find('.pi-questions__variants [aria-pressed="true"]:not([data-overflow])');
+    await click('.pi-questions__steps button:first-child');
+    expect(picker.value).toBe('2');
+    expect(active().textContent).toBe('Failed calls');
+    expect(document.querySelectorAll('.pi-questions__variants [data-overflow]')).toHaveLength(2);
+    await click('.pi-questions__steps button:last-child');
+    expect(active().textContent).toBe('A');
+    await act(async () => { picker.value = '1'; picker.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(active().title).toBe('Transcript · Text size');
+    expect(find('[data-preview="Text size"]').dataset.visible).toBe('true');
+    await key(active(), 'ArrowRight');
+    expect(active().textContent).toBe('Failed calls');
+    expect(button('Send').disabled).toBe(true);
+  });
   it('shows a header shortcut only for the current HTML variants and starts with the selected preview', async () => {
     const q = question();
     q.options[0].preview = { display: 'inline', html: 'first' };
