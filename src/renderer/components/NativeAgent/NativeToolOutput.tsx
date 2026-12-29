@@ -50,7 +50,7 @@ function writeOutput(summary: string, content: string, expanded: boolean, t: Tra
   const head = source.slice(0, expanded ? MAX_TOOL_CHARS : 4000);
   const shown = expanded ? head : head.split('\n', WRITE_PREVIEW_LINES).join('\n');
   const html = highlightNativeSource(shown, summary);
-  const view = <div className={`native-tool-output pi-native__markdown${expanded ? '' : ' native-tool-output__preview'}`}>
+  const view = <div className={`native-tool-output native-agent__markdown${expanded ? '' : ' native-tool-output__preview'}`}>
     {html === undefined ? <pre><code>{shown}</code></pre> : <pre dangerouslySetInnerHTML={{ __html: html }} />}
     {shown === head && head.length < source.length && <small>{expanded ? t('pi.outputTruncated') : '…'}</small>}
   </div>;

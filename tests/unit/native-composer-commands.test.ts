@@ -19,8 +19,8 @@ let options: Options;
 function Harness(props: Options) {
   const editor = useRef<HTMLTextAreaElement | HTMLDivElement>(null);
   const [, refresh] = useState(0);
-  return React.createElement('section', { className: 'pi-native' },
-    React.createElement('div', { className: 'pi-native__composer' }, React.createElement(NativeComposer, {
+  return React.createElement('section', { className: 'native-agent' },
+    React.createElement('div', { className: 'native-agent__composer' }, React.createElement(NativeComposer, {
       ...props, presentation, editor, label: 'Message agent', active: props.active ?? true,
       refresh: () => refresh(value => value + 1), send,
     })));

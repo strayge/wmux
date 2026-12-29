@@ -1,6 +1,6 @@
 .native-commands { position:absolute; z-index:4; bottom:calc(100% + 4px); left:0; box-sizing:border-box; width:min(465px,100%); max-height:min(240px,40vh); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:4px; border:1px solid rgba(var(--ui-overlay-rgb),.3); border-radius:5px; background:var(--ui-bg-2); box-shadow:0 8px 24px #0006; }
-.pi-native .native-commands > button { display:flex; align-items:center; gap:10px; box-sizing:border-box; width:100%; min-width:0; padding:4px 8px; border:0; background:transparent; text-align:left; line-height:1.45; }
-.pi-native .native-commands > button[aria-selected="true"] { background:color-mix(in srgb,var(--ui-accent) 17%,var(--ui-bg-2)); }
+.native-agent .native-commands > button { display:flex; align-items:center; gap:10px; box-sizing:border-box; width:100%; min-width:0; padding:4px 8px; border:0; background:transparent; text-align:left; line-height:1.45; }
+.native-agent .native-commands > button[aria-selected="true"] { background:color-mix(in srgb,var(--ui-accent) 17%,var(--ui-bg-2)); }
 .native-commands__name,.native-commands__description,.native-commands__source { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .native-commands__name { flex:0 1 auto; max-width:48%; color:var(--ui-accent); font-weight:600; }
 .native-commands__description { flex:1; min-width:0; color:var(--ui-text-muted); font:12px/1.5 'Segoe UI',sans-serif; }

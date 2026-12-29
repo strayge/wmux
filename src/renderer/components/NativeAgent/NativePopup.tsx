@@ -30,7 +30,7 @@ export default function NativePopup({ anchor, above = false, close, children, ro
     window.addEventListener('resize', close);
     return () => { observer?.disconnect(); document.removeEventListener('pointerdown', dismiss, true); document.removeEventListener('scroll', scroll, true); window.removeEventListener('scroll', scroll); window.removeEventListener('resize', close); };
   }, [anchor, above, close]);
-  return createPortal(<div ref={ref} data-browser-cover className="pi-native pi-native__popup" style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} role={role} aria-label={label} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }} onClick={e => e.stopPropagation()} onKeyDown={e => {
+  return createPortal(<div ref={ref} data-browser-cover className="native-agent native-agent__popup" style={{ fontFamily: fontFamily || undefined, fontSize: fontSize || 13 }} role={role} aria-label={label} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }} onClick={e => e.stopPropagation()} onKeyDown={e => {
     e.stopPropagation();
     if (e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return;
     if (e.key === 'Escape' || e.key === 'Tab') { if (e.key === 'Escape') e.preventDefault(); close(); anchor.owner.focus({ preventScroll: true }); }

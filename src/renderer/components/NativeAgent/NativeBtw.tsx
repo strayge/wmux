@@ -201,9 +201,9 @@ export function NativeBtwDrawer({ controller, provider, mainBusy, visible, cwd, 
       <button aria-label={t('native.btw.minimize')} title={t('native.btw.minimize')} onClick={() => switchTo(false)}><BtwIcon kind="minimize" /></button>
       <button className="native-btw__discard" aria-label={t('native.btw.discard')} title={t('native.btw.discard')} disabled={!!state.pending} onClick={() => void controller.action('discard')}><BtwIcon kind="discard" /></button>
     </header>
-    <div ref={log} className="pi-native__log native-btw__log" role="log" tabIndex={0} aria-label={t('native.btw.conversation')} onScroll={() => { if (log.current?.clientHeight) rememberLog(log.current, state.chat); }}><div ref={content}>
+    <div ref={log} className="native-agent__log native-btw__log" role="log" tabIndex={0} aria-label={t('native.btw.conversation')} onScroll={() => { if (log.current?.clientHeight) rememberLog(log.current, state.chat); }}><div ref={content}>
       {state.value?.messages.map((message, index) => <Entry key={index} entry={{ id: `btw-${index}`, complete: !state.value?.busy || index !== state.value.messages.length - 1 || message.role === 'user', message: { role: message.role, content: message.text } }} state={state.chat} visible={visible} provider={provider} onQuote={onQuote} executions={noExecutions} readOnly cwd={cwd} />)}
-      {(state.notice || state.chat.promptNotice || state.value?.error) && <div className="pi-native__notice" role="status">{piNoticeText(state.chat.promptNotice || state.notice || state.value!.error!, t)}</div>}
+      {(state.notice || state.chat.promptNotice || state.value?.error) && <div className="native-agent__notice" role="status">{piNoticeText(state.chat.promptNotice || state.notice || state.value!.error!, t)}</div>}
     </div></div>
   </section>;
 }

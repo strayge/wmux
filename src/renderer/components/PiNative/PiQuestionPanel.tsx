@@ -112,7 +112,7 @@ export default function PiQuestionPanel({ state, questions, anchor, visible, ref
   if (!state.pages.size) return null;
   return createPortal(<>
     {visible && panel && <div className="pi-questions__backdrop" aria-hidden="true" onClick={e => { e.stopPropagation(); close(); }} />}
-    <aside className="pi-native pi-questions__panel" data-browser-cover hidden={!visible || !panel} aria-label={t('pi.questions.previewPanel')}
+    <aside className="native-agent pi-questions__panel" data-browser-cover hidden={!visible || !panel} aria-label={t('pi.questions.previewPanel')}
     data-maximized={panel?.maximized || undefined} style={{ ...bounds, font: anchor.current ? getComputedStyle(anchor.current).font : undefined }}
     onClick={e => e.stopPropagation()} onKeyDown={e => {
       e.stopPropagation();

@@ -120,7 +120,7 @@ describe('native Pi Markdown', () => {
     expect(el.querySelector('li')?.textContent).toContain('continuation');
     expect(el.querySelectorAll('.markdown-pane__task')).toHaveLength(2);
     expect(el.querySelector('input')).toBeNull();
-    const wrapper = el.querySelector('.pi-native__table-scroll');
+    const wrapper = el.querySelector('.native-agent__table-scroll');
     expect(wrapper?.getAttribute('tabindex')).toBe('0');
     expect(wrapper?.getAttribute('aria-label')).toBe('Markdown table');
     expect(wrapper?.querySelector('table')).not.toBeNull();

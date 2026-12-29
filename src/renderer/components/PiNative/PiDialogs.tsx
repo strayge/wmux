@@ -44,7 +44,7 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
         const heading = title.split(/[\r\n]/, 1)[0];
         const options = Array.isArray(d.options) ? d.options.map(String) : [];
         const active = edit.selected !== undefined && edit.selected < options.length ? edit.selected : 0;
-        return <section className="pi-native__dialog pi-native__select" key={key} aria-label={title}>
+        return <section className="native-agent__dialog pi-native__select" key={key} aria-label={title}>
           <div className="pi-native__select-title"><strong>{heading}</strong>{title.slice(heading.length)}</div>
           <fieldset disabled={edit.pending} onKeyDown={e => {
             if (!visible || edit.pending || e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -72,7 +72,7 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
           </fieldset>
         </section>;
       }
-      return <section className="pi-native__dialog" key={key} aria-label={title} onKeyDown={e => {
+      return <section className="native-agent__dialog" key={key} aria-label={title} onKeyDown={e => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !e.repeat && !e.nativeEvent.isComposing && d.method !== 'confirm') {
           e.preventDefault(); e.stopPropagation(); void answer({ value: edit.value });
         }
@@ -91,6 +91,6 @@ export default function PiDialogs({ snapshot, bridge, visible }: { snapshot: PiN
         </fieldset>
       </section>;
     })}
-    {state.dialogNotice && <div role="status" className="pi-native__notice">{piNoticeText(state.dialogNotice, t)}</div>}
+    {state.dialogNotice && <div role="status" className="native-agent__notice">{piNoticeText(state.dialogNotice, t)}</div>}
   </div>;
 }

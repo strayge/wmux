@@ -14,9 +14,9 @@ type Preview = { title: string; result: Exclude<NativeFileLinkResult, { kind: 'r
 
 export function NativeTargetPath({ target, resolving, live }: { target?: NativeTarget; resolving: string; live: boolean }) {
   const t = useT();
-  if (!target) return <span className="pi-native__target"><span>{resolving}</span></span>;
+  if (!target) return <span className="native-agent__target"><span>{resolving}</span></span>;
   const host = target.host === 'wsl' ? `WSL ${target.distro}${target.user ? ` · ${target.user}` : ''}` : target.host === 'darwin' ? 'macOS' : 'Windows';
-  return <span className="pi-native__target">
+  return <span className="native-agent__target">
     <span>{host} · </span>
     <button type="button" title={target.cwd} aria-disabled={!live || undefined}
       aria-label={live ? `${t('shortcutAction.openFolder')}: ${target.cwd}` : target.cwd}>{target.cwd}</button>
@@ -24,9 +24,9 @@ export function NativeTargetPath({ target, resolving, live }: { target?: NativeT
 }
 
 function linkAt(target: EventTarget): Link | undefined {
-  const folder = (target as Element).closest<HTMLButtonElement>('.pi-native__controls .pi-native__target > button');
+  const folder = (target as Element).closest<HTMLButtonElement>('.native-agent__controls .native-agent__target > button');
   if (folder) return { owner: folder, address: folder.title, path: '' };
-  const owner = (target as Element).closest<HTMLAnchorElement>('.pi-native__markdown a');
+  const owner = (target as Element).closest<HTMLAnchorElement>('.native-agent__markdown a');
   if (!owner) return;
   const href = owner.getAttribute('href');
   if (isHttpUrl(href)) return { owner, address: href };
@@ -39,7 +39,7 @@ function FilePreview({ preview: { title, result }, close }: { preview: Preview; 
   if (result.kind === 'image') return <ImageDialog src={result.src} label={title} close={close} />;
   return <NativePreviewDialog kind="file" label={title} close={close}>
     <div>{result.kind === 'error' ? <p role="alert">{t(codeErrorKey(result.code))}</p>
-      : html !== undefined ? <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{result.content}</pre>}</div>
+      : html !== undefined ? <div className="native-agent__markdown" dangerouslySetInnerHTML={{ __html: html }} /> : <pre>{result.content}</pre>}</div>
   </NativePreviewDialog>;
 }
 
@@ -79,7 +79,7 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
   };
   const popup = (e: MouseEvent | KeyboardEvent, link: Link) => {
     const selection = window.getSelection();
-    if (link.owner.closest('.pi-native__entry') && selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(link.owner)) return;
+    if (link.owner.closest('.native-agent__entry') && selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(link.owner)) return;
     e.preventDefault(); e.stopPropagation();
     const rect = link.owner.getBoundingClientRect();
     setMenu({ ...link, x: 'clientX' in e ? e.clientX : rect.left, y: 'clientY' in e ? e.clientY : rect.bottom });
@@ -104,7 +104,7 @@ export function useNativeLinks(id: string, provider: NativeAgent, context: Nativ
   };
   const overlays = <>
     {menu && <NativePopup anchor={menu} close={closeMenu} label={menu.address}>
-      <div className="pi-native__link-target" dir="ltr">{menu.address}</div>
+      <div className="native-agent__link-target" dir="ltr">{menu.address}</div>
       {menu.path === '' ? null : menu.path ? <>
         <button role="menuitem" onClick={() => { closeMenu(); void file(menu, 'open'); }}>{t('pi.subagents.open')}</button>
         <button role="menuitem" onClick={() => { closeMenu(); void file(menu, 'reveal'); }}>{t('explorer.reveal')}</button>

@@ -61,9 +61,9 @@ const button = (text: string) => Array.from(document.querySelectorAll<HTMLButton
 const enter = async () => act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
 const click = async (text: string) => {
   if (text === 'Send') { await enter(); return; }
-  if (text === 'Back') return act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-row.is-selected')!.click());
-  if (text === 'Open') return act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-row')!.click());
-  if (text === 'Completed') return act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-completed')!.click());
+  if (text === 'Back') return act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-row.is-selected')!.click());
+  if (text === 'Open') return act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-row')!.click());
+  if (text === 'Completed') return act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-completed')!.click());
   if (text === 'Models') { await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Select model"]')!.click()); return; }
   if (text === 'Copy Markdown') await act(async () => container.querySelector('[data-entry]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })));
   await act(async () => button(text).click());
@@ -98,7 +98,7 @@ describe('native Pi surface', () => {
     for (const text of ['$ pwd', '/fixture', 'Exit code: 0', 'Compaction summary', 'Earlier context', 'Branch context', 'Literal text', 'Extension text', 'Useful data', 'Object content']) expect(container.textContent).toContain(text);
     expect(container.querySelector('textarea')).not.toBeNull();
     expect(rawPiText({ id: 'empty', complete: true, message: { role: 'assistant' } } as any)).toBe('');
-    const summaries = container.querySelectorAll<HTMLDetailsElement>('.pi-native__entry--summary .pi-native__summary');
+    const summaries = container.querySelectorAll<HTMLDetailsElement>('.native-agent__entry--summary .pi-native__summary');
     expect(summaries).toHaveLength(2);
     expect(summaries[0].open).toBe(false);
     expect(summaries[0].querySelector('summary')?.textContent).toContain(`${(62000).toLocaleString()} tokens`);
@@ -107,11 +107,11 @@ describe('native Pi surface', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Compaction summary\n\nEarlier context');
     await act(async () => summaries[0].querySelector('summary')!.click());
     expect(summaries[0].open).toBe(true);
-    expect(summaries[0].querySelector('.pi-native__markdown strong')?.textContent).toBe('context');
-    await act(async () => summaries[1].querySelector<HTMLElement>('.pi-native__chevron')!.click());
-    expect(summaries[1].querySelector('.pi-native__markdown strong')?.textContent).toBe('Conclusion');
+    expect(summaries[0].querySelector('.native-agent__markdown strong')?.textContent).toBe('context');
+    await act(async () => summaries[1].querySelector<HTMLElement>('.native-agent__chevron')!.click());
+    expect(summaries[1].querySelector('.native-agent__markdown strong')?.textContent).toBe('Conclusion');
     expect(summaries[1].querySelector('details,button')).toBeNull();
-    const headings = container.querySelectorAll('.pi-native__entry--custom .pi-native__custom-header strong');
+    const headings = container.querySelectorAll('.native-agent__entry--custom .pi-native__custom-header strong');
     expect(Array.from(headings, el => el.textContent)).toEqual(['custom', 'build_report']);
   });
   it('uses the extension rail for Intercom without losing the source, relay warning or unmatched content', async () => {
@@ -127,10 +127,10 @@ describe('native Pi surface', () => {
     ];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     await mount();
-    const [peer, fallback] = container.querySelectorAll('.pi-native__entry--custom');
+    const [peer, fallback] = container.querySelectorAll('.native-agent__entry--custom');
     expect(peer.querySelector('.pi-native__custom-header strong')?.textContent).toBe('Intercom · remote · unverified cross-machine');
     expect(peer.querySelector('.pi-native__custom-header span')?.textContent).toBe('C:/work');
-    expect(peer.querySelector('.pi-native__markdown strong')?.textContent).toBe('the patch');
+    expect(peer.querySelector('.native-agent__markdown strong')?.textContent).toBe('the patch');
     const metadata = peer.querySelector('details')!;
     expect(metadata.open).toBe(false);
     expect(metadata.querySelector('summary')?.textContent).toContain('a19f80ad');
@@ -150,17 +150,17 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
     await mount();
     const peer = container.querySelector('[data-entry="peer"]')!;
-    const output = peer.querySelector<HTMLDetailsElement>('.pi-native__output')!;
+    const output = peer.querySelector<HTMLDetailsElement>('.native-agent__output')!;
     const meta = peer.querySelector<HTMLDetailsElement>('.pi-native__peer-meta')!;
     expect(peer.querySelector('button')).toBeNull();
-    expect(output.querySelector('.pi-native__hidden-lines')?.textContent).toBe('+2 lines');
-    expect(output.querySelector('.pi-native__markdown')?.textContent?.trim()).toHaveLength(2400);
+    expect(output.querySelector('.native-agent__hidden-lines')?.textContent).toBe('+2 lines');
+    expect(output.querySelector('.native-agent__markdown')?.textContent?.trim()).toHaveLength(2400);
     await act(async () => output.querySelector<HTMLElement>('.pi-native__custom-header')!.click());
-    expect(output.querySelector('.pi-native__markdown strong')?.textContent).toBe('Conclusion');
+    expect(output.querySelector('.native-agent__markdown strong')?.textContent).toBe('Conclusion');
     expect(meta.open).toBe(false);
     await act(async () => meta.querySelector('summary')!.click());
     expect(output.open).toBe(true);
-    await act(async () => output.querySelector<HTMLElement>('.pi-native__markdown')!.click());
+    await act(async () => output.querySelector<HTMLElement>('.native-agent__markdown')!.click());
     expect(output.open).toBe(false);
     expect(meta.open).toBe(true);
   });
@@ -175,13 +175,13 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
     await mount();
     const article = container.querySelector<HTMLElement>('[data-entry="written"]')!;
-    expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
-    expect(article.querySelector('.pi-native__keyarg')?.textContent).toBe(args.path);
-    expect(article.querySelector('.pi-native__hidden-lines')?.textContent).toBe('+2 lines');
+    expect(container.querySelectorAll('.native-agent__tool')).toHaveLength(1);
+    expect(article.querySelector('.native-agent__keyarg')?.textContent).toBe(args.path);
+    expect(article.querySelector('.native-agent__hidden-lines')?.textContent).toBe('+2 lines');
     expect(article.querySelector('pre')?.textContent).toBe(lines.slice(0, 10).join('\n'));
     await act(async () => article.querySelector<HTMLElement>('.hljs-keyword')!.click());
     expect(article.querySelector('pre')?.textContent).toBe(lines.join('\n') + '\n');
-    expect(article.querySelector('img,.pi-native__args,.pi-native__hidden-lines')).toBeNull();
+    expect(article.querySelector('img,.native-agent__args,.native-agent__hidden-lines')).toBeNull();
     expect(article.textContent).not.toContain('Successfully wrote');
     await act(async () => article.querySelector('pre')!.click());
     expect(article.querySelector('details')!.open).toBe(false);
@@ -194,12 +194,12 @@ describe('native Pi surface', () => {
     await mount();
     const article = container.querySelector<HTMLElement>('[data-entry="shell"]')!;
     const details = article.querySelector('details')!;
-    expect(article.querySelector('.pi-native__hidden-lines')?.textContent).toBe('+24 lines');
+    expect(article.querySelector('.native-agent__hidden-lines')?.textContent).toBe('+24 lines');
     expect(article.textContent).not.toContain('row-0');
     await act(async () => article.querySelector('pre')!.click());
     expect(details.open).toBe(true);
     expect(article.textContent).toContain('row-0');
-    expect(article.querySelector('button,.pi-native__hidden-lines')).toBeNull();
+    expect(article.querySelector('button,.native-agent__hidden-lines')).toBeNull();
     await act(async () => article.click());
     expect(details.open).toBe(false);
     await act(async () => details.querySelector('summary')!.click());
@@ -238,9 +238,9 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     try {
       await mount();
-      expect(container.querySelector<HTMLElement>('.pi-native')?.style.fontSize).toBe('17px');
-      expect(container.querySelector<HTMLElement>('.pi-native')?.style.fontFamily).toContain('Menlo');
-      expect(container.querySelector('.pi-native__target')?.textContent).toBe('macOS · /fixture');
+      expect(container.querySelector<HTMLElement>('.native-agent')?.style.fontSize).toBe('17px');
+      expect(container.querySelector<HTMLElement>('.native-agent')?.style.fontFamily).toContain('Menlo');
+      expect(container.querySelector('.native-agent__target')?.textContent).toBe('macOS · /fixture');
     } finally { useStore.setState({ terminalPrefs: prefs }); }
   });
   it('uses compact app menus for footer paths, but keeps terminal typography in pickers', async () => {
@@ -253,12 +253,12 @@ describe('native Pi surface', () => {
     Object.assign(window.wmux, { explorer: { nativeFileLink } });
     try {
       await mount();
-      const folder = container.querySelector<HTMLButtonElement>('.pi-native__target > button')!;
+      const folder = container.querySelector<HTMLButtonElement>('.native-agent__target > button')!;
       expect(folder.textContent).toBe('/home/me/my project');
       await act(async () => folder.previousElementSibling!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
       expect(nativeFileLink).not.toHaveBeenCalled();
       await act(async () => folder.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
-      const menu = document.querySelector<HTMLElement>('.pi-native__popup[role="menu"]')!;
+      const menu = document.querySelector<HTMLElement>('.native-agent__popup[role="menu"]')!;
       expect(menu.style.fontSize).toBe('15px');
       expect(menu.style.fontFamily).toBe('var(--ui-font)');
       await click('Copy path');
@@ -267,7 +267,7 @@ describe('native Pi surface', () => {
       await act(async () => folder.click());
       expect(nativeFileLink).toHaveBeenCalledExactlyOnceWith('surf-pi', 'pi', expect.objectContaining({ generation: 'g', conversation: 'g' }), '', 'open-root');
       await click('Models');
-      expect(document.querySelector<HTMLElement>('.pi-native__popup[role="dialog"]')?.style.fontSize).toBe('20px');
+      expect(document.querySelector<HTMLElement>('.native-agent__popup[role="dialog"]')?.style.fontSize).toBe('20px');
     } finally { useStore.setState({ terminalPrefs, sidebarPrefs }); }
   });
   it('accepts Cmd+Enter in the composer and editor dialog without intercepting native copy', async () => {
@@ -285,7 +285,7 @@ describe('native Pi surface', () => {
     await mount(); await draft('hello'); await enter();
     expect(rpc.bridge.prompt).toHaveBeenCalledExactlyOnceWith('surf-pi', 'hello');
     expect(container.querySelector('textarea')?.value).toBe('');
-    expect(container.querySelector('.pi-native__notice')).toBeNull();
+    expect(container.querySelector('.native-agent__notice')).toBeNull();
   });
   it('sends child-only controls to the exact attempt and preserves both drafts on rejection', async () => {
     const initial = snapshot();
@@ -294,15 +294,15 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     vi.mocked(rpc.bridge.childAction).mockResolvedValueOnce(false);
     await mount(); await draft('parent');
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     expect(button('Stop child')).toBeUndefined();
     await click('Open');
-    await act(async () => container.querySelector('.pi-native__subagent-row.is-selected')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await act(async () => container.querySelector('.native-agent__subagent-row.is-selected')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
     expect(rpc.bridge.abort).not.toHaveBeenCalled();
     await draft('child'); await click('Steer child');
     const ctx = { generation: 'g', conversation: 'g' };
     expect(rpc.bridge.childAction).toHaveBeenCalledWith('surf-pi', ctx, 'target', 'steer', 'child');
-    expect(container.querySelector<HTMLTextAreaElement>('.pi-native__child-actions textarea')!.value).toBe('child');
+    expect(container.querySelector<HTMLTextAreaElement>('.native-agent__child-actions textarea')!.value).toBe('child');
     vi.useFakeTimers();
     try {
       await act(async () => vi.advanceTimersByTime(5000));
@@ -324,9 +324,9 @@ describe('native Pi surface', () => {
     ] }));
     await mount();
     await emit(1, { type: 'tool_execution_start', toolCallId: 'a', args: { model: 'test-model', description: 'First task' } });
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
-    const rows = () => container.querySelectorAll<HTMLButtonElement>('.pi-native__subagent-row');
-    const summary = () => container.querySelector('.pi-native__subagent-summary')!.textContent;
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
+    const rows = () => container.querySelectorAll<HTMLButtonElement>('.native-agent__subagent-row');
+    const summary = () => container.querySelector('.native-agent__subagent-summary')!.textContent;
     await act(async () => vi.advanceTimersByTime(2000));
     expect(rows()[0].textContent).toContain('test-model');
     expect(rows()[0].textContent).toContain('0:02');
@@ -334,28 +334,28 @@ describe('native Pi surface', () => {
     expect(rows()[0].textContent).not.toContain('Accepted');
     await emit(2, { type: 'tool_execution_end', toolCallId: 'a', result: { details: { status: 'completed', durationMs: 2000 } } });
     expect(summary()).toContain('1/1 completed');
-    expect(rows()[0].querySelector('.pi-native__subagent-icon.is-completed')?.textContent).toBe('✓');
+    expect(rows()[0].querySelector('.native-agent__subagent-icon.is-completed')?.textContent).toBe('✓');
     expect(rows()[0].title).toBe('Completed');
-    expect(rows()[0].querySelector('.pi-native__subagent-name[title]')).toBeNull();
+    expect(rows()[0].querySelector('.native-agent__subagent-name[title]')).toBeNull();
     expect(rows()[0].textContent).not.toContain('Completed');
     expect(summary()).not.toContain('failed');
     await act(async () => vi.advanceTimersByTime(4999));
     expect(rows()).toHaveLength(1);
     await act(async () => vi.advanceTimersByTime(1));
-    expect(container.querySelector('.pi-native__subagents')).toBeNull();
+    expect(container.querySelector('.native-agent__subagents')).toBeNull();
     await emit(3, { type: 'tool_execution_start', toolCallId: 'b' });
     await emit(4, { type: 'tool_execution_start', toolCallId: 'c' });
     await emit(5, { type: 'tool_execution_end', toolCallId: 'b', isError: true });
     expect(summary()).toContain('0/2 completed · 1 failed');
     await click('Completed');
-    expect(container.querySelector('.pi-native__subagent-completed + .pi-native__subagent-row')?.textContent).toContain('First task');
+    expect(container.querySelector('.native-agent__subagent-completed + .native-agent__subagent-row')?.textContent).toContain('First task');
     await act(async () => rows()[1].click());
     await emit(6, { type: 'tool_execution_end', toolCallId: 'c', result: { details: { status: 'completed' } } });
     await act(async () => vi.advanceTimersByTime(6000));
-    expect(container.querySelector('.pi-native__subagent-row.is-selected')).not.toBeNull();
+    expect(container.querySelector('.native-agent__subagent-row.is-selected')).not.toBeNull();
     expect(summary()).toContain('1/2 completed · 1 failed');
     await click('Back');
-    expect(container.querySelector('.pi-native__subagents')).toBeNull();
+    expect(container.querySelector('.native-agent__subagents')).toBeNull();
   });
   it('hides a collapsed panel five seconds after the last child stops, even with failures', async ({ onTestFinished }) => {
     vi.useFakeTimers();
@@ -367,7 +367,7 @@ describe('native Pi surface', () => {
     ];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     await mount();
-    const panel = () => container.querySelector('.pi-native__subagents');
+    const panel = () => container.querySelector('.native-agent__subagents');
     await act(async () => vi.advanceTimersByTime(6000));
     expect(panel()).not.toBeNull();
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
@@ -393,15 +393,15 @@ describe('native Pi surface', () => {
       { id: 'reply', complete: true, message: { role: 'assistant', content: result } },
     ]);
     await mount(); await draft('parent');
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     await click('Open');
-    const log = container.querySelector('.pi-native__child')!;
-    expect(log.querySelector('.pi-native__entry--user strong')?.textContent).toBe('this');
-    expect(log.querySelectorAll('.pi-native__tool')).toHaveLength(1);
-    expect(log.querySelector('.pi-native__keyarg')?.textContent).toBe('$ pwd');
+    const log = container.querySelector('.native-agent__child')!;
+    expect(log.querySelector('.native-agent__entry--user strong')?.textContent).toBe('this');
+    expect(log.querySelectorAll('.native-agent__tool')).toHaveLength(1);
+    expect(log.querySelector('.native-agent__keyarg')?.textContent).toBe('$ pwd');
     expect(log.querySelectorAll('.hljs-keyword')).toHaveLength(1);
     expect(log.querySelector('img,[data-native-path]')).toBeNull();
-    const thinking = log.querySelector<HTMLDetailsElement>('.pi-native__thinking')!;
+    const thinking = log.querySelector<HTMLDetailsElement>('.native-agent__thinking')!;
     await act(async () => { thinking.open = true; thinking.dispatchEvent(new Event('toggle')); });
     expect(thinking.querySelector('strong')?.textContent).toBe('command');
     expect(piPresentation('surf-pi').expanded.size).toBe(0);
@@ -428,12 +428,12 @@ describe('native Pi surface', () => {
     ]);
     try {
       await mount();
-      await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+      await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
       await click('Open');
       expect(rpc.bridge.inspectChild).toHaveBeenCalledTimes(1);
       await act(async () => intersect(true));
       expect(rpc.bridge.inspectChild).toHaveBeenLastCalledWith('surf-pi', { generation: 'g', conversation: 'g' }, 'attempt', 'image-ref');
-      const preview = container.querySelector<HTMLButtonElement>('.pi-native__child .pi-native__image-preview')!;
+      const preview = container.querySelector<HTMLButtonElement>('.native-agent__child .native-agent__image-preview')!;
       expect(preview.querySelector('img')?.src).toBe(url);
       await act(async () => preview.click());
       expect(document.querySelector<HTMLImageElement>('dialog img')?.src).toBe(url);
@@ -442,7 +442,7 @@ describe('native Pi surface', () => {
       await act(async () => document.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })));
       expect(preview.querySelector('img')).toBeNull();
       await click('Back');
-      expect(container.querySelector('.pi-native__image-preview')).toBeNull();
+      expect(container.querySelector('.native-agent__image-preview')).toBeNull();
     } finally { vi.unstubAllGlobals(); }
   });
   it('follows new child messages until scrolled up and anchors a surviving row when the tail rolls', async () => {
@@ -452,11 +452,11 @@ describe('native Pi surface', () => {
     const rows = ['one', 'two', 'three', 'four'].map(id => ({ id, complete: true, message: { role: 'assistant', content: id } }));
     vi.mocked(rpc.bridge.inspectChild).mockResolvedValueOnce(rows.slice(0, 2)).mockResolvedValueOnce(rows.slice(0, 3)).mockResolvedValue(rows.slice(1));
     await mount();
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     vi.useFakeTimers();
     try {
       await click('Open');
-      const log = container.querySelector<HTMLElement>('.pi-native__child')!;
+      const log = container.querySelector<HTMLElement>('.native-agent__child')!;
       Object.defineProperties(log, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
       await act(async () => vi.advanceTimersByTimeAsync(1500));
       expect(log.scrollTop).toBe(500);
@@ -476,11 +476,11 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     vi.mocked(rpc.bridge.inspectChild).mockResolvedValue('Earlier message' + 'x'.repeat(8500) + '<img src="file:///secret">');
     await mount(); await draft('parent');
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     expect(rpc.bridge.inspectChild).not.toHaveBeenCalled();
     await click('Open');
     expect(rpc.bridge.inspectChild).toHaveBeenCalledWith('surf-pi', { generation: 'g', conversation: 'g' }, 'attempt');
-    const log = container.querySelector('.pi-native__transcript')!;
+    const log = container.querySelector('.native-agent__transcript')!;
     expect(log.textContent).not.toContain('Earlier message'); expect(log.querySelector('img')).toBeNull();
     await click('Load earlier'); expect(log.textContent).toContain('Earlier message');
     await click('Back'); expect(container.querySelector('textarea')!.value).toBe('parent');
@@ -495,7 +495,7 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     vi.mocked(rpc.bridge.inspectChild).mockResolvedValueOnce('live').mockRejectedValueOnce(new Error('busy')).mockResolvedValue('final');
     await mount();
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
     vi.useFakeTimers();
     try {
@@ -504,10 +504,10 @@ describe('native Pi surface', () => {
         { seq: 2, event: { type: 'subagent_live', row: { ...sibling, toolCallId: 'second' } } },
       ] }));
       await act(async () => vi.advanceTimersByTimeAsync(1600));
-      expect(container.querySelector('.pi-native__transcript')?.textContent).toContain('final');
+      expect(container.querySelector('.native-agent__transcript')?.textContent).toContain('final');
       expect(piPresentation('surf-pi').subagents?.selected).toBe('tool:call');
       expect(piPresentation('surf-pi').subagents?.order).toEqual(['tool:call', 'tool:second']);
-      expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(2);
+      expect(container.querySelectorAll('.native-agent__subagent-row')).toHaveLength(2);
     } finally { vi.useRealTimers(); }
   });
   it('navigates read-only subagent observations without RPC controls and retains parent presentation', async () => {
@@ -516,26 +516,26 @@ describe('native Pi surface', () => {
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial);
     await mount(); await draft('parent draft');
     const state = piPresentation('surf-pi'); state.follow = false; state.top = 123; state.anchor = { id: 'm', offset: 7 }; state.expanded.add('m');
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
-    expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(1);
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
+    expect(container.querySelectorAll('.native-agent__subagent-row')).toHaveLength(1);
     await click('Completed');
-    expect(container.querySelectorAll('.pi-native__subagent-row')).toHaveLength(7);
-    const nativePiCss = readFileSync('src/renderer/styles/pi-native.css', 'utf8');
-    expect(nativePiCss).toMatch(/subagent-summary[^}]*height:24px/);
-    expect(nativePiCss).toMatch(/subagent-list[^}]*max-height:66px; overflow:auto/);
-    expect(nativePiCss).toMatch(/subagent-row[^}]*height:22px/);
+    expect(container.querySelectorAll('.native-agent__subagent-row')).toHaveLength(7);
+    const nativeAgentCss = readFileSync('src/renderer/styles/native-agent.css', 'utf8');
+    expect(nativeAgentCss).toMatch(/subagent-summary[^}]*height:24px/);
+    expect(nativeAgentCss).toMatch(/subagent-list[^}]*max-height:66px; overflow:auto/);
+    expect(nativeAgentCss).toMatch(/subagent-row[^}]*height:22px/);
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker 0"]')!.click());
-    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Accepted · Live status unavailable');
-    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Full live child conversation and controls are unavailable via this RPC');
-    expect(container.querySelector('.pi-native__child script')).toBeNull();
-    expect(container.querySelector('.pi-native__child strong')?.textContent).toBe('Accepted');
+    expect(container.querySelector('.native-agent__child')?.textContent).toContain('Accepted · Live status unavailable');
+    expect(container.querySelector('.native-agent__child')?.textContent).toContain('Full live child conversation and controls are unavailable via this RPC');
+    expect(container.querySelector('.native-agent__child script')).toBeNull();
+    expect(container.querySelector('.native-agent__child strong')?.textContent).toBe('Accepted');
     expect(container.querySelector('[aria-label="Message Pi"]')?.closest('[hidden][inert]')).not.toBeNull();
     expect(container.querySelector('[aria-label="Select model"]')?.closest('[hidden]')).not.toBeNull();
-    expect(container.querySelector('.pi-native__log[aria-label="Conversation"]')?.hasAttribute('hidden')).toBe(true);
-    const childLog = container.querySelector<HTMLElement>('.pi-native__child')!;
+    expect(container.querySelector('.native-agent__log[aria-label="Conversation"]')?.hasAttribute('hidden')).toBe(true);
+    const childLog = container.querySelector<HTMLElement>('.native-agent__child')!;
     await act(async () => { childLog.scrollTop = 64; childLog.dispatchEvent(new Event('scroll')); });
     await act(async () => root.render(null)); await mount();
-    expect(state.subagents?.selected).toBe('child-0'); expect(container.querySelector('.pi-native__child')?.scrollTop).toBe(64);
+    expect(state.subagents?.selected).toBe('child-0'); expect(container.querySelector('.native-agent__child')?.scrollTop).toBe(64);
     expect(container.querySelector('[aria-label="Back from Worker 0"]')).not.toBeNull();
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Back from Worker 0"]')!.click());
     expect(state.draft).toBe('parent draft'); expect(state.top).toBe(123); expect(state.anchor).toEqual({ id: 'm', offset: 7 }); expect(state.expanded.has('m')).toBe(true);
@@ -545,7 +545,7 @@ describe('native Pi surface', () => {
   it('keeps observations updating, freezes navigation order and focuses pending parent questions only on Back', async () => {
     const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Research', status: 'active' }, { id: 'b', name: 'Review', status: 'unknown' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Research"]')!.click());
     const back = container.querySelector<HTMLButtonElement>('[aria-label="Back from Research"]')!; back.focus();
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' } }] }));
@@ -553,14 +553,14 @@ describe('native Pi surface', () => {
     const updated = { ...initial, seq: 3, projection: { ...initial.projection, dialogs: [{ type: 'extension_ui_request', id: 'later', method: 'input', title: 'Parent question' }], subagents: [{ id: 'b', name: 'Review', status: 'unknown' as const }, { id: 'a', name: 'Research', status: 'completed' as const, finishedAt: Date.now(), result: '**Finished**' }] } };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 3, event: { type: 'agent_settled' } }] }));
-    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Finished');
-    expect(container.querySelector('.pi-native__subagent-name')?.textContent).toBe('Research');
+    expect(container.querySelector('.native-agent__child')?.textContent).toContain('Finished');
+    expect(container.querySelector('.native-agent__subagent-name')?.textContent).toBe('Research');
     await act(async () => back.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true })));
     expect(document.activeElement).toBe(container.querySelector('[aria-label="Answer"]')); expect(rpc.bridge.dialog).not.toHaveBeenCalled();
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Review"]')!.click());
     vi.mocked(rpc.bridge.attach).mockResolvedValue({ ...updated, generation: 'replacement' });
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'replacement', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
-    expect(piPresentation('surf-pi').subagents?.selected).toBeUndefined(); expect(container.querySelector('.pi-native__child')).toBeNull();
+    expect(piPresentation('surf-pi').subagents?.selected).toBeUndefined(); expect(container.querySelector('.native-agent__child')).toBeNull();
   });
   it('preserves child navigation order until the summary returns to the parent and collapses the list', async () => {
     const initial = snapshot(); initial.projection.subagents = [
@@ -569,24 +569,24 @@ describe('native Pi surface', () => {
       { id: 'accepted', name: 'Accepted', status: 'accepted' },
     ];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
-    const names = () => Array.from(container.querySelectorAll('.pi-native__subagent-name')).map(el => el.textContent);
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
+    const names = () => Array.from(container.querySelectorAll('.native-agent__subagent-name')).map(el => el.textContent);
     await click('Completed');
     expect(names()).toEqual(['Failed', 'Live', 'Unknown', 'Accepted', 'Done']);
-    const roster = container.querySelector('.pi-native__subagents')!;
-    expect(roster.firstElementChild?.className).toBe('pi-native__subagent-list');
-    expect(roster.lastElementChild?.className).toBe('pi-native__subagent-summary');
+    const roster = container.querySelector('.native-agent__subagents')!;
+    expect(roster.firstElementChild?.className).toBe('native-agent__subagent-list');
+    expect(roster.lastElementChild?.className).toBe('native-agent__subagent-summary');
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Live"]')!.click());
     expect(piPresentation('surf-pi').subagents?.order).toEqual(['failed', 'live', 'unknown', 'accepted', 'done']);
-    const summary = roster.querySelector<HTMLButtonElement>('button.pi-native__subagent-summary')!;
+    const summary = roster.querySelector<HTMLButtonElement>('button.native-agent__subagent-summary')!;
     expect(summary.getAttribute('aria-expanded')).toBe('true');
     const updated = { ...initial, seq: 2, projection: { ...initial.projection, subagents: [{ id: 'new', name: 'New failure', status: 'failed' as const, finishedAt: Date.now() }, ...initial.projection.subagents.map(a => ({ ...a, status: 'completed' as const }))] } };
     vi.mocked(rpc.bridge.attach).mockResolvedValue(updated);
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 2, event: { type: 'agent_settled' } }] }));
     expect(names()).toEqual(['New failure', 'Failed', 'Live', 'Unknown', 'Accepted', 'Done']);
     await act(async () => summary.click());
-    expect(container.querySelector('.pi-native__child')).toBeNull();
-    expect(roster.querySelector('.pi-native__subagent-list')).toBeNull();
+    expect(container.querySelector('.native-agent__child')).toBeNull();
+    expect(roster.querySelector('.native-agent__subagent-list')).toBeNull();
     expect(summary.getAttribute('aria-expanded')).toBe('false');
     await act(async () => summary.click());
     expect(names()).toEqual(['New failure', 'Done', 'Unknown', 'Live', 'Failed', 'Accepted']);
@@ -595,20 +595,20 @@ describe('native Pi surface', () => {
   it('preserves measured resized-editor tail height and bounds shrink by editor capacity plus captured chrome', async () => {
     const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Worker', status: 'accepted', tokens: '1.2k token', model: 'Reported model', thinkingLevel: 'high', prompt: 'Task text', activity: 'Last observation', result: 'Final output' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); piPresentation('surf-pi').editorHeight = 120; await mount();
-    const pane = container.querySelector('section.pi-native')!;
+    const pane = container.querySelector('section.native-agent')!;
     Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 300 });
     const parentTail = container.querySelector('[aria-label="Message Pi"]')!.parentElement!.parentElement!;
     vi.spyOn(parentTail, 'getBoundingClientRect').mockReturnValue({ height: 190 } as DOMRect);
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Worker"]')!.click());
-    expect(container.querySelector<HTMLElement>('.pi-native__child-tail')!.style.height).toBe('190px');
+    expect(container.querySelector<HTMLElement>('.native-agent__child-tail')!.style.height).toBe('190px');
     expect(container.querySelector('.pi-native__auxiliary')!.hasAttribute('hidden')).toBe(true);
-    const child = container.querySelector('.pi-native__child')!;
+    const child = container.querySelector('.native-agent__child')!;
     expect(child.textContent).toContain('Reported model · Thinking: high · 1.2k token'); expect(child.textContent).not.toContain('1.2k token tokens');
     expect(Array.from(child.querySelectorAll('h3,h4')).every(el => el.getAttribute('tabindex') === '0')).toBe(true);
     expect(child.querySelector('button,input,textarea,select')).toBeNull(); expect(child.textContent).toContain('Metadata');
     Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 200 }); await mount();
-    expect(container.querySelector<HTMLElement>('.pi-native__child-tail')!.style.height).toBe('150px');
+    expect(container.querySelector<HTMLElement>('.native-agent__child-tail')!.style.height).toBe('150px');
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'runtime_phase', phase: 'failed', error: 'Connection lost' } }] }));
     expect(container.textContent).toContain('Parent notice: Connection lost');
   });
@@ -616,17 +616,17 @@ describe('native Pi surface', () => {
     const initial = snapshot(); initial.projection.entries = ['background', 'completed'].map(status => ({ id: status, complete: true, message: { role: 'toolResult', toolName: 'Agent', details: { status }, content: 'Reported tool output' } }));
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
     const background = container.querySelector('[data-entry="background"] summary')!;
-    expect(background.querySelector('.pi-native__glyph')?.textContent).toBe('↳'); expect(background.querySelector('strong')?.textContent).toBe('Agent launch');
-    expect(container.querySelector('[data-entry="completed"] .pi-native__glyph')?.textContent).toBe('✓');
+    expect(background.querySelector('.native-agent__glyph')?.textContent).toBe('↳'); expect(background.querySelector('strong')?.textContent).toBe('Agent launch');
+    expect(container.querySelector('[data-entry="completed"] .native-agent__glyph')?.textContent).toBe('✓');
   });
   it('marks late nonterminal observations unavailable after parent failure without automatic recovery', async () => {
     const initial = snapshot(); initial.projection.subagents = [{ id: 'a', name: 'Research', status: 'active', activity: 'Last observed progress' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
-    await act(async () => container.querySelector<HTMLButtonElement>('.pi-native__subagent-summary')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.native-agent__subagent-summary')!.click());
     await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open Research"]')!.click());
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'runtime_phase', phase: 'failed', error: 'Parent disconnected' } }] }));
-    expect(container.querySelector('.pi-native__child')?.textContent).toContain('Unknown · Live status unavailable');
-    expect(container.querySelector('.pi-native__subagent-summary')?.textContent).toContain('0/1 completed');
+    expect(container.querySelector('.native-agent__child')?.textContent).toContain('Unknown · Live status unavailable');
+    expect(container.querySelector('.native-agent__subagent-summary')?.textContent).toContain('0/1 completed');
     expect(container.textContent).toContain('Parent disconnected'); expect(container.textContent).toContain('Parent: failed');
     expect(button('Retry')).toBeUndefined(); expect(rpc.bridge.start).not.toHaveBeenCalled();
     await click('Back'); expect(button('Retry')).toBeTruthy(); expect(rpc.bridge.start).not.toHaveBeenCalled();
@@ -656,9 +656,9 @@ describe('native Pi surface', () => {
     expect(prompt.textContent).toBe(title);
     expect(prompt.querySelector('strong')?.textContent).toBe('Choose a destination');
     expect(button('Submit')).toBeUndefined();
-    const rows = container.querySelectorAll<HTMLButtonElement>('.pi-native__dialog [role="option"]');
+    const rows = container.querySelectorAll<HTMLButtonElement>('.native-agent__dialog [role="option"]');
     const press = (key: string) => act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
-    await act(async () => container.querySelector<HTMLElement>('.pi-native__log')!.focus());
+    await act(async () => container.querySelector<HTMLElement>('.native-agent__log')!.focus());
     await press('ArrowDown'); await press('Enter'); await press('Escape');
     expect(rows[0].tabIndex).toBe(0);
     expect(rpc.bridge.dialog).not.toHaveBeenCalled();
@@ -692,7 +692,7 @@ describe('native Pi surface', () => {
     const getPathForFile = vi.fn(() => 'C:\\my files\\sample.jpg');
     Object.assign(window.wmux, { shell: { getPathForFile } });
     await mount();
-    const field = container.querySelector<HTMLInputElement | HTMLTextAreaElement>('.pi-native__dialog :is(input,textarea)')!;
+    const field = container.querySelector<HTMLInputElement | HTMLTextAreaElement>('.native-agent__dialog :is(input,textarea)')!;
     const drop = async () => {
       const event = new Event('drop', { bubbles: true, cancelable: true });
       Object.defineProperty(event, 'dataTransfer', { value: { files: [new File([], 'sample.jpg')] } });
@@ -711,12 +711,12 @@ describe('native Pi surface', () => {
     initial.projection.stats = { contextUsage: { tokens: 100, contextWindow: 200, percent: 50 } };
     initial.projection.dialogs = [{ id: 'first', method: 'input', title: 'First' }, { id: 'next', method: 'confirm', title: 'Next' }];
     vi.mocked(rpc.bridge.attach).mockResolvedValue(initial); await mount();
-    expect(container.querySelector('.pi-native__stats')?.getAttribute('title')).toBe('Context: 100 / 200 tokens (50.0%)');
-    expect(container.querySelectorAll('.pi-native__dock .pi-native__dialog')).toHaveLength(1);
-    expect(container.querySelector('.pi-native__busy')?.textContent).toBe('Waiting for your response');
+    expect(container.querySelector('.native-agent__stats')?.getAttribute('title')).toBe('Context: 100 / 200 tokens (50.0%)');
+    expect(container.querySelectorAll('.native-agent__dock .native-agent__dialog')).toHaveLength(1);
+    expect(container.querySelector('.native-agent__busy')?.textContent).toBe('Waiting for your response');
     expect(button('Yes')).toBeUndefined();
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'dialog_closed', id: 'first', expired: true } }] }));
-    expect(container.querySelector('.pi-native__dialog')?.getAttribute('aria-label')).toBe('Next');
+    expect(container.querySelector('.native-agent__dialog')?.getAttribute('aria-label')).toBe('Next');
     let done!: () => void;
     vi.mocked(rpc.bridge.abort).mockReturnValueOnce(new Promise<void>(resolve => { done = resolve; }));
     await click('Stop'); await click('Stop');
@@ -743,7 +743,7 @@ describe('native Pi surface', () => {
       { seq: 1, event: { type: 'extension_ui_request', method: 'notify', notifyType: 'info', message: 'Intercom contact target: test' } },
       { seq: 2, event: { type: 'message_end', message: { role: 'user', content: 'next prompt' } } },
     ] }));
-    const info = container.querySelector('.pi-native__log .pi-native__info')!;
+    const info = container.querySelector('.native-agent__log .native-agent__info')!;
     expect(info.textContent).toBe('Intercom contact target: test');
     expect(info.previousElementSibling?.getAttribute('data-entry')).toBe('m');
     expect(info.nextElementSibling?.textContent).toContain('next prompt');
@@ -822,7 +822,7 @@ describe('native Pi surface', () => {
     expect(container.querySelector('script,img')).toBeNull();
     expect(container.querySelector('a[href^="file:"],a[href^="javascript:"]')).toBeNull();
     expect(container.querySelector('a[href="https://example.com"]')).not.toBeNull();
-    expect(container.querySelector('.pi-native__markdown strong')?.textContent).toBe('original');
+    expect(container.querySelector('.native-agent__markdown strong')?.textContent).toBe('original');
     expect(piImageSource({ type: 'image', mimeType: 'image/svg+xml', data: 'PHN2Zz4=' })).toBeUndefined();
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'AAAA' })).toBe('data:image/png;base64,AAAA');
     expect(piImageSource({ type: 'image', mimeType: 'image/png', data: 'bad<script>' })).toBeUndefined();
@@ -838,7 +838,7 @@ describe('native Pi surface', () => {
       }
       await act(async () => link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
       expect(document.querySelector('[data-menu-open]')).toBeNull();
-      expect(document.querySelector('.pi-native__link-target')?.textContent).toBe(link.title);
+      expect(document.querySelector('.native-agent__link-target')?.textContent).toBe(link.title);
       await click('Copy link address');
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith('https://example.com');
     } finally { open.mockRestore(); }
@@ -857,7 +857,7 @@ describe('native Pi surface', () => {
       await act(async () => link.click());
       const dialog = container.querySelector<HTMLDialogElement>('dialog[open][data-browser-cover]')!;
       expect(dialog.getAttribute('closedby')).toBe('any');
-      const close = dialog.querySelector<HTMLButtonElement>('.pi-native__preview-close')!;
+      const close = dialog.querySelector<HTMLButtonElement>('.native-agent__preview-close')!;
       expect(close.querySelector('svg')).not.toBeNull();
       expect(close.getAttribute('aria-label')).toBe(link.textContent === 'doc' ? 'Close' : 'Close image');
       await act(async () => dialog.querySelector<HTMLElement>('strong, img')!.click());
@@ -918,9 +918,9 @@ describe('native Pi surface', () => {
     const tool = container.querySelector('[data-entry="tool"]')!;
     expect(tool.textContent).not.toContain('Conclusion');
     expect(tool.querySelector('button')).toBeNull();
-    await act(async () => tool.querySelector<HTMLElement>('.pi-native__tool-tail')!.click());
+    await act(async () => tool.querySelector<HTMLElement>('.native-agent__tool-tail')!.click());
     expect(tool.textContent).toContain('Conclusion');
-    await act(async () => tool.querySelector<HTMLElement>('.pi-native__markdown strong')!.click());
+    await act(async () => tool.querySelector<HTMLElement>('.native-agent__markdown strong')!.click());
     expect(tool.querySelector('details')!.open).toBe(false);
   });
   it('highlights only complete prose, memoizes history and copies untouched Markdown', async () => {
@@ -936,10 +936,10 @@ describe('native Pi surface', () => {
     try {
       await mount();
       expect(container.querySelector('[data-entry="m"] .hljs-keyword')?.textContent).toBe('const');
-      expect(container.querySelector('[data-entry="stream"] .pi-native__markdown')).not.toBeNull();
+      expect(container.querySelector('[data-entry="stream"] .native-agent__markdown')).not.toBeNull();
       expect(container.querySelector('[data-entry="stream"] [class*="hljs-"]')).toBeNull();
       await act(async () => container.querySelector<HTMLElement>('[data-entry="tool"]')!.click());
-      expect(container.querySelector('[data-entry="tool"] .pi-native__markdown')).not.toBeNull();
+      expect(container.querySelector('[data-entry="tool"] .native-agent__markdown')).not.toBeNull();
       expect(container.querySelector('[data-entry="tool"] [class*="hljs-"]')).toBeNull();
       expect(highlight).toHaveBeenCalledTimes(1);
       await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
@@ -1087,7 +1087,7 @@ describe('native Pi surface', () => {
   });
   it('shows automatic compaction on the divider until Pi resumes work or settles', async () => {
     await mount();
-    const activity = () => container.querySelector('.pi-native__divider .pi-native__busy')?.textContent;
+    const activity = () => container.querySelector('.native-agent__divider .native-agent__busy')?.textContent;
     let seq = 0;
     const emit = (type: string, reason?: string) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: ++seq, event: { type, reason } }] }));
     await emit('agent_start');
@@ -1108,13 +1108,13 @@ describe('native Pi surface', () => {
     await mount(); await draft('previous'); await enter();
     p.editorHeight = 120;
     await draft('/compact keep decisions'); await enter();
-    expect(container.querySelector('.pi-native__divider .pi-native__busy')?.textContent).toBe('Compacting');
+    expect(container.querySelector('.native-agent__divider .native-agent__busy')?.textContent).toBe('Compacting');
     expect(container.textContent).not.toContain('Running /compact');
     expect(container.querySelector('textarea')?.value).toBe('');
     expect(p.editorHeight).toBeUndefined();
     for (const key of ['ArrowUp', 'ArrowDown']) await act(async () => container.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
     await act(async () => reject(Error('Compaction failed')));
-    expect(container.querySelector('.pi-native__busy')).toBeNull();
+    expect(container.querySelector('.native-agent__busy')).toBeNull();
     expect(container.textContent).toContain('Compaction failed');
     expect(container.querySelector('textarea')?.value).toBe('/compact keep decisions');
     expect(p.editorHeight).toBe(120);
@@ -1167,7 +1167,7 @@ describe('native Pi surface', () => {
   it('delivers ordinary steers at the next poll while a question remains open', async () => {
     const { send, turn, emit } = await turnQueue();
     await emit({ type: 'question_posted', question: { id: 'a', label: 'Question', prompt: 'Choose', options: [] } });
-    const editor = container.querySelector<HTMLTextAreaElement>('.pi-native__composer textarea')!;
+    const editor = container.querySelector<HTMLTextAreaElement>('.native-agent__composer textarea')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, 'keep going');
       editor.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1175,7 +1175,7 @@ describe('native Pi surface', () => {
     });
     await turn('next');
     expect(send.mock.calls[0][3]).toMatchObject({ text: 'keep going' });
-    expect(container.querySelector('.pi-questions')).not.toBeNull();
+    expect(container.querySelector('.native-questions')).not.toBeNull();
     expect(container.querySelector('.native-steers__items')).toBeNull();
   });
   it('hides pending counts but shows held status when a preview is double-clicked', async () => {
@@ -1292,13 +1292,13 @@ describe('native Pi surface', () => {
     try {
       await mount();
       const text = 'check the ribbon [Image #1]';
-      const log = container.querySelector('.pi-native__log')!;
+      const log = container.querySelector('.native-agent__log')!;
       const queued = () => container.querySelector('.native-steers');
       await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [
         { seq: 1, event: { type: 'agent_start' } },
         { seq: 2, event: { type: 'tool_execution_start', toolCallId: 'long', toolName: 'bash', args: { command: 'render' } } },
       ] }));
-      expect(container.querySelector('.pi-native__composer .pi-native__busy')?.textContent).toBe('Working');
+      expect(container.querySelector('.native-agent__composer .native-agent__busy')?.textContent).toBe('Working');
       await draft(text); await enter();
       expect(queued()?.querySelector('button')).toBeTruthy();
       vi.mocked(rpc.bridge.steer).mockImplementationOnce(async () => {
@@ -1338,7 +1338,7 @@ describe('native Pi surface', () => {
       await mount();
       const emit = (seq: number, type: string) => act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq, event: { type, reason: 'manual' } }] }));
       await emit(1, 'compaction_start');
-      expect(container.querySelector('.pi-native__busy')?.textContent).toBe('Compacting');
+      expect(container.querySelector('.native-agent__busy')?.textContent).toBe('Compacting');
       await draft('next step'); await enter();
       await act(async () => vi.advanceTimersByTimeAsync(5100));
       expect(rpc.bridge.steer).not.toHaveBeenCalled();
@@ -1398,8 +1398,8 @@ describe('native Pi surface', () => {
       { role: 'toolResult', toolCallId: 'shell', toolName: 'bash', content: [{ type: 'text', text: 'clean' }] },
     ];
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: 1, event: { type: 'initial_history', messages } }] }));
-    expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
-    expect(container.querySelector('.pi-native__tool summary')?.textContent).toContain('git status');
+    expect(container.querySelectorAll('.native-agent__tool')).toHaveLength(1);
+    expect(container.querySelector('.native-agent__tool summary')?.textContent).toContain('git status');
   });
   it('keeps collapsed thinking in source order without splitting adjacent Markdown or copying reasoning', async () => {
     const initial = snapshot();
@@ -1421,7 +1421,7 @@ describe('native Pi surface', () => {
     const thinking = entry.querySelector('details')!;
     const summary = thinking.querySelector('summary')!;
     expect(summary.textContent).toBe('Thinking…');
-    expect(thinking.querySelector('.pi-native__markdown')).toBeNull();
+    expect(thinking.querySelector('.native-agent__markdown')).toBeNull();
     await act(async () => { summary.click(); thinking.dispatchEvent(new Event('toggle')); });
     expect(summary.textContent?.trim()).toBe('first thought');
     expect(summary.querySelector('strong')?.textContent).toBe('first thought');
@@ -1461,8 +1461,8 @@ describe('native Pi surface', () => {
     ];
     for (let i = 0; i < events.length; i++) {
       await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'g', events: [{ seq: i + 1, event: events[i] }] }));
-      expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
-      expect(container.querySelector('.pi-native__thinking')?.closest('[data-tool]')).toBeNull();
+      expect(container.querySelectorAll('.native-agent__tool')).toHaveLength(1);
+      expect(container.querySelector('.native-agent__thinking')?.closest('[data-tool]')).toBeNull();
       const tinted = container.querySelector<HTMLElement>('[data-tool]')!;
       expect(tinted.tagName).toBe(i === 0 ? 'DETAILS' : 'ARTICLE');
       expect(tinted.dataset.tool).toBe(i < 3 ? 'pending' : 'success');
@@ -1471,11 +1471,11 @@ describe('native Pi surface', () => {
     expect(container.querySelector('[data-entry="tool:call"]')?.textContent).toContain('complete');
     expect(container.querySelector('details')?.open).toBe(false);
     expect(container.textContent).toContain('file.ts');
-    expect(container.querySelectorAll('.pi-native__tool')).toHaveLength(1);
+    expect(container.querySelectorAll('.native-agent__tool')).toHaveLength(1);
   });
   it('does not pull a near-bottom scroll back to the end when new output arrives', async () => {
     await mount();
-    const el = container.querySelector<HTMLElement>('.pi-native__log')!;
+    const el = container.querySelector<HTMLElement>('.native-agent__log')!;
     Object.defineProperties(el, { clientHeight: { value: 300 }, scrollHeight: { value: 2000 } });
     const scroll = (top: number) => act(async () => { el.scrollTop = top; el.dispatchEvent(new Event('scroll')); });
     await scroll(1690);
@@ -1490,7 +1490,7 @@ describe('native Pi surface', () => {
   });
   it('unfollows on upward scroll, ignores hidden measurements and jumps to latest', async () => {
     await mount();
-    const el = container.querySelector('.pi-native__log') as HTMLElement;
+    const el = container.querySelector('.native-agent__log') as HTMLElement;
     Object.defineProperties(el, { clientHeight: { configurable: true, value: 300 }, scrollHeight: { configurable: true, value: 2000 } });
     await act(async () => { el.scrollTop = 100; el.dispatchEvent(new Event('scroll', { bubbles: true })); });
     expect(piPresentation('surf-pi').follow).toBe(false); expect(button('Jump to latest')).toBeTruthy();
@@ -1567,7 +1567,7 @@ describe('native Pi surface', () => {
     await act(async () => { if (outcome === 'rejection') reject(Error('provider rejected')); else resolve('started'); });
     expect(container.querySelector('textarea')?.value).toBe(outcome === 'success' ? '' : outcome === 'edited' ? 'new edit' : 'pending draft');
     if (outcome === 'rejection') expect(container.textContent).toContain('provider rejected');
-    else expect(container.querySelector('.pi-native__notice')).toBeNull();
+    else expect(container.querySelector('.native-agent__notice')).toBeNull();
     expect(piPresentation('surf-pi').promptPending).toBe(false);
     if (outcome !== 'success') expect(piPresentation('surf-pi').draft).not.toBe('');
   });
@@ -1625,8 +1625,8 @@ describe('native Pi surface', () => {
     const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function () { this.open = true; });
     const close = vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function () { this.open = false; });
     await mount();
-    const preview = () => container.querySelector<HTMLImageElement>('.pi-native__entry img')!;
-    expect(container.querySelector('.pi-native__tool[open]')).toBeNull();
+    const preview = () => container.querySelector<HTMLImageElement>('.native-agent__entry img')!;
+    expect(container.querySelector('.native-agent__tool[open]')).toBeNull();
     expect(preview().closest('details')).toBeNull();
     await act(async () => preview().click());
     expect(show).toHaveBeenCalledOnce();
@@ -1767,12 +1767,12 @@ describe('native Pi surface', () => {
     vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { onResize = callback; } observe = vi.fn(); disconnect = disconnect; });
     const original = HTMLElement.prototype.getBoundingClientRect;
     const geometry = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
-      return this.classList.contains('pi-native__popup') ? { x: 0, y: 0, left: 0, right: 240, top: 0, bottom: height, width: 240, height, toJSON: () => ({}) } : original.call(this);
+      return this.classList.contains('native-agent__popup') ? { x: 0, y: 0, left: 0, right: 240, top: 0, bottom: height, width: 240, height, toJSON: () => ({}) } : original.call(this);
     });
     const owner = document.createElement('button'); document.body.append(owner);
     try {
       await act(async () => root.render(React.createElement(NativePopup, { anchor: { owner, x: 500, y: 600 }, above: true, close: vi.fn(), label: 'Geometry', children: React.createElement('input', { defaultValue: 'abcdef' }) })));
-      const popup = document.querySelector<HTMLElement>('.pi-native__popup')!; const input = popup.querySelector('input')!;
+      const popup = document.querySelector<HTMLElement>('.native-agent__popup')!; const input = popup.querySelector('input')!;
       expect(popup.style.top).toBe('520px'); expect(document.activeElement).toBe(input);
       input.setSelectionRange(2, 4); const focus = vi.spyOn(input, 'focus');
       height = 500; await act(async () => onResize()); expect(popup.style.top).toBe('100px');
@@ -1783,7 +1783,7 @@ describe('native Pi surface', () => {
   });
   it('ignores sibling and foreign-pane scrolling but closes when the anchor ancestor or viewport scrolls', async () => {
     await act(async () => root.render(React.createElement(React.Fragment, null, ...['surf-pi', 'surf-other'].map(id => React.createElement(PiNativePane, { key: id, surface: surface(id), bridge: rpc.bridge })))));
-    const logs = container.querySelectorAll('.pi-native__log');
+    const logs = container.querySelectorAll('.native-agent__log');
     await click('Models'); const search = document.querySelector<HTMLInputElement>('[aria-label="Filter models"]')!;
     await act(async () => { logs[1].dispatchEvent(new Event('scroll')); logs[0].dispatchEvent(new Event('scroll')); });
     expect(document.querySelector('[aria-label="Filter models"]')).toBe(search);
@@ -1817,7 +1817,7 @@ describe('native Pi surface', () => {
     await act(async () => rpc.emit({ surfaceId: 'surf-pi', generation: 'new', events: [{ seq: 1, event: { type: 'agent_settled' } }] }));
     vi.mocked(rpc.bridge.models).mockRejectedValueOnce(Error('Current model list unavailable'));
     await click('Models'); expect(document.querySelector('[data-model-item]')).toBeNull();
-    expect(container.textContent).toContain('Current model list unavailable'); expect(document.querySelector('.pi-native__popup')?.textContent).toContain('No models available');
+    expect(container.textContent).toContain('Current model list unavailable'); expect(document.querySelector('.native-agent__popup')?.textContent).toContain('No models available');
   });
   it('does not replace a new-generation model list with a delayed old-generation reply', async () => {
     let resolveOld!: (models: Awaited<ReturnType<PiNativeBridge['models']>>) => void;
@@ -1870,7 +1870,7 @@ describe('native Pi surface', () => {
   });
   it('fits one to ten lines automatically, still respecting the available pane height', async () => {
     await mount();
-    const pane = container.querySelector('.pi-native')!;
+    const pane = container.querySelector('.native-agent')!;
     const editor = container.querySelector('textarea')!;
     const height = () => editor.parentElement!.style.height;
     expect(height()).toBe('40px');
@@ -1885,7 +1885,7 @@ describe('native Pi surface', () => {
   });
   it('ignores small resize movements and restores auto-fit at the minimum or after a successful send', async () => {
     await mount();
-    const grip = container.querySelector<HTMLElement>('.pi-native__grip')!;
+    const grip = container.querySelector<HTMLElement>('.native-agent__grip')!;
     const editor = container.querySelector('textarea')!;
     const height = () => editor.parentElement!.style.height;
     Object.defineProperty(editor, 'scrollHeight', { get: () => editor.value ? 80 : 39 });
@@ -1931,7 +1931,7 @@ describe('native Pi surface', () => {
     await act(async () => el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true })));
     expect(rpc.bridge.prompt).not.toHaveBeenCalled();
     expect(isEditableTarget(el)).toBe(true);
-    expect(isEditableTarget(container.querySelector('.pi-native__log'))).toBe(false);
+    expect(isEditableTarget(container.querySelector('.native-agent__log'))).toBe(false);
     await act(async () => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(rpc.bridge.prompt).toHaveBeenCalledTimes(1);
   });

@@ -35,7 +35,7 @@ const onPending = vi.fn();
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 const button = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find(node => node.getAttribute('aria-label') === label || node.textContent === label)!;
 const click = (label: string) => act(async () => button(label).click());
-const render = (visible = true) => act(async () => root.render(React.createElement('section', { className: 'pi-native' },
+const render = (visible = true) => act(async () => root.render(React.createElement('section', { className: 'native-agent' },
   React.createElement(CodexRequests, { snapshot: current, bridge, visible }),
   React.createElement('textarea', { 'aria-label': 'composer', defaultValue: 'Retain composer draft' }),
   React.createElement(CodexControls, { snapshot: current, bridge, visible, stopSlot: document.body, onPending }))));
@@ -70,7 +70,7 @@ describe('Codex request controls', () => {
     current = { ...current, projection: { ...current.projection, turnId: 'turn-1', requests: [questions()] } }; await render();
     expect(document.activeElement).toBe(find('[aria-label="composer"]'));
     expect(button('codex.sendAnswers').disabled).toBe(true);
-    await act(async () => find<HTMLInputElement>('.pi-questions__bar input').click());
+    await act(async () => find<HTMLInputElement>('.native-questions__bar input').click());
     await click('pi.questions.next');
     await input('[type="password"]', 'secret-value');
     expect(container.textContent).not.toContain('secret-value');
@@ -81,7 +81,7 @@ describe('Codex request controls', () => {
     await click('codex.sendAnswers');
     expect(bridge.respond).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'questions-1', { answers: [{ id: 'choice', value: 'One' }, { id: 'secret', value: 'secret-value' }] });
     expect(find('[type="password"]')).toBeNull();
-    expect(find('.pi-questions')).toBeNull();
+    expect(find('.native-questions')).toBeNull();
     expect(find('.native-steers--queued').textContent).toBe('One · ••••');
     expect(container.textContent).not.toContain('secret-value');
     expect(find<HTMLTextAreaElement>('[aria-label="composer"]').value).toBe('Retain composer draft');
@@ -89,10 +89,10 @@ describe('Codex request controls', () => {
   it('shows one request at a time, retaining drafts on failure and advancing when main removes the answer', async () => {
     const first = questions(), next = questions('questions-2');
     current.projection.requests = [first, next]; await render();
-    expect(container.querySelectorAll('.pi-questions')).toHaveLength(1);
+    expect(container.querySelectorAll('.native-questions')).toHaveLength(1);
     expect(container.querySelector('[data-request-token="questions-2"]')).toBeNull();
     expect(container.querySelector('input:checked')).toBeNull();
-    await act(async () => find<HTMLInputElement>('.pi-questions__custom input').click());
+    await act(async () => find<HTMLInputElement>('.native-questions__custom input').click());
     await input('[type="text"]', 'Alternative'); await click('pi.questions.next'); await input('[type="password"]', 'password');
     vi.mocked(bridge.respond).mockRejectedValueOnce(Error('offline'));
     await click('codex.sendAnswers');
@@ -106,16 +106,16 @@ describe('Codex request controls', () => {
     expect(find('.native-steers--queued').textContent).toBe('Alternative · ••••');
     await render(false); await render();
     expect(find('.native-steers--queued').textContent).toBe('Alternative · ••••');
-    expect(find('.pi-questions')).toBeNull(); expect(container.textContent).not.toContain('password');
+    expect(find('.native-questions')).toBeNull(); expect(container.textContent).not.toContain('password');
     current = { ...current, projection: { ...current.projection, requests: [next] } }; await render();
     expect(find('.native-steers--queued')).toBeNull();
-    expect(container.querySelectorAll('.pi-questions')).toHaveLength(1);
+    expect(container.querySelectorAll('.native-questions')).toHaveLength(1);
     expect(find('.codex-native__question-request').dataset.requestToken).toBe('questions-2');
     expect(find<HTMLInputElement>('[type="password"]').value).toBe('');
     expect(container.querySelector('input:checked')).toBeNull();
-    await act(async () => find<HTMLInputElement>('.pi-questions__bar input').click());
+    await act(async () => find<HTMLInputElement>('.native-questions__bar input').click());
     await act(async () => pending.resolve());
-    expect(find<HTMLInputElement>('.pi-questions__bar input').checked).toBe(true);
+    expect(find<HTMLInputElement>('.native-questions__bar input').checked).toBe(true);
   });
   it('temporarily replaces an optional draft with one blocking request, without sharing secrets or accepting a double click', async () => {
     const optional = questions('optional');
@@ -151,27 +151,27 @@ describe('Codex request controls', () => {
     child.questions[0].other = false; child.questions[0].question = '**Literal** <b>choice</b>';
     current.projection.requests = [questions(), child]; await render();
     const key = (node: Element, key: string) => act(async () => { node.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })); });
-    await key(find('.pi-questions__handle'), 'ArrowUp');
+    await key(find('.native-questions__handle'), 'ArrowUp');
     await click('pi.questions.collapse');
     expect(container.querySelector('[data-request-token="child-token"]')).toBeNull();
     current = { ...current, projection: { ...current.projection, requests: [child] } }; await render();
-    const second = find('.pi-questions');
+    const second = find('.native-questions');
     expect(second.hasAttribute('data-manual')).toBe(false);
-    expect(second.querySelector<HTMLElement>('.pi-questions__expanded')!.hidden).toBe(false);
-    expect(second.querySelector('.pi-questions__prompt')?.textContent).toBe(child.questions[0].question);
+    expect(second.querySelector<HTMLElement>('.native-questions__expanded')!.hidden).toBe(false);
+    expect(second.querySelector('.native-questions__prompt')?.textContent).toBe(child.questions[0].question);
     expect(second.closest('section')?.querySelector('.codex-native__source')?.textContent).toContain('child');
     await key(second, 'c'); await key(second, 'n'); expect(second.querySelector('input:checked,[data-note],input[type=text]')).toBeNull();
     await key(second, '2'); await key(second, 'ArrowRight');
     expect(second.querySelector('[aria-pressed=true]')?.textContent).toBe('Credential');
     await input('[data-request-token="child-token"] input[type=password]', '  exact secret  ');
     await act(async () => second.querySelector<HTMLButtonElement>('[data-fold]')!.click());
-    expect(second.querySelector<HTMLElement>('.pi-questions__expanded')!.hidden).toBe(true);
+    expect(second.querySelector<HTMLElement>('.native-questions__expanded')!.hidden).toBe(true);
     expect(container.textContent).not.toContain('exact secret');
-    await act(async () => second.querySelector<HTMLButtonElement>('.pi-questions__collapsed')!.click());
+    await act(async () => second.querySelector<HTMLButtonElement>('.native-questions__collapsed')!.click());
     await key(second, 'ArrowLeft');
     expect(second.querySelector<HTMLInputElement>('input[type=password]')!.value).toBe('  exact secret  ');
     expect(bridge.respond).not.toHaveBeenCalled();
-    await act(async () => second.querySelector<HTMLButtonElement>('.pi-questions__send')!.click());
+    await act(async () => second.querySelector<HTMLButtonElement>('.native-questions__send')!.click());
     expect(bridge.respond).toHaveBeenCalledExactlyOnceWith('surf-codex', 'generation-1', 'child-token', { answers: [
       { id: 'choice', value: 'Two' }, { id: 'secret', value: '  exact secret  ' },
     ] });
@@ -185,7 +185,7 @@ describe('Codex request controls', () => {
     vi.stubGlobal('wmux', { shell: { getPathForFile } });
     try {
       await render();
-      await act(async () => document.querySelectorAll<HTMLInputElement>('.pi-questions__bar input')[2].click());
+      await act(async () => document.querySelectorAll<HTMLInputElement>('.native-questions__bar input')[2].click());
       const [other, free] = container.querySelectorAll<HTMLInputElement>('input[type="text"]');
       const secret = find<HTMLInputElement>('input[type="password"]');
       const drop = async (el: HTMLInputElement) => {
@@ -242,7 +242,7 @@ describe('Codex request controls', () => {
     current.projection.requests = [{ ...approval(), kind: 'permissions' } as CodexRequest]; await render();
     await click('codex.allowTurn'); expect(bridge.respond).toHaveBeenLastCalledWith('surf-codex', 'generation-1', 'token-1', { decision: 'allow' });
     current = { ...current, projection: { ...current.projection, requests: [questions()] } }; await render();
-    await act(async () => find<HTMLInputElement>('.pi-questions__bar input').click()); await click('Credential'); await input('[type="password"]', 'private-value');
+    await act(async () => find<HTMLInputElement>('.native-questions__bar input').click()); await click('Credential'); await input('[type="password"]', 'private-value');
     vi.mocked(bridge.respond).mockRejectedValueOnce(Error('Rejected private-value')); await click('codex.sendAnswers');
     expect(find('[role="alert"]').textContent).toContain('Rejected ••••'); expect(container.textContent).not.toContain('private-value');
   });
@@ -260,10 +260,10 @@ describe('Codex request controls', () => {
 describe('Codex session controls', () => {
   it('shares the compact native footer without a configuration row or standalone new-session button', async () => {
     await render();
-    const toolbar = find('.pi-native__controls');
+    const toolbar = find('.native-agent__controls');
     expect(toolbar.firstElementChild?.textContent).toBe('macOS · /fixture');
     expect([...toolbar.querySelectorAll('button')].map(node => node.getAttribute('aria-label'))).toEqual(['Open folder: /fixture', 'codex.selectModel', 'codex.selectEffort']);
-    expect(toolbar.nextElementSibling?.classList.contains('pi-native__statuses')).toBe(true);
+    expect(toolbar.nextElementSibling?.classList.contains('native-agent__statuses')).toBe(true);
     expect(container.querySelector('details')).toBeNull();
     expect(container.textContent).not.toContain('danger-full-access');
     expect(bridge.attach).not.toHaveBeenCalled(); expect(bridge.start).not.toHaveBeenCalled(); expect(bridge.models).not.toHaveBeenCalled(); expect(bridge.configure).not.toHaveBeenCalled(); expect(bridge.switchThread).not.toHaveBeenCalled();
@@ -343,8 +343,8 @@ describe('Codex session controls', () => {
     current.projection.limits = [{ name: 'Five hour', usedPercent: 25, windowMinutes: 300, resetsAt: 1750000000 }];
     current.projection.plan = [{ step: '<img src=x onerror=alert(1)>', status: 'in_progress' }];
     current.projection.notice = '<script>notice</script>'; current.error = '<b>failure</b>'; await render();
-    expect(find('.pi-native__statuses').lastElementChild).toBe(find('.pi-native__stats'));
-    expect(find('.pi-native__context-meter > span').style.width).toBe('50%');
+    expect(find('.native-agent__statuses').lastElementChild).toBe(find('.native-agent__stats'));
+    expect(find('.native-agent__context-meter > span').style.width).toBe('50%');
     expect(find('.codex-native__plan').textContent).toContain('<img src=x onerror=alert(1)>');
     expect(find('[role="alert"]').textContent).toBe('<b>failure</b>'); expect(document.querySelector('script,img,b')).toBeNull();
   });

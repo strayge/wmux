@@ -58,13 +58,13 @@ describe('Native Pi application-owned translations', () => {
   it('localizes chrome and known errors but preserves provider text and protocol model values', async () => {
     snapshot.error = 'Native Pi exited';
     await mount();
-    expect(find('section.pi-native').getAttribute('aria-label')).toBe(localized('pi.title'));
-    expect(find('.pi-native__busy').textContent).toBe(localized('pi.working'));
-    expect(find('.pi-native__markdown').textContent?.trim()).toBe('Provider content: Stop / Native Pi exited');
-    expect(find('.pi-native__model').textContent).toContain('Provider model');
+    expect(find('section.native-agent').getAttribute('aria-label')).toBe(localized('pi.title'));
+    expect(find('.native-agent__busy').textContent).toBe(localized('pi.working'));
+    expect(find('.native-agent__markdown').textContent?.trim()).toBe('Provider content: Stop / Native Pi exited');
+    expect(find('.native-agent__model').textContent).toContain('Provider model');
     expect(container.textContent).toContain('Provider status: Stop');
     expect(container.textContent).toContain('Provider notification: Stop');
-    expect(find('.pi-native__notice').textContent).toBe(localized('pi.error.exited'));
+    expect(find('.native-agent__notice').textContent).toBe(localized('pi.error.exited'));
     await click(`[aria-label="${localized('pi.selectThinking')}"]`);
     expect(button(localized('pi.thinking.high'))).toBeDefined();
     expect(button('future-level')).toBeDefined();
@@ -91,10 +91,10 @@ describe('Native Pi application-owned translations', () => {
     ];
     const raw = structuredClone(snapshot.projection.notifications);
     await mount();
-    expect(Array.from(container.querySelectorAll('.pi-native__log .pi-native__info:not([data-kind="info"])'), el => el.textContent)).toEqual([
+    expect(Array.from(container.querySelectorAll('.native-agent__log .native-agent__info:not([data-kind="info"])'), el => el.textContent)).toEqual([
       '[L] Warning: Provider warning', '[L] Error: Provider error', '__proto__: Provider future kind',
     ]);
-    expect(find('.pi-native__log .pi-native__info').textContent).toBe('Provider info');
+    expect(find('.native-agent__log .native-agent__info').textContent).toBe('Provider info');
     expect(snapshot.projection.notifications).toEqual(raw);
   });
 
@@ -107,12 +107,12 @@ describe('Native Pi application-owned translations', () => {
     ];
     const raw = structuredClone(snapshot.projection.notifications);
     await mount();
-    expect(Array.from(container.querySelectorAll('.pi-native__log [data-kind="warning"]'), el => el.textContent)).toEqual([
+    expect(Array.from(container.querySelectorAll('.native-agent__log [data-kind="warning"]'), el => el.textContent)).toEqual([
       `[L] Warning: ${localized('pi.questions.error.queuedMessages')}`, `[L] Warning: ${message} Provider diagnostic`,
     ]);
-    expect(find('.pi-native__info[data-kind="info"]').textContent).toBe(message);
+    expect(find('.native-agent__info[data-kind="info"]').textContent).toBe(message);
     await act(async () => useStore.setState({ language: 'en' }));
-    expect(find('.pi-native__info[data-kind="warning"]').textContent).toBe(`Warning: ${message}`);
+    expect(find('.native-agent__info[data-kind="warning"]').textContent).toBe(`Warning: ${message}`);
     expect(snapshot.projection.notifications).toEqual(raw);
   });
 
@@ -133,7 +133,7 @@ describe('Native Pi application-owned translations', () => {
     state.screenshots = [{ file, offset: 0 }];
     vi.mocked(bridge.prompt).mockResolvedValueOnce('handled');
     await mount();
-    await press(find('.pi-native__composer [role="textbox"]'), 'Enter');
+    await press(find('.native-agent__composer [role="textbox"]'), 'Enter');
     expect(bridge.prompt).toHaveBeenCalledOnce();
     expect(state.draft).toBe('Keep the original prompt');
     expect(state.screenshots?.[0].file).toBe(file);
@@ -148,7 +148,7 @@ describe('Native Pi application-owned translations', () => {
     vi.useFakeTimers();
     snapshot.projection.busy = false;
     await mount();
-    const editor = find<HTMLTextAreaElement>('.pi-native__composer textarea');
+    const editor = find<HTMLTextAreaElement>('.native-agent__composer textarea');
     vi.mocked(bridge.prompt).mockRejectedValueOnce(Error('Accepted: provider diagnostic $&'));
     await input(editor, 'Try again'); await press(editor, 'Enter');
     await act(async () => vi.advanceTimersByTime(5000));
@@ -159,7 +159,7 @@ describe('Native Pi application-owned translations', () => {
     vi.useFakeTimers();
     snapshot.projection.dialogs = [{ id: 'confirm', method: 'confirm', title: 'Provider question', message: 'Provider explanation' }];
     await mount();
-    expect(find('.pi-native__dialog').getAttribute('aria-label')).toBe('Provider question');
+    expect(find('.native-agent__dialog').getAttribute('aria-label')).toBe('Provider question');
     expect(container.textContent).toContain('Provider explanation');
     await act(async () => button(localized('pi.dialog.yes')).click());
     expect(bridge.dialog).toHaveBeenCalledWith(id, 'g', 'confirm', { confirmed: true });
@@ -174,15 +174,15 @@ describe('Native Pi application-owned translations', () => {
     snapshot.projection.questions = [{ id: 'q', label: 'Provider tab', prompt: 'Provider prompt', options: [{ id: 'one', label: 'Provider choice $&' }], preview: { html: '<b>Provider HTML</b>', display: 'panel' } }];
     await mount();
     expect(container.textContent).toContain('[L] 0 / 1 answered');
-    expect(find('.pi-questions__tabs button').textContent).toBe('Provider tab');
+    expect(find('.native-questions__tabs button').textContent).toBe('Provider tab');
     await click('[data-note]');
     const note = find<HTMLTextAreaElement>('.pi-questions__note textarea');
     expect(note.getAttribute('aria-label')).toBe('[L] Feedback on Provider choice $&');
     await input(note, 'Provider feedback $&');
     await press(note, 'Escape');
-    const choice = find<HTMLInputElement>('.pi-questions__options input');
+    const choice = find<HTMLInputElement>('.native-questions__options input');
     await press(choice, 'Escape');
-    expect(document.activeElement).toBe(find('.pi-native__composer textarea'));
+    expect(document.activeElement).toBe(find('.native-agent__composer textarea'));
     expect(document.activeElement?.getAttribute('aria-label')).toBe(localized('pi.messagePi'));
     await click('[data-question-preview]');
     expect(find('.pi-questions__panel').getAttribute('aria-label')).toBe(localized('pi.questions.previewPanel'));
@@ -190,15 +190,15 @@ describe('Native Pi application-owned translations', () => {
     expect(document.body.textContent).toContain(localized('pi.questions.previewUnavailable'));
     await click(`[aria-label="${localized('pi.questions.closePanel')}"]`);
     await act(async () => choice.click());
-    await click('.pi-questions__send');
+    await click('.native-questions__send');
     expect(bridge.answerQuestions).toHaveBeenCalledWith(id, 'g', 'g', [{ requestId: 'q', selected: ['one'], optionNotes: [{ id: 'one', note: 'Provider feedback $&' }] }]);
     expect(find('.native-steers--queued').textContent).toBe('Provider choice $& · Provider feedback $&');
-    expect(find('.pi-native__notice')).toBeNull();
+    expect(find('.native-agent__notice')).toBeNull();
     snapshot.projection.questions = [{ id: 'q2', label: 'New', prompt: 'Question', options: [{ id: 'one', label: 'Try again' }] }];
     await act(async () => root.render(null)); await mount();
     vi.mocked(bridge.answerQuestions).mockRejectedValueOnce(Error('Provider failure $&'));
-    await click('.pi-questions__options input'); await click('.pi-questions__send');
-    expect(find<HTMLInputElement>('.pi-questions__options input').checked).toBe(true);
+    await click('.native-questions__options input'); await click('.native-questions__send');
+    expect(find<HTMLInputElement>('.native-questions__options input').checked).toBe(true);
     expect(container.textContent).toContain('[L] Error: Provider failure $& — no automatic retry.');
   });
 
@@ -206,16 +206,16 @@ describe('Native Pi application-owned translations', () => {
     snapshot.projection.subagents = [{ id: 'child', name: 'Provider child $&', status: 'accepted', prompt: 'Provider task', result: 'Provider result', toolUses: 3 }];
     snapshot.projection.entries = [{ id: 'img', complete: true, message: { role: 'toolResult', content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }] } }];
     await mount();
-    expect(find('.pi-native__entry img').getAttribute('alt')).toBe(localized('pi.image.output'));
+    expect(find('.native-agent__entry img').getAttribute('alt')).toBe(localized('pi.image.output'));
     await click(`[aria-label="${localized('pi.image.viewFullSize')}"]`);
     expect(find('dialog').getAttribute('aria-label')).toBe(localized('pi.image.fullSize'));
     await click(`[aria-label="${localized('pi.image.close')}"]`);
-    await click('button.pi-native__subagent-summary'); await click('button.pi-native__subagent-row');
-    expect(find('.pi-native__child h3').textContent).toBe('[L] Provider child $& · details / results');
-    expect(find('.pi-native__child').textContent).toContain(localized('pi.subagents.liveUnavailable'));
-    expect(find('.pi-native__child').textContent).toContain('Provider task');
-    expect(find('.pi-native__child').textContent).toContain('Provider result');
-    expect(find('.pi-native__child').textContent).toContain('[L] 3 tool uses');
+    await click('button.native-agent__subagent-summary'); await click('button.native-agent__subagent-row');
+    expect(find('.native-agent__child h3').textContent).toBe('[L] Provider child $& · details / results');
+    expect(find('.native-agent__child').textContent).toContain(localized('pi.subagents.liveUnavailable'));
+    expect(find('.native-agent__child').textContent).toContain('Provider task');
+    expect(find('.native-agent__child').textContent).toContain('Provider result');
+    expect(find('.native-agent__child').textContent).toContain('[L] 3 tool uses');
   });
 
   it('localizes missing subagent names and structured turn limits, not matching provider literals', async () => {
@@ -224,15 +224,15 @@ describe('Native Pi application-owned translations', () => {
       { id: 'provider', name: 'Agent', status: 'active' },
     ];
     const raw = structuredClone(snapshot.projection.subagents);
-    await mount(); await click('button.pi-native__subagent-summary'); await click('button.pi-native__subagent-completed');
-    expect(Array.from(container.querySelectorAll('.pi-native__subagent-name'), el => el.textContent).sort()).toEqual(['Agent', localized('pi.subagents.fallbackName')]);
+    await mount(); await click('button.native-agent__subagent-summary'); await click('button.native-agent__subagent-completed');
+    expect(Array.from(container.querySelectorAll('.native-agent__subagent-name'), el => el.textContent).sort()).toEqual(['Agent', localized('pi.subagents.fallbackName')]);
     await click('[aria-label="[L] Open [L] Subagent"]');
-    expect(find('.pi-native__child h3').textContent).toBe('[L] [L] Subagent · details / results');
-    expect(Array.from(container.querySelectorAll('.pi-native__child p'), el => el.textContent)).toContain('Wrapped up at turn limit');
-    expect(find('.pi-native__child').textContent).toContain(localized('pi.subagents.turnLimit'));
+    expect(find('.native-agent__child h3').textContent).toBe('[L] [L] Subagent · details / results');
+    expect(Array.from(container.querySelectorAll('.native-agent__child p'), el => el.textContent)).toContain('Wrapped up at turn limit');
+    expect(find('.native-agent__child').textContent).toContain(localized('pi.subagents.turnLimit'));
     await act(async () => useStore.setState({ language: 'en' }));
-    expect(find('.is-selected .pi-native__subagent-name').textContent).toBe('Subagent');
-    expect(find('.pi-native__child h3').textContent).toBe('Subagent · details / results');
+    expect(find('.is-selected .native-agent__subagent-name').textContent).toBe('Subagent');
+    expect(find('.native-agent__child h3').textContent).toBe('Subagent · details / results');
     expect(snapshot.projection.subagents).toEqual(raw);
   });
 

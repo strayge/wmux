@@ -110,7 +110,7 @@ export function renderNativeMarkdown(text: string, highlight = true, cwd?: strin
   });
   template.content.querySelectorAll('table').forEach(table => {
     const wrapper = document.createElement('div');
-    wrapper.className = 'pi-native__table-scroll';
+    wrapper.className = 'native-agent__table-scroll';
     wrapper.tabIndex = 0;
     wrapper.setAttribute('role', 'region');
     wrapper.setAttribute('aria-label', 'Markdown table');

@@ -12,7 +12,7 @@ import { SubmittedRows } from '../NativeAgent/NativeSteerList';
 import { piPresentation } from '../../utils/pi-native-presentation';
 import NativeQuestions, { NativeDialogActions, QuestionOption, type QuestionView } from '../NativeAgent/NativeQuestions';
 import NativeFooter, { NativeEffortOptions, NativeStop, effortText, numeric } from '../NativeAgent/NativeFooter';
-import '../../styles/pi-native.css';
+import '../../styles/native-agent.css';
 import '../../styles/codex-native.css';
 
 export interface CodexControlProps { snapshot: CodexSnapshot; bridge: CodexBridge; visible: boolean; beforeStop?: () => void }
@@ -39,15 +39,15 @@ function Question({ question, active, single, value, select, disabled, canDrop }
     if (custom && focusOther.current) other.current?.querySelector<HTMLElement>('[data-custom-text]')?.focus();
     focusOther.current = false;
   }, [custom]);
-  return <section className="pi-questions__question" aria-label={question.header} hidden={!active}>
+  return <section className="native-questions__question" aria-label={question.header} hidden={!active}>
     {single && <strong>{question.header}</strong>}
-    <div className="pi-questions__prompt" role="heading" aria-level={3}>{question.question}</div>
-    <fieldset className="pi-questions__options" disabled={disabled} aria-label={question.question}>
+    <div className="native-questions__prompt" role="heading" aria-level={3}>{question.question}</div>
+    <fieldset className="native-questions__options" disabled={disabled} aria-label={question.question}>
       {question.options.map((option, index) => <QuestionOption key={index} index={index} name={name}
         checked={value?.option === index} select={() => select({ option: index })} label={option.label} description={option.description} />)}
     </fieldset>
-    {(question.other || !question.options.length) && <div ref={other} className={`pi-questions__option pi-questions__custom${custom ? ' is-selected' : ''}`} data-option-index={question.options.length}>
-      {!!question.options.length && <div className="pi-questions__bar"><label>
+    {(question.other || !question.options.length) && <div ref={other} className={`native-questions__option native-questions__custom${custom ? ' is-selected' : ''}`} data-option-index={question.options.length}>
+      {!!question.options.length && <div className="native-questions__bar"><label>
         <input type="radio" name={name} disabled={disabled} checked={custom} onChange={() => { focusOther.current = true; select({ option: -1 }); }} />{t('codex.otherAnswer')}
       </label></div>}
       {custom && <NativeAnswerField t={t} data-custom-text disabled={disabled} type={question.secret ? 'password' : 'text'} aria-label={question.secret ? t('codex.secretAnswer') : t('codex.answer')}
@@ -101,7 +101,7 @@ function RequestCard({ snapshot, bridge, request, current, quiet, positionLog, s
   if (asking && preview !== undefined) {
     return <SubmittedRows rows={[child ? `${t('codex.requestChild')} · ${preview}` : preview]} />;
   }
-  return <section className={asking ? 'codex-native__question-request' : 'pi-native__dialog codex-native__request'} aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
+  return <section className={asking ? 'codex-native__question-request' : 'native-agent__dialog codex-native__request'} aria-label={t(requestTitles[request.kind])} data-request-token={request.token}>
     {!asking && <strong>{request.kind === 'mcp' ? 'MCP · ' : ''}{t(requestTitles[request.kind])}</strong>}
     {child && <span className="codex-native__source">{t('codex.requestChild')} · {request.threadId}</span>}
     <details className="codex-native__identity">
@@ -160,7 +160,7 @@ export function CodexRequests(props: RequestProps) {
         && now.snapshot.projection.requests.some(candidate => requestKey(now.snapshot, candidate) === key);
     }} />;
   };
-  return <div className="codex-native__requests" ref={slot} data-question-slot={active.kind === 'questions' || undefined} aria-label={t('codex.requests').replace('{count}', String(requests.length))}>
+  return <div className="native-agent__request-slot codex-native__requests" ref={slot} data-question-slot={active.kind === 'questions' || undefined} aria-label={t('codex.requests').replace('{count}', String(requests.length))}>
     {head !== active && card(head)}
     {card(active)}
   </div>;
@@ -211,9 +211,9 @@ function Controls(props: SessionControlsProps) {
   const currentModel = models.find(model => model.id === p.model);
   const usage = p.usage;
   const feedback = <>
-    {p.notice && <div className="pi-native__notice" role="status">{p.notice}</div>}
-    {snapshot.error && <div className="pi-native__notice" role="alert">{snapshot.error}</div>}
-    {failure && <div className="pi-native__notice" role="alert">{t('codex.actionFailed').replace('{error}', failure)}</div>}
+    {p.notice && <div className="native-agent__notice" role="status">{p.notice}</div>}
+    {snapshot.error && <div className="native-agent__notice" role="alert">{snapshot.error}</div>}
+    {failure && <div className="native-agent__notice" role="alert">{t('codex.actionFailed').replace('{error}', failure)}</div>}
   </>;
   const statuses = <>
     {status && <span>{status}</span>}

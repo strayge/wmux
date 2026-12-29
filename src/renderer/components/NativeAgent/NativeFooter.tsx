@@ -26,7 +26,7 @@ export function NativeEffortOptions<Level extends string>({ t, levels, active, l
     if (!el || loading || document.activeElement !== el) return;
     (el.querySelector<HTMLElement>('[aria-selected="true"]') ?? el.querySelector('button'))?.focus();
   }, [loading]);
-  return <div className="pi-native__model-options" ref={list} tabIndex={-1}>
+  return <div className="native-agent__model-options" ref={list} tabIndex={-1}>
     {loading ? <span role="status">{t('pi.loading')}</span> : levels?.length ? levels.slice().reverse().map(level =>
       <button type="button" role="option" key={level} aria-selected={level === active} disabled={pending}
         onClick={() => select(level)}>{effortText(level, t)}</button>) : <span>{t('codex.noEfforts')}</span>}
@@ -37,7 +37,7 @@ export function NativeEffortOptions<Level extends string>({ t, levels, active, l
 export function NativeStop({ slot, label, disabled, onClick }: {
   slot: HTMLElement | null; label: string; disabled?: boolean; onClick: () => void;
 }) {
-  return slot && createPortal(<button type="button" className="pi-native__stop" disabled={disabled} onClick={onClick}>
+  return slot && createPortal(<button type="button" className="native-agent__stop" disabled={disabled} onClick={onClick}>
     <span>{label}</span>
   </button>, slot);
 }
@@ -54,14 +54,14 @@ export default function NativeFooter({ target, live, children, statuses, tokens,
   const contextLabel = known && numeric(percent) ? t('codex.contextUsage').replace('{used}', tokens.toLocaleString())
     .replace('{total}', contextWindow.toLocaleString()).replace('{percent}', percent.toFixed(1)) : tokenLabel;
   return <>
-    <div className="pi-native__controls">
+    <div className="native-agent__controls">
       <NativeTargetPath target={target} live={live} resolving={t('pi.targetResolving')} />
       {children}
     </div>
-    <footer className="pi-native__statuses" aria-label={t('pi.sessionStatus')}>
+    <footer className="native-agent__statuses" aria-label={t('pi.sessionStatus')}>
       {statuses}
-      <span className="pi-native__stats" title={contextLabel} aria-label={contextLabel}>
-        {numeric(percent) && <span className="pi-native__context-meter" role="img" aria-label={t('pi.contextUsage').replace('{percent}', String(percent))}><span style={{ width: `${Math.min(100, percent)}%` }} /></span>}
+      <span className="native-agent__stats" title={contextLabel} aria-label={contextLabel}>
+        {numeric(percent) && <span className="native-agent__context-meter" role="img" aria-label={t('pi.contextUsage').replace('{percent}', String(percent))}><span style={{ width: `${Math.min(100, percent)}%` }} /></span>}
         {numeric(tokens) && <span aria-label={tokenLabel}>{compact.format(tokens).toLowerCase()}</span>}
         {numeric(percent) && <span> ({percent.toFixed(1)}%)</span>}{numeric(cost) && <span> · ${cost.toFixed(3)}</span>}
       </span>

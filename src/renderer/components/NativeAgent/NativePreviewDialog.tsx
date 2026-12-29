@@ -13,10 +13,10 @@ export default function NativePreviewDialog({ kind, label, close, children }: {
     el.showModal();
     return () => { if (el.open) el.close(); };
   }, []);
-  const button = <button type="button" className="pi-native__preview-close" autoFocus
+  const button = <button type="button" className="native-agent__preview-close" autoFocus
     aria-label={t(kind === 'image' ? 'pi.image.close' : 'titlebar.close')} onClick={close}><IconClose /></button>;
   return <dialog ref={dialog} data-browser-cover closedby="any" aria-label={label}
-    className={kind === 'image' ? 'pi-native__image-dialog' : 'pi-native__file'}
+    className={kind === 'image' ? 'native-agent__image-dialog' : 'native-agent__file'}
     onCancel={e => { e.preventDefault(); close(); }} onClose={e => { if (!e.currentTarget.open) close(); }}>
     {kind === 'image' ? button : <header>{label}{button}</header>}
     {children}

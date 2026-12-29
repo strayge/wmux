@@ -21,8 +21,8 @@ export function ImageDialog({ src, label, close }: { src: string | File; label: 
     };
   }, [src]);
   return <NativePreviewDialog kind="image" label={label} close={close}>
-    <div className="pi-native__image-scroll">
-      <button type="button" className="pi-native__image-zoom" aria-label={t('pi.image.viewFullSize')} aria-pressed={zoomed} disabled={!zoomed && !canZoom} onClick={() => setZoomed(!zoomed)}>
+    <div className="native-agent__image-scroll">
+      <button type="button" className="native-agent__image-zoom" aria-label={t('pi.image.viewFullSize')} aria-pressed={zoomed} disabled={!zoomed && !canZoom} onClick={() => setZoomed(!zoomed)}>
         <img ref={image} alt={label} />
       </button>
     </div>
@@ -51,7 +51,7 @@ export default function NativeImage({ src, visible, imageId, load }: ImageProps)
       // Preserve the row's footprint when evicting offscreen pixels, including above the scroll anchor.
       if (!entry.isIntersecting) el.style.height = `${el.getBoundingClientRect().height}px`;
       setNear(entry.isIntersecting);
-    }, { root: el.closest('.pi-native__log'), rootMargin: '100px' });
+    }, { root: el.closest('.native-agent__log'), rootMargin: '100px' });
     observer.observe(el);
     return () => observer.disconnect();
   }, [load, visible]);
@@ -68,7 +68,7 @@ export default function NativeImage({ src, visible, imageId, load }: ImageProps)
   const failed = loaded === '' || invalid && !!load;
   const unavailable = invalid && !load;
   return <>
-    <button ref={opener} type="button" className="pi-native__image-preview" aria-haspopup="dialog" data-deferred={!!load || undefined}
+    <button ref={opener} type="button" className="native-agent__image-preview" aria-haspopup="dialog" data-deferred={!!load || undefined}
       aria-label={t(unavailable ? 'pi.unsupportedImage' : failed ? 'pi.retry' : 'pi.image.viewFullSize')} disabled={!url && !failed}
       onClick={() => { if (url) setEnlarged(true); else { setLoaded(undefined); setRetry(n => n + 1); } }}>
       {url ? <img src={url} loading="lazy" alt={t('pi.image.output')} onError={() => { setInvalid(true); setEnlarged(false); }} onLoad={load ? () => { if (opener.current) opener.current.style.height = ''; } : undefined} />

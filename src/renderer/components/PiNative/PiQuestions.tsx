@@ -14,6 +14,7 @@ import { renderNativeMarkdown } from '../NativeAgent/native-markdown';
 import PiQuestionPanel, { PreviewSizeButton } from './PiQuestionPanel';
 import NativeImage from '../NativeAgent/NativeImage';
 import { screenshotError } from '../NativeAgent/native-file-drop';
+import '../../styles/pi-native-questions.css';
 
 function Thumbnail({ html, visible, label, open }: { html: string; visible: boolean; label: string; open: (owner: HTMLElement) => void }) {
   const t = useT();
@@ -58,7 +59,7 @@ function Thumbnail({ html, visible, label, open }: { html: string; visible: bool
 }
 
 const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: renderNativeMarkdown(text, true) }} />;
+  return <div className="native-agent__markdown" dangerouslySetInnerHTML={{ __html: renderNativeMarkdown(text, true) }} />;
 });
 
 function selectOption(q: PiQuestion, draft: PiQuestionDraft, id: string) {
@@ -171,7 +172,7 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
   const closePanel = () => {
     state.panel = undefined; covered(false);
     focusAfter.current = () => {
-      const target = state.collapsed ? pane.current?.querySelector<HTMLElement>('.pi-questions__collapsed') : opener.current?.isConnected && !opener.current.closest('[hidden]') && (opener.current.checkVisibility?.() ?? true) ? opener.current : pane.current?.querySelector<HTMLElement>(questions.length > 1 ? '[data-question-tab][aria-pressed="true"]' : '[data-fold]');
+      const target = state.collapsed ? pane.current?.querySelector<HTMLElement>('.native-questions__collapsed') : opener.current?.isConnected && !opener.current.closest('[hidden]') && (opener.current.checkVisibility?.() ?? true) ? opener.current : pane.current?.querySelector<HTMLElement>(questions.length > 1 ? '[data-question-tab][aria-pressed="true"]' : '[data-fold]');
       queueMicrotask(() => target?.focus({ preventScroll: true }));
     };
     refresh();
@@ -275,12 +276,12 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
           },
         });
         const visual = q.options.some(o => o.image || o.preview?.display === 'inline');
-        return <section key={q.id} ref={el => { if (el) forms.current.set(q.id, el); else forms.current.delete(q.id); }} hidden={!isActive} aria-label={q.label} className="pi-questions__question">
-          <div className="pi-questions__prompt" role="heading" aria-level={3}><Markdown text={q.prompt} /></div>
+        return <section key={q.id} ref={el => { if (el) forms.current.set(q.id, el); else forms.current.delete(q.id); }} hidden={!isActive} aria-label={q.label} className="native-questions__question">
+          <div className="native-questions__prompt" role="heading" aria-level={3}><Markdown text={q.prompt} /></div>
           {(q.preview?.display === 'inline' || q.image) && <div className="pi-questions__question-content">
             {content(q, q, q.label, contentVisible && isActive)}
           </div>}
-          <fieldset disabled={state.pending || blocked} className={`pi-questions__options ${visual ? 'is-visual' : ''}`} aria-label={q.prompt}>{q.options.map((option, index) => {
+          <fieldset disabled={state.pending || blocked} className={`native-questions__options ${visual ? 'is-visual' : ''}`} aria-label={q.prompt}>{q.options.map((option, index) => {
             const editing = draft.editingNote === option.id;
             const feedback = field(option.id);
             const text = fieldText(feedback.draft, feedback.screenshots);
@@ -335,15 +336,15 @@ export default function PiQuestions({ snapshot, bridge, pane, visible, covered, 
               {content(q, option, option.label, contentVisible && isActive, option.id)}
             </QuestionOption>;
           })}</fieldset>
-          <div className={`pi-questions__option pi-questions__custom ${draft.custom ? 'is-selected' : ''}`} data-option-index={q.options.length}>
-            {!!q.options.length && <div className="pi-questions__bar"><label><input type={q.multi ? 'checkbox' : 'radio'} name={`${snapshot.surfaceId}-${q.id}`} disabled={state.pending || blocked} checked={draft.custom} onChange={() => custom(q)} />{q.multi ? t('pi.questions.addOwnAnswer') : t('pi.questions.ownAnswer')}</label></div>}
+          <div className={`native-questions__option native-questions__custom ${draft.custom ? 'is-selected' : ''}`} data-option-index={q.options.length}>
+            {!!q.options.length && <div className="native-questions__bar"><label><input type={q.multi ? 'checkbox' : 'radio'} name={`${snapshot.surfaceId}-${q.id}`} disabled={state.pending || blocked} checked={draft.custom} onChange={() => custom(q)} />{q.multi ? t('pi.questions.addOwnAnswer') : t('pi.questions.ownAnswer')}</label></div>}
             <NativeDraftEditor {...field()} data-custom-text maxLength={32000} hidden={!draft.custom} aria-label={t('pi.questions.customAnswer')}
               placeholder={q.options.length ? t('pi.questions.anotherApproach') : t('pi.questions.yourAnswer')} />
           </div>
         </section>;
       })}
     </NativeQuestions>}
-    {state.notice && <div role="status" className="pi-native__notice">{piNoticeText(state.notice, t)}</div>}
+    {state.notice && <div role="status" className="native-agent__notice">{piNoticeText(state.notice, t)}</div>}
     <PiQuestionPanel state={state} questions={questions} anchor={pane} visible={shown} refresh={refresh} close={closePanel} covered={covered} />
   </>;
 }

@@ -20,7 +20,7 @@ let provider: 'pi' | 'codex', surface: SurfaceRef, snapshot: PiNativeSnapshot | 
 let bridge: PiNativeBridge & CodexBridge;
 let publish: ((batch: unknown) => void) | undefined;
 let seq: number;
-const editor = () => container.querySelector<HTMLTextAreaElement>('.pi-native__composer textarea')!;
+const editor = () => container.querySelector<HTMLTextAreaElement>('.native-agent__composer textarea')!;
 const drawer = () => container.querySelector('.native-btw');
 async function mount() { await act(async () => root.render(React.createElement(NativePane, { surface, focused: true }))); }
 async function input(text: string) {
@@ -92,7 +92,7 @@ describe.each(['pi', 'codex'] as const)('%s temporary BTW drawer', next => {
     await changeBtw(completed()); await submit('And then?');
     expect(bridge.btw).toHaveBeenLastCalledWith(id, expect.anything(), { op: 'ask', id: 'side', run: 'run-1', text: 'And then?' });
     expect(container.querySelector('.native-btw strong')?.textContent).toBe('BTW');
-    expect(container.querySelector('.native-btw .pi-native__markdown strong')?.textContent).toBe('Side');
+    expect(container.querySelector('.native-btw .native-agent__markdown strong')?.textContent).toBe('Side');
   });
   it('opens empty locally, preserves both drafts and minimizes with Escape rather than aborting Main', async () => {
     await mount(); await submit('/btw ');

@@ -48,7 +48,7 @@ export function ChildActions({ agent, connection, surface, context }: {
     } catch { setNotice('uncertain'); }
   };
   if (!actions?.length && !notice) return <div>{t('pi.readOnlyDetails')}</div>;
-  return <div className="pi-native__child-actions">
+  return <div className="native-agent__child-actions">
     {actions?.some(op => op !== 'stop') && <textarea rows={2} maxLength={16384} disabled={pending}
       aria-label={t('pi.subagents.message')} placeholder={t('pi.subagents.message')} value={message} onChange={e => setMessage(e.target.value)} />}
     {actions?.map(op => <button key={op} disabled={pending || op !== 'stop' && !message.trim()} onClick={() => void perform(op)}>{t(`pi.subagents.${op}`)}</button>)}
@@ -161,21 +161,21 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
     agent.toolUses !== undefined && t('pi.subagents.toolUses').replace('{count}', String(agent.toolUses)),
     agent.durationMs !== undefined && t('pi.subagents.duration').replace('{ms}', String(agent.durationMs)),
   ].filter(Boolean).join(' · ');
-  const header = <div className="pi-native__markdown">
+  const header = <div className="native-agent__markdown">
     <h3 tabIndex={0}>{t('pi.subagents.detailsTitle').replace('{name}', () => agent?.name ?? t('pi.subagents.fallbackName'))}</h3>
     {!agent?.token && <p>{t('pi.subagents.readOnly')}</p>}
     {!agent ? <p>{t('pi.subagents.unavailable')}</p> : <>
       <p><strong>{subagentStatus(agent, t)}</strong>{agent.status === 'accepted' && !agent.token ? t('pi.subagents.liveUnavailable') : agent.status === 'unknown' ? t('pi.subagents.historical') : ''}</p>
       {agent.description && <p>{agent.description}</p>}
-      {promptHtml && <><h4 tabIndex={0}>{t('pi.subagents.task')}</h4><div className="pi-native__markdown" dangerouslySetInnerHTML={{ __html: promptHtml }} /></>}
+      {promptHtml && <><h4 tabIndex={0}>{t('pi.subagents.task')}</h4><div className="native-agent__markdown" dangerouslySetInnerHTML={{ __html: promptHtml }} /></>}
       {(agent.activity || agent.turnLimit) && <><h4 tabIndex={0}>{t('pi.subagents.progress')}</h4>{agent.activity && <p>{agent.activity}</p>}{agent.turnLimit && <p>{t('pi.subagents.turnLimit')}</p>}</>}
       {metadata && <><h4 tabIndex={0}>{t('pi.subagents.metadata')}</h4><p>{metadata}</p></>}
     </>}
   </div>;
   return <>
-    <div ref={body} className="pi-native__log pi-native__child" tabIndex={0} aria-label={t('pi.subagents.detailsLabel')} onScroll={e => scrolled(e.currentTarget)}><div ref={content}>
+    <div ref={body} className="native-agent__log native-agent__child" tabIndex={0} aria-label={t('pi.subagents.detailsLabel')} onScroll={e => scrolled(e.currentTarget)}><div ref={content}>
       {header}
-      {token && <section className="pi-native__transcript">
+      {token && <section className="native-agent__transcript">
         <h4>{t('pi.subagents.transcript')}</h4>
         {failed ? <p role="status">{t('pi.subagents.delayed')}</p> : !snapshot && <p>{t('pi.subagents.loading')}</p>}
         {entries?.map(entry => <Entry key={entry.id} entry={entry} state={view} onFollowChange={followChanged} visible={visible} executions={executions} provider={props.connection.provider} readOnly loadImage={props.connection.provider === 'codex' ? undefined : loadImage} />)}
@@ -190,11 +190,11 @@ export function NativeSubagentDetails(props: ChildView & { agent?: PiSubagent | 
         </>}
       </section>}
       {agent?.error && <p role="status">{agent.error}</p>}
-      {resultHtml && <div className="pi-native__markdown"><h4 tabIndex={0}>{t('pi.subagents.result')}</h4><div dangerouslySetInnerHTML={{ __html: resultHtml }} /></div>}
+      {resultHtml && <div className="native-agent__markdown"><h4 tabIndex={0}>{t('pi.subagents.result')}</h4><div dangerouslySetInnerHTML={{ __html: resultHtml }} /></div>}
       {agent?.truncated && <p>{t('pi.subagents.truncated')}</p>}
     </div></div>
-    {token && snapshot && !view.follow && <div className="pi-native__latest-anchor">
-      <button className="pi-native__latest" onClick={() => {
+    {token && snapshot && !view.follow && <div className="native-agent__latest-anchor">
+      <button className="native-agent__latest" onClick={() => {
         view.follow = true;
         position();
         refreshView(n => n + 1);
@@ -252,25 +252,25 @@ export default function NativeSubagents({ agents, state, visible, refresh, navig
     const selected = state.selected === agent.id;
     const name = agent.name ?? t('pi.subagents.fallbackName');
     const status = subagentStatus(agent, t);
-    return <button key={agent.id} className={`pi-native__subagent-row${selected ? ' is-selected' : ''}`} aria-pressed={selected}
+    return <button key={agent.id} className={`native-agent__subagent-row${selected ? ' is-selected' : ''}`} aria-pressed={selected}
       aria-label={t(selected ? 'pi.subagents.backFrom' : 'pi.subagents.openAgent').replace('{name}', () => name)}
       aria-description={status} title={status} onClick={() => navigate(selected ? undefined : agent.id)}>
-      <span className={`pi-native__subagent-icon is-${agent.status}`} aria-hidden="true">{statusIcon[agent.status]}</span>
-      <span className="pi-native__subagent-name">{name}{agent.description ? ` · ${agent.description}` : ''}</span>
-      {agent.model && <span className="pi-native__subagent-model" title={agent.model}>{agent.model}</span>}
-      <span className="pi-native__subagent-time">{elapsed(agent, now)}</span>
+      <span className={`native-agent__subagent-icon is-${agent.status}`} aria-hidden="true">{statusIcon[agent.status]}</span>
+      <span className="native-agent__subagent-name">{name}{agent.description ? ` · ${agent.description}` : ''}</span>
+      {agent.model && <span className="native-agent__subagent-model" title={agent.model}>{agent.model}</span>}
+      <span className="native-agent__subagent-time">{elapsed(agent, now)}</span>
     </button>;
   };
-  return <div className="pi-native__subagents">
-    {state.expanded && <div ref={list} className="pi-native__subagent-list" aria-label={t('pi.subagents.title')} onScroll={e => { state.listTop = e.currentTarget.scrollTop; }}>
+  return <div className="native-agent__subagents">
+    {state.expanded && <div ref={list} className="native-agent__subagent-list" aria-label={t('pi.subagents.title')} onScroll={e => { state.listTop = e.currentTarget.scrollTop; }}>
       {current.map(row)}
-      {archived.length > 0 && <button className="pi-native__subagent-completed" aria-expanded={!!state.showCompleted}
+      {archived.length > 0 && <button className="native-agent__subagent-completed" aria-expanded={!!state.showCompleted}
         onClick={() => { state.showCompleted = !state.showCompleted; refresh(); }}>
         {state.showCompleted ? '⌄' : '›'} {t('pi.subagents.status.completed')} ({archived.length})
       </button>}
       {state.showCompleted && archived.map(row)}
     </div>}
-    <button type="button" className="pi-native__subagent-summary" aria-expanded={state.expanded} onClick={() => {
+    <button type="button" className="native-agent__subagent-summary" aria-expanded={state.expanded} onClick={() => {
       state.expanded = !state.expanded;
       if (state.selected) navigate();
       else refresh();

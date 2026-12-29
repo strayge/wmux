@@ -43,6 +43,6 @@ export function useNativePicker<Model, Context>(current: () => boolean, onError:
 export function NativePickerButton({ kind, active, open, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
   kind: Kind; active?: Kind; open: (kind: Kind, owner: HTMLElement) => void;
 }) {
-  return <button type="button" className={`pi-native__${kind}`} aria-haspopup={kind === 'model' ? 'dialog' : 'listbox'}
+  return <button type="button" className={`native-agent__${kind}`} aria-haspopup={kind === 'model' ? 'dialog' : 'listbox'}
     aria-expanded={active === kind} onClick={event => open(kind, event.currentTarget)} {...props} />;
 }

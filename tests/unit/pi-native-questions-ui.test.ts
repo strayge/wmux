@@ -20,11 +20,11 @@ let root: Root, container: HTMLDivElement, current: PiNativeSnapshot, bridge: Pi
 let cover: ReturnType<typeof vi.fn>;
 function Harness({ visible = true }: { visible?: boolean }) {
   const pane = useRef<HTMLElement>(null);
-  return React.createElement('section', { ref: pane, className: 'pi-native' },
-    React.createElement('div', { className: 'pi-native__log' }),
-    React.createElement('div', { className: 'pi-native__dock' },
+  return React.createElement('section', { ref: pane, className: 'native-agent' },
+    React.createElement('div', { className: 'native-agent__log' }),
+    React.createElement('div', { className: 'native-agent__dock' },
       React.createElement(PiQuestions, { snapshot: current, bridge, pane, visible, covered: cover }),
-      React.createElement('div', { className: 'pi-native__composer' }, React.createElement('textarea', { 'aria-label': 'Message Pi', defaultValue: 'Keep my draft' }))));
+      React.createElement('div', { className: 'native-agent__composer' }, React.createElement('textarea', { 'aria-label': 'Message Pi', defaultValue: 'Keep my draft' }))));
 }
 const render = (visible = true) => act(async () => root.render(React.createElement(Harness, { visible })));
 const find = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
@@ -41,10 +41,10 @@ async function input(selector: string, value: string) {
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
-  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return this.classList.contains('pi-native') ? 800 : 0; } });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get() { return this.classList.contains('native-agent') ? 800 : 0; } });
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return 650; } });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    return { top: 0, left: 0, bottom: 800, right: 650, width: 650, height: this.classList.contains('pi-native') ? 800 : 0, x: 0, y: 0, toJSON() {} };
+    return { top: 0, left: 0, bottom: 800, right: 650, width: 650, height: this.classList.contains('native-agent') ? 800 : 0, x: 0, y: 0, toJSON() {} };
   });
   cover = vi.fn();
   current = { surfaceId: 'questions-test', generation: 'g', seq: 0, phase: 'live', projection: { entries: [], busy: true, dialogs: [], questions: [question()] } };
@@ -82,7 +82,7 @@ describe('compact Native Pi questions', () => {
       { requestId: 'b', selected: ['one', 'two'], customText: 'Also custom' }, { requestId: 'c', selected: [], customText: 'Free answer' },
     ]);
     expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
-    expect(find('.pi-questions')).toBeNull();
+    expect(find('.native-questions')).toBeNull();
     expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
     expect(piPresentation(current.surfaceId).submitted?.[0].preview).toBe('Second · Keep the spacing · First · Second · Also custom · Free answer');
   });
@@ -90,12 +90,12 @@ describe('compact Native Pi questions', () => {
     current.projection.questions = [question(), question('b')];
     bridge.discardQuestions = vi.fn().mockRejectedValueOnce(Error('Stale Pi question batch')).mockResolvedValue(undefined);
     await render();
-    await click('.pi-questions__custom input'); await input('[data-custom-text]', 'draft');
+    await click('.native-questions__custom input'); await input('[data-custom-text]', 'draft');
     await click('[data-discard]');
     expect(find<HTMLTextAreaElement>('[data-custom-text]').value).toBe('draft');
     await click('[data-discard]');
     expect(bridge.discardQuestions).toHaveBeenLastCalledWith('questions-test', { generation: 'g', conversation: 'g' }, ['a', 'b']);
-    expect(find('.pi-questions')).toBeNull();
+    expect(find('.native-questions')).toBeNull();
     expect(bridge.answerQuestions).not.toHaveBeenCalled();
     expect(piPresentation(current.surfaceId).submitted).toBeUndefined();
   });
@@ -125,14 +125,14 @@ describe('compact Native Pi questions', () => {
     await key(find(field), 'Enter');
     expect(document.activeElement).toBe(button('Send'));
     expect(button('Send').disabled).toBe(false);
-    await click('.pi-questions__custom input');
+    await click('.native-questions__custom input');
     await paste('[data-custom-text]', 4);
     await click('[data-custom-text] .native-screenshot button:last-child');
     expect(button('Send').disabled).toBe(true);
     await paste('[data-custom-text]', 1);
     expect(find('[data-custom-text] .native-screenshot button').textContent).toBe('Image #1');
     expect(find('.pi-questions__saved-note').textContent).toBe('before [Image #2] after');
-    await click('.pi-questions__send');
+    await click('.native-questions__send');
     expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: [],
       images: [{ file: new Uint8Array([1]), offset: 0 }], optionNotes: [{ id: 'two', note: 'beforeafter', images: [{ file: new Uint8Array([2]), offset: 6 }] }] }]);
   });
@@ -238,7 +238,7 @@ describe('compact Native Pi questions', () => {
     await input(field, 'Original'); await input(field, '');
     expect(find(toggle).getAttribute('aria-expanded')).toBe('true');
     await input(field, 'Replacement');
-    await click('.pi-questions__prompt');
+    await click('.native-questions__prompt');
     expect(find(toggle).getAttribute('aria-expanded')).toBe('false');
     expect(find('.pi-questions__note-text').textContent).toBe('Replacement');
     await click('.pi-questions__note-text');
@@ -269,7 +269,7 @@ describe('compact Native Pi questions', () => {
     await click('[aria-label="Delete note on First"]');
     expect(find('.pi-questions__saved-note')).toBeNull();
     expect(document.activeElement).toBe(find(toggle));
-    await click('.pi-questions__send');
+    await click('.native-questions__send');
     expect(bridge.answerQuestions).toHaveBeenCalledExactlyOnceWith('questions-test', 'g', 'g', [{ requestId: 'a', selected: ['one'] }]);
   });
   it('adds a saved note to multi-select once, allowing a later manual deselection', async () => {
@@ -287,7 +287,7 @@ describe('compact Native Pi questions', () => {
     expect(second.checked).toBe(true);
     expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
     await click('[data-option-index="1"] input');
-    await click('.pi-questions__send');
+    await click('.native-questions__send');
     expect(bridge.answerQuestions).toHaveBeenCalledWith('questions-test', 'g', 'g', [
       { requestId: 'a', selected: ['one'], optionNotes: [{ id: 'two', note: 'Revised' }] },
     ]);
@@ -310,7 +310,7 @@ describe('compact Native Pi questions', () => {
     await act(async () => toggle.click());
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
-    await click('.pi-questions__send');
+    await click('.native-questions__send');
     expect(document.activeElement).toBe(find(composer));
     await key(find(composer), 'Enter', { repeat: true });
     expect(bridge.answerQuestions).toHaveBeenCalledOnce();
@@ -337,15 +337,15 @@ describe('compact Native Pi questions', () => {
     if (mode !== 'unfocused') editor.focus();
     const before = document.activeElement;
     current.projection.questions = [question()]; await render();
-    expect(find('.pi-questions__expanded').hidden).toBe(mode === 'attachment');
+    expect(find('.native-questions__expanded').hidden).toBe(mode === 'attachment');
     expect(document.activeElement).toBe(before);
   });
   it('rechecks quiet arrival when a new batch replaces a folded one in a single render', async () => {
     await render(); await click('[data-fold]');
     current.projection.questions = [question(), question('b')]; await render();
-    expect(find('.pi-questions__expanded').hidden).toBe(true);
+    expect(find('.native-questions__expanded').hidden).toBe(true);
     current.projection.questions = [question('new')]; await render();
-    expect(find('.pi-questions__expanded').hidden).toBe(false);
+    expect(find('.native-questions__expanded').hidden).toBe(false);
   });
   it('arrives quietly in a focused editor and collapses to the next unanswered question', async () => {
     current.projection.questions = []; await render();
@@ -353,18 +353,18 @@ describe('compact Native Pi questions', () => {
     find('[aria-label="Message Pi"]').focus();
     current = { ...current, projection: { ...current.projection, questions: [question(), question('b')] } }; await render();
     expect(document.activeElement).toBe(find('[aria-label="Message Pi"]'));
-    expect(find<HTMLButtonElement>('.pi-questions__collapsed').hidden).toBe(false);
-    expect(find('.pi-questions__collapsed').textContent).toContain('0 / 2 answered');
-    await click('.pi-questions__collapsed'); await click('[data-option-index="0"] input'); await click('[aria-label="Collapse questions"]');
-    expect(find('.pi-questions__collapsed').textContent).toContain('1 / 2 answered•Choose **b**');
-    await click('.pi-questions__collapsed');
+    expect(find<HTMLButtonElement>('.native-questions__collapsed').hidden).toBe(false);
+    expect(find('.native-questions__collapsed').textContent).toContain('0 / 2 answered');
+    await click('.native-questions__collapsed'); await click('[data-option-index="0"] input'); await click('[aria-label="Collapse questions"]');
+    expect(find('.native-questions__collapsed').textContent).toContain('1 / 2 answered•Choose **b**');
+    await click('.native-questions__collapsed');
     expect(find('[data-question-tab][aria-pressed="true"]').textContent).toBe('B');
   });
   it('keeps new arrivals separate from the active answer and preserves drafts across a remount', async () => {
     await render(); await click('[data-option-index="0"] input');
     current = { ...current, projection: { ...current.projection, questions: [question(), question('b')] } }; await render();
     expect(find('[data-question-tab][aria-pressed="true"]').textContent).toBe('✓A');
-    expect(find('.pi-questions__new').textContent).toContain('1 new');
+    expect(find('.native-questions__new').textContent).toContain('1 new');
     await act(async () => root.unmount()); root = createRoot(container); await render();
     expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(true);
     expect(find<HTMLTextAreaElement>('[aria-label="Message Pi"]').value).toBe('Keep my draft');
@@ -448,7 +448,7 @@ describe('compact Native Pi questions', () => {
     q.options[0].preview = { display: 'inline', html: 'first' };
     q.options[1].preview = { display: 'inline', html: 'second' };
     current.projection.questions = [q, question('b')]; await render();
-    const header = '.pi-questions__head [data-question-preview]';
+    const header = '.native-questions__head [data-question-preview]';
     await click(header);
     expect(find('.pi-questions__variants [aria-pressed="true"]').textContent).toBe('First');
     await click('.pi-questions__backdrop');
@@ -470,16 +470,16 @@ describe('compact Native Pi questions', () => {
     expect(cover).toHaveBeenLastCalledWith(true);
     await key(panel, 'Escape'); expect(panel.hidden).toBe(true); expect(document.activeElement).toBe(find('[data-question-preview]'));
     expect(cover).toHaveBeenLastCalledWith(false);
-    await click('[aria-label="Collapse questions"]'); await key(find('.pi-questions__collapsed'), '1');
+    await click('[aria-label="Collapse questions"]'); await key(find('.native-questions__collapsed'), '1');
     expect(find<HTMLInputElement>('[data-option-index="0"] input').checked).toBe(false);
-    await click('.pi-questions__collapsed'); expect(document.activeElement).toBe(find('[data-option-index="0"] input'));
+    await click('.native-questions__collapsed'); expect(document.activeElement).toBe(find('[data-option-index="0"] input'));
   });
   it('opens maximized from the header and restores the same live variant before closing on Escape', async () => {
     const q = question();
     q.options[0].preview = { display: 'inline', html: 'first' };
     q.options[1].preview = { display: 'inline', html: 'second' };
     current.projection.questions = [q]; await render();
-    const opener = '.pi-questions__head .pi-questions__preview-size';
+    const opener = '.native-questions__head .pi-questions__preview-size';
     await click(opener);
     const panel = find('.pi-questions__panel');
     expect(panel.style.width).toBe(`${window.innerWidth}px`);
@@ -504,7 +504,7 @@ describe('compact Native Pi questions', () => {
     const q = question(); q.preview = { display: 'panel', html: '<script>not-renderer</script>' }; current.projection.questions = [q]; await render();
     await click('[data-option-index="0"] input'); await click('[data-question-preview]');
     current.projection.dialogs = [{ type: 'extension_ui_request', id: 'dialog', method: 'input' }]; await render();
-    expect(find<HTMLElement>('.pi-questions').hidden).toBe(true);
+    expect(find<HTMLElement>('.native-questions').hidden).toBe(true);
     expect(find<HTMLElement>('.pi-questions__panel').hidden).toBe(true);
     expect(document.querySelector('script')).toBeNull();
     current.projection.dialogs = []; await render();
@@ -517,8 +517,8 @@ describe('compact Native Pi questions', () => {
     bridge = { ...bridge, attach: async () => current, onEvents: callback => { emit = callback; return () => {}; } };
     vi.mocked(bridge.answerQuestions).mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(disposition); }));
     await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
-    await click('[data-option-index="0"] input'); await click('.pi-questions__send');
-    expect(find('.pi-questions')).toBeNull();
+    await click('[data-option-index="0"] input'); await click('.native-questions__send');
+    expect(find('.native-questions')).toBeNull();
     expect(find('.native-steers--queued').textContent).toBe('First');
     const text = `WMUX answers context\n${JSON.stringify({ answers: [{ requestId: 'a', question: 'Choose', selected: [{ label: 'First' }] }] })}`;
     const batch = (seq: number, event: PiRecord) => act(async () => emit({ surfaceId: current.surfaceId, generation: 'g', events: [{ seq, event }] }));
@@ -533,7 +533,7 @@ describe('compact Native Pi questions', () => {
     expect(find('.native-steers--queued').textContent).toBe('First');
     await batch(disposition === 'queued' ? 4 : 2, { type: 'message_end', message: { role: 'user', content: text } });
     expect(find('.native-steers--queued')).toBeNull(); expect(find('.pi-answers').textContent).toContain('First');
-    expect(find('.pi-native__notice')).toBeNull(); expect(bridge.answerQuestions).toHaveBeenCalledOnce();
+    expect(find('.native-agent__notice')).toBeNull(); expect(bridge.answerQuestions).toHaveBeenCalledOnce();
   });
   it('retains the correct disposition after host removal and ignores stale settlements', async () => {
     vi.useFakeTimers();
@@ -566,27 +566,27 @@ describe('compact Native Pi questions', () => {
     bridge = { ...bridge, attach: vi.fn(async () => current), onEvents: vi.fn(() => () => {}) } as PiNativeBridge;
     await act(async () => root.render(React.createElement(PiNativePane, { surface: { id: current.surfaceId, type: 'pi' } as SurfaceRef, bridge })));
     await click('[data-fold]');
-    const log = find('.pi-native__log');
+    const log = find('.native-agent__log');
     let top = following ? 600 : 450;
     Object.defineProperties(log, {
-      clientHeight: { get: () => find('.pi-questions__expanded').hidden ? 400 : 200 },
+      clientHeight: { get: () => find('.native-questions__expanded').hidden ? 400 : 200 },
       scrollHeight: { value: 1000 },
       scrollTop: { get: () => top, set: value => { top = Math.min(value, 1000 - log.clientHeight); } },
     });
     const scroll = () => act(async () => log.dispatchEvent(new Event('scroll')));
-    await scroll(); await click('.pi-questions__collapsed'); await scroll();
+    await scroll(); await click('.native-questions__collapsed'); await scroll();
     expect(log.scrollTop).toBe(following ? 800 : 450);
     expect(piPresentation(current.surfaceId).follow).toBe(following);
   });
   it('resizes a real tray height and resets manual sizing', async () => {
     await render(); const grip = find('[aria-label="Resize questions upward"]');
     await key(grip, 'ArrowUp');
-    expect(find('.pi-questions').hasAttribute('data-manual')).toBe(true);
+    expect(find('.native-questions').hasAttribute('data-manual')).toBe(true);
     expect(piPresentation(current.surfaceId).questions!.height).toBeGreaterThan(0);
-    expect(find<HTMLElement>('.pi-questions').style.getPropertyValue('--pi-questions-height')).toMatch(/px$/);
+    expect(find<HTMLElement>('.native-questions').style.getPropertyValue('--native-questions-height')).toMatch(/px$/);
     await act(async () => grip.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     expect(piPresentation(current.surfaceId).questions!.height).toBeUndefined();
-    expect(find('.pi-questions').hasAttribute('data-manual')).toBe(false);
+    expect(find('.native-questions').hasAttribute('data-manual')).toBe(false);
   });
   async function renderAnswers(answers: unknown[]) {
     const text = 'WMUX answers answer-123\n' + JSON.stringify({ answers });
@@ -618,7 +618,7 @@ describe('compact Native Pi questions', () => {
     expect(entry.querySelectorAll('dt')).toHaveLength(1);
     expect(find('.pi-answers dd').textContent).toHaveLength(2400 - 'Answers\n\nFirst?\n'.length);
     expect(entry.querySelector('button')).toBeNull();
-    await click('[data-entry="answer"] .pi-native__chevron');
+    await click('[data-entry="answer"] .native-agent__chevron');
     expect(entry.querySelectorAll('dd')).toHaveLength(2);
     expect(entry.textContent).toContain('End');
     await click('[data-entry="answer"] dd');
