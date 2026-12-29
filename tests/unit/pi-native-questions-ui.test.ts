@@ -617,10 +617,11 @@ describe('compact Native Pi questions', () => {
     const entry = await renderAnswers([{ question: 'First?', customText: 'x'.repeat(2500) }, { question: 'Last?', customText: 'End' }]);
     expect(entry.querySelectorAll('dt')).toHaveLength(1);
     expect(find('.pi-answers dd').textContent).toHaveLength(2400 - 'Answers\n\nFirst?\n'.length);
-    await click('[data-entry="answer"] button[aria-expanded="false"]');
+    expect(entry.querySelector('button')).toBeNull();
+    await click('[data-entry="answer"] .pi-native__chevron');
     expect(entry.querySelectorAll('dd')).toHaveLength(2);
     expect(entry.textContent).toContain('End');
-    await click('[data-entry="answer"] button[aria-expanded="true"]');
+    await click('[data-entry="answer"] dd');
     expect(entry.textContent).not.toContain('Last?');
   });
   it('handles arbitrary option IDs without treating object properties as notes', () => {

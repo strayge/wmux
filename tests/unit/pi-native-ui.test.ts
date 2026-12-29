@@ -87,7 +87,7 @@ describe('native Pi surface', () => {
     const messages = [
       { role: 'bashExecution', command: 'pwd', output: '/fixture', exitCode: 0 },
       { role: 'compactionSummary', summary: 'Earlier **context**', tokensBefore: 62000 },
-      { role: 'branchSummary', summary: 'Branch context' },
+      { role: 'branchSummary', summary: 'Branch context ' + 'x'.repeat(2400) + ' **Conclusion**' },
       { role: 'custom', content: [null, 'Literal text', { type: 'text', text: 'Extension text' }, { type: 'future', payload: 'Useful data' }] },
       { role: 'custom', customType: 'build_report', content: { message: 'Object content' } },
       { role: 'assistant', content: null },
@@ -108,6 +108,9 @@ describe('native Pi surface', () => {
     await act(async () => summaries[0].querySelector('summary')!.click());
     expect(summaries[0].open).toBe(true);
     expect(summaries[0].querySelector('.pi-native__markdown strong')?.textContent).toBe('context');
+    await act(async () => summaries[1].querySelector<HTMLElement>('.pi-native__chevron')!.click());
+    expect(summaries[1].querySelector('.pi-native__markdown strong')?.textContent).toBe('Conclusion');
+    expect(summaries[1].querySelector('details,button')).toBeNull();
     const headings = container.querySelectorAll('.pi-native__entry--custom .pi-native__custom-header strong');
     expect(Array.from(headings, el => el.textContent)).toEqual(['custom', 'build_report']);
   });
@@ -136,6 +139,30 @@ describe('native Pi surface', () => {
     expect(fallback.querySelector('details')).toBeNull();
     await click('Copy Markdown');
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(content);
+  });
+  it('folds long Intercom bodies independently of the sender metadata', async () => {
+    const initial = snapshot();
+    const bodyText = 'x'.repeat(2400) + '\nnext\n**Conclusion**';
+    initial.projection.entries = [{ id: 'peer', complete: true, message: {
+      role: 'custom', customType: 'intercom_message', details: { bodyText },
+      content: `**From reviewer** (session ID: s)\n\n${bodyText}`,
+    } }];
+    vi.mocked(rpc.bridge.attach).mockResolvedValueOnce(initial);
+    await mount();
+    const peer = container.querySelector('[data-entry="peer"]')!;
+    const output = peer.querySelector<HTMLDetailsElement>('.pi-native__output')!;
+    const meta = peer.querySelector<HTMLDetailsElement>('.pi-native__peer-meta')!;
+    expect(peer.querySelector('button')).toBeNull();
+    expect(output.querySelector('.pi-native__hidden-lines')?.textContent).toBe('+2 lines');
+    expect(output.querySelector('.pi-native__markdown')?.textContent?.trim()).toHaveLength(2400);
+    await act(async () => output.querySelector<HTMLElement>('.pi-native__custom-header')!.click());
+    expect(output.querySelector('.pi-native__markdown strong')?.textContent).toBe('Conclusion');
+    expect(meta.open).toBe(false);
+    await act(async () => meta.querySelector('summary')!.click());
+    expect(output.open).toBe(true);
+    await act(async () => output.querySelector<HTMLElement>('.pi-native__markdown')!.click());
+    expect(output.open).toBe(false);
+    expect(meta.open).toBe(true);
   });
   it('folds the recorded Pi write source instead of showing JSON arguments or the success message', async () => {
     const initial = snapshot();

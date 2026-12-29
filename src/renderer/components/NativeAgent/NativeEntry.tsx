@@ -221,7 +221,7 @@ function useFolding(state: LogPresentation, onFollowChange?: (following: boolean
       toggle(id, !state.expanded.has(id));
     },
   });
-  return { fold, disclosure, toggle };
+  return { fold, disclosure };
 }
 
 export type BranchAction = (entryId: string, adjacent: boolean) => void;
@@ -235,11 +235,12 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const [menu, setMenu] = useState<{ x: number; y: number; owner: HTMLElement; selection: string; text: string; confirm?: boolean }>();
   const closeMenu = useCallback(() => setMenu(undefined), []);
   useEffect(() => { if (!visible) closeMenu(); }, [visible, closeMenu]);
-  const { fold, disclosure, toggle } = useFolding(state, onFollowChange);
+  const { fold, disclosure } = useFolding(state, onFollowChange);
   const { toolDisplay, thinkingVisibility } = useStore(s => s.nativeDisplayPrefs);
   const compact = toolDisplay === 'compact';
   const text = rawPiText(entry, t);
-  const outputExpanded = state.expanded.has(`${entry.id}:output`);
+  const outputId = `${entry.id}:output`;
+  const outputExpanded = state.expanded.has(outputId);
   const answers = useMemo(() => provider === 'pi' && entry.message.role === 'user'
     ? parsePiAnswers(text, t, outputExpanded) : undefined, [provider, entry.message.role, text, t, outputExpanded]);
   const summary = provider === 'pi' ? summaryTitle(entry.message.role, t) : undefined;
@@ -252,7 +253,7 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   const content = Array.isArray(entry.message.content) ? entry.message.content : [];
   const tool = entry.message.role === 'toolResult';
   const outcome = toolState(entry);
-  const large = !outcome && entry.message.role !== 'assistant' && displayedText.length > outputLimit;
+  const large = !outcome && !summary && entry.message.role !== 'assistant' && displayedText.length > outputLimit;
   const expanded = state.expanded.has(entry.id);
   const errorMessage = typeof entry.message.errorMessage === 'string' ? entry.message.errorMessage : '';
   const assistantFailure = entry.message.role === 'assistant' &&
@@ -279,9 +280,15 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
   };
   const literal = shell || provider === 'codex' && tool;
   const clipped = outcome && displayedText.length > MAX_TOOL_CHARS;
-  const output = clipped ? displayedText.slice(0, MAX_TOOL_CHARS) : large && !outputExpanded ? displayedText.slice(0, outputLimit) : displayedText;
+  const previewOnly = summary ? !expanded : large && !outputExpanded;
+  const output = clipped ? displayedText.slice(0, MAX_TOOL_CHARS) : previewOnly ? displayedText.slice(0, outputLimit) : displayedText;
   const toolError = outcome === 'error' && !output && errorMessage;
-  const toggleOutput = () => toggle(`${entry.id}:output`, !outputExpanded);
+  const customHeader = custom && <div className="pi-native__custom-header">
+    <strong>{peer ? `Intercom · ${peer.sender}` : customType || t('pi.role.custom')}</strong>
+    {peer?.cwd && <span>{peer.cwd}</span>}
+  </div>;
+  const outputBody = answers ? <AnswerRail answers={answers} />
+    : output && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />);
   const formatted = tool ? nativeToolOutput(entry, provider, expanded, t, compact) : undefined;
   const read = tool && entry.message.toolName === 'read';
   // Standard mode shows tool images even while folded; compact rows defer them until opened.
@@ -294,11 +301,15 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       {(!outcome || expanded) && !read && entry.message.args !== undefined && <pre className="pi-native__args">{displayValue(entry.message.args, t)}</pre>}
       {toolError && <pre>{toolError}</pre>}
       {imageCount > 0 && <span className="pi-native__args">{t('pi.unsupportedImage')} × {imageCount}</span>}
-      {answers ? <AnswerRail answers={answers} />
-        : output && !inlineText && (literal ? <pre>{output}</pre> : <Text text={output} complete={entry.complete} highlight={!tool} cwd={cwd} />)}
+      {large ? <details className="pi-native__output" {...disclosure(outputId)} {...fold(outputId)}>
+        <summary aria-label={outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}>
+          {customHeader}
+          {outputBody}
+          <FoldHint open={outputExpanded} lines={outputExpanded ? 0 : lineCount(displayedText) - lineCount(output)} />
+        </summary>
+      </details> : outputBody}
       {clipped && <small>{t('pi.outputTruncated')}</small>}
       {provider === 'codex' && typeof entry.message.exitCode === 'number' && <small>{t('pi.exitCode').replace('{code}', String(entry.message.exitCode))}</small>}
-      {large && <button aria-expanded={outputExpanded} onClick={toggleOutput}>{outputExpanded ? t('pi.collapseOutput') : t('pi.expandOutput')}</button>}
     </>}
     {blocks.map(({ block, index }) => {
       const key = `${entry.id}:${index}`;
@@ -382,12 +393,11 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
     data-menu-open={!!menu && visible || undefined} data-tool={outcome} tabIndex={0} aria-label={t('pi.message').replace('{role}', () => Object.hasOwn(roleKeys, String(entry.message.role)) ? t(roleKeys[String(entry.message.role)]) : String(entry.message.role))} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); openMenu(e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
     if (e.key === 'ContextMenu' || e.key === 'F10' && e.shiftKey) { e.preventDefault(); e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openMenu(e.currentTarget, r.left + 12, r.top + 12); }
   }}>
-    {custom && <div className="pi-native__custom-header">
-      <strong>{peer ? `Intercom · ${peer.sender}` : customType || t('pi.role.custom')}</strong>
-      {peer?.cwd && <span>{peer.cwd}</span>}
-    </div>}
-    {summary ? <details className="pi-native__summary" open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}>
-      <summary>{summary}{typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0 && <span> {t('pi.tokens').replace('{count}', tokens.toLocaleString())}</span>}</summary>
+    {!large && customHeader}
+    {summary ? <details className="pi-native__summary" {...disclosure(entry.id)} {...fold(entry.id)}>
+      <summary>{summary}{typeof tokens === 'number' && Number.isSafeInteger(tokens) && tokens >= 0 && <span> {t('pi.tokens').replace('{count}', tokens.toLocaleString())}</span>}
+        <FoldHint open={expanded} lines={expanded ? 0 : lineCount(displayedText)} />
+      </summary>
       {body}
     </details> : outcome ? <details className="pi-native__tool" {...disclosure(entry.id)}>
       <summary>
@@ -403,7 +413,7 @@ export const Entry = memo(function Entry({ entry, state, visible, executions, pr
       </summary>
       {expanded && body}
     </details> : body}
-    {peer && <details className="pi-native__peer-meta" open={expanded} onToggle={e => toggle(entry.id, e.currentTarget.open)}>
+    {peer && <details className="pi-native__peer-meta" {...disclosure(entry.id)}>
       <summary>{t('pi.subagents.metadata')}{peer.replyTo && ` · ↩ ${peer.replyTo}`}</summary>
       <pre>{peer.metadata}</pre>
     </details>}
